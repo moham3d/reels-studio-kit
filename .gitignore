@@ -1,0 +1,12 @@
+.env
+credentials/
+.venv/
+__pycache__/
+*.pyc
+*.log
+*.tar
+data/
+.remotion/
+viedit/node_modules/
+viedit/.remotion/
+viedit/dist/

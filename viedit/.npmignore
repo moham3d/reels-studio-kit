@@ -1,0 +1,12 @@
+node_modules/
+.remotion/
+.env
+*.log
+.DS_Store
+Thumbs.db
+work/
+output/
+tests/
+system-project/
+motion-copy/
+*.tgz

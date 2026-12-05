@@ -1,0 +1,193 @@
+# Viedit — Comprehensive Documentation
+
+**Viedit** is an end-to-end automated video editing and rendering pipeline built on **Node.js (TypeScript)**, **FFmpeg**, **HyperFrames**, **Remotion**, and the **Model Context Protocol (MCP)**. It turns raw talking-head takes, optional B-rolls, and scripts into vertical or landscape social reels with tight speech cuts, `-14 LUFS` normalized audio, transparent motion-graphic overlays, animated RTL/LTR captions, and sound effects.
+
+---
+
+## 1. End-to-End Pipeline
+
+```text
+Raw Takes (MP4/MOV) + B-rolls + script.txt
+   │
+   ▼  prepare_project / prepare_hybrid_pack
+   ├─ ffprobe metadata + silencedetect speech segments
+   ├─ work/hybrid_speech.mp3 + work/thumbs/*.jpg (360p)
+   └─ detectSafeHookPlacement() → "top" | "bottom-above-captions"
+   │
+   ▼  One-Shot Creator Q&A (MCP / Agent)
+   ├─ Hook placement, overlay framing (boxed/unboxed), vfx-js FX, captions, color, SFX
+   │
+   ▼  render_hyperframe_scene / render_stickman_broll / render_vfx_overlay
+   └─ work/overlays/<sceneId>.webm (VP9 + alpha transparency)
+   │
+   ▼  save_edit_plan
+   └─ work/edit_plan.json (validated by EditPlanSchema)
+   │
+   ▼  render_video (Remotion + local HTTP media server)
+   └─ output/final.mp4 (H.264 + AAC)
+```
+
+---
+
+## 2. Project Folder Structure
+
+A video project directory (`projectDir`) uses this layout:
+
+```text
+my_video_project/
+├── IMG_001.MP4             # Raw takes can live in root or clips/
+├── clips/                  # Optional dedicated raw takes directory
+├── brolls/                 # Optional B-roll videos & images
+├── audio/                  # Optional project-local audio / TTS voiceovers / music (.mp3 / .wav)
+├── sfx/                    # Optional project-local SFX (.wav / .mp3)
+├── script_resources.txt    # Optional script / notes
+├── work/
+│   ├── prep.json           # Probed clip metadata & speechSegments
+│   ├── hybrid_speech.mp3   # Concatenated speech-only audio for fast AI review
+│   ├── thumbs/             # 360p midpoint thumbnails
+│   ├── hyperframes/        # HTML/CSS/GSAP scene sources (<sceneId>/index.html)
+│   ├── overlays/           # Rendered transparent VP9 WebM overlays (<sceneId>.webm)
+│   ├── normalized/         # Optional -14 LUFS normalized clips
+│   └── edit_plan.json      # Validated EditPlan JSON
+└── output/
+    └── final.mp4           # Final rendered video
+```
+
+---
+
+## 3. EditPlan Schema Reference (`src/types.ts`)
+
+`work/edit_plan.json` is validated with Zod (`EditPlanSchema`):
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `width` | `number` | `1080` | Output width in pixels |
+| `height` | `number` | `1920` | Output height in pixels |
+| `fps` | `number` | `30` | Output frame rate |
+| `backgroundColor` | `string` | `"#000000"` | Root CSS background (hex or gradient for create-from-scratch mode) |
+| `colorPreset` | `"none" \| "clean" \| "warm" \| "cinematic" \| "crisp" \| "bw"` | `"none"` | CSS filter preset applied to main cuts |
+| `normalizeAudio` | `boolean` | `true` | Two-pass `-14 LUFS` audio normalization with true-peak limiter |
+| `cuts` | `TakeCut[]` | `[]` | Ordered timeline cuts (optional when `brolls` or `hyperframes` are supplied) |
+| `brolls` | `BrollOverlay[]` | `[]` | B-roll video/image overlays |
+| `hyperframes` | `HyperframeOverlay[]` | `[]` | Transparent HyperFrames overlay scenes |
+| `captions` | `CaptionSegment[]` | `[]` | Timeline captions (supports `rtl` and `words[]`) |
+| `captionStyle` | `CaptionStyle` | *(optional)* | Font, animation, position, size, colors |
+| `sfx` | `SfxEvent[]` | `[]` | Manual SFX events (`asset`, `atSec`, `volume`) |
+| `autoSfx` | `AutoSfx` | *(optional)* | Automatic SFX on hook in/out and B-roll in |
+| `voiceover` | `VoiceoverTrack` | *(optional)* | Optional spoken voiceover track (`asset`, `startSec`, `volume`, `durationSec`) |
+| `audioTrack` | `AudioTrack` | *(optional)* | Optional background music bed (`asset`, `startSec`, `volume`, `duckDuringSpeech`, `duckVolume`) |
+| `qrUrl` | `string` (URI) | *(optional)* | Optional QR reference URL |
+
+### `cuts` Item (`TakeCutSchema`)
+- `clip`: Filename or path (e.g. `"IMG_2341.MP4"`)
+- `startSec`, `endSec`: Source clip timestamps in seconds
+- `volume`: `0..2` (default `1`)
+- `speed`: `0.25..4` (default `1`)
+
+### `brolls` Item (`BrollOverlaySchema`)
+- `asset`: Filename or path in `brolls/` or project root
+- `startSec`, `endSec`: Timeline timestamps
+- `mode`: `"fullscreen" | "pip"` (default `"fullscreen"`)
+- `opacity`: `0..1` (default `1`)
+
+### `hyperframes` Item (`HyperframeOverlaySchema`)
+- `sceneId`: Scene identifier (matches `work/hyperframes/<sceneId>/` and `work/overlays/<sceneId>.webm`)
+- `htmlPath`: Optional path to custom HTML source
+- `renderedPath`: Optional path to pre-rendered overlay
+- `startSec`, `endSec`: Timeline timestamps
+- `layer`: `"below-captions" | "above"` (default `"below-captions"`)
+
+### `captionStyle` (`CaptionStyleSchema`)
+- `font`: `"playpen" | "cairo" | "markazi" | "system"` (default `"playpen"`)
+- `animation`: `"pop" | "slide-up" | "fade" | "none"` (default `"pop"`)
+- `position`: `"bottom" | "center" | "top"` (default `"bottom"`)
+- `fontSize`: `number` (default `54`)
+- `highlightColor`: CSS color for active word (default `"#FACC15"`)
+- `backgroundColor`: CSS background for caption pill (default `"rgba(10, 12, 18, 0.72)"`)
+
+### `autoSfx` & `sfx`
+Bundled SFX names in `assets/sfx/`: `whoosh-in`, `whoosh-out`, `pop`, `shimmer` (or pass a project-relative/absolute `.wav`/`.mp3` path).
+```json
+"autoSfx": {
+  "hookIn": "whoosh-in",
+  "hookOut": "whoosh-out",
+  "brollIn": "pop",
+  "volume": 0.35
+}
+```
+
+---
+
+## 4. Transparent HyperFrames Overlays (`src/hyperframes.ts`)
+
+HyperFrames scenes are rendered via `node_modules/hyperframes/bin/hyperframes.mjs` using `--format webm` (VP9 with alpha channel) into `work/overlays/<sceneId>.webm`.
+
+### Authoring Rules for Determinism & Transparency
+1. **Transparent canvas:** Set `html, body { background: transparent; }` so the talking-head video shows underneath.
+2. **Explicit duration & composition ID:** HyperFrames requires:
+   - `data-fps="30"` and `data-duration="<sec>"` on `<body>`
+   - `data-composition-id="<sceneId>"` and `data-duration="<sec>"` on the root wrapper
+   - Register GSAP timeline on `window.__timelines["<sceneId>"] = tl`
+3. **Motion blur (optional):** Add `data-motion-blur="on" data-motion-blur-shutter="220"` on the root element (and `data-motion-blur="off"` on elements that rotate/scale in 3D).
+4. **Offline Arabic fonts & local `vfx-js`:** `scaffoldHyperframeScene()` copies `cairo-arabic.woff2` into `<sceneDir>/assets/fonts/` and `@vfx-js/core` ESM modules into `<sceneDir>/assets/vendor/vfx-core/`. Use `./assets/vendor/vfx-core/index.js` with GSAP-driven uniforms (`uTime`, `uGlitch` / `uPixel`) and `vfx.update(target)` inside `tl` `onUpdate` so WebGL shaders render deterministically offline.
+5. **Safe placement:** Use `hookPlacement.recommendedPlacement` from `prepare_hybrid_pack`:
+   - `"bottom-above-captions"` (`bottom: 400px`) when the speaker's face is in the upper third.
+   - `"top"` (`top: 160px`, or `56px–90px` for `vfx-js` overlays) when the upper third is clear.
+
+---
+
+## 5. Automatic Safe Hook Placement (`detectSafeHookPlacement`)
+
+Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/project.ts`:
+- Extracts a single `108×192` `rgb24` frame from the first clip at `speechSegments[0].startSec` (or midpoint) via `ffmpeg-static`.
+- Evaluates skin-tone + horizontal edge density in the center 60% width across:
+  - **Top band** (`6%–28%` height)
+  - **Lower-third band above captions** (`60%–78%` height)
+- Returns `{ recommendedPlacement: "top" | "bottom-above-captions", topSubjectScore, bottomSubjectScore }`.
+
+---
+
+## 6. MCP Server Tools (`src/mcp.ts`)
+
+| Tool | Purpose |
+| :--- | :--- |
+| `list_viedit_capabilities` | List all Remotion transitions, effects, camera moves, caption styles, SFX presets, and Motion-Copy recipes |
+| `prepare_project` | Probe raw takes, detect speech segments, optionally normalize audio to `-14 LUFS`, return `creatorQuestions` |
+| `prepare_hybrid_pack` | Create `work/hybrid_speech.mp3`, 360p thumbnails, zoomed `[START \| ZOOM \| END]` `contactSheets` with cluster markers (`*`), `hookPlacement`, and `creatorQuestions` |
+| `extract_frame_sheet` | Extract a timestamped `cols × rows` contact sheet grid from a reference reel or render |
+| `index_brolls` | List and probe B-roll videos and images in a directory |
+| `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm` |
+| `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
+| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay (`rgb-glitch`, `holo-pixel`, `crt-retro`) into `work/overlays/<sceneId>.webm` |
+| `render_motion_broll` | Generate and render documentary motion B-rolls (`stat-counter`, `split-compare`, `quote-highlight`) into `work/overlays/<sceneId>.webm` |
+| `render_motion_copy_scene` | Generate and render Motion-Copy scenes (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`) |
+| `verify_cuts` | Render `work/thumbs/verify_cuts.jpg` (`[START \| ZOOM \| END]` per cut) and check duration, subject visibility, and retake clusters |
+| `save_edit_plan` | Validate, enforce strict cut verification (`performanceConfirmed` / `cutsVerified`) when raw clips exist, and save `EditPlan` JSON to `work/edit_plan.json` |
+| `elevenlabs_list_voices` | List available ElevenLabs voices (`premade`, `cloned`, or search) |
+| `elevenlabs_generate_voiceover` | Generate TTS voiceover (`eleven_v4`) into `audio/<name>.mp3` |
+| `elevenlabs_generate_sfx` | Generate custom sound effects (`eleven_text_to_sound_v3`) into `sfx/<name>.mp3` |
+| `elevenlabs_generate_music` | Generate instrumental/vocal music (`music_v2_5`) into `audio/<name>.mp3` |
+| `elevenlabs_isolate_voice` | Isolate speech and remove background noise from audio/video clips |
+| `elevenlabs_transcribe_audio` | Transcribe audio/video via Scribe (`scribe_v3`) into word-timed `captions[]` |
+| `elevenlabs_change_voice` | Transform speaker voice in audio/video via Voice Changer (`speechToSpeech`) |
+| `render_video` | Render `output/final.mp4` using Remotion (`TransitionSeries`, effects, camera motion, captions, finishing kit) + transparent WebM overlays + SFX |
+
+---
+
+## 7. Bundled Assets & Internals
+
+- **Fonts (`assets/fonts/`):** `PlaypenSansArabic[wght].ttf`, `cairo-arabic.woff2`, `MarkaziText[wght].ttf` (with OFL licenses).
+- **SFX (`assets/sfx/`):** `whoosh-in.wav`, `whoosh-out.wav`, `pop.wav`, `shimmer.wav`.
+- **Remotion Browser (`.remotion/`):** Installed once inside `Viedit` via `postinstall` (`remotion browser ensure && tsc`) and resolved by `resolveBrowserExecutable()` in `src/render.ts` so video project folders stay clean.
+- **Local HTTP Media Server (`src/render.ts`):** Serves clips, B-rolls, WebM overlays, SFX, and `@font-face` fonts on `127.0.0.1:<ephemeral-port>` with `Access-Control-Allow-Origin: *` and HTTP `Range` (`206 Partial Content`) support.
+
+---
+
+## 8. Development & Testing
+
+```bash
+npm install        # Installs deps, downloads Remotion browser into .remotion/, compiles dist/
+npm run build      # Compile TypeScript (tsc)
+npm test           # Run Vitest unit tests
+npm run studio     # Open Remotion Studio
+```

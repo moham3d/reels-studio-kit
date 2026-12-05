@@ -1,0 +1,86 @@
+---
+name: reels-studio
+description: End-to-end Shorts & Reels production and publishing pipeline (story/script, VoiceOver alignment, 9:16 keyframe art, 9:16 gold-gradient Arabic cover thumbnail, Viedit Ken Burns + RTL overlays + Remotion render, Reels Studio upload, and public publishing to YouTube, Facebook Pages, and Instagram).
+---
+
+# Reels & Shorts Studio Production Playbook
+
+Follow this exact pipeline when producing, rendering, and publishing vertical `9:16` (`1080x1920`) Shorts & Reels.
+
+---
+
+## 1. Storage & Reels Studio API
+Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default `./data/reels/<reel_id>/`) and is managed by `server.py` (`/reels` and `/reels/<reel_id>`).
+
+- **Create / Upload a new package:**
+  ```bash
+  curl -X POST http://127.0.0.1:8000/reels/api/create \
+    -H "X-Api-Key: $REELS_API_KEY" \
+    -F "reel_id=<slug>" \
+    -F "title=<Title>" \
+    -F "category=<Category>" \
+    -F "vo_file=@vo.wav" \
+    -F "script_file=@script.txt" \
+    -F "thumb_prompt_file=@thumb_prompt.txt"
+  ```
+- **Update metadata/status/URLs:** `PUT /reels/api/<reel_id>` with JSON (`title`, `category`, `description`, `hashtags`, `status`, `youtube_url`, `facebook_url`, `instagram_url`).
+- **Upload/replace a single asset (`vo`, `script`, `thumb_prompt`, `thumb`, `video`):** `POST /reels/api/<reel_id>/upload` with `kind` + `file`.
+
+---
+
+## 2. Step-by-Step Production Pipeline (Per Reel)
+
+### Step A — Inspect Assets & Align Captions
+1. Read `script.txt`, `thumb_prompt.txt`, and measure `vo.wav` duration:
+   ```bash
+   ffmpeg -i vo.wav -af silencedetect=noise=-35dB:d=0.15 -f null - 2>&1 | grep -E "silence_start|silence_end|Duration"
+   ```
+2. Map each spoken sentence/clause from `script.txt` to exact `[startSec, endSec]` intervals from `silencedetect`.
+3. Group the story into **4–5 visual scenes** covering `0.00` to `duration + 0.10s`.
+
+### Step B — Generate 9:16 Scene Art + 9:16 Cover Thumbnail
+1. **Scenes (5 × `9:16`):** Generate 5 cohesive vertical illustrations using the built-in `image-generator` subagent (or local ComfyUI fallback if quota-limited).
+   - **Rule:** Keep the lower third clean/dark for captions and include **NO text, words, or numbers** inside scene images.
+   - **Scene 1 (Hook & Cover background):** Leave a darker moody upper sky/space area so the cover title pops.
+2. **9:16 Cover Thumbnail (`thumb.jpg`, `1080x1920`):**
+   - Never rely on image-gen AI to spell Arabic text. Use `make_reel_thumb.py` over Scene 1 (or a dedicated clean 9:16 background) to render 2 short punchy hook lines in **Cairo Black** with the gold-amber gradient (`#FFFBEB -> #FACC15 -> #EA580C`), thick dark stroke, and outer glow:
+   ```bash
+   python3 make_reel_thumb.py <scene1_bg.jpg> "<Line 1>" "<Line 2>" <REELS_DATA_DIR>/<reel_id>/thumb.jpg
+   ```
+
+### Step C — Animate Scenes (Ken Burns) & Build Viedit Overlays
+1. Convert each static `9:16` image into a smooth `1080x1920`, `30 fps` Ken Burns MP4 (`brolls/scene*.mp4`) using `ffmpeg` `zoompan` (alternating slow zoom-in, slow zoom-out, and subtle pan).
+2. Render 3–4 transparent WebM overlays using Viedit MCP tools:
+   - `render_vfx_overlay` (`crt-retro` or `rgb-glitch`, `placement: "top"`, `style: "boxed"`, `rtl: true` for Arabic) for the 0–4s hook card.
+   - `render_motion_broll` (`stat-counter`, `split-compare`, `quote-highlight`, `placement: "top"`, `style: "boxed"`, `rtl: true` for Arabic) for key facts/numbers.
+
+### Step D — Save Edit Plan & Render `final.mp4`
+1. Call `save_edit_plan` on `<VIEDIT_PROJECTS_DIR>/<reel_id>`:
+   - `cuts: []`
+   - `brolls`: the 5 Ken Burns MP4s (`mode: "fullscreen"`)
+   - `audioTrack`: `{"asset": "brolls/vo.wav", "startSec": 0, "volume": 1.1}`
+   - `hyperframes`: list your overlays with `layer: "below-captions"` and **omit `renderedPath`** so Remotion resolves `work/overlays/<sceneId>.webm` automatically.
+   - `captionStyle`: `font: "cairo"` (for Arabic, `rtl: true` on every caption) or `"playpen"` (for English), `fontSize: 54`, `position: "bottom"`, `animation: "pop"`, `backgroundColor: "rgba(10, 12, 18, 0.78)"`, plus `highlightKeywords`.
+2. Render via CLI (avoids 3-minute MCP timeouts):
+   ```bash
+   viedit render <VIEDIT_PROJECTS_DIR>/<reel_id>
+   cp <VIEDIT_PROJECTS_DIR>/<reel_id>/output/final.mp4 <REELS_DATA_DIR>/<reel_id>/final.mp4
+   ```
+3. Update `metadata.json` via `PUT /reels/api/<reel_id>` with `status: "rendered"`, `description`, and `hashtags`.
+
+---
+
+## 3. Public Publishing Workflow
+
+1. **YouTube Shorts (Headless, `privacy: public`):**
+   ```bash
+   curl -s -X POST http://127.0.0.1:8000/reels/api/<reel_id>/publish/youtube \
+     -H "X-Api-Key: $REELS_API_KEY"
+   ```
+   (Uses `youtube_upload.py` + `credentials/yt_token.json`; automatically saves `youtube_url` and sets `status: "published"`.)
+
+2. **Facebook Page Reels & Instagram Reels (via `/browser`):**
+   - **Facebook:** Navigate to the target Page (e.g., `https://www.facebook.com/Taaraf.ar/`), switch to acting as the Page, open `https://www.facebook.com/reels/create/`, upload `final.mp4`, paste `Title + Description + Hashtags`, verify audience is **Public**, and click **Post**.
+   - **Instagram:** Navigate to `https://www.instagram.com/`, click **Create**, upload `final.mp4`, select **9:16 / Original** aspect ratio, paste the same caption + hashtags, click **Share**, and capture the new Reel URL.
+   - **Important:** Never attempt to bypass login screens, 2FA, or CAPTCHA / "Confirm you're human" challenges — stop and ask the user to complete them in VNC Chrome.
+   - Save `facebook_url` and `instagram_url` back to `/reels/api/<reel_id>`.

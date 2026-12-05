@@ -1,0 +1,449 @@
+import { z } from "zod";
+
+export const ASPECT_PRESET_DIMENSIONS = {
+  "9:16": { width: 1080, height: 1920 },
+  "16:9": { width: 1920, height: 1080 },
+  "1:1": { width: 1080, height: 1080 },
+  "4:5": { width: 1080, height: 1350 },
+} as const;
+
+export const AspectPresetSchema = z.enum(["9:16", "16:9", "1:1", "4:5"]);
+export type AspectPreset = z.infer<typeof AspectPresetSchema>;
+
+export const ColorPresetSchema = z.enum([
+  "none",
+  "clean",
+  "warm",
+  "cinematic",
+  "crisp",
+  "bw",
+  "vibrant",
+  "moody",
+  "teal-orange",
+  "vintage",
+]);
+
+export type ColorPreset = z.infer<typeof ColorPresetSchema>;
+
+export const CutTransitionTypeSchema = z.enum([
+  "none",
+  "fade",
+  "slide-left",
+  "slide-right",
+  "slide-up",
+  "slide-down",
+  "wipe-left",
+  "wipe-right",
+  "wipe-up",
+  "wipe-down",
+  "flip-left",
+  "flip-right",
+  "cube-left",
+  "cube-right",
+  "clock-wipe",
+  "iris",
+  "push-cut",
+  "whip-blur",
+  "zoom-crossfade",
+  "flash-cut",
+]);
+
+export type CutTransitionType = z.infer<typeof CutTransitionTypeSchema>;
+
+export const TransitionConfigSchema = z.object({
+  type: CutTransitionTypeSchema.default("none"),
+  durationSec: z.number().min(0.05).max(2.5).default(0.32),
+  timing: z.enum(["linear", "spring"]).default("spring"),
+});
+
+export type TransitionConfig = z.infer<typeof TransitionConfigSchema>;
+
+export const CameraMotionTypeSchema = z.enum([
+  "none",
+  "slow-zoom-in",
+  "slow-zoom-out",
+  "punch-in",
+  "ken-burns",
+  "handheld",
+  "impact-shake",
+]);
+
+export type CameraMotionType = z.infer<typeof CameraMotionTypeSchema>;
+
+export const VideoEffectTypeSchema = z.enum([
+  "none",
+  "chromatic-aberration",
+  "zoom-blur",
+  "lens-blur",
+  "fisheye",
+  "duotone",
+  "thermal-vision",
+  "pixelate",
+  "crt-glitch",
+]);
+
+export type VideoEffectType = z.infer<typeof VideoEffectTypeSchema>;
+
+export const VisualEffectsSchema = z.object({
+  vignette: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        amount: z.number().min(0).max(1).default(0.45),
+        radius: z.number().min(0).max(1).default(0.62),
+      }),
+    ])
+    .optional(),
+  filmGrain: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        amount: z.number().min(0).max(1).default(0.08),
+      }),
+    ])
+    .optional(),
+  lightLeak: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        seed: z.number().default(1),
+        hueShift: z.number().min(0).max(360).default(0),
+        opacity: z.number().min(0).max(1).default(0.42),
+        atSec: z.number().nonnegative().optional(),
+        durationSec: z.number().positive().optional(),
+      }),
+    ])
+    .optional(),
+  scanlines: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        opacity: z.number().min(0).max(1).default(0.22),
+      }),
+    ])
+    .optional(),
+  particles: z.enum(["none", "snow", "rain", "starburst"]).default("none"),
+});
+
+export type VisualEffectsConfig = z.infer<typeof VisualEffectsSchema>;
+
+export const CaptionWordSchema = z.object({
+  text: z.string(),
+  startSec: z.number().nonnegative(),
+  endSec: z.number().nonnegative(),
+});
+
+export type CaptionWord = z.infer<typeof CaptionWordSchema>;
+
+export const CaptionSegmentSchema = z.object({
+  startSec: z.number().nonnegative(),
+  endSec: z.number().nonnegative(),
+  text: z.string(),
+  rtl: z.boolean().optional(),
+  words: z.array(CaptionWordSchema).optional(),
+});
+
+export type CaptionSegment = z.infer<typeof CaptionSegmentSchema>;
+
+export const TakeCutSchema = z.object({
+  clip: z.string().min(1),
+  startSec: z.number().nonnegative(),
+  endSec: z.number().positive(),
+  volume: z.number().min(0).max(2).default(1),
+  speed: z.number().min(0.25).max(4).default(1),
+  transition: TransitionConfigSchema.optional(),
+  motion: CameraMotionTypeSchema.optional(),
+  videoEffect: VideoEffectTypeSchema.optional(),
+  performanceConfirmed: z.boolean().optional(),
+  allowShortFragment: z.boolean().optional(),
+  allowOffCamera: z.boolean().optional(),
+});
+
+export type TakeCut = z.infer<typeof TakeCutSchema>;
+
+export const BrollOverlaySchema = z.object({
+  asset: z.string().min(1),
+  startSec: z.number().nonnegative(),
+  endSec: z.number().positive(),
+  mode: z.enum(["fullscreen", "pip"]).default("fullscreen"),
+  opacity: z.number().min(0).max(1).default(1),
+});
+
+export type BrollOverlay = z.infer<typeof BrollOverlaySchema>;
+
+export const HyperframeOverlaySchema = z.object({
+  sceneId: z.string().min(1),
+  htmlPath: z.string().optional(),
+  renderedPath: z.string().optional(),
+  startSec: z.number().nonnegative(),
+  endSec: z.number().positive(),
+  layer: z.enum(["above", "below-captions"]).default("below-captions"),
+});
+
+export type HyperframeOverlay = z.infer<typeof HyperframeOverlaySchema>;
+
+export const CaptionFontSchema = z.enum([
+  "playpen",
+  "cairo",
+  "markazi",
+  "system",
+]);
+
+export type CaptionFont = z.infer<typeof CaptionFontSchema>;
+
+export const CaptionAnimationSchema = z.enum([
+  "pop",
+  "slide-up",
+  "fade",
+  "karaoke-pill",
+  "typewriter",
+  "bounce",
+  "none",
+]);
+
+export type CaptionAnimation = z.infer<typeof CaptionAnimationSchema>;
+
+export const CaptionPresetSchema = z.enum([
+  "boxed",
+  "clean-shadow",
+  "word-pill",
+  "neon",
+]);
+
+export type CaptionPreset = z.infer<typeof CaptionPresetSchema>;
+
+export const CaptionStyleSchema = z.object({
+  font: CaptionFontSchema.default("playpen"),
+  preset: CaptionPresetSchema.default("boxed"),
+  animation: CaptionAnimationSchema.default("pop"),
+  position: z.enum(["bottom", "center", "top"]).default("bottom"),
+  fontSize: z.number().int().positive().default(54),
+  textColor: z.string().default("#FFFFFF"),
+  highlightColor: z.string().default("#FACC15"),
+  keywordColor: z.string().optional(),
+  highlightKeywords: z.array(z.string()).optional(),
+  backgroundColor: z.string().default("rgba(10, 12, 18, 0.72)"),
+  strokeColor: z.string().default("rgba(0, 0, 0, 0.88)"),
+  strokeWidth: z.number().min(0).max(8).default(0),
+  uppercase: z.boolean().default(false),
+});
+
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
+
+export const SfxEventSchema = z.object({
+  asset: z.string().min(1),
+  atSec: z.number().nonnegative(),
+  volume: z.number().min(0).max(2).default(0.35),
+});
+
+export type SfxEvent = z.infer<typeof SfxEventSchema>;
+
+export const AutoSfxSchema = z.object({
+  hookIn: z.string().optional(),
+  hookOut: z.string().optional(),
+  brollIn: z.string().optional(),
+  transition: z.string().optional(),
+  volume: z.number().min(0).max(2).default(0.35),
+});
+
+export type AutoSfx = z.infer<typeof AutoSfxSchema>;
+
+export const AudioTrackSchema = z.object({
+  asset: z.string().min(1),
+  startSec: z.number().nonnegative().default(0),
+  volume: z.number().min(0).max(2).default(1),
+  duckDuringSpeech: z.boolean().default(true),
+  duckVolume: z.number().min(0).max(1).default(0.18),
+});
+
+export type AudioTrack = z.infer<typeof AudioTrackSchema>;
+
+export const VoiceoverTrackSchema = z.object({
+  asset: z.string().min(1),
+  startSec: z.number().nonnegative().default(0),
+  volume: z.number().min(0).max(2).default(1),
+  durationSec: z.number().positive().optional(),
+});
+
+export type VoiceoverTrack = z.infer<typeof VoiceoverTrackSchema>;
+
+export const ProgressBarSchema = z.object({
+  enabled: z.boolean().default(true),
+  position: z.enum(["top", "bottom"]).default("top"),
+  color: z.string().default("#FACC15"),
+  trackColor: z.string().default("rgba(255, 255, 255, 0.16)"),
+  heightPx: z.number().int().min(2).max(24).default(8),
+});
+
+export type ProgressBarConfig = z.infer<typeof ProgressBarSchema>;
+
+export const BrandBadgeSchema = z.object({
+  text: z.string().min(1),
+  subtext: z.string().optional(),
+  position: z
+    .enum(["top-left", "top-right", "bottom-left", "bottom-right"])
+    .default("top-left"),
+  accentColor: z.string().default("#FACC15"),
+});
+
+export type BrandBadgeConfig = z.infer<typeof BrandBadgeSchema>;
+
+export const CtaEndCardSchema = z.object({
+  title: z.string().min(1),
+  subtitle: z.string().optional(),
+  handle: z.string().optional(),
+  durationSec: z.number().min(1).max(10).default(2.5),
+  accentColor: z.string().default("#FACC15"),
+  backgroundColor: z.string().default("#090D16"),
+});
+
+export type CtaEndCardConfig = z.infer<typeof CtaEndCardSchema>;
+
+const EditPlanBaseSchema = z.object({
+  aspectPreset: AspectPresetSchema.optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  fps: z.number().int().positive().default(30),
+  backgroundColor: z.string().default("#000000"),
+  colorPreset: ColorPresetSchema.default("none"),
+  normalizeAudio: z.boolean().default(true),
+  cutTransition: TransitionConfigSchema.optional(),
+  cameraMotion: CameraMotionTypeSchema.default("none"),
+  videoEffect: VideoEffectTypeSchema.default("none"),
+  visualEffects: VisualEffectsSchema.optional(),
+  cuts: z.array(TakeCutSchema).default([]),
+  brolls: z.array(BrollOverlaySchema).default([]),
+  hyperframes: z.array(HyperframeOverlaySchema).default([]),
+  captions: z.array(CaptionSegmentSchema).default([]),
+  captionStyle: CaptionStyleSchema.optional(),
+  sfx: z.array(SfxEventSchema).default([]),
+  autoSfx: AutoSfxSchema.optional(),
+  voiceover: VoiceoverTrackSchema.optional(),
+  audioTrack: AudioTrackSchema.optional(),
+  progressBar: ProgressBarSchema.optional(),
+  brandBadge: BrandBadgeSchema.optional(),
+  ctaEndCard: CtaEndCardSchema.optional(),
+  qrUrl: z.string().url().optional(),
+  cutsVerified: z.boolean().optional(),
+});
+
+export const EditPlanSchema = EditPlanBaseSchema.refine(
+  (p) =>
+    p.cuts.length > 0 ||
+    p.brolls.length > 0 ||
+    p.hyperframes.length > 0 ||
+    Boolean(p.ctaEndCard),
+  {
+    message:
+      "EditPlan must include at least one cut, broll, hyperframe scene, or ctaEndCard.",
+  }
+).transform((p) => {
+  const presetDims = p.aspectPreset
+    ? ASPECT_PRESET_DIMENSIONS[p.aspectPreset]
+    : ASPECT_PRESET_DIMENSIONS["9:16"];
+  return {
+    ...p,
+    width: p.width ?? presetDims.width,
+    height: p.height ?? presetDims.height,
+  };
+});
+
+export type EditPlan = z.infer<typeof EditPlanSchema>;
+
+export type TakeSkipReason =
+  | "short_fragment"
+  | "no_subject"
+  | "head_down_or_reading";
+
+export interface SpeechSegment {
+  startSec: number;
+  endSec: number;
+  durationSec?: number;
+  usable?: boolean;
+  skipReason?: TakeSkipReason;
+  subjectScore?: number;
+  upperFaceScore?: number;
+  isLastInCluster?: boolean;
+}
+
+export interface CutVerificationItem {
+  index: number;
+  clip: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  minSubjectScore: number;
+  minUpperFaceScore: number;
+}
+
+export interface CutVerificationReport {
+  ok: boolean;
+  verifySheetPath: string | null;
+  errors: string[];
+  warnings: string[];
+  cuts: CutVerificationItem[];
+}
+
+export interface ClipMetadata {
+  filename: string;
+  path: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  speechSegments: SpeechSegment[];
+}
+
+export interface BrollAsset {
+  filename: string;
+  path: string;
+  kind: "video" | "image";
+  durationSec?: number;
+  width: number;
+  height: number;
+}
+
+export interface ProjectPaths {
+  rootDir: string;
+  clipsDir: string;
+  brollsDir: string;
+  scriptPath: string;
+  workDir: string;
+  overlaysDir: string;
+  hyperframesDir: string;
+  thumbsDir: string;
+  normalizedDir: string;
+  editPlanPath: string;
+  prepJsonPath: string;
+  hybridAudioPath: string;
+  outputDir: string;
+  outputVideoPath: string;
+}
+
+export interface ProjectPrepReport {
+  projectDir: string;
+  clips: ClipMetadata[];
+  brolls: BrollAsset[];
+  scriptText: string | null;
+  totalSpeechSec: number;
+}
+
+export interface HybridPackReport {
+  prep: ProjectPrepReport;
+  hybridAudioPath: string;
+  thumbnails: string[];
+  contactSheets?: string[];
+  hookPlacement?: {
+    recommendedPlacement: "top" | "bottom-above-captions";
+    topSubjectScore: number;
+    bottomSubjectScore: number;
+  };
+}

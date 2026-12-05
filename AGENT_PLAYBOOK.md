@@ -1,0 +1,174 @@
+# AGENT_PLAYBOOK.md — Reels & Shorts Production & Publishing Playbook
+
+This is the **authoritative, end-to-end operating manual** for any AI agent working on `/home/ubuntu/reels-studio-kit`. Follow every rule and tool invocation pattern below strictly.
+
+---
+
+## 1. Mandatory Docs to Read First
+Before starting any task, read:
+1. `/home/ubuntu/reels-studio-kit/README.md`
+2. `/home/ubuntu/reels-studio-kit/SKILL.md`
+3. `/home/ubuntu/reels-studio-kit/viedit/AGENTS.md`
+4. `/home/ubuntu/reels-studio-kit/viedit/CLI.md`
+
+---
+
+## 2. Environment & Service Map
+- **Project Root:** `/home/ubuntu/reels-studio-kit`
+- **Python Venv:** `/home/ubuntu/reels-studio-kit/.venv/bin/python`
+- **Reels Studio Server:** PM2 process `reels-studio` (`http://127.0.0.1:8000/reels`, public `https://app.digitexc.com/reels`).
+- **API Key:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header (or `?api_key=...` query parameter for media URLs).
+- **Reels Data Directory:** `/home/ubuntu/reels-studio-kit/data/reels/{reel_id}/`
+  - Contains: `metadata.json`, `script.txt`, `thumb_prompt.txt`, `vo.wav`, `thumb.jpg`, `final.mp4`.
+- **Viedit Projects Directory:** `/home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/`
+- **Viedit CLI & MCP:**
+  - CLI: `node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js`
+  - MCP: `node /home/ubuntu/reels-studio-kit/viedit/dist/mcp.js`
+- **Cover Generator:** `/home/ubuntu/reels-studio-kit/make_reel_thumb.py` (renders 9:16 `1080x1920` gold-gradient Arabic hook covers `thumb.jpg`).
+- **YouTube API:** `/home/ubuntu/reels-studio-kit/youtube_upload.py` using `/home/ubuntu/reels-studio-kit/credentials/yt_token.json` (`youtube.upload` + `youtube.readonly`).
+
+---
+
+## 3. Shared Chrome Browser (CDP) — Reuse Existing Tabs
+- **CDP URL:** `http://127.0.0.1:9223` (`--remote-debugging-port=9223`)
+- **Binary:** `/opt/google/chrome/chrome`
+- **Profile Dir:** `/home/ubuntu/chrome-automation` (Xvfb display `:99`)
+- **Strict Rule:** NEVER launch a new headless browser or close existing tabs. Always attach via Playwright:
+  ```python
+  browser = await p.chromium.connect_over_cdp("http://127.0.0.1:9223")
+  page = next((x for x in browser.contexts[0].pages if TARGET_DOMAIN in x.url), None)
+  ```
+- Keep these tabs open and logged in:
+  - Google Flow (`flow.google.com`)
+  - YouTube Studio (`studio.youtube.com/channel/UCCOlY0iaVRZL1-FSpCHgEag`, `@taaraf_eg`)
+  - Facebook Page (`https://www.facebook.com/taaraf.eg/`)
+
+---
+
+## 4. Mandatory Pre-Production Q&A (NEVER SKIP)
+Before generating any visuals, rendering any video, or publishing/scheduling, ask the user and wait for confirmation:
+1. **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
+2. **Visual Template:** Ask which of the 9 templates in Reels Studio (`🎨 القوالب`) to use:
+   - `editorial-paper` — Warm cream paper (`#EFE9D8`), double ink border, subtle grid, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
+   - `cinematic-flow` — 9:16 Google Flow Veo video B-rolls + Viedit VFX + Cairo captions.
+   - `ken-burns-hybrid` — 9:16 AI still images + `ffmpeg zoompan` + Stickman + Stat Counter.
+   - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
+   - `split-compare` — VS comparison cards with animated counters.
+   - `pop-coral` — Sunny coral/peach (`#FF758C → #FFD166`) cheerful cards.
+   - `mint-breeze` — Fresh mint/sky (`#06D6A0 → #38BDF8`) cards.
+   - `lavender-dream` — Pastel lavender/rose (`#C77DFF → #F7A8B8`) cards.
+   - `sunset-citrus` — Vibrant orange/magenta/violet (`#FF7B00 → #FF006E`) cards.
+3. **Cover (`thumb.jpg`):** Keep existing `thumb.jpg` or regenerate with `make_reel_thumb.py` (ask/confirm 2 short Arabic hook lines).
+4. **Post-Render Action:** Render only (review first), Publish now, or Schedule (exact date & time in `Africa/Cairo` timezone) on YouTube (`@taaraf_eg`) and/or Facebook (`taaraf.eg`).
+
+---
+
+## 5. Audio Integrity & Sync Protocol (CRITICAL)
+To prevent choppy audio at the start of the video or caption desync:
+1. **Inspect `vo.wav` first:**
+   ```bash
+   ffprobe -v error -show_entries format=duration:stream=sample_rate,channels,codec_name -of default=noprint_wrappers=1 data/reels/{reel_id}/vo.wav
+   ffmpeg -i data/reels/{reel_id}/vo.wav -af "silencedetect=noise=-35dB:d=0.35" -f null - 2>&1 | grep silence_
+   ```
+2. **Never trim `0.0s` aggressively.** If speech starts immediately at `0.00s` (causing Remotion `<Audio>` to clip the first syllable), prepend `0.15s` clean silence and standardize to `48kHz` stereo PCM (`pcm_s16le`) before placing in `work/brolls/vo.wav`:
+   ```bash
+   ffmpeg -y -f lavfi -t 0.15 -i anullsrc=r=48000:cl=stereo -i data/reels/{reel_id}/vo.wav \
+     -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1,aresample=48000" -c:a pcm_s16le \
+     data/viedit_projects/{reel_id}/work/brolls/vo.wav
+   ```
+   *(If you prepend `0.15s`, shift every caption timestamp by `+0.15s`!)*
+3. **Align captions using real speech timestamps** (Whisper or `silencedetect` boundaries + `script.txt` text). Never invent arbitrary timings.
+
+---
+
+## 6. Visual Production Workflows
+
+### A. `cinematic-flow` (Google Flow 9:16 Video B-rolls)
+1. Attach to the open `flow.google.com` tab via CDP (`http://127.0.0.1:9223`).
+2. Submit 9:16 vertical 8-second prompts (`no text, no watermarks`) for each story beat.
+3. Wait for all generations to finish, switch to `Videos` filter, and download via Playwright `expect_download()` into `work/brolls/scene1.mp4`..`sceneN.mp4`.
+4. Normalize, strip Flow's audio (`-an`), and loop/extend each clip to cover its exact segment duration at `1080x1920`, `30fps`, `yuv420p`:
+   ```bash
+   ffmpeg -y -stream_loop -1 -i scene1.mp4 -t 18.0 \
+     -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p" \
+     -an -c:v libx264 -preset fast -crf 20 clip1.mp4
+   ```
+5. **Important:** Symlink `work/brolls` to `brolls` in `<projectDir>` so Viedit CLI resolves `brolls/clip1.mp4` and `brolls/vo.wav` cleanly:
+   ```bash
+   ln -sfn /home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/work/brolls \
+           /home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/brolls
+   ```
+
+### B. `editorial-paper` & Colorful Templates (`pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus`)
+- Render custom `1080x1920` HyperFrames HTML/CSS/SVG + GSAP scenes using:
+  ```bash
+  node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js hyperframe <projectDir> <sceneId> --html <scene.html>
+  ```
+- Output automatically lands in `work/overlays/<sceneId>.webm` (VP9 with alpha). Reference in `edit_plan.json` under `hyperframes` **without** `renderedPath`.
+- **Visual Craft & Richness Standard (MANDATORY for all HyperFrames scenes):**
+  1. **No bare primitives:** NEVER use a single plain circle, bare vertical/horizontal line, or empty rectangle as the hero visual.
+  2. **Graph-paper stage (`editorial-paper`):** Include a subtle `24px–28px` grid-paper zone (`rgba(43,43,43,0.08)`) behind the central illustration, framed by the double `#2B2B2B` ink border and warm `#EFE9D8` paper background.
+  3. **Multi-layered 2D vector SVG + GSAP:** Fill the central 45%–55% of the canvas with recognizable, multi-part SVG illustrations (8+ distinct paths/shapes with `#2B2B2B` `2–2.5px` outlines, earthy/accent fills, and animated GSAP motion such as `stroke-dashoffset` path drawing, pulsing target rings, rising steam/sparks, rotating gauge/clock hands, or animated icons on timelines).
+  4. **Pre-render frame check:** Before running full `viedit render`, verify that no scene looks sparse or half-empty.
+
+### C. Viedit Standard Overlays (`vfx-overlay`, `motion-broll`, `stickman-broll`)
+```bash
+CLI="node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js"
+$CLI vfx-overlay <projectDir> hook_card --title "..." --kicker "..." --subtitle "..." --effect holo-pixel --style boxed --placement top --duration 4.2
+$CLI motion-broll <projectDir> stat_1 --kind stat-counter --title "..." --value 18000 --prefix "+" --source "..." --placement top --duration 4.5
+$CLI stickman-broll <projectDir> stickman_1 --title "..." --beats "Step 1,Step 2,Step 3" --icons "spark,chart,check" --placement top --duration 5.0
+```
+
+---
+
+## 7. Exact `edit_plan.json` Schema & Render
+Save to `/home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/work/edit_plan.json`:
+```json
+{
+  "aspectPreset": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "backgroundColor": "#000000",
+  "colorPreset": "cinematic",
+  "normalizeAudio": true,
+  "cameraMotion": "none",
+  "videoEffect": "none",
+  "cuts": [],
+  "audioTrack": { "asset": "brolls/vo.wav", "startSec": 0, "volume": 1.0 },
+  "brolls": [
+    { "asset": "brolls/clip1.mp4", "startSec": 0.0, "endSec": 18.0, "mode": "fullscreen", "opacity": 1 }
+  ],
+  "hyperframes": [
+    { "sceneId": "hook_card", "startSec": 0.2, "endSec": 4.2, "layer": "below-captions" }
+  ],
+  "captionStyle": {
+    "font": "cairo",
+    "fontSize": 52,
+    "position": "bottom",
+    "animation": "pop",
+    "backgroundColor": "rgba(10, 12, 18, 0.78)",
+    "highlightKeywords": ["..."]
+  },
+  "captions": [
+    { "startSec": 0.15, "endSec": 4.15, "text": "...", "rtl": true }
+  ]
+}
+```
+Render via CLI (never via MCP to avoid 3-minute timeouts):
+```bash
+node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js render /home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}
+cp /home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/output/final.mp4 \
+   /home/ubuntu/reels-studio-kit/data/reels/{reel_id}/final.mp4
+```
+Verify `final.mp4` with `ffprobe` (`1080x1920`, `h264`, `aac`, expected duration).
+
+---
+
+## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
+- **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.
+- **Metadata completeness:** Always include Arabic title, full description, hashtags, and `thumb.jpg` (where supported).
+- **YouTube (`@taaraf_eg`):** Use `youtube_upload.py` (`credentials/yt_token.json`) or the open YouTube Studio tab via CDP `9223`.
+- **Facebook (`https://www.facebook.com/taaraf.eg/`):** Use the open Facebook tab via CDP `9223` (`facebook.com/reels/create/`).
+- **Sync Reels Studio immediately after:**
+  `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`.

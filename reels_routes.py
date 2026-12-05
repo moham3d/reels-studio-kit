@@ -1,0 +1,660 @@
+"""
+Reels & Shorts Manager (/reels) for Unified VRAM Gateway.
+Manages per-reel folders under /media/data/uploads/reels/{reel_id}/:
+  - metadata.json (title, category, description, hashtags, status, youtube_url, facebook_url)
+  - script.txt
+  - thumb_prompt.txt
+  - vo.<ext> (e.g. vo.wav)
+  - thumb.<ext> (e.g. thumb.jpg / thumb.png)
+  - final.mp4
+"""
+
+import asyncio
+import json
+import mimetypes
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import time
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+
+UPLOADS_BASE = os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+REELS_BASE = os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels"))
+DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
+VOICE_DIR = os.path.join(UPLOADS_BASE, "voice")
+VIDEOS_DIR = os.path.join(UPLOADS_BASE, "videos")
+
+VIEDIT_PROJECTS_DIR = os.environ.get("VIEDIT_PROJECTS_DIR", os.path.join(UPLOADS_BASE, "viedit_projects"))
+VIEDIT_CLI = os.environ.get("VIEDIT_CLI", "viedit")
+YOUTUBE_SCRIPT_DIR = os.environ.get("YOUTUBE_SCRIPT_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "credentials"))
+YOUTUBE_PYTHON = os.environ.get("YOUTUBE_PYTHON", os.sys.executable if hasattr(os, "sys") else "python3")
+
+VOICE_EXTS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".opus"}
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+os.makedirs(REELS_BASE, exist_ok=True)
+
+router = APIRouter()
+
+
+def _sanitize_reel_id(raw: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip()).strip("-_").lower()
+    return slug or f"reel-{int(time.time())}"
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+
+def _reel_dir(reel_id: str) -> str:
+    return os.path.join(REELS_BASE, _sanitize_reel_id(reel_id))
+
+
+def _meta_path(reel_id: str) -> str:
+    return os.path.join(_reel_dir(reel_id), "metadata.json")
+
+
+def _read_text_safe(path: str) -> str:
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            pass
+    return ""
+
+
+def _parse_script_header(text: str, fallback_title: str) -> Dict[str, str]:
+    title = fallback_title
+    category = ""
+    for line in text.splitlines()[:12]:
+        s = line.strip()
+        if s.startswith("الحلقة:"):
+            title = s.split(":", 1)[1].strip() or title
+        elif s.startswith("المجال:"):
+            category = s.split(":", 1)[1].strip()
+        elif s.lower().startswith("title:"):
+            title = s.split(":", 1)[1].strip() or title
+    return {"title": title, "category": category}
+
+
+def _find_asset(rdir: str, prefix: str, exts: set) -> Optional[str]:
+    if not os.path.isdir(rdir):
+        return None
+    for fname in sorted(os.listdir(rdir)):
+        stem, ext = os.path.splitext(fname)
+        if stem == prefix and ext.lower() in exts:
+            return fname
+    return None
+
+
+def _compute_assets(reel_id: str) -> Dict[str, Any]:
+    rdir = _reel_dir(reel_id)
+    vo_file = _find_asset(rdir, "vo", VOICE_EXTS)
+    thumb_file = _find_asset(rdir, "thumb", IMAGE_EXTS)
+    video_file = _find_asset(rdir, "final", VIDEO_EXTS)
+    has_script = os.path.isfile(os.path.join(rdir, "script.txt"))
+    has_thumb_prompt = os.path.isfile(os.path.join(rdir, "thumb_prompt.txt"))
+
+    def _file_info(fname: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not fname:
+            return None
+        fpath = os.path.join(rdir, fname)
+        if not os.path.isfile(fpath):
+            return None
+        st = os.stat(fpath)
+        return {
+            "name": fname,
+            "size_bytes": st.st_size,
+            "url": f"/reels/files/{reel_id}/{fname}",
+        }
+
+    return {
+        "vo": _file_info(vo_file),
+        "thumb": _file_info(thumb_file),
+        "video": _file_info(video_file),
+        "script": _file_info("script.txt") if has_script else None,
+        "thumb_prompt": _file_info("thumb_prompt.txt") if has_thumb_prompt else None,
+    }
+
+
+def _load_meta(reel_id: str) -> Dict[str, Any]:
+    rdir = _reel_dir(reel_id)
+    mpath = _meta_path(reel_id)
+    meta: Dict[str, Any] = {}
+    if os.path.isfile(mpath):
+        try:
+            with open(mpath, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+
+    script_text = _read_text_safe(os.path.join(rdir, "script.txt"))
+    parsed = _parse_script_header(script_text, reel_id.replace("-", " ").replace("_", " ").title())
+    assets = _compute_assets(reel_id)
+
+    status = meta.get("status") or ""
+    if not status:
+        if meta.get("youtube_url") or meta.get("facebook_url"):
+            status = "published"
+        elif assets["video"]:
+            status = "rendered"
+        elif assets["vo"] and assets["script"]:
+            status = "ready"
+        else:
+            status = "draft"
+
+    return {
+        "reel_id": reel_id,
+        "title": meta.get("title") or parsed["title"],
+        "category": meta.get("category") or parsed["category"],
+        "description": meta.get("description", ""),
+        "hashtags": meta.get("hashtags", "#shorts #reels"),
+        "status": status,
+        "youtube_url": meta.get("youtube_url", ""),
+        "facebook_url": meta.get("facebook_url", ""),
+        "instagram_url": meta.get("instagram_url", ""),
+        "scheduled_at": meta.get("scheduled_at", ""),
+        "views": meta.get("views", 0),
+        "youtube_views": meta.get("youtube_views", 0),
+        "created_at": meta.get("created_at") or _now_iso(),
+        "updated_at": meta.get("updated_at") or _now_iso(),
+        "render_job": meta.get("render_job") or {"status": "idle", "message": ""},
+        "assets": assets,
+    }
+
+
+def _save_meta(reel_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    rdir = _reel_dir(reel_id)
+    os.makedirs(rdir, exist_ok=True)
+    clean = {k: v for k, v in meta.items() if k != "assets"}
+    clean["reel_id"] = reel_id
+    clean["updated_at"] = _now_iso()
+    with open(_meta_path(reel_id), "w", encoding="utf-8") as f:
+        json.dump(clean, f, ensure_ascii=False, indent=2)
+    return _load_meta(reel_id)
+
+
+def migrate_existing_uploads() -> List[str]:
+    """Idempotently migrate flat uploads (documents/*-script.txt, voice/*-VO.*, octopus/) into /reels/{reel_id}/."""
+    migrated: List[str] = []
+
+    # 1. Scan documents/*-script.txt and *-thumb.txt
+    if os.path.isdir(DOCS_DIR):
+        for fname in sorted(os.listdir(DOCS_DIR)):
+            fpath = os.path.join(DOCS_DIR, fname)
+            if not os.path.isfile(fpath):
+                continue
+            if fname.endswith("-script.txt"):
+                slug = _sanitize_reel_id(fname[:-len("-script.txt")])
+                rdir = _reel_dir(slug)
+                os.makedirs(rdir, exist_ok=True)
+                dest = os.path.join(rdir, "script.txt")
+                if not os.path.exists(dest):
+                    shutil.move(fpath, dest)
+                    migrated.append(slug)
+            elif fname.endswith("-thumb.txt"):
+                slug = _sanitize_reel_id(fname[:-len("-thumb.txt")])
+                rdir = _reel_dir(slug)
+                os.makedirs(rdir, exist_ok=True)
+                dest = os.path.join(rdir, "thumb_prompt.txt")
+                if not os.path.exists(dest):
+                    shutil.move(fpath, dest)
+                    migrated.append(slug)
+
+    # 2. Scan voice/*-VO.<ext>
+    if os.path.isdir(VOICE_DIR):
+        for fname in sorted(os.listdir(VOICE_DIR)):
+            fpath = os.path.join(VOICE_DIR, fname)
+            if not os.path.isfile(fpath):
+                continue
+            stem, ext = os.path.splitext(fname)
+            if stem.lower().endswith("-vo") and ext.lower() in VOICE_EXTS:
+                slug = _sanitize_reel_id(stem[:-3])
+                rdir = _reel_dir(slug)
+                os.makedirs(rdir, exist_ok=True)
+                dest = os.path.join(rdir, f"vo{ext.lower()}")
+                if not os.path.exists(dest):
+                    shutil.move(fpath, dest)
+                    migrated.append(slug)
+
+    # 3. Special case: /media/data/uploads/octopus/
+    octo_dir = os.path.join(UPLOADS_BASE, "octopus")
+    if os.path.isdir(octo_dir):
+        rdir = _reel_dir("octopus")
+        os.makedirs(rdir, exist_ok=True)
+        for src_name, dst_name in [
+            ("script.txt", "script.txt"),
+            ("vo.wav", "vo.wav"),
+            (os.path.join("output", "final.mp4"), "final.mp4"),
+        ]:
+            src = os.path.join(octo_dir, src_name)
+            dst = os.path.join(rdir, dst_name)
+            if os.path.isfile(src) and not os.path.exists(dst):
+                shutil.copy2(src, dst)
+                migrated.append("octopus")
+
+    # 4. Special case: great_emu_war_1932
+    emu_vid = os.path.join(VIDEOS_DIR, "great_emu_war_1932.mp4")
+    emu_meta = os.path.join(DOCS_DIR, "great_emu_war_1932_meta.txt")
+    if os.path.isfile(emu_vid) and not os.path.exists(_reel_dir("great-emu-war-1932")):
+        rdir = _reel_dir("great-emu-war-1932")
+        os.makedirs(rdir, exist_ok=True)
+        shutil.copy2(emu_vid, os.path.join(rdir, "final.mp4"))
+        if os.path.isfile(emu_meta):
+            shutil.copy2(emu_meta, os.path.join(rdir, "script.txt"))
+        _save_meta(
+            "great-emu-war-1932",
+            {
+                "title": "The Great Emu War of 1932: When Australia Lost to Birds",
+                "category": "History",
+                "description": (
+                    "In 1932, 20,000 wild emus invaded Western Australian farms—so the government "
+                    "sent soldiers with Lewis machine guns and 10,000 rounds of ammo. Six days later, "
+                    "the military retreated in defeat."
+                ),
+                "hashtags": "#GreatEmuWar #HistoryShorts #WeirdHistory #Australia #FunnyHistory #Shorts #Reels",
+                "status": "published",
+                "youtube_url": "https://youtube.com/watch?v=rIgzLQI2acI",
+                "facebook_url": "https://www.facebook.com/HW2021/reels/",
+            },
+        )
+        migrated.append("great-emu-war-1932")
+
+    # Ensure metadata.json exists for every reel folder
+    for slug in sorted(set(migrated)):
+        if not os.path.isfile(_meta_path(slug)):
+            _save_meta(slug, _load_meta(slug))
+
+    return sorted(set(migrated))
+
+
+# Run migration once on module import
+migrate_existing_uploads()
+
+
+async def _save_upload_file(up: UploadFile, dest_path: str) -> int:
+    total = 0
+    with open(dest_path, "wb") as f:
+        while True:
+            chunk = await up.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            total += len(chunk)
+    return total
+
+
+def _remove_existing_prefix(rdir: str, prefix: str, exts: set):
+    for fname in os.listdir(rdir):
+        stem, ext = os.path.splitext(fname)
+        if stem == prefix and ext.lower() in exts:
+            os.remove(os.path.join(rdir, fname))
+
+
+# ==================== HTML PAGES ====================
+
+@router.get("/reels", response_class=HTMLResponse)
+@router.get("/reels/", response_class=HTMLResponse)
+async def reels_dashboard_page():
+    tpl = os.path.join(os.path.dirname(__file__), "templates", "reels.html")
+    if os.path.isfile(tpl):
+        with open(tpl, "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    return HTMLResponse("<h1>Reels template not found</h1>", status_code=404)
+
+
+@router.get("/reels/{reel_id}", response_class=HTMLResponse)
+async def reel_detail_page(reel_id: str):
+    tpl = os.path.join(os.path.dirname(__file__), "templates", "reel_detail.html")
+    if os.path.isfile(tpl):
+        with open(tpl, "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    return HTMLResponse("<h1>Reel detail template not found</h1>", status_code=404)
+
+
+# ==================== API ENDPOINTS (API KEY PROTECTED) ====================
+
+@router.get("/reels/api/list")
+async def api_list_reels():
+    reels = []
+    counts = {"draft": 0, "ready": 0, "rendered": 0, "published": 0}
+    if os.path.isdir(REELS_BASE):
+        for entry in os.listdir(REELS_BASE):
+            rdir = os.path.join(REELS_BASE, entry)
+            if not os.path.isdir(rdir):
+                continue
+            meta = _load_meta(entry)
+            reels.append(meta)
+            st = meta["status"]
+            counts[st] = counts.get(st, 0) + 1
+
+    reels.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
+    return {
+        "reels": reels,
+        "stats": {
+            "total": len(reels),
+            "counts": counts,
+            "base_dir": REELS_BASE,
+        },
+    }
+
+
+@router.post("/reels/api/migrate")
+async def api_migrate_reels():
+    migrated = migrate_existing_uploads()
+    return {"status": "ok", "migrated": migrated}
+
+
+@router.post("/reels/api/create")
+async def api_create_reel(
+    reel_id: str = Form(...),
+    title: str = Form(""),
+    category: str = Form(""),
+    description: str = Form(""),
+    hashtags: str = Form("#shorts #reels"),
+    script_text: str = Form(""),
+    thumb_prompt: str = Form(""),
+    vo_file: Optional[UploadFile] = File(None),
+    script_file: Optional[UploadFile] = File(None),
+    thumb_prompt_file: Optional[UploadFile] = File(None),
+    thumb_file: Optional[UploadFile] = File(None),
+    video_file: Optional[UploadFile] = File(None),
+):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    os.makedirs(rdir, exist_ok=True)
+
+    if script_file and script_file.filename:
+        await _save_upload_file(script_file, os.path.join(rdir, "script.txt"))
+    elif script_text.strip():
+        with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
+            f.write(script_text)
+
+    if thumb_prompt_file and thumb_prompt_file.filename:
+        await _save_upload_file(thumb_prompt_file, os.path.join(rdir, "thumb_prompt.txt"))
+    elif thumb_prompt.strip():
+        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(thumb_prompt)
+
+    if vo_file and vo_file.filename:
+        ext = os.path.splitext(vo_file.filename)[1].lower()
+        if ext not in VOICE_EXTS:
+            ext = ".wav"
+        _remove_existing_prefix(rdir, "vo", VOICE_EXTS)
+        await _save_upload_file(vo_file, os.path.join(rdir, f"vo{ext}"))
+
+    if thumb_file and thumb_file.filename:
+        ext = os.path.splitext(thumb_file.filename)[1].lower()
+        if ext not in IMAGE_EXTS:
+            ext = ".jpg"
+        _remove_existing_prefix(rdir, "thumb", IMAGE_EXTS)
+        await _save_upload_file(thumb_file, os.path.join(rdir, f"thumb{ext}"))
+
+    if video_file and video_file.filename:
+        ext = os.path.splitext(video_file.filename)[1].lower()
+        if ext not in VIDEO_EXTS:
+            ext = ".mp4"
+        _remove_existing_prefix(rdir, "final", VIDEO_EXTS)
+        await _save_upload_file(video_file, os.path.join(rdir, f"final{ext}"))
+
+    existing = _load_meta(slug)
+    if title.strip():
+        existing["title"] = title.strip()
+    if category.strip():
+        existing["category"] = category.strip()
+    if description.strip():
+        existing["description"] = description.strip()
+    if hashtags.strip():
+        existing["hashtags"] = hashtags.strip()
+    existing["status"] = ""  # recompute from assets
+    saved = _save_meta(slug, existing)
+
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "page_url": f"/reels/{slug}",
+        "reel": saved,
+    }
+
+
+@router.get("/reels/api/{reel_id}")
+async def api_get_reel(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    meta = _load_meta(slug)
+    meta["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
+    meta["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    return meta
+
+
+@router.put("/reels/api/{reel_id}")
+async def api_update_reel(reel_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+
+    body = await request.json()
+    meta = _load_meta(slug)
+
+    for key in ("title", "category", "description", "hashtags", "status", "scheduled_at", "youtube_url", "facebook_url", "instagram_url"):
+        if key in body and body[key] is not None:
+            meta[key] = str(body[key])
+
+    if "script_text" in body and body["script_text"] is not None:
+        with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
+            f.write(str(body["script_text"]))
+
+    if "thumb_prompt_text" in body and body["thumb_prompt_text"] is not None:
+        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(str(body["thumb_prompt_text"]))
+
+    saved = _save_meta(slug, meta)
+    saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
+    saved["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    return saved
+
+
+@router.post("/reels/api/{reel_id}/upload")
+async def api_upload_reel_asset(
+    reel_id: str,
+    kind: str = Form(...),  # vo | script | thumb_prompt | thumb | video
+    file: UploadFile = File(...),
+):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        os.makedirs(rdir, exist_ok=True)
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if kind == "vo":
+        ext = ext if ext in VOICE_EXTS else ".wav"
+        _remove_existing_prefix(rdir, "vo", VOICE_EXTS)
+        dest = os.path.join(rdir, f"vo{ext}")
+    elif kind == "script":
+        dest = os.path.join(rdir, "script.txt")
+    elif kind == "thumb_prompt":
+        dest = os.path.join(rdir, "thumb_prompt.txt")
+    elif kind == "thumb":
+        ext = ext if ext in IMAGE_EXTS else ".jpg"
+        _remove_existing_prefix(rdir, "thumb", IMAGE_EXTS)
+        dest = os.path.join(rdir, f"thumb{ext}")
+    elif kind == "video":
+        ext = ext if ext in VIDEO_EXTS else ".mp4"
+        _remove_existing_prefix(rdir, "final", VIDEO_EXTS)
+        dest = os.path.join(rdir, f"final{ext}")
+    else:
+        return Response(content='{"error":"Invalid asset kind"}', status_code=400, media_type="application/json")
+
+    await _save_upload_file(file, dest)
+    meta = _load_meta(slug)
+    if kind == "video" and meta["status"] in ("draft", "ready"):
+        meta["status"] = "rendered"
+    saved = _save_meta(slug, meta)
+    return {"status": "ok", "kind": kind, "reel": saved}
+
+
+@router.delete("/reels/api/{reel_id}")
+async def api_delete_reel(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    shutil.rmtree(rdir)
+    return {"status": "deleted", "reel_id": slug}
+
+
+@router.get("/reels/templates-assets/{file_name}")
+async def api_serve_template_asset(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "templates", safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "image/png")
+    return Response(content='{"error":"Template asset not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/files/{reel_id}/{file_name:path}")
+async def api_serve_reel_file(reel_id: str, file_name: str):
+    slug = _sanitize_reel_id(reel_id)
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(_reel_dir(slug), safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(
+            target,
+            media_type=mime_type or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+        )
+    return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/publish/youtube")
+async def api_publish_youtube(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    video_info = meta["assets"].get("video")
+    if not video_info:
+        return Response(content='{"error":"No final video (final.mp4) found for this reel"}', status_code=400, media_type="application/json")
+
+    mp4_path = os.path.join(rdir, video_info["name"])
+    thumb_info = meta["assets"].get("thumb")
+    thumb_path = os.path.join(rdir, thumb_info["name"]) if thumb_info else ""
+
+    title = (meta.get("title") or slug)[:95]
+    if "#shorts" not in title.lower():
+        title = f"{title[:87]} #Shorts"
+    desc = f"{meta.get('description', '')}\n\n{meta.get('hashtags', '#shorts #reels')}".strip()
+    tags = [t.lstrip("#") for t in (meta.get("hashtags") or "").split() if t.strip()] or ["shorts", "reels"]
+
+    payload = json.dumps({
+        "mp4": mp4_path,
+        "thumb": thumb_path,
+        "meta": {
+            "title": title,
+            "description": desc,
+            "tags": tags,
+            "privacy": "public",
+        },
+    })
+
+    cmd = [
+        YOUTUBE_PYTHON,
+        "-c",
+        (
+            "import sys, json; sys.path.insert(0, %r); sys.path.insert(0, %r); "
+            "import youtube_upload as youtube; "
+            "d = json.loads(sys.argv[1]); "
+            "res = youtube.upload_video(d['mp4'], d['meta'], d['thumb'] or None); "
+            "print(json.dumps(res))"
+        ) % (os.path.dirname(os.path.abspath(__file__)), YOUTUBE_SCRIPT_DIR),
+        payload,
+    ]
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await proc.communicate()
+        out_txt = stdout.decode("utf-8", errors="replace").strip()
+        err_txt = stderr.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            return Response(
+                content=json.dumps({"error": err_txt or out_txt or "YouTube upload failed"}),
+                status_code=500,
+                media_type="application/json",
+            )
+        last_line = out_txt.splitlines()[-1] if out_txt else "{}"
+        res = json.loads(last_line)
+        yt_url = res.get("url") or ""
+        if yt_url:
+            meta["youtube_url"] = yt_url
+            meta["status"] = "published"
+            meta = _save_meta(slug, meta)
+        return {"status": "ok", "youtube_url": yt_url, "reel": meta}
+    except Exception as e:
+        return Response(
+            content=json.dumps({"error": str(e)}),
+            status_code=500,
+            media_type="application/json",
+        )
+
+
+@router.post("/reels/api/{reel_id}/render")
+async def api_render_reel(reel_id: str):
+    """Trigger a background Viedit render for a reel if a Viedit project exists at /media/data/viedit_projects/{reel_id}."""
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    edit_plan = os.path.join(proj_dir, "work", "edit_plan.json")
+    if not os.path.isfile(edit_plan):
+        return Response(
+            content=json.dumps({
+                "error": f"No Viedit edit_plan.json found at {edit_plan}. Generate scenes & edit plan with Viedit first."
+            }),
+            status_code=400,
+            media_type="application/json",
+        )
+
+    meta["render_job"] = {"status": "running", "message": f"Rendering via viedit at {_now_iso()}"}
+    _save_meta(slug, meta)
+
+    async def _run_render():
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *shlex.split(VIEDIT_CLI), "render", proj_dir,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await proc.communicate()
+            cur = _load_meta(slug)
+            out_mp4 = os.path.join(proj_dir, "output", "final.mp4")
+            if proc.returncode == 0 and os.path.isfile(out_mp4):
+                shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
+                cur["status"] = "rendered"
+                cur["render_job"] = {"status": "done", "message": f"Rendered at {_now_iso()}"}
+            else:
+                err = stderr.decode("utf-8", errors="replace")[-500:]
+                cur["render_job"] = {"status": "error", "message": err or "Render failed"}
+            _save_meta(slug, cur)
+        except Exception as exc:
+            cur = _load_meta(slug)
+            cur["render_job"] = {"status": "error", "message": str(exc)}
+            _save_meta(slug, cur)
+
+    asyncio.create_task(_run_render())
+    return {"status": "started", "reel": _load_meta(slug)}

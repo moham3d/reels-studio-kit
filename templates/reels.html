@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reels & Shorts Studio</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #111827;
+      --surface: #0d131f;
+      --border: #1f2937;
+      --primary: #38bdf8;
+      --accent: #818cf8;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .container { width: 100%; max-width: 1120px; display: flex; flex-direction: column; gap: 18px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.45rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn, .nav-link {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover, .nav-link:hover { border-color: var(--primary); }
+    .btn-primary { background: var(--primary); color: #08101c; border-color: var(--primary); }
+    .btn-primary:hover { opacity: 0.92; }
+    .auth-bar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    }
+    .auth-bar input {
+      flex: 1; min-width: 220px; background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 12px; border-radius: 6px; font-size: 0.88rem;
+    }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .stat-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-val { font-size: 1.35rem; font-weight: 700; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab {
+      background: var(--card); border: 1px solid var(--border); color: var(--muted);
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .tab.active { background: rgba(56, 189, 248, 0.15); color: var(--primary); border-color: var(--primary); }
+    .search-input {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; font-size: 0.88rem; min-width: 220px;
+    }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+      display: none; flex-direction: column; gap: 12px;
+    }
+    .panel.open { display: flex; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+    .field input, .field textarea {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 10px; border-radius: 6px; font-size: 0.86rem; font-family: inherit;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+    .reel-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 15px; display: flex; flex-direction: column; gap: 10px;
+      text-decoration: none; color: inherit; transition: transform 0.12s, border-color 0.15s;
+    }
+    .reel-card:hover { border-color: var(--primary); transform: translateY(-2px); }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .reel-title { font-size: 1rem; font-weight: 700; line-height: 1.35; }
+    .reel-id { font-size: 0.76rem; color: var(--muted); font-family: monospace; }
+    .badge {
+      font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      text-transform: uppercase; white-space: nowrap;
+    }
+    .badge-draft { background: rgba(156,163,175,0.16); color: #d1d5db; }
+    .badge-ready { background: rgba(56,189,248,0.16); color: var(--primary); }
+    .badge-rendered { background: rgba(245,158,11,0.18); color: var(--warning); }
+    .badge-published { background: rgba(16,185,129,0.18); color: var(--success); }
+    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      font-size: 0.72rem; padding: 3px 8px; border-radius: 6px;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.ok { color: var(--success); border-color: rgba(16,185,129,0.4); }
+    .card-foot {
+      margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--muted);
+    }
+    .msg { font-size: 0.85rem; color: var(--warning); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎬 Reels &amp; Shorts Studio</h1>
+      <div class="nav-links">
+        <button class="btn btn-primary" onclick="toggleCreate()">+ New Reel</button>
+      </div>
+    </header>
+
+    <div class="auth-bar" id="authBar">
+      <span style="font-size:0.84rem;color:var(--muted)">API Key:</span>
+      <input type="password" id="apiKeyInput" placeholder="Enter gateway API key (saved in browser)">
+      <button class="btn btn-primary" onclick="saveKey()">Unlock</button>
+      <span id="authStatus" class="msg"></span>
+    </div>
+
+    <div class="panel" id="createPanel">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Create New Reel Package</strong>
+        <button class="btn" onclick="toggleCreate()">Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Reel ID (slug, e.g. mars-canyon)</label><input id="c_id" placeholder="mars-canyon"></div>
+        <div class="field"><label>Title</label><input id="c_title" placeholder="Why Mars Has a Giant Canyon"></div>
+        <div class="field"><label>Category</label><input id="c_cat" placeholder="Space / History"></div>
+        <div class="field"><label>Hashtags</label><input id="c_tags" value="#shorts #reels"></div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Script Text (optional)</label><textarea id="c_script" rows="3" dir="auto"></textarea></div>
+        <div class="field"><label>Thumbnail Prompt (optional)</label><textarea id="c_thumb_prompt" rows="3" dir="auto"></textarea></div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>VO Audio (.wav / .mp3)</label><input type="file" id="c_vo" accept="audio/*"></div>
+        <div class="field"><label>Thumbnail Image (.jpg / .png)</label><input type="file" id="c_thumb" accept="image/*"></div>
+        <div class="field"><label>Final Video (.mp4)</label><input type="file" id="c_video" accept="video/*"></div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center">
+        <button class="btn btn-primary" onclick="createReel()">Create &amp; Upload</button>
+        <span id="createMsg" class="msg"></span>
+      </div>
+    </div>
+
+    <div class="stats" id="statsBar"></div>
+
+    <div class="toolbar">
+      <div class="tabs" id="filterTabs">
+        <button class="tab active" data-filter="all" onclick="setFilter('all', this)">All</button>
+        <button class="tab" data-filter="draft" onclick="setFilter('draft', this)">Draft</button>
+        <button class="tab" data-filter="ready" onclick="setFilter('ready', this)">Ready (VO+Script)</button>
+        <button class="tab" data-filter="rendered" onclick="setFilter('rendered', this)">Rendered</button>
+        <button class="tab" data-filter="scheduled" onclick="setFilter('scheduled', this)">Scheduled</button>
+        <button class="tab" data-filter="published" onclick="setFilter('published', this)">Published</button>
+        <button class="tab" data-filter="templates" onclick="setFilter('templates', this)">🎨 القوالب (Templates)</button>
+      </div>
+      <input class="search-input" id="searchInput" placeholder="Search title, ID, category..." oninput="renderGrid()">
+    </div>
+
+    <div class="grid" id="reelsGrid"></div>
+    <div class="grid" id="templatesGallery" style="display:none;"></div>
+  </div>
+
+  <script>
+    const KEY_STORAGE = "vram_gateway_api_key";
+    let allReels = [];
+    let currentFilter = "all";
+
+    function getKey() {
+      return localStorage.getItem(KEY_STORAGE) || "";
+    }
+    function saveKey() {
+      const val = document.getElementById("apiKeyInput").value.trim();
+      localStorage.setItem(KEY_STORAGE, val);
+      loadReels();
+    }
+    function toggleCreate() {
+      document.getElementById("createPanel").classList.toggle("open");
+    }
+    const TEMPLATES_REF = [
+      {
+        id: "editorial-paper",
+        name: "الورق الإنفوجرافيك (Editorial Paper)",
+        img: "/reels/templates-assets/editorial-paper.png",
+        desc: "خلفية ورقية دافية #EFE9D8 + إطار حبر مزدوج + رسم Vector متحرك (SVG/GSAP) + تايبوجرافي ملون بدون صناديق سوداء.",
+        tools: "Viedit HyperFrames (HTML/CSS/SVG + GSAP) + Captions",
+        cmd: "اعمل الفيديو بقالب editorial-paper (الورق الإنفوجرافيك)"
+      },
+      {
+        id: "cinematic-flow",
+        name: "فيديو سينمائي (Google Flow 9:16)",
+        img: "/reels/templates-assets/cinematic-flow.png",
+        desc: "مشاهد فيديو حقيقية 9:16 مولّدة في Google Flow + طبقات VFX/عدادات + كابشن عربي Cairo.",
+        tools: "Google Flow Veo (CDP 9223) + Viedit VFX + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب cinematic-flow (فيديو Google Flow)"
+      },
+      {
+        id: "ken-burns-hybrid",
+        name: "صور + موشن (Ken Burns Hybrid)",
+        img: "/reels/templates-assets/ken-burns-hybrid.png",
+        desc: "صور 9:16 تتحرك بتقريب وإزاحة ناعمة (Ken Burns) + عداد حقائق + Stickman.",
+        tools: "AI 9:16 Images + ffmpeg zoompan + Viedit Motion/Stickman",
+        cmd: "اعمل الفيديو بقالب ken-burns-hybrid (صور + موشن)"
+      },
+      {
+        id: "stickman-dark",
+        name: "ستيك مان دارك (Stickman & Motion-Copy)",
+        img: "/reels/templates-assets/stickman-dark.png",
+        desc: "شرح سريع على خلفية داكنة بشخصية Stickman وكروت زجاجية متحركة بدون حاجة لصور AI.",
+        tools: "Viedit stickman-broll + motion-copy + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب stickman-dark (ستيك مان بدون صور)"
+      },
+      {
+        id: "split-compare",
+        name: "مقارنة بصرية (Split-Compare)",
+        img: "/reels/templates-assets/split-compare.png",
+        desc: "مقارنة بين رقمين أو حقيقتين (VS) بكروت متقابلة وأرقام متحركة.",
+        tools: "Viedit motion-broll (split-compare) + B-rolls/Flow",
+        cmd: "اعمل الفيديو بقالب split-compare (مقارنة بصرية)"
+      },
+      {
+        id: "pop-coral",
+        name: "كورال مشمس (Sunny Coral Pop)",
+        img: "/reels/templates-assets/pop-coral.png",
+        desc: "تدرّج كورال وخوخي دافي ومبهج (#FF758C → #FFD166) مع كروت بيضاء ناعمة.",
+        tools: "Viedit HyperFrames / Motion-Copy + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب pop-coral (ألوان كورال مبهجة)"
+      },
+      {
+        id: "mint-breeze",
+        name: "نعناع وسماوي منعش (Mint Breeze)",
+        img: "/reels/templates-assets/mint-breeze.png",
+        desc: "ألوان نعناع وسماوي منعشة (#06D6A0 → #38BDF8) مريحة للعين ومثالية للصحة والعلوم.",
+        tools: "Viedit HyperFrames + Stat Counter + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب mint-breeze (نعناع وسماوي منعش)"
+      },
+      {
+        id: "lavender-dream",
+        name: "لافندر باستيل (Pastel Lavender)",
+        img: "/reels/templates-assets/lavender-dream.png",
+        desc: "درجات لافندر ووردي ناعمة (#C77DFF → #F7A8B8) بأسلوب عصري لطيف.",
+        tools: "Viedit HyperFrames + Glass Cards + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب lavender-dream (لافندر باستيل)"
+      },
+      {
+        id: "sunset-citrus",
+        name: "غروب سيتروس (Sunset Citrus)",
+        img: "/reels/templates-assets/sunset-citrus.png",
+        desc: "تدرّج برتقالي وماجنتا وبنفسجي مشرق (#FF7B00 → #FF006E) مليء بالحيوية.",
+        tools: "Viedit Motion-Copy + VFX + Cairo Captions",
+        cmd: "اعمل الفيديو بقالب sunset-citrus (غروب سيتروس مشرق)"
+      }
+    ];
+
+    function copyTplCmd(cmd, btn) {
+      navigator.clipboard?.writeText(cmd);
+      const orig = btn.textContent;
+      btn.textContent = "✓ تم النسخ";
+      setTimeout(() => btn.textContent = orig, 1500);
+    }
+
+    function renderTemplates() {
+      const box = document.getElementById("templatesGallery");
+      box.innerHTML = TEMPLATES_REF.map(t => `
+        <div class="reel-card" style="cursor:default;">
+          <img src="${t.img}" alt="${esc(t.name)}" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
+          <div class="reel-title" dir="auto">${esc(t.name)}</div>
+          <div class="reel-id" style="margin-bottom:6px;">ID: <code>${esc(t.id)}</code></div>
+          <div style="font-size:0.84rem;color:var(--text);line-height:1.5;margin-bottom:8px;" dir="auto">${esc(t.desc)}</div>
+          <div style="font-size:0.76rem;color:var(--muted);margin-bottom:10px;">🛠 ${esc(t.tools)}</div>
+          <div style="margin-top:auto;display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn btn-primary" style="width:100%;font-size:0.82rem;" onclick="copyTplCmd('${t.cmd}', this)">📋 نسخ أمر الوكيل</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function setFilter(f, btn) {
+      currentFilter = f;
+      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+      btn.classList.add("active");
+      const grid = document.getElementById("reelsGrid");
+      const tpl = document.getElementById("templatesGallery");
+      if (f === "templates") {
+        grid.style.display = "none";
+        tpl.style.display = "grid";
+        renderTemplates();
+        return;
+      }
+      tpl.style.display = "none";
+      grid.style.display = "grid";
+      renderGrid();
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = opts.headers || {};
+      headers["X-Api-Key"] = getKey();
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401) {
+        document.getElementById("authStatus").textContent = "Invalid or missing API Key";
+        throw new Error("Unauthorized");
+      }
+      document.getElementById("authStatus").textContent = "Unlocked ✓";
+      document.getElementById("authStatus").style.color = "var(--success)";
+      return res;
+    }
+
+    async function loadReels() {
+      const k = getKey();
+      document.getElementById("apiKeyInput").value = k;
+      if (!k) {
+        document.getElementById("authStatus").textContent = "Enter API Key to load reels";
+        return;
+      }
+      try {
+        const res = await apiFetch("/reels/api/list");
+        const data = await res.json();
+        allReels = data.reels || [];
+        const c = data.stats?.counts || {};
+        document.getElementById("statsBar").innerHTML = `
+          <div class="stat-card"><span class="stat-label">Total</span><span class="stat-val">${data.stats?.total || 0}</span></div>
+          <div class="stat-card"><span class="stat-label">Draft</span><span class="stat-val">${c.draft || 0}</span></div>
+          <div class="stat-card"><span class="stat-label">Ready</span><span class="stat-val" style="color:var(--primary)">${c.ready || 0}</span></div>
+          <div class="stat-card"><span class="stat-label">Rendered</span><span class="stat-val" style="color:var(--warning)">${c.rendered || 0}</span></div>
+          <div class="stat-card"><span class="stat-label">Scheduled</span><span class="stat-val" style="color:#a78bfa">${allReels.filter(r => r.status === "scheduled").length}</span></div>
+          <div class="stat-card"><span class="stat-label">Published</span><span class="stat-val" style="color:var(--success)">${c.published || 0}</span></div>
+        `;
+        renderGrid();
+      } catch (e) { console.error(e); }
+    }
+
+    function renderGrid() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const filtered = allReels.filter(r => {
+        if (currentFilter !== "all" && r.status !== currentFilter) return false;
+        if (q) {
+          const hay = `${r.reel_id} ${r.title} ${r.category}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      const grid = document.getElementById("reelsGrid");
+      if (!filtered.length) {
+        grid.innerHTML = `<div style="color:var(--muted);padding:20px;">No reels found.</div>`;
+        return;
+      }
+      grid.innerHTML = filtered.map(r => {
+        const a = r.assets || {};
+        let schedHtml = "";
+        if (r.scheduled_at) {
+          const dt = new Date(r.scheduled_at);
+          const isPast = !isNaN(dt) && dt <= new Date();
+          const label = !isNaN(dt) ? dt.toLocaleString("en-GB", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : r.scheduled_at;
+          schedHtml = `<div style="font-size:0.78rem;margin-top:4px;color:${isPast ? "var(--success)" : "#a78bfa"}">${isPast ? "✅ اتنشر بالجدولة" : "🕒 مجدول"}: ${esc(label)}</div>`;
+        }
+        return `
+          <a class="reel-card" href="/reels/${encodeURIComponent(r.reel_id)}">
+            ${a.thumb ? `<img src="/reels/files/${encodeURIComponent(r.reel_id)}/thumb.jpg?api_key=${encodeURIComponent(getKey())}" alt="${esc(r.title)}" onerror="this.style.display='none'" style="width:100%;height:180px;object-fit:cover;border-radius:8px;margin-bottom:8px;">` : ""}
+            <div class="card-top">
+              <div>
+                <div class="reel-title" dir="auto">${esc(r.title)}</div>
+                <div class="reel-id">${esc(r.reel_id)}${r.category ? " · " + esc(r.category) : ""}</div>
+                ${schedHtml}
+              </div>
+              <span class="badge badge-${esc(r.status)}">${esc(r.status)}</span>
+            </div>
+            <div class="pills">
+              <span class="pill ${a.vo ? "ok" : ""}">${a.vo ? "✓ VO" : "No VO"}</span>
+              <span class="pill ${a.script ? "ok" : ""}">${a.script ? "✓ Script" : "No Script"}</span>
+              <span class="pill ${a.thumb_prompt ? "ok" : ""}">${a.thumb_prompt ? "✓ Prompt" : "No Prompt"}</span>
+              <span class="pill ${a.thumb ? "ok" : ""}">${a.thumb ? "✓ Thumb" : "No Thumb"}</span>
+              <span class="pill ${a.video ? "ok" : ""}">${a.video ? "✓ Video" : "No Video"}</span>
+            </div>
+            <div class="card-foot">
+              <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${r.instagram_url ? "IG ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + (r.youtube_views || r.views) : ""}</span>
+              <span style="color:var(--primary)">Open →</span>
+            </div>
+          </a>
+        `;
+      }).join("");
+    }
+
+    async function createReel() {
+      const id = document.getElementById("c_id").value.trim();
+      if (!id) { document.getElementById("createMsg").textContent = "Reel ID is required"; return; }
+      const fd = new FormData();
+      fd.append("reel_id", id);
+      fd.append("title", document.getElementById("c_title").value);
+      fd.append("category", document.getElementById("c_cat").value);
+      fd.append("hashtags", document.getElementById("c_tags").value);
+      fd.append("script_text", document.getElementById("c_script").value);
+      fd.append("thumb_prompt", document.getElementById("c_thumb_prompt").value);
+      if (document.getElementById("c_vo").files[0]) fd.append("vo_file", document.getElementById("c_vo").files[0]);
+      if (document.getElementById("c_thumb").files[0]) fd.append("thumb_file", document.getElementById("c_thumb").files[0]);
+      if (document.getElementById("c_video").files[0]) fd.append("video_file", document.getElementById("c_video").files[0]);
+
+      document.getElementById("createMsg").textContent = "Uploading...";
+      const res = await apiFetch("/reels/api/create", { method: "POST", body: fd });
+      const data = await res.json();
+      if (data.page_url) {
+        window.location.href = data.page_url;
+      } else {
+        document.getElementById("createMsg").textContent = data.error || "Failed";
+      }
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    loadReels();
+  </script>
+</body>
+</html>

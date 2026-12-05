@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reel Manager</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #111827;
+      --surface: #0d131f;
+      --border: #1f2937;
+      --primary: #38bdf8;
+      --accent: #818cf8;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh; padding: 20px 16px;
+      display: flex; justify-content: center;
+    }
+    .container { width: 100%; max-width: 1120px; display: flex; flex-direction: column; gap: 16px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .btn {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn-primary { background: var(--primary); color: #08101c; border-color: var(--primary); }
+    .btn-success { background: var(--success); color: #062118; border-color: var(--success); }
+    .btn-warning { background: var(--warning); color: #1f1302; border-color: var(--warning); }
+    .btn-danger { background: rgba(239,68,68,0.16); color: var(--danger); border-color: rgba(239,68,68,0.4); }
+    .auth-bar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    }
+    .auth-bar input {
+      flex: 1; min-width: 200px; background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); padding: 7px 10px; border-radius: 6px;
+    }
+    .layout { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+    .field input, .field textarea, .field select {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 10px; border-radius: 6px; font-size: 0.88rem; font-family: inherit;
+    }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .status-msg { font-size: 0.85rem; color: var(--primary); }
+    video, audio { width: 100%; border-radius: 8px; background: #000; }
+    .thumb-img { width: 100%; max-height: 260px; object-fit: contain; border-radius: 8px; background: #000; }
+    .upload-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .upload-row input[type=file] { font-size: 0.8rem; color: var(--muted); max-width: 220px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <a class="btn" href="/reels/">← All Reels</a>
+        <a class="btn" href="/uploads/">📤 Uploads</a>
+        <a class="btn" href="/live/">🎙️ Audio Studio</a>
+        <h1 id="pageTitle" style="font-size:1.3rem;" dir="auto">Loading...</h1>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary" onclick="saveReel()">💾 Save Changes</button>
+        <button class="btn btn-warning" onclick="renderReel()">🎞️ Render (Viedit)</button>
+        <button class="btn btn-success" onclick="publishYoutube()">▶ Publish YouTube (Public)</button>
+        <button class="btn" onclick="copyFbAndOpen()">📘 Post to FB Page</button>
+        <button class="btn btn-danger" onclick="deleteReel()">🗑️ Delete</button>
+      </div>
+    </header>
+
+    <div class="auth-bar">
+      <span style="font-size:0.84rem;color:var(--muted)">API Key:</span>
+      <input type="password" id="apiKeyInput" placeholder="Enter gateway API key">
+      <button class="btn btn-primary" onclick="saveKey()">Unlock</button>
+      <span id="statusMsg" class="status-msg"></span>
+    </div>
+
+    <div class="layout">
+      <div class="card">
+        <div class="row2">
+          <div class="field"><label>Title</label><input id="f_title" dir="auto"></div>
+          <div class="field"><label>Category</label><input id="f_category" dir="auto"></div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label>Status</label>
+            <select id="f_status">
+              <option value="draft">Draft</option>
+              <option value="ready">Ready (VO + Script)</option>
+              <option value="rendered">Rendered</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="published">Published</option>
+            </select>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button type="button" class="btn" style="padding:4px 10px;font-size:0.78rem;" onclick="setStatusQuick('scheduled')">📅 Scheduled</button>
+              <button type="button" class="btn" style="padding:4px 10px;font-size:0.78rem;" onclick="setStatusQuick('published')">✅ Published</button>
+            </div>
+          </div>
+          <div class="field"><label>Scheduled At (ISO e.g. 2026-12-06T14:00:00+02:00)</label><input id="f_scheduled_at" placeholder="2026-12-06T14:00:00+02:00"></div>
+        </div>
+        <div class="field"><label>Hashtags</label><input id="f_hashtags" dir="auto"></div>
+        <div class="field"><label>Description</label><textarea id="f_desc" rows="3" dir="auto"></textarea></div>
+        <div class="row2">
+          <div class="field"><label>YouTube URL</label><input id="f_yt" placeholder="https://youtube.com/watch?v=..."></div>
+          <div class="field"><label>Facebook URL</label><input id="f_fb" placeholder="https://www.facebook.com/Taaraf.ar/reels/"></div>
+        </div>
+        <div class="field"><label>Instagram URL</label><input id="f_ig" placeholder="https://www.instagram.com/reels/"></div>
+        <div class="field"><label>Script (script.txt)</label><textarea id="f_script" rows="10" dir="auto"></textarea></div>
+        <div class="field"><label>Thumbnail Prompt (thumb_prompt.txt)</label><textarea id="f_thumb_prompt" rows="4" dir="auto"></textarea></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card">
+          <strong>Final Video (final.mp4)</strong>
+          <div id="videoBox" style="color:var(--muted);font-size:0.85rem;">No video yet.</div>
+          <div class="upload-row">
+            <input type="file" id="up_video" accept="video/*">
+            <button class="btn" onclick="uploadAsset('video', 'up_video')">Upload Video</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <strong>Voiceover (vo.wav)</strong>
+          <div id="voBox" style="color:var(--muted);font-size:0.85rem;">No VO uploaded yet.</div>
+          <div class="upload-row">
+            <input type="file" id="up_vo" accept="audio/*">
+            <button class="btn" onclick="uploadAsset('vo', 'up_vo')">Upload VO</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <strong>Thumbnail Image</strong>
+          <div id="thumbBox" style="color:var(--muted);font-size:0.85rem;">No thumbnail image yet.</div>
+          <div class="upload-row">
+            <input type="file" id="up_thumb" accept="image/*">
+            <button class="btn" onclick="uploadAsset('thumb', 'up_thumb')">Upload Thumbnail</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const KEY_STORAGE = "vram_gateway_api_key";
+    const reelId = decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop());
+
+    function getKey() { return localStorage.getItem(KEY_STORAGE) || ""; }
+    function saveKey() {
+      localStorage.setItem(KEY_STORAGE, document.getElementById("apiKeyInput").value.trim());
+      loadReel();
+    }
+    function setMsg(txt, err = false) {
+      const el = document.getElementById("statusMsg");
+      el.textContent = txt;
+      el.style.color = err ? "var(--danger)" : "var(--primary)";
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = opts.headers || {};
+      headers["X-Api-Key"] = getKey();
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401) {
+        setMsg("Invalid or missing API Key", true);
+        throw new Error("401");
+      }
+      return res;
+    }
+
+    function withKey(url) {
+      return `${url}?api_key=${encodeURIComponent(getKey())}`;
+    }
+
+    async function loadReel() {
+      document.getElementById("apiKeyInput").value = getKey();
+      if (!getKey()) { setMsg("Enter API Key to load reel"); return; }
+      try {
+        const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`);
+        const d = await res.json();
+        if (d.error) { setMsg(d.error, true); return; }
+
+        document.title = `${d.title} — Reel Manager`;
+        document.getElementById("pageTitle").textContent = `${d.title} (${d.reel_id})`;
+        document.getElementById("f_title").value = d.title || "";
+        document.getElementById("f_category").value = d.category || "";
+        document.getElementById("f_status").value = d.status || "draft";
+        document.getElementById("f_scheduled_at").value = d.scheduled_at || "";
+        document.getElementById("f_hashtags").value = d.hashtags || "";
+        document.getElementById("f_desc").value = d.description || "";
+        document.getElementById("f_yt").value = d.youtube_url || "";
+        document.getElementById("f_fb").value = d.facebook_url || "";
+        document.getElementById("f_ig").value = d.instagram_url || "";
+        document.getElementById("f_script").value = d.script_text || "";
+        document.getElementById("f_thumb_prompt").value = d.thumb_prompt_text || "";
+
+        const a = d.assets || {};
+        document.getElementById("videoBox").innerHTML = a.video
+          ? `<video controls src="${withKey(a.video.url)}"></video><div style="margin-top:6px;font-size:0.78rem;"><a style="color:var(--primary)" href="${withKey(a.video.url)}" download="${a.video.name}">Download ${a.video.name} (${(a.video.size_bytes/1048576).toFixed(1)} MB)</a></div>`
+          : "No video yet.";
+        document.getElementById("voBox").innerHTML = a.vo
+          ? `<audio controls src="${withKey(a.vo.url)}"></audio>`
+          : "No VO uploaded yet.";
+        document.getElementById("thumbBox").innerHTML = a.thumb
+          ? `<img class="thumb-img" src="${withKey(a.thumb.url)}">`
+          : "No thumbnail image yet.";
+
+        if (d.render_job && d.render_job.status && d.render_job.status !== "idle") {
+          setMsg(`Render: ${d.render_job.status} — ${d.render_job.message || ""}`);
+        } else {
+          setMsg("Loaded ✓");
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    function setStatusQuick(st) {
+      document.getElementById("f_status").value = st;
+      saveReel();
+    }
+
+    async function saveReel() {
+      setMsg("Saving...");
+      const payload = {
+        title: document.getElementById("f_title").value,
+        category: document.getElementById("f_category").value,
+        status: document.getElementById("f_status").value,
+        scheduled_at: document.getElementById("f_scheduled_at").value,
+        hashtags: document.getElementById("f_hashtags").value,
+        description: document.getElementById("f_desc").value,
+        youtube_url: document.getElementById("f_yt").value,
+        facebook_url: document.getElementById("f_fb").value,
+        instagram_url: document.getElementById("f_ig").value,
+        script_text: document.getElementById("f_script").value,
+        thumb_prompt_text: document.getElementById("f_thumb_prompt").value,
+      };
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) { setMsg("Saved ✓"); loadReel(); }
+      else setMsg("Save failed", true);
+    }
+
+    async function uploadAsset(kind, inputId) {
+      const f = document.getElementById(inputId).files[0];
+      if (!f) { setMsg("Choose a file first", true); return; }
+      setMsg(`Uploading ${kind}...`);
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("file", f);
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/upload`, { method: "POST", body: fd });
+      if (res.ok) { setMsg(`Uploaded ${kind} ✓`); loadReel(); }
+      else setMsg("Upload failed", true);
+    }
+
+    async function renderReel() {
+      setMsg("Starting Viedit render...");
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/render`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { setMsg(data.error || "Render error", true); return; }
+      setMsg("Rendering in background... refreshing in 10s");
+      setTimeout(loadReel, 10000);
+    }
+
+    async function publishYoutube() {
+      if (!confirm("Upload and publish this video PUBLICLY to YouTube?")) return;
+      setMsg("Uploading to YouTube (public)...");
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/publish/youtube`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { setMsg(data.error || "YouTube publish failed", true); return; }
+      setMsg(`Published to YouTube: ${data.youtube_url}`);
+      loadReel();
+    }
+
+    function copyFbAndOpen() {
+      const desc = document.getElementById("f_desc").value.trim();
+      const tags = document.getElementById("f_hashtags").value.trim();
+      const text = `${desc}\n\n${tags}`.trim();
+      navigator.clipboard?.writeText(text);
+      setMsg("Copied caption + hashtags! Opening Facebook Reels composer...");
+      window.open("https://www.facebook.com/reels/create/", "_blank");
+    }
+
+    async function deleteReel() {
+      if (!confirm(`Delete reel '${reelId}' and all its files?`)) return;
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`, { method: "DELETE" });
+      if (res.ok) window.location.href = "/reels";
+      else setMsg("Delete failed", true);
+    }
+
+    loadReel();
+  </script>
+</body>
+</html>
