@@ -78,6 +78,15 @@ To prevent choppy audio at the start of the video or caption desync:
    ```
    *(If you prepend `0.15s`, shift every caption timestamp by `+0.15s`!)*
 3. **Align captions using real speech timestamps** (Whisper or `silencedetect` boundaries + `script.txt` text). Never invent arbitrary timings.
+4. **Background Music Library (`static/bgm/` — optional, ask user):**
+   - List available tracks via `GET /reels/api/bgm` (e.g. `Calm-Minimal-Daf-Instrumental-.wav`, plus any user-uploaded tracks).
+   - Mix the chosen track at a **very low ambient level (`volume=0.07`, ~`-23dB`)** behind the padded `vo.wav` so the voice remains 100% clear:
+     ```bash
+     DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 padded_vo.wav)
+     ffmpeg -y -i padded_vo.wav -stream_loop -1 -i /home/ubuntu/reels-studio-kit/static/bgm/<track>.mp3 \
+       -filter_complex "[1:a]atrim=0:${DUR},afade=t=in:d=1.0,afade=t=out:st=$(echo "$DUR - 1.5" | bc):d=1.5,volume=0.07[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0,aresample=48000" \
+       -c:a pcm_s16le data/viedit_projects/{reel_id}/work/brolls/vo.wav
+     ```
 
 ---
 

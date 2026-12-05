@@ -166,12 +166,22 @@
         <button class="tab" data-filter="scheduled" onclick="setFilter('scheduled', this)">Scheduled</button>
         <button class="tab" data-filter="published" onclick="setFilter('published', this)">Published</button>
         <button class="tab" data-filter="templates" onclick="setFilter('templates', this)">🎨 القوالب (Templates)</button>
+        <button class="tab" data-filter="bgm" onclick="setFilter('bgm', this)">🎵 الصوتيات (BGM)</button>
       </div>
       <input class="search-input" id="searchInput" placeholder="Search title, ID, category..." oninput="renderGrid()">
     </div>
 
     <div class="grid" id="reelsGrid"></div>
     <div class="grid" id="templatesGallery" style="display:none;"></div>
+    <div id="bgmSection" style="display:none;">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;">
+        <span style="font-size:0.88rem;">رفع تراك جديد (.mp3 / .wav):</span>
+        <input type="file" id="bgmUploadInput" accept="audio/*" style="max-width:260px;">
+        <button type="button" class="btn btn-primary" onclick="uploadBgm()">⬆️ رفع للمكتبة</button>
+        <span id="bgmMsg" style="font-size:0.82rem;color:var(--primary);"></span>
+      </div>
+      <div class="grid" id="bgmGallery"></div>
+    </div>
   </div>
 
   <script>
@@ -288,19 +298,79 @@
       `).join("");
     }
 
+    async function renderBgm() {
+      const box = document.getElementById("bgmGallery");
+      box.innerHTML = `<div style="color:var(--muted);">جاري تحميل المكتبة...</div>`;
+      try {
+        const res = await apiFetch("/reels/api/bgm");
+        const data = await res.json();
+        const tracks = data.tracks || [];
+        if (!tracks.length) {
+          box.innerHTML = `<div style="color:var(--muted);">لا توجد تراكات حالياً.</div>`;
+          return;
+        }
+        box.innerHTML = tracks.map(t => {
+          const cmd = `استخدم خلفية صوتية ${t.filename} بمستوى منخفض جدا`;
+          return `
+            <div class="reel-card" style="cursor:default;">
+              <div class="reel-title">🎵 ${esc(t.name)}</div>
+              <div class="reel-id" style="margin-bottom:8px;"><code>${esc(t.filename)}</code> · ${t.size_kb} KB</div>
+              <audio controls preload="none" src="${t.url}" style="width:100%;margin-bottom:12px;"></audio>
+              <div style="margin-top:auto;display:flex;gap:8px;">
+                <button type="button" class="btn btn-primary" style="flex:1;font-size:0.82rem;" onclick="copyTplCmd('${cmd}', this)">📋 نسخ أمر التراك</button>
+                <button type="button" class="btn" style="font-size:0.82rem;color:var(--danger);border-color:rgba(239,68,68,0.4);" onclick="deleteBgm('${esc(t.filename)}')">🗑️ حذف</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">تعذر تحميل مكتبة الصوتيات</div>`;
+      }
+    }
+
+    async function deleteBgm(filename) {
+      if (!confirm(`حذف التراك ${filename}؟`)) return;
+      const res = await apiFetch(`/reels/api/bgm/${encodeURIComponent(filename)}`, { method: "DELETE" });
+      if (res.ok) renderBgm();
+    }
+
+    async function uploadBgm() {
+      const inp = document.getElementById("bgmUploadInput");
+      const msg = document.getElementById("bgmMsg");
+      if (!inp.files[0]) { msg.textContent = "اختر ملف صوتي أولاً"; return; }
+      const fd = new FormData();
+      fd.append("file", inp.files[0]);
+      msg.textContent = "جاري الرفع...";
+      const res = await apiFetch("/reels/api/bgm/upload", { method: "POST", body: fd });
+      if (res.ok) {
+        msg.textContent = "تم الرفع ✓";
+        inp.value = "";
+        renderBgm();
+      } else {
+        msg.textContent = "فشل الرفع";
+      }
+    }
+
     function setFilter(f, btn) {
       currentFilter = f;
       document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
       btn.classList.add("active");
       const grid = document.getElementById("reelsGrid");
       const tpl = document.getElementById("templatesGallery");
+      const bgm = document.getElementById("bgmSection");
+      grid.style.display = "none";
+      tpl.style.display = "none";
+      bgm.style.display = "none";
       if (f === "templates") {
-        grid.style.display = "none";
         tpl.style.display = "grid";
         renderTemplates();
         return;
       }
-      tpl.style.display = "none";
+      if (f === "bgm") {
+        bgm.style.display = "block";
+        renderBgm();
+        return;
+      }
       grid.style.display = "grid";
       renderGrid();
     }

@@ -424,6 +424,57 @@ async def api_create_reel(
     }
 
 
+BGM_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "bgm")
+
+
+@router.get("/reels/api/bgm")
+async def api_list_bgm():
+    os.makedirs(BGM_DIR, exist_ok=True)
+    tracks = []
+    for fname in sorted(os.listdir(BGM_DIR)):
+        if fname.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
+            fpath = os.path.join(BGM_DIR, fname)
+            tracks.append({
+                "filename": fname,
+                "name": os.path.splitext(fname)[0].replace("-", " ").title(),
+                "size_kb": round(os.path.getsize(fpath) / 1024, 1),
+                "url": f"/reels/bgm/{fname}",
+            })
+    return {"tracks": tracks}
+
+
+@router.post("/reels/api/bgm/upload")
+async def api_upload_bgm(file: UploadFile = File(...)):
+    os.makedirs(BGM_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "track.mp3")).strip("-")
+    if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
+        return Response(content='{"error":"Only mp3/wav/m4a/ogg allowed"}', status_code=400, media_type="application/json")
+    dest = os.path.join(BGM_DIR, safe_name)
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"uploaded": safe_name, "url": f"/reels/bgm/{safe_name}"}
+
+
+@router.get("/reels/bgm/{file_name}")
+async def api_serve_bgm(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(BGM_DIR, safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "audio/mpeg")
+    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
+
+
+@router.delete("/reels/api/bgm/{file_name}")
+async def api_delete_bgm(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(BGM_DIR, safe_name)
+    if os.path.isfile(target):
+        os.remove(target)
+        return {"deleted": safe_name}
+    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -521,6 +572,9 @@ async def api_serve_template_asset(file_name: str):
         mime_type, _ = mimetypes.guess_type(target)
         return FileResponse(target, media_type=mime_type or "image/png")
     return Response(content='{"error":"Template asset not found"}', status_code=404, media_type="application/json")
+
+
+
 
 
 @router.get("/reels/files/{reel_id}/{file_name:path}")
