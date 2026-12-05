@@ -49,17 +49,15 @@ Before starting any task, read:
 1. **Check `GET /reels/api/{reel_id}` (or `GET /reels/api/system`) first!**
    - If the user already filled the Production Presets in `metadata.json` (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`), **do NOT ask repetitive questions** — execute directly with those presets.
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
-1. **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
-2. **Visual Template:** Ask which of the 9 templates in Reels Studio (`🎨 القوالب`) to use:
-   - `editorial-paper` — Warm cream paper (`#EFE9D8`), double ink border, subtle grid, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
-   - `cinematic-flow` — 9:16 Google Flow Veo video B-rolls + Viedit VFX + Cairo captions.
-   - `ken-burns-hybrid` — 9:16 AI still images + `ffmpeg zoompan` + Stickman + Stat Counter.
-   - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
-   - `split-compare` — VS comparison cards with animated counters.
-   - `pop-coral` — Sunny coral/peach (`#FF758C → #FFD166`) cheerful cards.
-   - `mint-breeze` — Fresh mint/sky (`#06D6A0 → #38BDF8`) cards.
-   - `lavender-dream` — Pastel lavender/rose (`#C77DFF → #F7A8B8`) cards.
-   - `sunset-citrus` — Vibrant orange/magenta/violet (`#FF7B00 → #FF006E`) cards.
+   - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
+   - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (each includes `visual_source`, `ken_burns`, `overlays`, `caption_style`, `agent_recipe`):
+     - `flow-images-ken-burns` — 5 `9:16` images generated in Google Flow (CDP 9223) + `ffmpeg zoompan` (`visuals.mp4`) + `hook_card` + Cairo captions.
+     - `ken-burns-hybrid` — Google Flow `9:16` images + Ken Burns + Stickman + Stat Counters.
+     - `cinematic-flow` — `9:16` Google Flow Veo video B-rolls + Viedit VFX + Cairo captions.
+     - `editorial-paper` — Warm cream paper (`#EFE9D8`), double ink border, subtle grid, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
+     - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
+     - `split-compare` — VS comparison cards with animated counters.
+     - `pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus` — Cheerful colorful HyperFrames palettes.
 3. **Cover (`thumb.jpg`):** Keep existing `thumb.jpg` or regenerate with `make_reel_thumb.py` (ask/confirm 2 short Arabic hook lines).
 4. **Post-Render Action:** Render only (review first), Publish now, or Schedule (exact date & time in `Africa/Cairo` timezone) on YouTube (`@taaraf_eg`) and/or Facebook (`taaraf.eg`).
 

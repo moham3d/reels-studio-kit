@@ -180,6 +180,20 @@ TEMPLATES = {
 <div style="background:#ffffff;color:#111827;border-radius:18px;padding:16px 20px;text-align:center;font-size:24px;font-weight:900;">
   جرّب أول عادة <span style="color:#ff006e;">بكرة الصبح!</span>
 </div></body></html>""",
+
+    "flow-images-ken-burns": COMMON_HEAD + """<body style="background:linear-gradient(170deg,#0f172a 0%,#1e293b 50%,#090d16 100%);color:#fff;padding:28px;display:flex;flex-direction:column;justify-content:space-between;">
+<div style="background:rgba(15,23,42,0.92);border:2px solid #38bdf8;border-radius:18px;padding:16px 20px;text-align:center;">
+  <div style="font-size:14px;color:#38bdf8;font-weight:800;">🎨 GOOGLE FLOW IMAGES + KEN BURNS</div>
+  <div style="font-size:27px;font-weight:900;margin-top:4px;">صور Google Flow 9:16 متحركة</div>
+</div>
+<div style="border:2px solid rgba(56,189,248,0.45);border-radius:22px;padding:32px 20px;text-align:center;background:radial-gradient(circle,#1e3a5f 0%,#0b1120 80%);">
+  <div style="font-size:80px;">🏛️</div>
+  <div style="font-size:21px;font-weight:800;color:#7dd3fc;margin-top:8px;">5 مشاهد Flow 9:16 + Zoom/Pan</div>
+  <div style="font-size:15px;color:#cbd5e1;margin-top:4px;">visuals.mp4 (30fps) + كابشن عربي</div>
+</div>
+<div style="background:rgba(10,12,18,0.85);border:1.5px solid rgba(255,255,255,0.16);border-radius:16px;padding:16px 20px;text-align:center;font-size:24px;font-weight:800;">
+  صور عالية الجودة من Flow بدون استهلاك حصة الفيديو
+</div></body></html>""",
 }
 
 for name, html in TEMPLATES.items():

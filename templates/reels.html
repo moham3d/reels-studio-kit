@@ -296,20 +296,36 @@
       setTimeout(() => btn.textContent = orig, 1500);
     }
 
-    function renderTemplates() {
+    async function renderTemplates() {
       const box = document.getElementById("templatesGallery");
-      box.innerHTML = TEMPLATES_REF.map(t => `
-        <div class="reel-card" style="cursor:default;">
-          <img src="${t.img}" alt="${esc(t.name)}" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
-          <div class="reel-title" dir="auto">${esc(t.name)}</div>
-          <div class="reel-id" style="margin-bottom:6px;">ID: <code>${esc(t.id)}</code></div>
-          <div style="font-size:0.84rem;color:var(--text);line-height:1.5;margin-bottom:8px;" dir="auto">${esc(t.desc)}</div>
-          <div style="font-size:0.76rem;color:var(--muted);margin-bottom:10px;">🛠 ${esc(t.tools)}</div>
-          <div style="margin-top:auto;display:flex;gap:8px;align-items:center;">
-            <button type="button" class="btn btn-primary" style="width:100%;font-size:0.82rem;" onclick="copyTplCmd('${t.cmd}', this)">📋 نسخ أمر الوكيل</button>
-          </div>
-        </div>
-      `).join("");
+      box.innerHTML = `<div style="color:var(--muted);">جاري تحميل القوالب...</div>`;
+      try {
+        const res = await apiFetch("/reels/api/templates");
+        const data = await res.json();
+        const list = data.templates || [];
+        box.innerHTML = list.map(t => {
+          const cmd = `اعمل الفيديو بقالب ${t.id}`;
+          return `
+            <div class="reel-card" style="cursor:default;">
+              <img src="${t.preview_url}" alt="${esc(t.name)}" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
+              <div class="reel-title" dir="auto">${esc(t.name)}</div>
+              <div class="reel-id" style="margin-bottom:6px;">ID: <code>${esc(t.id)}</code></div>
+              <div style="font-size:0.84rem;color:var(--text);line-height:1.5;margin-bottom:8px;" dir="auto">${esc(t.desc)}</div>
+              <div class="pills" style="margin-bottom:8px;">
+                <span class="pill ok">Source: ${esc(t.visual_source || "")}</span>
+                <span class="pill">Ken Burns: ${t.ken_burns ? "Yes" : "No"}</span>
+                <span class="pill">Caption: ${esc(t.caption_style || "")}</span>
+              </div>
+              <div style="font-size:0.75rem;color:var(--muted);margin-bottom:10px;line-height:1.4;">📋 ${esc(t.agent_recipe || t.tools)}</div>
+              <div style="margin-top:auto;display:flex;gap:8px;align-items:center;">
+                <button type="button" class="btn btn-primary" style="width:100%;font-size:0.82rem;" onclick="copyTplCmd('${cmd}', this)">📋 نسخ أمر الوكيل</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">تعذر تحميل القوالب</div>`;
+      }
     }
 
     async function renderBgm() {
@@ -403,22 +419,24 @@
     }
 
     async function loadPresetOptions() {
-      const tSel = document.getElementById("c_template");
-      if (tSel && tSel.options.length <= 1) {
-        TEMPLATES_REF.forEach(t => {
-          const opt = document.createElement("option");
-          opt.value = t.id;
-          opt.textContent = `${t.name} (${t.id})`;
-          tSel.appendChild(opt);
-        });
-      }
       try {
-        const res = await apiFetch("/reels/api/bgm");
-        const data = await res.json();
+        const [tRes, bRes] = await Promise.all([apiFetch("/reels/api/templates"), apiFetch("/reels/api/bgm")]);
+        const tData = await tRes.json();
+        const bData = await bRes.json();
+        const tSel = document.getElementById("c_template");
+        if (tSel) {
+          tSel.innerHTML = `<option value="">-- اختر عند التشغيل --</option>`;
+          (tData.templates || []).forEach(t => {
+            const opt = document.createElement("option");
+            opt.value = t.id;
+            opt.textContent = `${t.name} (${t.id})`;
+            tSel.appendChild(opt);
+          });
+        }
         const bSel = document.getElementById("c_bgm");
         if (bSel) {
           bSel.innerHTML = `<option value="">بدون موسيقى</option>`;
-          (data.tracks || []).forEach(tr => {
+          (bData.tracks || []).forEach(tr => {
             const opt = document.createElement("option");
             opt.value = tr.filename;
             opt.textContent = tr.name;
