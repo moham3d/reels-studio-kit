@@ -163,6 +163,14 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "scheduled_at": meta.get("scheduled_at", ""),
         "views": meta.get("views", 0),
         "youtube_views": meta.get("youtube_views", 0),
+        "template_id": meta.get("template_id", ""),
+        "bgm_track": meta.get("bgm_track", ""),
+        "bgm_offset_sec": meta.get("bgm_offset_sec", "0"),
+        "cover_mode": meta.get("cover_mode", "keep"),
+        "hook_line1": meta.get("hook_line1", ""),
+        "hook_line2": meta.get("hook_line2", ""),
+        "publish_mode": meta.get("publish_mode", "render_only"),
+        "publish_platforms": meta.get("publish_platforms", "youtube,facebook"),
         "created_at": meta.get("created_at") or _now_iso(),
         "updated_at": meta.get("updated_at") or _now_iso(),
         "render_job": meta.get("render_job") or {"status": "idle", "message": ""},
@@ -310,6 +318,15 @@ async def reels_dashboard_page():
     return HTMLResponse("<h1>Reels template not found</h1>", status_code=404)
 
 
+@router.get("/reels/docs", response_class=HTMLResponse)
+async def reels_docs_page():
+    tpl = os.path.join(os.path.dirname(__file__), "templates", "docs.html")
+    if os.path.isfile(tpl):
+        with open(tpl, "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    return HTMLResponse("<h1>Docs template not found</h1>", status_code=404)
+
+
 @router.get("/reels/{reel_id}", response_class=HTMLResponse)
 async def reel_detail_page(reel_id: str):
     tpl = os.path.join(os.path.dirname(__file__), "templates", "reel_detail.html")
@@ -361,6 +378,15 @@ async def api_create_reel(
     hashtags: str = Form("#shorts #reels"),
     script_text: str = Form(""),
     thumb_prompt: str = Form(""),
+    template_id: str = Form(""),
+    bgm_track: str = Form(""),
+    bgm_offset_sec: str = Form("0"),
+    cover_mode: str = Form("keep"),
+    hook_line1: str = Form(""),
+    hook_line2: str = Form(""),
+    publish_mode: str = Form("render_only"),
+    publish_platforms: str = Form("youtube,facebook"),
+    scheduled_at: str = Form(""),
     vo_file: Optional[UploadFile] = File(None),
     script_file: Optional[UploadFile] = File(None),
     thumb_prompt_file: Optional[UploadFile] = File(None),
@@ -413,6 +439,19 @@ async def api_create_reel(
         existing["description"] = description.strip()
     if hashtags.strip():
         existing["hashtags"] = hashtags.strip()
+    for pkey, pval in (
+        ("template_id", template_id),
+        ("bgm_track", bgm_track),
+        ("bgm_offset_sec", bgm_offset_sec),
+        ("cover_mode", cover_mode),
+        ("hook_line1", hook_line1),
+        ("hook_line2", hook_line2),
+        ("publish_mode", publish_mode),
+        ("publish_platforms", publish_platforms),
+        ("scheduled_at", scheduled_at),
+    ):
+        if pval is not None and str(pval).strip() != "":
+            existing[pkey] = str(pval).strip()
     existing["status"] = ""  # recompute from assets
     saved = _save_meta(slug, existing)
 
@@ -447,6 +486,9 @@ async def api_list_bgm():
 async def api_upload_bgm(file: UploadFile = File(...)):
     os.makedirs(BGM_DIR, exist_ok=True)
     safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "track.mp3")).strip("-")
+    stem, ext = os.path.splitext(safe_name)
+    if not stem or stem == ".":
+        safe_name = f"track-{int(datetime.now().timestamp())}{ext or '.mp3'}"
     if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
         return Response(content='{"error":"Only mp3/wav/m4a/ogg allowed"}', status_code=400, media_type="application/json")
     dest = os.path.join(BGM_DIR, safe_name)
@@ -475,6 +517,68 @@ async def api_delete_bgm(file_name: str):
     return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
 
 
+TEMPLATES_CATALOG = [
+    {"id": "editorial-paper", "name": "الورق الإنفوجرافيك (Editorial Paper)", "desc": "خلفية ورقية #EFE9D8 + إطار حبر مزدوج + رسوم Vector متحركة (SVG/GSAP) + تايبوجرافي ملون بدون صناديق.", "tools": "Viedit HyperFrames + Cairo Captions", "preview_url": "/reels/templates-assets/editorial-paper.png"},
+    {"id": "cinematic-flow", "name": "فيديو سينمائي (Google Flow 9:16)", "desc": "مشاهد فيديو 9:16 مولّدة في Google Flow + طبقات VFX + كابشن عربي Cairo.", "tools": "Google Flow Veo (CDP 9223) + Viedit VFX", "preview_url": "/reels/templates-assets/cinematic-flow.png"},
+    {"id": "ken-burns-hybrid", "name": "صور + موشن (Ken Burns Hybrid)", "desc": "صور 9:16 بحركة Ken Burns + عداد حقائق + Stickman.", "tools": "AI 9:16 Images + ffmpeg zoompan + Viedit", "preview_url": "/reels/templates-assets/ken-burns-hybrid.png"},
+    {"id": "stickman-dark", "name": "ستيك مان دارك (Stickman & Motion-Copy)", "desc": "شرح سريع على خلفية داكنة بشخصية Stickman وكروت زجاجية متحركة.", "tools": "Viedit stickman-broll + motion-copy", "preview_url": "/reels/templates-assets/stickman-dark.png"},
+    {"id": "split-compare", "name": "مقارنة بصرية (Split-Compare)", "desc": "مقارنة بين رقمين أو حقيقتين (VS) بكروت متقابلة وأرقام متحركة.", "tools": "Viedit motion-broll (split-compare)", "preview_url": "/reels/templates-assets/split-compare.png"},
+    {"id": "pop-coral", "name": "كورال مشمس (Sunny Coral Pop)", "desc": "تدرّج كورال وخوخي دافي ومبهج (#FF758C → #FFD166) مع كروت بيضاء ناعمة.", "tools": "Viedit HyperFrames / Motion-Copy", "preview_url": "/reels/templates-assets/pop-coral.png"},
+    {"id": "mint-breeze", "name": "نعناع وسماوي منعش (Mint Breeze)", "desc": "ألوان نعناع وسماوي منعشة (#06D6A0 → #38BDF8) مريحة للعين.", "tools": "Viedit HyperFrames + Stat Counter", "preview_url": "/reels/templates-assets/mint-breeze.png"},
+    {"id": "lavender-dream", "name": "لافندر باستيل (Pastel Lavender)", "desc": "درجات لافندر ووردي ناعمة (#C77DFF → #F7A8B8) بأسلوب عصري لطيف.", "tools": "Viedit HyperFrames + Glass Cards", "preview_url": "/reels/templates-assets/lavender-dream.png"},
+    {"id": "sunset-citrus", "name": "غروب سيتروس (Sunset Citrus)", "desc": "تدرّج برتقالي وماجنتا وبنفسجي مشرق (#FF7B00 → #FF006E).", "tools": "Viedit Motion-Copy + VFX", "preview_url": "/reels/templates-assets/sunset-citrus.png"},
+]
+
+
+@router.get("/reels/api/templates")
+async def api_list_templates():
+    return {"templates": TEMPLATES_CATALOG}
+
+
+@router.get("/reels/api/system")
+async def api_system_manifest():
+    os.makedirs(BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    return {
+        "service": "reels-studio",
+        "version": "2.0",
+        "docs_ui": "/reels/docs",
+        "endpoints": {
+            "list_reels": "GET /reels/api/list",
+            "create_reel": "POST /reels/api/create",
+            "get_reel": "GET /reels/api/{reel_id}",
+            "update_reel": "PUT /reels/api/{reel_id}",
+            "upload_asset": "POST /reels/api/{reel_id}/upload",
+            "delete_reel": "DELETE /reels/api/{reel_id}",
+            "render_reel": "POST /reels/api/{reel_id}/render",
+            "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
+            "list_templates": "GET /reels/api/templates",
+            "list_bgm": "GET /reels/api/bgm",
+            "upload_bgm": "POST /reels/api/bgm/upload",
+            "delete_bgm": "DELETE /reels/api/bgm/{file_name}",
+            "system_manifest": "GET /reels/api/system",
+        },
+        "preset_fields": [
+            "template_id", "bgm_track", "bgm_offset_sec",
+            "cover_mode", "hook_line1", "hook_line2",
+            "publish_mode", "publish_platforms", "scheduled_at",
+        ],
+        "templates": TEMPLATES_CATALOG,
+        "bgm_tracks": bgm,
+        "chrome_cdp": "http://127.0.0.1:9223",
+        "platforms": {
+            "youtube": "@taaraf_eg",
+            "facebook": "https://www.facebook.com/taaraf.eg/",
+        },
+        "audio_protocol": {
+            "sample_rate": 48000,
+            "channels": 2,
+            "lead_silence_sec": 0.15,
+            "bgm_volume": 0.25,
+        },
+    }
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -497,7 +601,12 @@ async def api_update_reel(reel_id: str, request: Request):
     body = await request.json()
     meta = _load_meta(slug)
 
-    for key in ("title", "category", "description", "hashtags", "status", "scheduled_at", "youtube_url", "facebook_url", "instagram_url"):
+    for key in (
+        "title", "category", "description", "hashtags", "status",
+        "scheduled_at", "youtube_url", "facebook_url", "instagram_url",
+        "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+        "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
+    ):
         if key in body and body[key] is not None:
             meta[key] = str(body[key])
 

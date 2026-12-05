@@ -1,11 +1,9 @@
 # Reels & Shorts Studio Kit (`reels-studio-kit`)
 
 Complete, self-contained, headless-ready Shorts/Reels production & publishing stack:
-- **Reels Studio Server (`server.py` + `reels_routes.py`)**: `/reels` dashboard & `/reels/{reel_id}` manager with API-key protection.
-- **Bundled `viedit/`**: Full Viedit MCP server + CLI (`Remotion` + `HyperFrames` + `vfx-js` + Arabic `cairo` RTL captions).
-- **9:16 Cover Generator (`make_reel_thumb.py`)**: Headless Chrome HTML→JPG renderer for gold-gradient Arabic hook covers (`1080×1920`).
-- **YouTube Uploader (`youtube_upload.py`)**: Headless `privacy: public` Shorts uploader.
-- **Agent Playbook (`SKILL.md`)**: Step-by-step instructions so any new agent reproduces the exact pipeline.
+- **Reels Studio Server (`server.py` + `reels_routes.py`)**: `/reels` dashboard, `/reels/{reel_id}` manager, `/reels/docs` UI+API guide, and `/reels/api/system` machine manifest with API-key protection.
+- **9 Visual Templates + BGM Library**: Visual template previews (`static/templates/`, `/reels/api/templates`), background music library (`static/bgm/`, `/reels/api/bgm`), and Production Presets (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `publish_mode`) for one-command agent execution.
+- **Agent Playbook (`AGENT_PLAYBOOK.md` & `SKILL.md`)**: Authoritative instructions so any new agent reproduces the exact pipeline, audio sync, and Chrome CDP `9223` workflow.
 
 ## Headless Machine Prerequisites (Ubuntu / Debian)
 ```bash

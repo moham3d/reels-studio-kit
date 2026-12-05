@@ -8,9 +8,9 @@ echo "=== 1. Python venv & Reels Studio dependencies ==="
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client
+pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client playwright
 
-mkdir -p data/reels data/viedit_projects credentials
+mkdir -p data/reels data/viedit_projects credentials static/bgm static/templates
 
 echo "=== 2. Building bundled Viedit (Remotion + HyperFrames + MCP) ==="
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
@@ -54,3 +54,4 @@ echo "4. (Optional) Place google_client_secret.json in credentials/ and run:"
 echo "   .venv/bin/python youtube_upload.py --auth --no-browser   # or run on a machine with browser & copy yt_token.json"
 echo "5. Start Reels Studio:"
 echo "   .venv/bin/python server.py"
+echo "6. Open /reels for Dashboard & /reels/docs for UI + API Guide; agents read AGENT_PLAYBOOK.md."

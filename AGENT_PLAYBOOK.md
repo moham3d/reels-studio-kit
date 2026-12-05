@@ -45,8 +45,10 @@ Before starting any task, read:
 
 ---
 
-## 4. Mandatory Pre-Production Q&A (NEVER SKIP)
-Before generating any visuals, rendering any video, or publishing/scheduling, ask the user and wait for confirmation:
+## 4. Mandatory Pre-Production Q&A (Skip Only When Presets Are Filled)
+1. **Check `GET /reels/api/{reel_id}` (or `GET /reels/api/system`) first!**
+   - If the user already filled the Production Presets in `metadata.json` (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`), **do NOT ask repetitive questions** — execute directly with those presets.
+2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
 1. **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
 2. **Visual Template:** Ask which of the 9 templates in Reels Studio (`🎨 القوالب`) to use:
    - `editorial-paper` — Warm cream paper (`#EFE9D8`), double ink border, subtle grid, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
@@ -80,11 +82,11 @@ To prevent choppy audio at the start of the video or caption desync:
 3. **Align captions using real speech timestamps** (Whisper or `silencedetect` boundaries + `script.txt` text). Never invent arbitrary timings.
 4. **Background Music Library (`static/bgm/` — optional, ask user):**
    - List available tracks via `GET /reels/api/bgm` (e.g. `Calm-Minimal-Daf-Instrumental-.wav`, plus any user-uploaded tracks).
-   - Mix the chosen track at a **very low ambient level (`volume=0.07`, ~`-23dB`)** behind the padded `vo.wav` so the voice remains 100% clear:
+   - Mix the chosen track at a **gentle, audible ambient level (`volume=0.25`)** behind the padded `vo.wav` so the voice remains 100% clear:
      ```bash
      DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 padded_vo.wav)
      ffmpeg -y -i padded_vo.wav -stream_loop -1 -i /home/ubuntu/reels-studio-kit/static/bgm/<track>.mp3 \
-       -filter_complex "[1:a]atrim=0:${DUR},afade=t=in:d=1.0,afade=t=out:st=$(echo "$DUR - 1.5" | bc):d=1.5,volume=0.07[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0,aresample=48000" \
+       -filter_complex "[1:a]atrim=0:${DUR},afade=t=in:d=1.0,afade=t=out:st=$(echo "$DUR - 1.5" | bc):d=1.5,volume=0.25[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0,aresample=48000" \
        -c:a pcm_s16le data/viedit_projects/{reel_id}/work/brolls/vo.wav
      ```
 

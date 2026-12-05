@@ -123,6 +123,25 @@
           <div class="field"><label>Facebook URL</label><input id="f_fb" placeholder="https://www.facebook.com/Taaraf.ar/reels/"></div>
         </div>
         <div class="field"><label>Instagram URL</label><input id="f_ig" placeholder="https://www.instagram.com/reels/"></div>
+        <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:12px;">
+          <strong style="font-size:0.9rem;color:var(--primary);">⚙️ إعدادات الإنتاج المسبقة (Production Presets)</strong>
+          <div class="row2" style="margin-top:10px;">
+            <div class="field"><label>القالب البصري (Template)</label><select id="f_template"><option value="">-- اختر عند التشغيل --</option></select></div>
+            <div class="field"><label>الخلفية الصوتية (BGM)</label><select id="f_bgm"><option value="">بدون موسيقى</option></select></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label>بداية التراك (ثانية)</label><input id="f_bgm_offset" type="number" min="0" value="0"></div>
+            <div class="field"><label>الغلاف (Cover Mode)</label><select id="f_cover_mode"><option value="keep">الإبقاء على thumb.jpg</option><option value="regenerate">توليد غلاف جديد</option></select></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label>سطر الغلاف 1</label><input id="f_hook1" dir="auto"></div>
+            <div class="field"><label>سطر الغلاف 2</label><input id="f_hook2" dir="auto"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label>النشر بعد الريندر</label><select id="f_pub_mode"><option value="render_only">ريندر فقط</option><option value="schedule">جدولة</option><option value="publish_now">نشر فوري</option></select></div>
+            <div class="field"><label>المنصات</label><select id="f_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube فقط</option><option value="facebook">Facebook فقط</option></select></div>
+          </div>
+        </div>
         <div class="field"><label>Script (script.txt)</label><textarea id="f_script" rows="10" dir="auto"></textarea></div>
         <div class="field"><label>Thumbnail Prompt (thumb_prompt.txt)</label><textarea id="f_thumb_prompt" rows="4" dir="auto"></textarea></div>
       </div>
@@ -206,7 +225,36 @@
         document.getElementById("f_desc").value = d.description || "";
         document.getElementById("f_yt").value = d.youtube_url || "";
         document.getElementById("f_fb").value = d.facebook_url || "";
+        try {
+          const [tRes, bRes] = await Promise.all([apiFetch("/reels/api/templates"), apiFetch("/reels/api/bgm")]);
+          const tData = await tRes.json();
+          const bData = await bRes.json();
+          const tSel = document.getElementById("f_template");
+          tSel.innerHTML = `<option value="">-- اختر عند التشغيل --</option>`;
+          (tData.templates || []).forEach(t => {
+            const o = document.createElement("option");
+            o.value = t.id;
+            o.textContent = `${t.name} (${t.id})`;
+            tSel.appendChild(o);
+          });
+          const bSel = document.getElementById("f_bgm");
+          bSel.innerHTML = `<option value="">بدون موسيقى</option>`;
+          (bData.tracks || []).forEach(tr => {
+            const o = document.createElement("option");
+            o.value = tr.filename;
+            o.textContent = tr.name;
+            bSel.appendChild(o);
+          });
+        } catch (e) {}
         document.getElementById("f_ig").value = d.instagram_url || "";
+        document.getElementById("f_template").value = d.template_id || "";
+        document.getElementById("f_bgm").value = d.bgm_track || "";
+        document.getElementById("f_bgm_offset").value = d.bgm_offset_sec || "0";
+        document.getElementById("f_cover_mode").value = d.cover_mode || "keep";
+        document.getElementById("f_hook1").value = d.hook_line1 || "";
+        document.getElementById("f_hook2").value = d.hook_line2 || "";
+        document.getElementById("f_pub_mode").value = d.publish_mode || "render_only";
+        document.getElementById("f_pub_platforms").value = d.publish_platforms || "youtube,facebook";
         document.getElementById("f_script").value = d.script_text || "";
         document.getElementById("f_thumb_prompt").value = d.thumb_prompt_text || "";
 
@@ -246,6 +294,14 @@
         youtube_url: document.getElementById("f_yt").value,
         facebook_url: document.getElementById("f_fb").value,
         instagram_url: document.getElementById("f_ig").value,
+        template_id: document.getElementById("f_template").value,
+        bgm_track: document.getElementById("f_bgm").value,
+        bgm_offset_sec: document.getElementById("f_bgm_offset").value || "0",
+        cover_mode: document.getElementById("f_cover_mode").value,
+        hook_line1: document.getElementById("f_hook1").value,
+        hook_line2: document.getElementById("f_hook2").value,
+        publish_mode: document.getElementById("f_pub_mode").value,
+        publish_platforms: document.getElementById("f_pub_platforms").value,
         script_text: document.getElementById("f_script").value,
         thumb_prompt_text: document.getElementById("f_thumb_prompt").value,
       };

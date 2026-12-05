@@ -6,6 +6,7 @@ description: End-to-end Shorts & Reels production and publishing pipeline (story
 # Reels & Shorts Studio Production Playbook
 
 Follow this exact pipeline when producing, rendering, and publishing vertical `9:16` (`1080x1920`) Shorts & Reels.
+> **Note:** Also read `/home/ubuntu/reels-studio-kit/AGENT_PLAYBOOK.md` and `GET /reels/api/system` for all 9 templates (`editorial-paper`, `cinematic-flow`, `pop-coral`, etc.), BGM library (`/reels/api/bgm`), audio-sync padding, Chrome CDP `9223`, and Production Presets (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `publish_mode` — skip Q&A if already filled in `metadata.json`).
 
 ---
 

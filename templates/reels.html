@@ -118,6 +118,7 @@
     <header>
       <h1>🎬 Reels &amp; Shorts Studio</h1>
       <div class="nav-links">
+        <a class="nav-link" href="/reels/docs">📖 دليل النظام والـ API</a>
         <button class="btn btn-primary" onclick="toggleCreate()">+ New Reel</button>
       </div>
     </header>
@@ -148,6 +149,19 @@
         <div class="field"><label>VO Audio (.wav / .mp3)</label><input type="file" id="c_vo" accept="audio/*"></div>
         <div class="field"><label>Thumbnail Image (.jpg / .png)</label><input type="file" id="c_thumb" accept="image/*"></div>
         <div class="field"><label>Final Video (.mp4)</label><input type="file" id="c_video" accept="video/*"></div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>القالب البصري (Template Preset)</label><select id="c_template"><option value="">-- اختر عند التشغيل --</option></select></div>
+        <div class="field"><label>الخلفية الصوتية (BGM Track)</label><select id="c_bgm"><option value="">بدون موسيقى</option></select></div>
+        <div class="field"><label>بداية التراك (ثانية)</label><input id="c_bgm_offset" type="number" min="0" value="0"></div>
+        <div class="field"><label>الغلاف (Cover Mode)</label><select id="c_cover_mode"><option value="keep">الإبقاء على thumb.jpg</option><option value="regenerate">توليد غلاف جديد</option></select></div>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>سطر الغلاف 1 (اختياري)</label><input id="c_hook1" dir="auto" placeholder="مثال: سر اللون الأزرق"></div>
+        <div class="field"><label>سطر الغلاف 2 (اختياري)</label><input id="c_hook2" dir="auto" placeholder="مثال: 5000 سنة!"></div>
+        <div class="field"><label>النشر بعد الريندر</label><select id="c_pub_mode"><option value="render_only">ريندر فقط (مراجعة)</option><option value="schedule">جدولة</option><option value="publish_now">نشر فوري</option></select></div>
+        <div class="field"><label>المنصات</label><select id="c_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube فقط</option><option value="facebook">Facebook فقط</option></select></div>
+        <div class="field"><label>موعد الجدولة (اختياري)</label><input id="c_scheduled_at" placeholder="2026-12-07T14:00:00+02:00"></div>
       </div>
       <div style="display:flex;gap:10px;align-items:center">
         <button class="btn btn-primary" onclick="createReel()">Create &amp; Upload</button>
@@ -388,6 +402,32 @@
       return res;
     }
 
+    async function loadPresetOptions() {
+      const tSel = document.getElementById("c_template");
+      if (tSel && tSel.options.length <= 1) {
+        TEMPLATES_REF.forEach(t => {
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = `${t.name} (${t.id})`;
+          tSel.appendChild(opt);
+        });
+      }
+      try {
+        const res = await apiFetch("/reels/api/bgm");
+        const data = await res.json();
+        const bSel = document.getElementById("c_bgm");
+        if (bSel) {
+          bSel.innerHTML = `<option value="">بدون موسيقى</option>`;
+          (data.tracks || []).forEach(tr => {
+            const opt = document.createElement("option");
+            opt.value = tr.filename;
+            opt.textContent = tr.name;
+            bSel.appendChild(opt);
+          });
+        }
+      } catch (e) {}
+    }
+
     async function loadReels() {
       const k = getKey();
       document.getElementById("apiKeyInput").value = k;
@@ -395,6 +435,7 @@
         document.getElementById("authStatus").textContent = "Enter API Key to load reels";
         return;
       }
+      loadPresetOptions();
       try {
         const res = await apiFetch("/reels/api/list");
         const data = await res.json();
@@ -473,6 +514,15 @@
       fd.append("hashtags", document.getElementById("c_tags").value);
       fd.append("script_text", document.getElementById("c_script").value);
       fd.append("thumb_prompt", document.getElementById("c_thumb_prompt").value);
+      fd.append("template_id", document.getElementById("c_template").value);
+      fd.append("bgm_track", document.getElementById("c_bgm").value);
+      fd.append("bgm_offset_sec", document.getElementById("c_bgm_offset").value || "0");
+      fd.append("cover_mode", document.getElementById("c_cover_mode").value);
+      fd.append("hook_line1", document.getElementById("c_hook1").value);
+      fd.append("hook_line2", document.getElementById("c_hook2").value);
+      fd.append("publish_mode", document.getElementById("c_pub_mode").value);
+      fd.append("publish_platforms", document.getElementById("c_pub_platforms").value);
+      fd.append("scheduled_at", document.getElementById("c_scheduled_at").value);
       if (document.getElementById("c_vo").files[0]) fd.append("vo_file", document.getElementById("c_vo").files[0]);
       if (document.getElementById("c_thumb").files[0]) fd.append("thumb_file", document.getElementById("c_thumb").files[0]);
       if (document.getElementById("c_video").files[0]) fd.append("video_file", document.getElementById("c_video").files[0]);
