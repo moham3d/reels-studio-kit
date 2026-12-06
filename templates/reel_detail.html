@@ -130,21 +130,22 @@
         <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:12px;">
           <strong style="font-size:0.9rem;color:var(--primary);">⚙️ Production Presets</strong>
           <div class="row2" style="margin-top:10px;">
+            <div class="field"><label>Format (derived 9:16 vs 16:9)</label><select id="f_format"><option value="reel">Reel (9:16)</option><option value="long">Long Video (16:9)</option></select></div>
             <div class="field"><label>Visual Template</label><select id="f_template"><option value="">-- Choose at runtime --</option></select></div>
-            <div class="field"><label>Background Music (BGM)</label><select id="f_bgm"><option value="">No background music</option></select></div>
           </div>
           <div class="row2">
+            <div class="field"><label>Background Music (BGM)</label><select id="f_bgm"><option value="">No background music</option></select></div>
             <div class="field"><label>BGM Start Offset (sec)</label><input id="f_bgm_offset" type="number" min="0" value="0"></div>
+          </div>
+          <div class="row2">
             <div class="field"><label>Cover Mode</label><select id="f_cover_mode"><option value="keep">Keep existing thumb.jpg</option><option value="regenerate">Regenerate via Google Flow</option></select></div>
+            <div class="field"><label>Target Platforms</label><select id="f_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option></select></div>
           </div>
           <div class="row2">
             <div class="field"><label>Cover Hook Line 1</label><input id="f_hook1" dir="auto"></div>
             <div class="field"><label>Cover Hook Line 2</label><input id="f_hook2" dir="auto"></div>
           </div>
-          <div class="row2">
-            <div class="field"><label>Post-Render Action</label><select id="f_pub_mode"><option value="render_only">Render only</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
-            <div class="field"><label>Target Platforms</label><select id="f_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option></select></div>
-          </div>
+          <div class="field"><label>Post-Render Action</label><select id="f_pub_mode"><option value="render_only">Render only</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
         </div>
         <div class="field"><label>Script (script.txt)</label><textarea id="f_script" rows="10" dir="auto"></textarea></div>
         <div class="field">
@@ -264,6 +265,7 @@
           });
         } catch (e) {}
         document.getElementById("f_ig").value = d.instagram_url || "";
+        document.getElementById("f_format").value = d.format || "reel";
         document.getElementById("f_template").value = d.template_id || "";
         document.getElementById("f_bgm").value = d.bgm_track || "";
         document.getElementById("f_bgm_offset").value = d.bgm_offset_sec || "0";
@@ -324,6 +326,7 @@
         youtube_url: document.getElementById("f_yt").value,
         facebook_url: document.getElementById("f_fb").value,
         instagram_url: document.getElementById("f_ig").value,
+        format: document.getElementById("f_format").value || "reel",
         template_id: document.getElementById("f_template").value,
         bgm_track: document.getElementById("f_bgm").value,
         bgm_offset_sec: document.getElementById("f_bgm_offset").value || "0",

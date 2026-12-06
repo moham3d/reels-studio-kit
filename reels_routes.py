@@ -124,6 +124,14 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
     }
 
 
+def _normalize_format(val: Any) -> str:
+    return "long" if str(val or "").strip().lower() == "long" else "reel"
+
+
+def _derived_aspect(fmt: str) -> str:
+    return "16:9" if fmt == "long" else "9:16"
+
+
 def _load_meta(reel_id: str) -> Dict[str, Any]:
     rdir = _reel_dir(reel_id)
     mpath = _meta_path(reel_id)
@@ -172,6 +180,8 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_mode": meta.get("publish_mode", "render_only"),
         "publish_platforms": meta.get("publish_platforms", "youtube,facebook"),
         "post_prompt": meta.get("post_prompt", ""),
+        "format": _normalize_format(meta.get("format")),
+        "aspect_ratio": _derived_aspect(_normalize_format(meta.get("format"))),
         "created_at": meta.get("created_at") or _now_iso(),
         "updated_at": meta.get("updated_at") or _now_iso(),
         "render_job": meta.get("render_job") or {"status": "idle", "message": ""},
@@ -340,7 +350,8 @@ async def reel_detail_page(reel_id: str):
 # ==================== API ENDPOINTS (API KEY PROTECTED) ====================
 
 @router.get("/reels/api/list")
-async def api_list_reels():
+async def api_list_reels(format: Optional[str] = None):
+    filter_fmt = _normalize_format(format) if format and format.strip() else None
     reels = []
     counts = {"draft": 0, "ready": 0, "rendered": 0, "published": 0}
     if os.path.isdir(REELS_BASE):
@@ -349,6 +360,8 @@ async def api_list_reels():
             if not os.path.isdir(rdir):
                 continue
             meta = _load_meta(entry)
+            if filter_fmt and meta.get("format", "reel") != filter_fmt:
+                continue
             reels.append(meta)
             st = meta["status"]
             counts[st] = counts.get(st, 0) + 1
@@ -380,6 +393,7 @@ async def api_create_reel(
     script_text: str = Form(""),
     thumb_prompt: str = Form(""),
     post_prompt: str = Form(""),
+    format: str = Form("reel"),
     template_id: str = Form(""),
     bgm_track: str = Form(""),
     bgm_offset_sec: str = Form("0"),
@@ -455,6 +469,7 @@ async def api_create_reel(
     ):
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
+    existing["format"] = _normalize_format(format if format.strip() else existing.get("format"))
     existing["status"] = ""  # recompute from assets
     saved = _save_meta(slug, existing)
 
@@ -673,10 +688,15 @@ async def api_system_manifest():
             "system_manifest": "GET /reels/api/system",
         },
         "preset_fields": [
-            "template_id", "bgm_track", "bgm_offset_sec",
+            "format", "template_id", "bgm_track", "bgm_offset_sec",
             "cover_mode", "hook_line1", "hook_line2",
             "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
         ],
+        "format_rules": {
+            "default": "reel",
+            "reel": {"aspect_ratio": "9:16", "dimensions": "1080x1920", "cover_aspect": "9:16", "post_image_aspect": "9:16"},
+            "long": {"aspect_ratio": "16:9", "dimensions": "1920x1080", "cover_aspect": "16:9", "post_image_aspect": "16:9"},
+        },
         "templates": TEMPLATES_CATALOG,
         "bgm_tracks": bgm,
         "chrome_cdp": "http://127.0.0.1:9223",
@@ -728,6 +748,9 @@ async def api_update_reel(reel_id: str, request: Request):
     ):
         if key in body and body[key] is not None:
             meta[key] = str(body[key])
+
+    if "format" in body and body["format"] is not None:
+        meta["format"] = _normalize_format(body["format"])
 
     if "script_text" in body and body["script_text"] is not None:
         with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:

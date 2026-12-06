@@ -47,7 +47,12 @@ Before starting any task, read:
 
 ## 4. Mandatory Pre-Production Q&A (Skip Only When Presets Are Filled)
 1. **Check `GET /reels/api/{reel_id}` (or `GET /reels/api/system`) first!**
-   - If the user already filled the Production Presets in `metadata.json` (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`), **do NOT ask repetitive questions** — execute directly with those presets.
+   - **Format & Derived Orientation (Single Source of Truth):**
+     - `format` is `"reel"` (default if empty/missing) or `"long"`. Filter pipelines with `GET /reels/api/list?format=reel` or `?format=long`.
+     - **NEVER** hardcode `9:16`. Always derive orientation, cover aspect ratio, and post image aspect ratio from `format`:
+       - `format == "reel"` → Video `9:16` (`1080x1920`), Cover `9:16`, Post image `9:16`.
+       - `format == "long"` → Video `16:9` (`1920x1080`), Cover `16:9`, Post image `16:9` (generated from `post_prompt` if provided).
+   - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `post_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
    - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
    - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (each includes `visual_source`, `ken_burns`, `overlays`, `caption_style`, `agent_recipe`):

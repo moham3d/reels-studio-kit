@@ -191,6 +191,7 @@
         <div class="field"><label>Final Video (.mp4)</label><input type="file" id="c_video" accept="video/*"></div>
       </div>
       <div class="form-grid">
+        <div class="field"><label>Format</label><select id="c_format"><option value="reel">Reel (9:16)</option><option value="long">Long Video (16:9)</option></select></div>
         <div class="field"><label>Visual Template Preset</label><select id="c_template"><option value="">-- Choose at runtime --</option></select></div>
         <div class="field"><label>Background Music (BGM)</label><select id="c_bgm"><option value="">No background music</option></select></div>
         <div class="field"><label>BGM Start Offset (sec)</label><input id="c_bgm_offset" type="number" min="0" value="0"></div>
@@ -224,6 +225,11 @@
         <input class="search-input" id="searchInput" placeholder="Search title, ID, category..." oninput="renderGrid()">
       </div>
       <div class="adv-filters">
+        <select class="filter-select" id="fFormat" onchange="renderGrid()">
+          <option value="">All Formats</option>
+          <option value="reel">Reel (9:16)</option>
+          <option value="long">Long Video (16:9)</option>
+        </select>
         <select class="filter-select" id="fCategory" onchange="renderGrid()"><option value="">All Categories</option></select>
         <select class="filter-select" id="fPlatform" onchange="renderGrid()">
           <option value="">All Platforms</option>
@@ -502,6 +508,7 @@
       currentFilter = "all";
       document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.filter === "all"));
       document.getElementById("searchInput").value = "";
+      document.getElementById("fFormat").value = "";
       document.getElementById("fCategory").value = "";
       document.getElementById("fPlatform").value = "";
       document.getElementById("fTemplateFilter").value = "";
@@ -594,12 +601,14 @@
 
     function renderGrid() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const fmtF = document.getElementById("fFormat")?.value || "";
       const cat = document.getElementById("fCategory")?.value || "";
       const plat = document.getElementById("fPlatform")?.value || "";
       const tplF = document.getElementById("fTemplateFilter")?.value || "";
       const sortBy = document.getElementById("fSort")?.value || "updated";
       const filtered = allReels.filter(r => {
         if (currentFilter !== "all" && r.status !== currentFilter) return false;
+        if (fmtF && (r.format || "reel") !== fmtF) return false;
         if (cat && r.category !== cat) return false;
         if (tplF && r.template_id !== tplF) return false;
         if (plat === "yt" && !r.youtube_url) return false;
@@ -632,6 +641,7 @@
           schedHtml = `<div style="font-size:0.78rem;margin-top:4px;color:${isPast ? "var(--success)" : "#a78bfa"}">${isPast ? "✅ Published (Scheduled)" : "🕒 Scheduled"}: ${esc(label)}</div>`;
         }
         const presetBits = [];
+        if ((r.format || "reel") === "long") presetBits.push("🖥️ 16:9 LONG");
         if (r.template_id) presetBits.push(`🎨 ${r.template_id}`);
         if (r.bgm_track) presetBits.push(`🎵 ${r.bgm_track}`);
         const presetHtml = presetBits.length ? `<div style="font-size:0.71rem;color:#7dd3fc;">${esc(presetBits.join(" · "))}</div>` : "";
@@ -678,6 +688,7 @@
       fd.append("script_text", document.getElementById("c_script").value);
       fd.append("thumb_prompt", document.getElementById("c_thumb_prompt").value);
       fd.append("post_prompt", document.getElementById("c_post_prompt").value);
+      fd.append("format", document.getElementById("c_format").value || "reel");
       fd.append("template_id", document.getElementById("c_template").value);
       fd.append("bgm_track", document.getElementById("c_bgm").value);
       fd.append("bgm_offset_sec", document.getElementById("c_bgm_offset").value || "0");
