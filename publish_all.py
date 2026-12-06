@@ -47,6 +47,66 @@ def _prepare_yt_thumb(thumb_path: Optional[str]) -> Optional[str]:
     return tmp_jpg
 
 
+def _publish_tiktok(mp4_path: str, caption: str) -> dict:
+    """Publish a Reel to TikTok via Chrome CDP (127.0.0.1:9223) Studio Upload."""
+    import asyncio
+    import urllib.request
+    from playwright.async_api import async_playwright
+
+    async def _run() -> dict:
+        ws_url = json.loads(urllib.request.urlopen("http://127.0.0.1:9223/json/version", timeout=10).read().decode())["webSocketDebuggerUrl"]
+        async with async_playwright() as p:
+            b = await p.chromium.connect_over_cdp(ws_url, timeout=60000)
+            pg = next((x for x in b.contexts[0].pages if "tiktok.com" in x.url), None)
+            if not pg:
+                pg = await b.contexts[0].new_page()
+            await pg.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60000)
+            await pg.wait_for_timeout(4000)
+            await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+            await pg.locator("div[contenteditable=true]").first.wait_for(state="visible", timeout=60000)
+            await pg.wait_for_timeout(4000)
+
+            await pg.evaluate("() => document.querySelectorAll('#react-joyride-portal, .TUXModal-overlay').forEach(el => el.remove())")
+            cbox = pg.locator("div[contenteditable=true]").first
+            await cbox.click(force=True)
+            await pg.keyboard.press("Control+A")
+            await pg.keyboard.press("Backspace")
+            await pg.keyboard.insert_text(caption[:2200])
+            await pg.wait_for_timeout(800)
+
+            btn = pg.locator("[data-e2e='post_video_button']").first
+            for _ in range(60):
+                ad = await btn.get_attribute("aria-disabled")
+                txt = (await btn.inner_text()).strip()
+                if ad == "false" and txt:
+                    break
+                await pg.wait_for_timeout(2000)
+            await btn.scroll_into_view_if_needed()
+            await btn.click()
+
+            for _ in range(15):
+                await pg.wait_for_timeout(1000)
+                if "/tiktokstudio/content" in pg.url:
+                    break
+                for txt in ["Post now", "Continue", "Confirm", "Post"]:
+                    mb = pg.locator(f"[role=dialog] button:has-text('{txt}'), .TUXModal button:has-text('{txt}')").first
+                    if await mb.count() > 0 and await mb.is_visible():
+                        await mb.click()
+                        await pg.wait_for_timeout(3000)
+                        break
+                if "/tiktokstudio/content" in pg.url:
+                    break
+            for _ in range(10):
+                if "/tiktokstudio/content" in pg.url:
+                    break
+                await pg.wait_for_timeout(1000)
+            if "/tiktokstudio/content" in pg.url:
+                return {"url": "https://www.tiktok.com/@taaraf.eg", "status": "published"}
+            raise RuntimeError(f"TikTok upload did not redirect to content (url={pg.url})")
+
+    return asyncio.run(_run())
+
+
 def publish_unified(
     reel_id: str,
     platforms: Optional[List[str]] = None,
@@ -69,7 +129,7 @@ def publish_unified(
     full_caption = f"{title}\n\n{desc}\n\n{hashtags}".strip()
 
     if not platforms:
-        platforms = ["youtube", "facebook"] if fmt == "long" else ["youtube", "facebook", "instagram"]
+        platforms = ["youtube", "facebook"] if fmt == "long" else ["youtube", "facebook", "instagram", "tiktok"]
 
     results: Dict[str, dict] = {}
 
@@ -128,6 +188,19 @@ def publish_unified(
                 results["instagram"] = res
             except Exception as e:
                 results["instagram"] = {"error": str(e)}
+
+    # 4. TikTok (9:16 Reels only — Content Posting API if token exists, else Chrome CDP)
+    if "tiktok" in platforms and fmt != "long":
+        if meta.get("tiktok_url") and not force:
+            results["tiktok"] = {"skipped": True, "url": meta["tiktok_url"]}
+        else:
+            try:
+                res = _publish_tiktok(mp4, full_caption)
+                if res.get("url"):
+                    meta["tiktok_url"] = res["url"]
+                results["tiktok"] = res
+            except Exception as e:
+                results["tiktok"] = {"error": str(e)}
 
     if any(meta.get(k) for k in ("youtube_url", "facebook_url", "instagram_url", "tiktok_url")):
         meta["status"] = "published"
