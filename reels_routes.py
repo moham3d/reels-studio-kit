@@ -781,6 +781,8 @@ async def api_system_manifest():
             "channels": 2,
             "lead_silence_sec": 0.15,
             "bgm_volume": 0.25,
+            "bgm_generator": "https://www.flowmusic.app/ (CDP 9223)",
+            "bgm_style_rule": "Daf (frame drum) ONLY, ZERO musical instruments; wordless human vocals/humming allowed with NO lyrics.",
         },
         "cover_protocol": {
             "source": "google_flow_from_thumb_prompt_txt",

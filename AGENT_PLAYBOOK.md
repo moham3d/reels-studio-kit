@@ -94,8 +94,11 @@ To prevent choppy audio at the start of the video or caption desync:
    ```
    *(If you prepend `0.15s`, shift every caption timestamp by `+0.15s`!)*
 3. **Align captions using real speech timestamps** (Whisper or `silencedetect` boundaries + `script.txt` text). Never invent arbitrary timings.
-4. **Background Music Library (`static/bgm/` — optional, ask user):**
-   - List available tracks via `GET /reels/api/bgm` (e.g. `Calm-Minimal-Daf-Instrumental-.wav`, plus any user-uploaded tracks).
+4. **Background Music Library (`static/bgm/` + Flow Music `https://www.flowmusic.app/`):**
+   - List existing tracks via `GET /reels/api/bgm` (e.g. `Calm-Minimal-Daf-Instrumental-.wav`, `pharaohs.wav`, `quite_duf.mp3`).
+   - **Generating New Tracks via Flow Music (Chrome CDP `9223`, tab `flowmusic.app`):**
+     - **STRICT RULE (NEVER VIOLATE):** **Daf (frame drum) ONLY — NO musical instruments at all** (no strings, piano, synth, guitar, flute, etc.). Wordless human vocals / humming / choir pads are allowed instead of instruments, with **NO lyrics/words at all**.
+     - Prompt template: `"Minimal daf frame drum rhythm with soft wordless human vocal humming, atmospheric documentary mood, no musical instruments, no strings, no piano, no lyrics"`.
    - Mix the chosen track at a **gentle, audible ambient level (`volume=0.25`)** behind the padded `vo.wav` so the voice remains 100% clear:
      ```bash
      DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 padded_vo.wav)
