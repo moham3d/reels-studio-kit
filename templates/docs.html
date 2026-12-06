@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>دليل النظام والـ API — Reels &amp; Shorts Studio</title>
+  <title>System &amp; API Guide — Reels &amp; Shorts Studio</title>
   <style>
-    :root { --bg:#0b0f19; --card:#131a2a; --border:#24304a; --text:#e2e8f0; --muted:#94a3b8; --primary:#38bdf8; --success:#4ade80; --warn:#fbbf24; }
+    :root { --bg:#0b0f19; --card:#131a2a; --border:#24304a; --text:#e2e8f0; --muted:#94a3b8; --primary:#38bdf8; --success:#4ade80; }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: system-ui, -apple-system, 'Cairo', sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    body { margin:0; font-family: system-ui, -apple-system, 'Plus Jakarta Sans', sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
     .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 18px 60px; }
     header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px; border-bottom:1px solid var(--border); padding-bottom:16px; }
     h1 { margin:0; font-size:1.5rem; }
@@ -15,13 +15,13 @@
     .btn { padding:8px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); text-decoration:none; font-size:0.86rem; cursor:pointer; }
     .btn:hover { border-color:var(--primary); }
     .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:18px; }
-    table { width:100%; border-collapse:collapse; font-size:0.86rem; direction:ltr; text-align:left; }
+    table { width:100%; border-collapse:collapse; font-size:0.86rem; text-align:left; }
     th, td { padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
     th { color:var(--primary); font-weight:700; }
     code, pre { background:#090d16; border:1px solid var(--border); border-radius:8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:0.82rem; }
     code { padding:2px 6px; color:#7dd3fc; }
-    pre { padding:12px 14px; overflow-x:auto; direction:ltr; text-align:left; color:#cbd5e1; margin:10px 0 0; }
-    ul { margin:6px 0 0; padding-right:20px; }
+    pre { padding:12px 14px; overflow-x:auto; color:#cbd5e1; margin:10px 0 0; }
+    ul { margin:6px 0 0; padding-left:20px; }
     li { margin-bottom:6px; }
     .badge { display:inline-block; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:700; background:rgba(56,189,248,0.14); color:var(--primary); }
   </style>
@@ -29,36 +29,36 @@
 <body>
   <div class="wrap">
     <header>
-      <h1>📖 دليل عمل السيرفر — الواجهة والـ API</h1>
+      <h1>📖 System &amp; API Guide — Reels &amp; Shorts Studio</h1>
       <div style="display:flex;gap:10px;">
-        <a class="btn" href="/reels">← العودة للداش بورد</a>
+        <a class="btn" href="/reels">← Back to Dashboard</a>
         <a class="btn" href="/reels/api/system" target="_blank">🔍 System Manifest JSON</a>
       </div>
     </header>
 
     <div class="card">
-      <h2>1. كيف يعمل السيرفر من الواجهة (UI)</h2>
+      <h2>1. How the Studio UI Works</h2>
       <ul>
-        <li><strong>إنشاء ريل جديد (<code>+ New Reel</code>):</strong> اكتب <code>reel_id</code> والعنوان وارفع <code>vo.wav</code> و<code>script.txt</code>، واختر <strong>إعدادات الإنتاج المسبقة (Presets)</strong>: القالب البصري من الـ 9 قوالب، تراك الخلفية الصوتية، توقيت البداية، وضع الغلاف، وخطة النشر.</li>
-        <li><strong>تصفح القوالب (<code>🎨 القوالب</code>):</strong> يعرض الـ 9 قوالب بصور 9:16 حقيقية مع زر لنسخ أمر الوكيل مباشرة.</li>
-        <li><strong>مكتبة الصوتيات (<code>🎵 الصوتيات BGM</code>):</strong> استمع للتراكات المرفوعة، ارفع ملفات <code>.mp3 / .wav</code> جديدة، أو احذف أي تراك بضغطة واحدة.</li>
-        <li><strong>متابعة الجدولة والنشر:</strong> تبويب <code>Scheduled</code> يظهر الريلز المجدولة، وإذا مرّ موعد نشرها تتحول تلقائياً لعلامة <code>✅ اتنشر بالجدولة</code>، مع أزرار تحديث يدوي سريعة داخل صفحة كل ريل.</li>
+        <li><strong>Create New Reel (<code>+ New Reel</code>):</strong> Set <code>reel_id</code>, title, upload <code>vo.wav</code> &amp; <code>script.txt</code>, and pick <strong>Production Presets</strong> (visual template, BGM track, offset, cover mode, and post-render publish plan).</li>
+        <li><strong>Templates Gallery (<code>🎨 Templates</code> in top menu):</strong> Browse all 10 governed 9:16 templates with visual previews, data sources, and one-click agent command copy.</li>
+        <li><strong>BGM Library (<code>🎵 BGM Library</code> in top menu):</strong> Listen to ambient tracks, upload new <code>.mp3 / .wav</code> files, or delete unused tracks.</li>
+        <li><strong>Schedule &amp; Status Tracking:</strong> Use status tabs and advanced filters (Category, Platform, Template, Sort, Search). Scheduled reels whose publish time has passed display <code>✅ Published (Scheduled)</code>.</li>
       </ul>
     </div>
 
     <div class="card">
-      <h2>2. المصادقة والـ API Endpoints الكاملة</h2>
-      <p style="color:var(--muted);font-size:0.9rem;">جميع مسارات <code>/reels/api/*</code> محمية بمفتاح <code>REELS_API_KEY</code> عبر Header <code>X-Api-Key</code> (أو <code>?api_key=...</code> لروابط الملفات والصور).</p>
+      <h2>2. Authentication &amp; REST API Endpoints</h2>
+      <p style="color:var(--muted);font-size:0.9rem;">All <code>/reels/api/*</code> endpoints require <code>REELS_API_KEY</code> via the <code>X-Api-Key</code> header (or <code>?api_key=...</code> for media URLs).</p>
       <table>
         <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/system</code></td><td>Full machine-readable manifest (endpoints, templates, BGM, CDP, audio protocol)</td></tr>
+          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/system</code></td><td>Full machine-readable manifest (endpoints, templates, BGM, CDP, audio &amp; cover protocols)</td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/list</code></td><td>List all reels, stats, assets, and preset metadata</td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/create</code></td><td>Create/upload reel package (multipart form with script, vo, thumb, presets)</td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/{reel_id}</code></td><td>Get single reel metadata + <code>script_text</code> + <code>thumb_prompt_text</code></td></tr>
           <tr><td><span class="badge">PUT</span></td><td><code>/reels/api/{reel_id}</code></td><td>Update metadata, status, <code>scheduled_at</code>, URLs, and Production Presets</td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/upload</code></td><td>Upload/replace <code>vo</code>, <code>script</code>, <code>thumb</code>, <code>video</code></td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/templates</code></td><td>List all 9 visual templates with IDs &amp; preview URLs</td></tr>
+          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/templates</code></td><td>List all 10 governed visual templates with IDs, recipes &amp; preview URLs</td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/bgm</code></td><td>List all background music tracks in <code>static/bgm/</code></td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/bgm/upload</code></td><td>Upload a new BGM track (<code>.mp3/.wav/.m4a/.ogg</code>)</td></tr>
           <tr><td><span class="badge">DELETE</span></td><td><code>/reels/api/bgm/{file_name}</code></td><td>Delete a BGM track</td></tr>
@@ -68,16 +68,16 @@
       </table>
       <pre>curl -s -H "X-Api-Key: $REELS_API_KEY" http://127.0.0.1:8000/reels/api/system | jq .
 curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json" \
-  -d '{"template_id":"editorial-paper","bgm_track":"pharaohs.wav","bgm_offset_sec":"15","publish_mode":"schedule"}' \
+  -d '{"template_id":"flow-images-ken-burns","bgm_track":"pharaohs.wav","bgm_offset_sec":"15","publish_mode":"schedule"}' \
   http://127.0.0.1:8000/reels/api/my-reel</pre>
     </div>
 
     <div class="card">
-      <h2>3. قاعدة العمل السريع للوكلاء (Zero-Q&amp;A Presets)</h2>
+      <h2>3. Preset-First Agent Workflow &amp; Cover Rule</h2>
       <ul>
-        <li>عندما تملأ حقول الـ Preset داخل صفحة الريل (<code>template_id</code>, <code>bgm_track</code>, <code>bgm_offset_sec</code>, <code>cover_mode</code>, <code>publish_mode</code>)، يكفي أن تقول للوكيل: <strong>"رندر فيديو xyz"</strong> وسينفّذ فوراً بناءً على الإعدادات المحفوظة في <code>metadata.json</code>.</li>
-        <li><strong>توليد الغلاف (<code>thumb.jpg</code>):</strong> عند اختيار <code>cover_mode: "regenerate"</code>، يقرأ الوكيل البرومبت من خانة <code>Thumbnail Prompt</code> (<code>thumb_prompt.txt</code>) ويولّد الصورة في <strong>Google Flow</strong> ثم يركّب عليها النصوص العربية بـ <code>make_reel_thumb.py</code>.</li>
-        <li><strong>تجهيز السيرفر من الصفر:</strong> شغّل <code>./install.sh</code>، ثم عدّل <code>.env</code>، وشغّل <code>server.py</code> عبر PM2. التوثيق الكامل للوكلاء موجود في <code>AGENT_PLAYBOOK.md</code> و<code>SKILL.md</code>.</li>
+        <li><strong>Zero-Q&amp;A Presets:</strong> When <code>template_id</code> and <code>publish_mode</code> are already set in <code>metadata.json</code>, agents execute immediately without repeating setup questions.</li>
+        <li><strong>Google Flow Covers:</strong> When <code>cover_mode: "regenerate"</code>, agents read <code>thumb_prompt.txt</code>, generate the 9:16 artwork in Google Flow (CDP <code>9223</code>), and overlay the Arabic hook lines with <code>make_reel_thumb.py</code>.</li>
+        <li><strong>Server Install:</strong> Run <code>./install.sh</code>, set <code>REELS_API_KEY</code> in <code>.env</code>, and start <code>server.py</code> via PM2.</li>
       </ul>
     </div>
   </div>
