@@ -183,6 +183,7 @@
       <div class="form-grid">
         <div class="field"><label>Script Text (optional)</label><textarea id="c_script" rows="3" dir="auto"></textarea></div>
         <div class="field"><label>Thumbnail Prompt (optional)</label><textarea id="c_thumb_prompt" rows="3" dir="auto"></textarea></div>
+        <div class="field"><label>Post Image Prompt (optional)</label><textarea id="c_post_prompt" rows="3" dir="auto"></textarea></div>
       </div>
       <div class="form-grid">
         <div class="field"><label>VO Audio (.wav / .mp3)</label><input type="file" id="c_vo" accept="audio/*"></div>
@@ -676,6 +677,7 @@
       fd.append("hashtags", document.getElementById("c_tags").value);
       fd.append("script_text", document.getElementById("c_script").value);
       fd.append("thumb_prompt", document.getElementById("c_thumb_prompt").value);
+      fd.append("post_prompt", document.getElementById("c_post_prompt").value);
       fd.append("template_id", document.getElementById("c_template").value);
       fd.append("bgm_track", document.getElementById("c_bgm").value);
       fd.append("bgm_offset_sec", document.getElementById("c_bgm_offset").value || "0");

@@ -171,6 +171,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "hook_line2": meta.get("hook_line2", ""),
         "publish_mode": meta.get("publish_mode", "render_only"),
         "publish_platforms": meta.get("publish_platforms", "youtube,facebook"),
+        "post_prompt": meta.get("post_prompt", ""),
         "created_at": meta.get("created_at") or _now_iso(),
         "updated_at": meta.get("updated_at") or _now_iso(),
         "render_job": meta.get("render_job") or {"status": "idle", "message": ""},
@@ -378,6 +379,7 @@ async def api_create_reel(
     hashtags: str = Form("#shorts #reels"),
     script_text: str = Form(""),
     thumb_prompt: str = Form(""),
+    post_prompt: str = Form(""),
     template_id: str = Form(""),
     bgm_track: str = Form(""),
     bgm_offset_sec: str = Form("0"),
@@ -449,6 +451,7 @@ async def api_create_reel(
         ("publish_mode", publish_mode),
         ("publish_platforms", publish_platforms),
         ("scheduled_at", scheduled_at),
+        ("post_prompt", post_prompt),
     ):
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
@@ -672,7 +675,7 @@ async def api_system_manifest():
         "preset_fields": [
             "template_id", "bgm_track", "bgm_offset_sec",
             "cover_mode", "hook_line1", "hook_line2",
-            "publish_mode", "publish_platforms", "scheduled_at",
+            "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
         ],
         "templates": TEMPLATES_CATALOG,
         "bgm_tracks": bgm,
@@ -721,7 +724,7 @@ async def api_update_reel(reel_id: str, request: Request):
         "title", "category", "description", "hashtags", "status",
         "scheduled_at", "youtube_url", "facebook_url", "instagram_url",
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
-        "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
+        "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
     ):
         if key in body and body[key] is not None:
             meta[key] = str(body[key])

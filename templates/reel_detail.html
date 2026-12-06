@@ -154,6 +154,13 @@
           </div>
           <textarea id="f_thumb_prompt" rows="4" dir="auto"></textarea>
         </div>
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label>Post Image Prompt (post_prompt)</label>
+            <button type="button" class="btn" style="padding:3px 9px;font-size:0.74rem;" onclick="copyFieldText('f_post_prompt', this)">📋 Copy Post Prompt</button>
+          </div>
+          <textarea id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt to generate social post image..."></textarea>
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:16px">
@@ -267,6 +274,7 @@
         document.getElementById("f_pub_platforms").value = d.publish_platforms || "youtube,facebook";
         document.getElementById("f_script").value = d.script_text || "";
         document.getElementById("f_thumb_prompt").value = d.thumb_prompt_text || "";
+        document.getElementById("f_post_prompt").value = d.post_prompt || "";
 
         const a = d.assets || {};
         document.getElementById("videoBox").innerHTML = a.video
@@ -287,12 +295,16 @@
       } catch (e) { console.error(e); }
     }
 
-    function copyThumbPrompt(btn) {
-      const txt = document.getElementById("f_thumb_prompt").value || "";
+    function copyFieldText(id, btn) {
+      const txt = document.getElementById(id).value || "";
       navigator.clipboard?.writeText(txt);
       const orig = btn.textContent;
       btn.textContent = "✓ Copied";
       setTimeout(() => btn.textContent = orig, 1500);
+    }
+
+    function copyThumbPrompt(btn) {
+      copyFieldText("f_thumb_prompt", btn);
     }
 
     function setStatusQuick(st) {
@@ -322,6 +334,7 @@
         publish_platforms: document.getElementById("f_pub_platforms").value,
         script_text: document.getElementById("f_script").value,
         thumb_prompt_text: document.getElementById("f_thumb_prompt").value,
+        post_prompt: document.getElementById("f_post_prompt").value,
       };
       const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`, {
         method: "PUT",
