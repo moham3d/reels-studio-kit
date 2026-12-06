@@ -58,10 +58,12 @@ Before starting any task, read:
      - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
      - `split-compare` — VS comparison cards with animated counters.
      - `pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus` — Cheerful colorful HyperFrames palettes.
-3. **Cover (`thumb.jpg`):** Keep existing `thumb.jpg` (`cover_mode: "keep"`) or regenerate (`cover_mode: "regenerate"`):
-   - Read `thumb_prompt.txt` (`thumb_prompt_text` from `GET /reels/api/{reel_id}`).
-   - Generate the `9:16` cover art in the open **Google Flow** tab (`http://127.0.0.1:9223`) using `thumb_prompt.txt` (fallback to `title` only if `thumb_prompt.txt` is empty).
-   - Download it and render the final `1080x1920` gold-gradient Arabic cover with `make_reel_thumb.py` using `hook_line1` and `hook_line2`.
+3. **Cover (`thumb.jpg` — STRICTLY GOOGLE FLOW, NEVER LOCAL/REMOTION):**
+   - **HARD BAN:** NEVER generate cover backgrounds with Remotion, HyperFrames, local HTML/SVG, or solid colors.
+   - Keep existing `thumb.jpg` (`cover_mode: "keep"`) OR regenerate (`cover_mode: "regenerate"`):
+     1. Read `thumb_prompt.txt` (`thumb_prompt_text` from `GET /reels/api/{reel_id}`).
+     2. Generate the `9:16` cover art in the open **Google Flow** tab (`http://127.0.0.1:9223`) using `thumb_prompt.txt` (fallback to `title` only if `thumb_prompt.txt` is empty) and download it to `cover_bg.jpg`.
+     3. Pass `cover_bg.jpg` to `make_reel_thumb.py` with `hook_line1` and `hook_line2` to render the final `1080x1920` gold-gradient Arabic cover `data/reels/{reel_id}/thumb.jpg`.
 4. **Post-Render Action:** Render only (review first), Publish now, or Schedule (exact date & time in `Africa/Cairo` timezone) on YouTube (`@taaraf_eg`) and/or Facebook (`taaraf.eg`).
 
 ---
