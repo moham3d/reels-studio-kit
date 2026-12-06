@@ -85,6 +85,7 @@
         <button class="btn btn-primary" onclick="saveReel()">💾 Save Changes</button>
         <button class="btn btn-warning" onclick="renderReel()">🎞️ Render (Viedit)</button>
         <button class="btn btn-success" onclick="publishYoutube()">▶ Publish YouTube (Public)</button>
+        <button class="btn btn-primary" onclick="publishAll()">🚀 Publish All (YT + FB + IG)</button>
         <button class="btn" onclick="copyFbAndOpen()">📘 Post to FB Page</button>
         <button class="btn btn-danger" onclick="deleteReel()">🗑️ Delete</button>
       </div>
@@ -401,6 +402,16 @@
       if (!res.ok) { setMsg(data.error || "Render error", true); return; }
       setMsg("Rendering in background... refreshing in 10s");
       setTimeout(loadReel, 10000);
+    }
+
+    async function publishAll() {
+      if (!confirm("Publish this video across YouTube, Facebook, and Instagram?")) return;
+      setMsg("Publishing to YouTube + Facebook + Instagram...");
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/publish/all`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { setMsg(data.error || "Unified publish failed", true); return; }
+      setMsg("Published across platforms ✓");
+      loadReel();
     }
 
     async function publishYoutube() {

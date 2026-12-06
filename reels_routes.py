@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -149,7 +150,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
 
     status = meta.get("status") or ""
     if not status:
-        if meta.get("youtube_url") or meta.get("facebook_url"):
+        if meta.get("youtube_url") or meta.get("facebook_url") or meta.get("instagram_url") or meta.get("tiktok_url"):
             status = "published"
         elif assets["video"]:
             status = "rendered"
@@ -157,6 +158,15 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
             status = "ready"
         else:
             status = "draft"
+    elif status == "scheduled" and meta.get("scheduled_at"):
+        try:
+            dt = datetime.fromisoformat(meta["scheduled_at"])
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt <= datetime.now(timezone.utc):
+                status = "published"
+        except Exception:
+            pass
 
     return {
         "reel_id": reel_id,
@@ -354,10 +364,11 @@ async def reel_detail_page(reel_id: str):
 # ==================== API ENDPOINTS (API KEY PROTECTED) ====================
 
 @router.get("/reels/api/list")
-async def api_list_reels(format: Optional[str] = None):
+async def api_list_reels(format: Optional[str] = None, status: Optional[str] = None):
     filter_fmt = _normalize_format(format) if format and format.strip() else None
+    filter_status = status.strip().lower() if status and status.strip() else None
     reels = []
-    counts = {"draft": 0, "ready": 0, "rendered": 0, "published": 0}
+    counts = {"draft": 0, "ready": 0, "rendered": 0, "scheduled": 0, "published": 0}
     if os.path.isdir(REELS_BASE):
         for entry in os.listdir(REELS_BASE):
             rdir = os.path.join(REELS_BASE, entry)
@@ -366,9 +377,11 @@ async def api_list_reels(format: Optional[str] = None):
             meta = _load_meta(entry)
             if filter_fmt and meta.get("format", "reel") != filter_fmt:
                 continue
-            reels.append(meta)
             st = meta["status"]
             counts[st] = counts.get(st, 0) + 1
+            if filter_status and st != filter_status:
+                continue
+            reels.append(meta)
 
     reels.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
     return {
@@ -410,6 +423,7 @@ async def api_create_reel(
     publish_mode: str = Form("render_only"),
     publish_platforms: str = Form("youtube,facebook"),
     scheduled_at: str = Form(""),
+    force: bool = Form(False),
     vo_file: Optional[UploadFile] = File(None),
     script_file: Optional[UploadFile] = File(None),
     thumb_prompt_file: Optional[UploadFile] = File(None),
@@ -418,6 +432,20 @@ async def api_create_reel(
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
+    if os.path.isdir(rdir) and not force:
+        cur_st = _load_meta(slug).get("status", "")
+        has_media_or_script = bool(
+            (script_file and script_file.filename)
+            or script_text.strip()
+            or (vo_file and vo_file.filename)
+            or (video_file and video_file.filename)
+        )
+        if cur_st in ("published", "scheduled") and has_media_or_script:
+            return Response(
+                content=json.dumps({"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite media/script."}),
+                status_code=409,
+                media_type="application/json",
+            )
     os.makedirs(rdir, exist_ok=True)
 
     if script_file and script_file.filename:
@@ -480,7 +508,8 @@ async def api_create_reel(
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
     existing["format"] = _normalize_format(format if format.strip() else existing.get("format"))
-    existing["status"] = ""  # recompute from assets
+    if existing.get("status") not in ("published", "scheduled"):
+        existing["status"] = ""  # recompute from assets
     saved = _save_meta(slug, existing)
 
     return {
@@ -846,9 +875,18 @@ async def api_upload_reel_asset(
     reel_id: str,
     kind: str = Form(...),  # vo | script | thumb_prompt | thumb | video
     file: UploadFile = File(...),
+    force: bool = Form(False),
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
+    if os.path.isdir(rdir) and not force and kind in ("vo", "script", "video"):
+        cur_st = _load_meta(slug).get("status", "")
+        if cur_st in ("published", "scheduled"):
+            return Response(
+                content=json.dumps({"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite {kind}."}),
+                status_code=409,
+                media_type="application/json",
+            )
     if not os.path.isdir(rdir):
         os.makedirs(rdir, exist_ok=True)
 
@@ -1038,3 +1076,30 @@ async def api_render_reel(reel_id: str):
 
     asyncio.create_task(_run_render())
     return {"status": "started", "reel": _load_meta(slug)}
+
+
+@router.post("/reels/api/{reel_id}/publish/all")
+async def api_publish_all(reel_id: str, request: Request):
+    """Unified multi-platform publish (YouTube + Facebook + Instagram) via publish_all.py."""
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isfile(os.path.join(rdir, "final.mp4")):
+        return Response(
+            content=json.dumps({"error": "No final.mp4 found. Render the video first."}),
+            status_code=400,
+            media_type="application/json",
+        )
+    platforms = None
+    force = False
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            if isinstance(body.get("platforms"), list) and body["platforms"]:
+                platforms = [str(x).strip().lower() for x in body["platforms"] if str(x).strip()]
+            force = bool(body.get("force", False))
+    except Exception:
+        pass
+
+    import publish_all
+    results = await asyncio.to_thread(publish_all.publish_unified, slug, platforms, "public", force)
+    return {"status": "ok", "results": results, "reel": _load_meta(slug)}
