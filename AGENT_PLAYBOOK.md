@@ -195,5 +195,6 @@ Verify `final.mp4` with `ffprobe` (`1080x1920`, `h264`, `aac`, expected duration
 - **Metadata completeness:** Always include Arabic title, full description, hashtags, and `thumb.jpg` (where supported).
 - **YouTube (`@taaraf_eg`):** Use `youtube_upload.py` (`credentials/yt_token.json`) or the open YouTube Studio tab via CDP `9223`.
 - **Facebook (`https://www.facebook.com/taaraf.eg/`):** Use the open Facebook tab via CDP `9223` (`facebook.com/reels/create/`).
+- **TikTok (`https://www.tiktok.com/@taaraf.eg`):** Use the open TikTok tab via CDP `9223` (`tiktok.com/tiktokstudio/upload`), single-video upload/schedule only (for `format == "reel"`).
 - **Sync Reels Studio immediately after:**
-  `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`.
+  `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`, `tiktok_url`.

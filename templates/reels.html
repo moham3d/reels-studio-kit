@@ -220,7 +220,7 @@
         <div class="field"><label>Cover Hook Line 1 (optional)</label><input id="c_hook1" dir="auto" placeholder="Line 1"></div>
         <div class="field"><label>Cover Hook Line 2 (optional)</label><input id="c_hook2" dir="auto" placeholder="Line 2"></div>
         <div class="field"><label>Post-Render Action</label><select id="c_pub_mode"><option value="render_only">Render only (review first)</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
-        <div class="field"><label>Target Platforms</label><select id="c_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option></select></div>
+        <div class="field"><label>Target Platforms</label><select id="c_pub_platforms"><option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option><option value="tiktok">TikTok only</option></select></div>
         <div class="field"><label>Scheduled At (ISO, optional)</label><input id="c_scheduled_at" placeholder="2026-12-07T14:00:00+02:00"></div>
       </div>
       <div style="display:flex;gap:10px;align-items:center">
@@ -254,6 +254,7 @@
           <option value="">All Platforms</option>
           <option value="yt">YouTube ✓</option>
           <option value="fb">Facebook ✓</option>
+          <option value="tt">TikTok ✓</option>
           <option value="none">Unpublished</option>
         </select>
         <select class="filter-select" id="fTemplateFilter" onchange="renderGrid()"><option value="">All Templates</option></select>
@@ -639,7 +640,8 @@
         if (tplF && r.template_id !== tplF) return false;
         if (plat === "yt" && !r.youtube_url) return false;
         if (plat === "fb" && !r.facebook_url) return false;
-        if (plat === "none" && (r.youtube_url || r.facebook_url)) return false;
+        if (plat === "tt" && !r.tiktok_url) return false;
+        if (plat === "none" && (r.youtube_url || r.facebook_url || r.tiktok_url)) return false;
         if (q) {
           const hay = `${r.reel_id} ${r.title} ${r.category}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -693,7 +695,7 @@
                   <span class="pill ${a.video ? "ok" : ""}">${a.video ? "✓ Video" : "Video"}</span>
                 </div>
                 <div class="card-foot">
-                  <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + Number(r.youtube_views || r.views).toLocaleString() : ""}</span>
+                  <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${r.tiktok_url ? "TT ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + Number(r.youtube_views || r.views).toLocaleString() : ""}</span>
                   <span style="color:var(--primary);font-weight:700;">Open →</span>
                 </div>
               </div>

@@ -168,6 +168,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "youtube_url": meta.get("youtube_url", ""),
         "facebook_url": meta.get("facebook_url", ""),
         "instagram_url": meta.get("instagram_url", ""),
+        "tiktok_url": meta.get("tiktok_url", ""),
         "scheduled_at": meta.get("scheduled_at", ""),
         "views": meta.get("views", 0),
         "youtube_views": meta.get("youtube_views", 0),
@@ -773,6 +774,7 @@ async def api_system_manifest():
         "platforms": {
             "youtube": "@taaraf_eg",
             "facebook": "https://www.facebook.com/taaraf.eg/",
+            "tiktok": "https://www.tiktok.com/@taaraf.eg",
         },
         "audio_protocol": {
             "sample_rate": 48000,
@@ -812,7 +814,7 @@ async def api_update_reel(reel_id: str, request: Request):
 
     for key in (
         "title", "category", "description", "hashtags", "status",
-        "scheduled_at", "youtube_url", "facebook_url", "instagram_url",
+        "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
         "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
         "art_style", "caption_style", "audience_tone",

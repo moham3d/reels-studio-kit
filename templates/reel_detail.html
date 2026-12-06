@@ -126,7 +126,10 @@
           <div class="field"><label>YouTube URL</label><input id="f_yt" placeholder="https://youtube.com/watch?v=..."></div>
           <div class="field"><label>Facebook URL</label><input id="f_fb" placeholder="https://www.facebook.com/Taaraf.ar/reels/"></div>
         </div>
-        <div class="field"><label>Instagram URL</label><input id="f_ig" placeholder="https://www.instagram.com/reels/"></div>
+        <div class="row2">
+          <div class="field"><label>Instagram URL</label><input id="f_ig" placeholder="https://www.instagram.com/reels/"></div>
+          <div class="field"><label>TikTok URL</label><input id="f_tt" placeholder="https://www.tiktok.com/@taaraf.eg/video/..."></div>
+        </div>
         <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:12px;">
           <strong style="font-size:0.9rem;color:var(--primary);">⚙️ Production Presets</strong>
           <div class="row2" style="margin-top:10px;">
@@ -167,7 +170,7 @@
           </div>
           <div class="row2">
             <div class="field"><label>Post-Render Action</label><select id="f_pub_mode"><option value="render_only">Render only</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
-            <div class="field"><label>Target Platforms</label><select id="f_pub_platforms"><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option></select></div>
+            <div class="field"><label>Target Platforms</label><select id="f_pub_platforms"><option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option><option value="tiktok">TikTok only</option></select></div>
           </div>
         </div>
         <div class="field"><label>Script (script.txt)</label><textarea id="f_script" rows="10" dir="auto"></textarea></div>
@@ -288,6 +291,7 @@
           });
         } catch (e) {}
         document.getElementById("f_ig").value = d.instagram_url || "";
+        document.getElementById("f_tt").value = d.tiktok_url || "";
         document.getElementById("f_format").value = d.format || "reel";
         document.getElementById("f_template").value = d.template_id || "";
         document.getElementById("f_art_style").value = d.art_style || "";
@@ -352,6 +356,7 @@
         youtube_url: document.getElementById("f_yt").value,
         facebook_url: document.getElementById("f_fb").value,
         instagram_url: document.getElementById("f_ig").value,
+        tiktok_url: document.getElementById("f_tt").value,
         format: document.getElementById("f_format").value || "reel",
         template_id: document.getElementById("f_template").value,
         art_style: document.getElementById("f_art_style").value,
