@@ -193,6 +193,25 @@
       <div class="form-grid">
         <div class="field"><label>Format</label><select id="c_format"><option value="reel">Reel (9:16)</option><option value="long">Long Video (16:9)</option></select></div>
         <div class="field"><label>Visual Template Preset</label><select id="c_template"><option value="">-- Choose at runtime --</option></select></div>
+        <div class="field"><label>Art Style (Flow Visuals)</label><select id="c_art_style">
+          <option value="">Auto (match topic)</option>
+          <option value="dramatic-period">Dramatic Period (Sepia/Hyper-real)</option>
+          <option value="cinematic-realistic">Cinematic Realistic (35mm)</option>
+          <option value="ink-sketch">Ink &amp; Charcoal Sketch</option>
+          <option value="vintage-painting">Vintage Oil Painting</option>
+          <option value="stylized-3d">Stylized 3D Cinematic</option>
+          <option value="minimal-editorial">Minimal Editorial Vector</option>
+        </select></div>
+        <div class="field"><label>Caption Style</label><select id="c_caption_style">
+          <option value="cairo_bottom_pop">Cairo Bottom Pop (Boxed)</option>
+          <option value="editorial_inline_no_box">Editorial Inline (No Box)</option>
+          <option value="none">No Burned-in Captions</option>
+        </select></div>
+        <div class="field"><label>Audience Tone</label><select id="c_audience_tone">
+          <option value="curious-documentary">Curious Documentary</option>
+          <option value="dramatic-story">Dramatic Storytelling</option>
+          <option value="fast-punchy">Fast &amp; Punchy</option>
+        </select></div>
         <div class="field"><label>Background Music (BGM)</label><select id="c_bgm"><option value="">No background music</option></select></div>
         <div class="field"><label>BGM Start Offset (sec)</label><input id="c_bgm_offset" type="number" min="0" value="0"></div>
         <div class="field"><label>Cover Mode</label><select id="c_cover_mode"><option value="keep">Keep existing thumb.jpg</option><option value="regenerate">Regenerate via Google Flow</option></select></div>
@@ -690,6 +709,9 @@
       fd.append("post_prompt", document.getElementById("c_post_prompt").value);
       fd.append("format", document.getElementById("c_format").value || "reel");
       fd.append("template_id", document.getElementById("c_template").value);
+      fd.append("art_style", document.getElementById("c_art_style").value);
+      fd.append("caption_style", document.getElementById("c_caption_style").value);
+      fd.append("audience_tone", document.getElementById("c_audience_tone").value);
       fd.append("bgm_track", document.getElementById("c_bgm").value);
       fd.append("bgm_offset_sec", document.getElementById("c_bgm_offset").value || "0");
       fd.append("cover_mode", document.getElementById("c_cover_mode").value);

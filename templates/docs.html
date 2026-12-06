@@ -75,7 +75,8 @@ curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json
     <div class="card">
       <h2>3. Preset-First Agent Workflow &amp; Cover Rule</h2>
       <ul>
-        <li><strong>Zero-Q&amp;A Presets:</strong> When <code>template_id</code> and <code>publish_mode</code> are already set in <code>metadata.json</code>, agents execute immediately without repeating setup questions.</li>
+        <li><strong>Zero-Q&amp;A Presets:</strong> When <code>format</code>, <code>template_id</code>, <code>art_style</code>, <code>caption_style</code>, <code>audience_tone</code>, and <code>publish_mode</code> are set in <code>metadata.json</code>, agents execute immediately without repeating setup questions.</li>
+      <li><strong>Cohesive Visual Art Direction (<code>art_style</code>):</strong> Agents pull the prompt suffix from <code>GET /reels/api/system</code> (<code>dramatic-period</code>, <code>cinematic-realistic</code>, <code>ink-sketch</code>, <code>vintage-painting</code>, <code>stylized-3d</code>, <code>minimal-editorial</code>) and inject it into every Google Flow scene prompt.</li>
         <li><strong>Google Flow Covers:</strong> When <code>cover_mode: "regenerate"</code>, agents read <code>thumb_prompt.txt</code>, generate the 9:16 artwork in Google Flow (CDP <code>9223</code>), and overlay the Arabic hook lines with <code>make_reel_thumb.py</code>.</li>
         <li><strong>Server Install:</strong> Run <code>./install.sh</code>, set <code>REELS_API_KEY</code> in <code>.env</code>, and start <code>server.py</code> via PM2.</li>
       </ul>

@@ -52,7 +52,13 @@ Before starting any task, read:
      - **NEVER** hardcode `9:16`. Always derive orientation, cover aspect ratio, and post image aspect ratio from `format`:
        - `format == "reel"` → Video `9:16` (`1080x1920`), Cover `9:16`, Post image `9:16`.
        - `format == "long"` → Video `16:9` (`1920x1080`), Cover `16:9`, Post image `16:9` (generated from `post_prompt` if provided).
-   - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `post_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
+   - **Art Style (`art_style` — Visual Direction for Google Flow):**
+     - Fetch `art_styles` from `GET /reels/api/system` (`dramatic-period`, `cinematic-realistic`, `ink-sketch`, `vintage-painting`, `stylized-3d`, `minimal-editorial`).
+     - Always inject the matching `art_style` suffix + derived orientation (`Vertical 9:16` vs `Landscape 16:9`) + `no text, no watermark` into **every** Google Flow scene prompt so all scenes share one cohesive visual identity!
+   - **Caption Style (`caption_style`) & Tone (`audience_tone`):**
+     - `caption_style`: `cairo_bottom_pop` (default), `editorial_inline_no_box`, or `none`.
+     - `audience_tone`: `curious-documentary`, `dramatic-story`, or `fast-punchy`.
+   - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `art_style`, `caption_style`, `audience_tone`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `post_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
    - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
    - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (each includes `visual_source`, `ken_burns`, `overlays`, `caption_style`, `agent_recipe`):

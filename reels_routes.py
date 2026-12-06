@@ -180,6 +180,9 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_mode": meta.get("publish_mode", "render_only"),
         "publish_platforms": meta.get("publish_platforms", "youtube,facebook"),
         "post_prompt": meta.get("post_prompt", ""),
+        "art_style": meta.get("art_style", ""),
+        "caption_style": meta.get("caption_style", "cairo_bottom_pop"),
+        "audience_tone": meta.get("audience_tone", "curious-documentary"),
         "format": _normalize_format(meta.get("format")),
         "aspect_ratio": _derived_aspect(_normalize_format(meta.get("format"))),
         "created_at": meta.get("created_at") or _now_iso(),
@@ -393,6 +396,9 @@ async def api_create_reel(
     script_text: str = Form(""),
     thumb_prompt: str = Form(""),
     post_prompt: str = Form(""),
+    art_style: str = Form(""),
+    caption_style: str = Form("cairo_bottom_pop"),
+    audience_tone: str = Form("curious-documentary"),
     format: str = Form("reel"),
     template_id: str = Form(""),
     bgm_track: str = Form(""),
@@ -466,6 +472,9 @@ async def api_create_reel(
         ("publish_platforms", publish_platforms),
         ("scheduled_at", scheduled_at),
         ("post_prompt", post_prompt),
+        ("art_style", art_style),
+        ("caption_style", caption_style),
+        ("audience_tone", audience_tone),
     ):
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
@@ -659,6 +668,16 @@ TEMPLATES_CATALOG = [
 ]
 
 
+ART_STYLES = {
+    "dramatic-period": "hyper-realistic period illustration, desaturated sepia-and-brown cinematic grade, strong rim light, high contrast, atmospheric depth",
+    "cinematic-realistic": "photorealistic 35mm documentary photography, natural textures, dramatic volumetric lighting, shallow depth of field",
+    "ink-sketch": "hand-drawn ink and charcoal editorial sketch on warm textured paper, fine cross-hatching, classic illustration",
+    "vintage-painting": "classic museum oil painting style, rich visible brushstrokes, dramatic chiaroscuro lighting",
+    "stylized-3d": "stylized 3D cinematic render, soft studio rim light, rich textures, atmospheric lighting",
+    "minimal-editorial": "clean flat 2D editorial vector illustration, muted earthy tones, crisp dark ink outlines",
+}
+
+
 @router.get("/reels/api/templates")
 async def api_list_templates():
     return {"templates": TEMPLATES_CATALOG}
@@ -688,10 +707,11 @@ async def api_system_manifest():
             "system_manifest": "GET /reels/api/system",
         },
         "preset_fields": [
-            "format", "template_id", "bgm_track", "bgm_offset_sec",
-            "cover_mode", "hook_line1", "hook_line2",
+            "format", "template_id", "art_style", "caption_style", "audience_tone",
+            "bgm_track", "bgm_offset_sec", "cover_mode", "hook_line1", "hook_line2",
             "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
         ],
+        "art_styles": ART_STYLES,
         "format_rules": {
             "default": "reel",
             "reel": {"aspect_ratio": "9:16", "dimensions": "1080x1920", "cover_aspect": "9:16", "post_image_aspect": "9:16"},
@@ -745,6 +765,7 @@ async def api_update_reel(reel_id: str, request: Request):
         "scheduled_at", "youtube_url", "facebook_url", "instagram_url",
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
         "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
+        "art_style", "caption_style", "audience_tone",
     ):
         if key in body and body[key] is not None:
             meta[key] = str(body[key])
