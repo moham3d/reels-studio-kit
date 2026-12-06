@@ -76,6 +76,7 @@ curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json
       <h2>3. قاعدة العمل السريع للوكلاء (Zero-Q&amp;A Presets)</h2>
       <ul>
         <li>عندما تملأ حقول الـ Preset داخل صفحة الريل (<code>template_id</code>, <code>bgm_track</code>, <code>bgm_offset_sec</code>, <code>cover_mode</code>, <code>publish_mode</code>)، يكفي أن تقول للوكيل: <strong>"رندر فيديو xyz"</strong> وسينفّذ فوراً بناءً على الإعدادات المحفوظة في <code>metadata.json</code>.</li>
+        <li><strong>توليد الغلاف (<code>thumb.jpg</code>):</strong> عند اختيار <code>cover_mode: "regenerate"</code>، يقرأ الوكيل البرومبت من خانة <code>Thumbnail Prompt</code> (<code>thumb_prompt.txt</code>) ويولّد الصورة في <strong>Google Flow</strong> ثم يركّب عليها النصوص العربية بـ <code>make_reel_thumb.py</code>.</li>
         <li><strong>تجهيز السيرفر من الصفر:</strong> شغّل <code>./install.sh</code>، ثم عدّل <code>.env</code>، وشغّل <code>server.py</code> عبر PM2. التوثيق الكامل للوكلاء موجود في <code>AGENT_PLAYBOOK.md</code> و<code>SKILL.md</code>.</li>
       </ul>
     </div>

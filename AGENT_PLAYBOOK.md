@@ -58,7 +58,10 @@ Before starting any task, read:
      - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
      - `split-compare` — VS comparison cards with animated counters.
      - `pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus` — Cheerful colorful HyperFrames palettes.
-3. **Cover (`thumb.jpg`):** Keep existing `thumb.jpg` or regenerate with `make_reel_thumb.py` (ask/confirm 2 short Arabic hook lines).
+3. **Cover (`thumb.jpg`):** Keep existing `thumb.jpg` (`cover_mode: "keep"`) or regenerate (`cover_mode: "regenerate"`):
+   - Read `thumb_prompt.txt` (`thumb_prompt_text` from `GET /reels/api/{reel_id}`).
+   - Generate the `9:16` cover art in the open **Google Flow** tab (`http://127.0.0.1:9223`) using `thumb_prompt.txt` (fallback to `title` only if `thumb_prompt.txt` is empty).
+   - Download it and render the final `1080x1920` gold-gradient Arabic cover with `make_reel_thumb.py` using `hook_line1` and `hook_line2`.
 4. **Post-Render Action:** Render only (review first), Publish now, or Schedule (exact date & time in `Africa/Cairo` timezone) on YouTube (`@taaraf_eg`) and/or Facebook (`taaraf.eg`).
 
 ---

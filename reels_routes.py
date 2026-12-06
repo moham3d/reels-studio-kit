@@ -687,6 +687,11 @@ async def api_system_manifest():
             "lead_silence_sec": 0.15,
             "bgm_volume": 0.25,
         },
+        "cover_protocol": {
+            "source": "google_flow_from_thumb_prompt_txt",
+            "renderer": "make_reel_thumb.py",
+            "fallback": "keep existing thumb.jpg when cover_mode=keep",
+        },
     }
 
 
