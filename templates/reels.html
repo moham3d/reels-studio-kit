@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Reels & Shorts Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg: #0b0f19;
@@ -20,8 +23,8 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: 'Cairo', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top right, #111c33 0%, var(--bg) 55%);
       color: var(--text);
       min-height: 100vh;
       padding: 20px 16px;
@@ -82,27 +85,37 @@
       background: var(--surface); border: 1px solid var(--border); color: var(--text);
       padding: 8px 10px; border-radius: 6px; font-size: 0.86rem; font-family: inherit;
     }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 14px; }
     .reel-card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 15px; display: flex; flex-direction: column; gap: 10px;
-      text-decoration: none; color: inherit; transition: transform 0.12s, border-color 0.15s;
+      background: rgba(17, 24, 39, 0.88); border: 1px solid var(--border); border-radius: 14px;
+      padding: 13px; display: flex; flex-direction: column; gap: 10px;
+      text-decoration: none; color: inherit; transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .reel-card:hover { border-color: var(--primary); transform: translateY(-2px); }
+    .reel-card:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: 0 10px 26px rgba(2, 6, 23, 0.45); }
+    .reel-split { display: flex; gap: 13px; align-items: stretch; flex: 1; }
+    .reel-thumb-box {
+      width: 86px; min-width: 86px; aspect-ratio: 9 / 16; border-radius: 10px;
+      background: #070b14; border: 1px solid rgba(255,255,255,0.08);
+      overflow: hidden; display: flex; align-items: center; justify-content: center;
+      color: var(--muted); font-size: 1.4rem;
+    }
+    .reel-thumb-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .reel-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
     .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .reel-title { font-size: 1rem; font-weight: 700; line-height: 1.35; }
-    .reel-id { font-size: 0.76rem; color: var(--muted); font-family: monospace; }
+    .reel-title { font-size: 0.96rem; font-weight: 700; line-height: 1.4; }
+    .reel-id { font-size: 0.72rem; color: var(--muted); font-family: 'JetBrains Mono', monospace; word-break: break-all; }
     .badge {
-      font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.68rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
       text-transform: uppercase; white-space: nowrap;
     }
     .badge-draft { background: rgba(156,163,175,0.16); color: #d1d5db; }
     .badge-ready { background: rgba(56,189,248,0.16); color: var(--primary); }
     .badge-rendered { background: rgba(245,158,11,0.18); color: var(--warning); }
+    .badge-scheduled { background: rgba(167,139,250,0.18); color: #c4b5fd; }
     .badge-published { background: rgba(16,185,129,0.18); color: var(--success); }
-    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 5px; }
     .pill {
-      font-size: 0.72rem; padding: 3px 8px; border-radius: 6px;
+      font-size: 0.68rem; padding: 2px 7px; border-radius: 6px;
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
     }
     .pill.ok { color: var(--success); border-color: rgba(16,185,129,0.4); }
@@ -307,7 +320,7 @@
           const cmd = `اعمل الفيديو بقالب ${t.id}`;
           return `
             <div class="reel-card" style="cursor:default;">
-              <img src="${t.preview_url}" alt="${esc(t.name)}" style="width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
+              <img src="${t.preview_url}" alt="${esc(t.name)}" style="height:220px;width:auto;max-width:100%;aspect-ratio:9/16;object-fit:contain;border-radius:10px;border:1px solid var(--border);margin:0 auto 8px;background:#070b14;">
               <div class="reel-title" dir="auto">${esc(t.name)}</div>
               <div class="reel-id" style="margin-bottom:6px;">ID: <code>${esc(t.id)}</code></div>
               <div style="font-size:0.84rem;color:var(--text);line-height:1.5;margin-bottom:8px;" dir="auto">${esc(t.desc)}</div>
@@ -495,27 +508,36 @@
           const label = !isNaN(dt) ? dt.toLocaleString("en-GB", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : r.scheduled_at;
           schedHtml = `<div style="font-size:0.78rem;margin-top:4px;color:${isPast ? "var(--success)" : "#a78bfa"}">${isPast ? "✅ اتنشر بالجدولة" : "🕒 مجدول"}: ${esc(label)}</div>`;
         }
+        const presetBits = [];
+        if (r.template_id) presetBits.push(`🎨 ${r.template_id}`);
+        if (r.bgm_track) presetBits.push(`🎵 ${r.bgm_track}`);
+        const presetHtml = presetBits.length ? `<div style="font-size:0.71rem;color:#7dd3fc;">${esc(presetBits.join(" · "))}</div>` : "";
         return `
           <a class="reel-card" href="/reels/${encodeURIComponent(r.reel_id)}">
-            ${a.thumb ? `<img src="/reels/files/${encodeURIComponent(r.reel_id)}/thumb.jpg?api_key=${encodeURIComponent(getKey())}" alt="${esc(r.title)}" onerror="this.style.display='none'" style="width:100%;height:180px;object-fit:cover;border-radius:8px;margin-bottom:8px;">` : ""}
-            <div class="card-top">
-              <div>
-                <div class="reel-title" dir="auto">${esc(r.title)}</div>
-                <div class="reel-id">${esc(r.reel_id)}${r.category ? " · " + esc(r.category) : ""}</div>
-                ${schedHtml}
+            <div class="reel-split">
+              <div class="reel-thumb-box">
+                ${a.thumb ? `<img src="/reels/files/${encodeURIComponent(r.reel_id)}/thumb.jpg?api_key=${encodeURIComponent(getKey())}" alt="${esc(r.title)}" onerror="this.parentElement.innerHTML='🎬'">` : "🎬"}
               </div>
-              <span class="badge badge-${esc(r.status)}">${esc(r.status)}</span>
-            </div>
-            <div class="pills">
-              <span class="pill ${a.vo ? "ok" : ""}">${a.vo ? "✓ VO" : "No VO"}</span>
-              <span class="pill ${a.script ? "ok" : ""}">${a.script ? "✓ Script" : "No Script"}</span>
-              <span class="pill ${a.thumb_prompt ? "ok" : ""}">${a.thumb_prompt ? "✓ Prompt" : "No Prompt"}</span>
-              <span class="pill ${a.thumb ? "ok" : ""}">${a.thumb ? "✓ Thumb" : "No Thumb"}</span>
-              <span class="pill ${a.video ? "ok" : ""}">${a.video ? "✓ Video" : "No Video"}</span>
-            </div>
-            <div class="card-foot">
-              <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${r.instagram_url ? "IG ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + (r.youtube_views || r.views) : ""}</span>
-              <span style="color:var(--primary)">Open →</span>
+              <div class="reel-body">
+                <div class="card-top">
+                  <div class="reel-title" dir="auto">${esc(r.title)}</div>
+                  <span class="badge badge-${esc(r.status)}">${esc(r.status)}</span>
+                </div>
+                <div class="reel-id">${esc(r.reel_id)}${r.category ? " · " + esc(r.category) : ""}</div>
+                ${presetHtml}
+                ${schedHtml}
+                <div class="pills">
+                  <span class="pill ${a.vo ? "ok" : ""}">${a.vo ? "✓ VO" : "VO"}</span>
+                  <span class="pill ${a.script ? "ok" : ""}">${a.script ? "✓ Script" : "Script"}</span>
+                  <span class="pill ${a.thumb_prompt ? "ok" : ""}">${a.thumb_prompt ? "✓ Prompt" : "Prompt"}</span>
+                  <span class="pill ${a.thumb ? "ok" : ""}">${a.thumb ? "✓ Thumb" : "Thumb"}</span>
+                  <span class="pill ${a.video ? "ok" : ""}">${a.video ? "✓ Video" : "Video"}</span>
+                </div>
+                <div class="card-foot">
+                  <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + Number(r.youtube_views || r.views).toLocaleString() : ""}</span>
+                  <span style="color:var(--primary);font-weight:700;">Open →</span>
+                </div>
+              </div>
             </div>
           </a>
         `;
