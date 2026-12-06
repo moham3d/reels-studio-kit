@@ -86,13 +86,7 @@ To prevent choppy audio at the start of the video or caption desync:
    ffprobe -v error -show_entries format=duration:stream=sample_rate,channels,codec_name -of default=noprint_wrappers=1 data/reels/{reel_id}/vo.wav
    ffmpeg -i data/reels/{reel_id}/vo.wav -af "silencedetect=noise=-35dB:d=0.35" -f null - 2>&1 | grep silence_
    ```
-2. **Never trim `0.0s` aggressively.** If speech starts immediately at `0.00s` (causing Remotion `<Audio>` to clip the first syllable), prepend `0.15s` clean silence and standardize to `48kHz` stereo PCM (`pcm_s16le`) before placing in `work/brolls/vo.wav`:
-   ```bash
-   ffmpeg -y -f lavfi -t 0.15 -i anullsrc=r=48000:cl=stereo -i data/reels/{reel_id}/vo.wav \
-     -filter_complex "[0:a][1:a]concat=n=2:v=0:a=1,aresample=48000" -c:a pcm_s16le \
-     data/viedit_projects/{reel_id}/work/brolls/vo.wav
-   ```
-   *(If you prepend `0.15s`, shift every caption timestamp by `+0.15s`!)*
+2. **Tighten dead silences & pad `0.15s` lead-in:** If `vo.wav` has long pauses (`>= 0.30s` detected by `silencedetect`), extract speech windows and re-concatenate with a crisp `0.10s` natural breath gap between segments + `0.15s` lead-in silence at `48kHz` stereo `pcm_s16le` so Remotion `<Audio>` never clips the first syllable and the video has zero dead air. Always map captions onto the **tightened** speech timeline!
 3. **Align captions using real speech timestamps** (Whisper or `silencedetect` boundaries + `script.txt` text). Never invent arbitrary timings.
 4. **Background Music Library (`static/bgm/` + Flow Music `https://www.flowmusic.app/`):**
    - List existing tracks via `GET /reels/api/bgm` (e.g. `Calm-Minimal-Daf-Instrumental-.wav`, `pharaohs.wav`, `quite_duf.mp3`).
