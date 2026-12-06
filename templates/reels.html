@@ -47,13 +47,19 @@
     .btn:hover, .nav-link:hover { border-color: var(--primary); }
     .btn-primary { background: var(--primary); color: #08101c; border-color: var(--primary); }
     .btn-primary:hover { opacity: 0.92; }
-    .auth-bar {
-      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px;
     }
-    .auth-bar input {
-      flex: 1; min-width: 220px; background: var(--surface); border: 1px solid var(--border);
-      color: var(--text); padding: 8px 12px; border-radius: 6px; font-size: 0.88rem;
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .modal-card input {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      padding: 10px 12px; border-radius: 8px; font-size: 0.9rem; width: 100%;
     }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
     .stat-card {
@@ -92,14 +98,14 @@
       text-decoration: none; color: inherit; transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .reel-card:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: 0 10px 26px rgba(2, 6, 23, 0.45); }
-    .reel-split { display: flex; gap: 13px; align-items: stretch; flex: 1; }
+    .reel-split { display: flex; gap: 14px; align-items: flex-start; flex: 1; }
     .reel-thumb-box {
-      width: 86px; min-width: 86px; aspect-ratio: 9 / 16; border-radius: 10px;
+      width: 92px; min-width: 92px; height: 164px; border-radius: 10px;
       background: #070b14; border: 1px solid rgba(255,255,255,0.08);
       overflow: hidden; display: flex; align-items: center; justify-content: center;
-      color: var(--muted); font-size: 1.4rem;
+      color: var(--muted); font-size: 1.4rem; flex-shrink: 0;
     }
-    .reel-thumb-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .reel-thumb-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .reel-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
     .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
     .reel-title { font-size: 0.96rem; font-weight: 700; line-height: 1.4; }
@@ -133,14 +139,24 @@
       <div class="nav-links">
         <a class="nav-link" href="/reels/docs">📖 دليل النظام والـ API</a>
         <button class="btn btn-primary" onclick="toggleCreate()">+ New Reel</button>
+        <button class="btn" id="loginBtn" onclick="openLoginModal()">🔑 Login</button>
+        <button class="btn" id="logoutBtn" style="display:none;color:var(--danger);border-color:rgba(239,68,68,0.4);" onclick="logoutKey()">🚪 Logout</button>
       </div>
     </header>
 
-    <div class="auth-bar" id="authBar">
-      <span style="font-size:0.84rem;color:var(--muted)">API Key:</span>
-      <input type="password" id="apiKeyInput" placeholder="Enter gateway API key (saved in browser)">
-      <button class="btn btn-primary" onclick="saveKey()">Unlock</button>
-      <span id="authStatus" class="msg"></span>
+    <div class="modal-backdrop" id="loginModal" onclick="if(event.target===this) closeLoginModal()">
+      <div class="modal-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>🔑 تسجيل الدخول (API Key)</strong>
+          <button type="button" class="btn" style="padding:4px 10px;" onclick="closeLoginModal()">✕</button>
+        </div>
+        <input type="password" id="apiKeyInput" placeholder="Enter gateway API key" onkeydown="if(event.key==='Enter') saveKey()">
+        <span id="authStatus" class="msg"></span>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn" onclick="closeLoginModal()">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="saveKey()">Unlock</button>
+        </div>
+      </div>
     </div>
 
     <div class="panel" id="createPanel">
@@ -219,10 +235,30 @@
     function getKey() {
       return localStorage.getItem(KEY_STORAGE) || "";
     }
+    function setLoggedInUI(isIn) {
+      document.getElementById("loginBtn").style.display = isIn ? "none" : "inline-flex";
+      document.getElementById("logoutBtn").style.display = isIn ? "inline-flex" : "none";
+    }
+    function openLoginModal() {
+      document.getElementById("apiKeyInput").value = getKey();
+      document.getElementById("authStatus").textContent = "";
+      document.getElementById("loginModal").classList.add("open");
+      setTimeout(() => document.getElementById("apiKeyInput").focus(), 50);
+    }
+    function closeLoginModal() {
+      document.getElementById("loginModal").classList.remove("open");
+    }
     function saveKey() {
       const val = document.getElementById("apiKeyInput").value.trim();
       localStorage.setItem(KEY_STORAGE, val);
       loadReels();
+    }
+    function logoutKey() {
+      localStorage.removeItem(KEY_STORAGE);
+      allReels = [];
+      setLoggedInUI(false);
+      document.getElementById("statsBar").innerHTML = "";
+      document.getElementById("reelsGrid").innerHTML = `<div style="color:var(--muted);padding:24px;">سجّل الدخول بالمفتاح من زر <strong>🔑 Login</strong> بالأعلى لعرض الريلز.</div>`;
     }
     function toggleCreate() {
       document.getElementById("createPanel").classList.toggle("open");
@@ -423,11 +459,13 @@
       headers["X-Api-Key"] = getKey();
       const res = await fetch(url, { ...opts, headers });
       if (res.status === 401) {
+        setLoggedInUI(false);
         document.getElementById("authStatus").textContent = "Invalid or missing API Key";
+        openLoginModal();
         throw new Error("Unauthorized");
       }
-      document.getElementById("authStatus").textContent = "Unlocked ✓";
-      document.getElementById("authStatus").style.color = "var(--success)";
+      setLoggedInUI(true);
+      closeLoginModal();
       return res;
     }
 
@@ -461,9 +499,9 @@
 
     async function loadReels() {
       const k = getKey();
-      document.getElementById("apiKeyInput").value = k;
       if (!k) {
-        document.getElementById("authStatus").textContent = "Enter API Key to load reels";
+        setLoggedInUI(false);
+        document.getElementById("reelsGrid").innerHTML = `<div style="color:var(--muted);padding:24px;">سجّل الدخول بالمفتاح من زر <strong>🔑 Login</strong> بالأعلى لعرض الريلز.</div>`;
         return;
       }
       loadPresetOptions();
