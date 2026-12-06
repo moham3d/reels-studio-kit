@@ -409,16 +409,23 @@
           const cmd = `Use template ${t.id}`;
           return `
             <div class="reel-card" style="cursor:default;">
-              <img src="${t.preview_url}" alt="${esc(t.name)}" style="height:220px;width:auto;max-width:100%;aspect-ratio:9/16;object-fit:contain;border-radius:10px;border:1px solid var(--border);margin:0 auto 8px;background:#070b14;">
-              <div class="reel-title" dir="auto">${esc(t.name)}</div>
-              <div class="reel-id" style="margin-bottom:6px;">ID: <code>${esc(t.id)}</code></div>
-              <div style="font-size:0.84rem;color:var(--text);line-height:1.5;margin-bottom:8px;" dir="auto">${esc(t.desc)}</div>
+              <img src="${t.preview_url}" alt="${esc(t.name)}" style="height:260px;width:auto;max-width:100%;aspect-ratio:9/16;object-fit:contain;border-radius:10px;border:1px solid var(--border);margin:0 auto 8px;background:#070b14;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <div class="reel-title">${esc(t.name)}</div>
+                ${t.example_reel ? `<a href="/reels/${encodeURIComponent(t.example_reel)}" style="font-size:0.72rem;color:var(--primary);text-decoration:none;white-space:nowrap;">▶ Watch Example</a>` : ""}
+              </div>
+              <div class="reel-id" style="margin-bottom:4px;">ID: <code>${esc(t.id)}</code></div>
+              <div style="font-size:0.82rem;color:var(--text);line-height:1.45;margin-bottom:6px;">${esc(t.desc)}</div>
+              <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.74rem;display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+                <div><strong style="color:var(--primary);">🔤 Font:</strong> ${esc(t.font_spec || "")}</div>
+                <div><strong style="color:var(--primary);">💬 Captions:</strong> ${esc(t.caption_spec || t.caption_style || "")}</div>
+                <div><strong style="color:var(--primary);">🎞️ Motion:</strong> ${esc(t.motion_spec || "")}</div>
+                <div><strong style="color:var(--primary);">🎯 Best for:</strong> ${esc(t.best_for || "")}</div>
+              </div>
               <div class="pills" style="margin-bottom:8px;">
                 <span class="pill ok">Source: ${esc(t.visual_source || "")}</span>
                 <span class="pill">Ken Burns: ${t.ken_burns ? "Yes" : "No"}</span>
-                <span class="pill">Caption: ${esc(t.caption_style || "")}</span>
               </div>
-              <div style="font-size:0.75rem;color:var(--muted);margin-bottom:10px;line-height:1.4;">📋 ${esc(t.agent_recipe || t.tools)}</div>
               <div style="margin-top:auto;display:flex;gap:8px;align-items:center;">
                 <button type="button" class="btn btn-primary" style="width:100%;font-size:0.82rem;" onclick="copyTplCmd('${cmd}', this)">📋 Copy Agent Command</button>
               </div>
