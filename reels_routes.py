@@ -578,6 +578,23 @@ async def api_delete_bgm(file_name: str):
 
 TEMPLATES_CATALOG = [
     {
+        "id": "smart-hybrid",
+        "name": "المخرج الذكي المدمج (Smart Hybrid Studio)",
+        "desc": "Adaptive beat-by-beat director combining ALL Viedit engines: Google Flow/AI visuals, Remotion 16 motionOverlays, HyperFrames, Stickman, VFX, Paper/Whoosh SFX, and 8 Arabic fonts.",
+        "tools": "Google Flow + Remotion motionOverlays + HyperFrames + Stickman + VFX + Paper SFX + 8 Arabic Fonts",
+        "visual_source": "hybrid_multi_engine",
+        "ken_burns": True,
+        "overlays": ["motionOverlays[] (editorial-cover, stat-counter, donut-chart, explainer-flow, timeline-era, progress-steps, quote-highlight)", "brolls (Flow video/images)", "hyperframes", "stickman-broll", "vfx-overlay"],
+        "caption_style": "editorial / word-pill / karaoke-pill",
+        "example_reel": "",
+        "font_spec": "8 Arabic Fonts: cairo, amiri, tajawal, ibm-plex, changa, lalezar, playpen, markazi",
+        "caption_spec": "Adaptive (Editorial Inline or Word-Pill · Solid PaintOrder)",
+        "motion_spec": "Beat-by-beat mix: Flow/AI hooks + Remotion SVG charts + Stickman/Flow + Paper/Whoosh SFX",
+        "best_for": "Flagship viral Reels & 16:9 Documentaries with maximum visual variety",
+        "agent_recipe": "1) Pick matching Arabic font (amiri for history/parchment, tajawal/ibm-plex for science/medical, lalezar/changa for high-energy hooks) -> 2) Mix per-beat: Flow/AI brolls for real scenes + Remotion motionOverlays[] for stats/charts/timelines/steps + stickman/vfx where expressive -> 3) Sync paper-turn/whoosh/pop SFX -> 4) Render via viedit.",
+        "preview_url": "/reels/templates-assets/smart-hybrid.png",
+    },
+    {
         "id": "flow-images-ken-burns",
         "name": "Flow Images + Ken Burns",
         "desc": "5 custom 9:16 (or 16:9) Google Flow images animated smoothly with Ken Burns zoom/pan + VFX hook card.",

@@ -4,12 +4,21 @@ import type { CaptionSegment, CaptionStyle } from "../types.js";
 
 const ARABIC_RE = /[\u0600-\u06FF]/;
 
-const FONT_FAMILIES: Record<string, string> = {
+export const FONT_FAMILIES: Record<string, string> = {
   playpen: "'Playpen Sans Arabic', 'Cairo', system-ui, sans-serif",
   cairo: "'Cairo', 'Playpen Sans Arabic', system-ui, sans-serif",
   markazi: "'Markazi Text', 'Cairo', serif",
+  amiri: "'Amiri', 'Markazi Text', serif",
+  tajawal: "'Tajawal', 'Cairo', system-ui, sans-serif",
+  "ibm-plex": "'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif",
+  changa: "'Changa', 'Cairo', system-ui, sans-serif",
+  lalezar: "'Lalezar', 'Cairo', system-ui, sans-serif",
   system: "'Segoe UI', 'Tahoma', system-ui, sans-serif",
 };
+
+export function resolveFontFamily(font?: string): string {
+  return FONT_FAMILIES[font ?? "cairo"] ?? FONT_FAMILIES.cairo;
+}
 
 export interface CaptionsProps {
   captions: CaptionSegment[];
@@ -39,6 +48,21 @@ export const Captions: React.FC<CaptionsProps> = ({
       : "",
     fontUrls.markazi
       ? `@font-face { font-family: 'Markazi Text'; src: url('${fontUrls.markazi}') format('truetype'); font-weight: 400 700; }`
+      : "",
+    fontUrls.amiri
+      ? `@font-face { font-family: 'Amiri'; src: url('${fontUrls.amiri}') format('truetype'); font-weight: 400 900; }`
+      : "",
+    fontUrls.tajawal
+      ? `@font-face { font-family: 'Tajawal'; src: url('${fontUrls.tajawal}') format('truetype'); font-weight: 400 900; }`
+      : "",
+    fontUrls["ibm-plex"]
+      ? `@font-face { font-family: 'IBM Plex Sans Arabic'; src: url('${fontUrls["ibm-plex"]}') format('truetype'); font-weight: 400 900; }`
+      : "",
+    fontUrls.changa
+      ? `@font-face { font-family: 'Changa'; src: url('${fontUrls.changa}') format('truetype'); font-weight: 200 900; }`
+      : "",
+    fontUrls.lalezar
+      ? `@font-face { font-family: 'Lalezar'; src: url('${fontUrls.lalezar}') format('truetype'); font-weight: 400 900; }`
       : "",
   ]
     .filter(Boolean)

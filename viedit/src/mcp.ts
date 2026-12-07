@@ -82,7 +82,7 @@ export const CREATOR_QA_CHECKLIST = [
   "Cut transitions (cutTransition): none, fade, slide-*, wipe-*, flip-*, cube-*, clock-wipe, iris, push-cut, whip-blur, zoom-crossfade, or flash-cut?",
   "Camera motion & Remotion effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
   "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, stickman, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
-  "Captions: font (playpen, cairo, markazi, system), preset (boxed, clean-shadow, word-pill, neon), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
+  "Captions: font (playpen, cairo, markazi, amiri, tajawal, ibm-plex, changa, lalezar, system), preset (boxed, clean-shadow, word-pill, neon, editorial), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
   "Color preset: clean, warm, cinematic, crisp, vibrant, moody, teal-orange, vintage, bw, or none?",
   "Audio & SFX (autoSfx / sfx / voiceover / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, background music with auto-ducking, or ElevenLabs voiceover / custom SFX / generated music / voice isolation / Scribe captions?",
   "Retention & finishing kit: top/bottom progressBar, brandBadge handle/watermark, ctaEndCard, scannable qrUrl overlay, or extra callout moments?",
@@ -143,6 +143,18 @@ export function createVieditMcpServer(): McpServer {
         captionPresets: CaptionPresetSchema.options,
         captionAnimations: CaptionAnimationSchema.options,
         motionTemplates: MotionTemplateTypeSchema.options,
+        smartHybridTemplate: {
+          id: "smart-hybrid",
+          name: "Smart Hybrid Studio",
+          description: "Do not lock to a single visual engine. Combine Google Flow/AI brolls[], Remotion motionOverlays[] (16 templates), hyperframes[], stickman-broll, vfx-overlay, 8 Arabic fonts, and paper-turn/whoosh SFX beat-by-beat.",
+          previewUrl: "/reels/templates-assets/smart-hybrid.png",
+          recommendedFontsByTopic: {
+            history_parchment: ["amiri", "markazi"],
+            science_medical_data: ["tajawal", "ibm-plex", "cairo"],
+            hooks_viral_energetic: ["lalezar", "changa"],
+            casual_storytelling: ["playpen", "cairo"],
+          },
+        },
         motionTemplateCatalog: [
           { id: "editorial-cover", name: "Editorial Cover", description: "Magazine/newspaper masthead cover with animated rules and bold headline.", previewUrl: "/reels/templates-assets/remotion-editorial-cover.png" },
           { id: "chapter-title", name: "Chapter Title", description: "Section divider with kicker badge, expanding accent rule, and subtitle.", previewUrl: "/reels/templates-assets/remotion-editorial-cover.png" },

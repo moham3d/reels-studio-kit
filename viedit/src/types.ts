@@ -190,6 +190,11 @@ export const CaptionFontSchema = z.enum([
   "playpen",
   "cairo",
   "markazi",
+  "amiri",
+  "tajawal",
+  "ibm-plex",
+  "changa",
+  "lalezar",
   "system",
 ]);
 
@@ -337,6 +342,7 @@ export const MotionOverlaySchema = z
     theme: z.enum(["editorial", "dark", "custom"]).default("editorial"),
     transparent: z.boolean().default(false),
     rtl: z.boolean().default(true),
+    font: CaptionFontSchema.optional(),
     title: z.string().optional(),
     subtitle: z.string().optional(),
     kicker: z.string().optional(),

@@ -191,6 +191,11 @@ function resolveBundledFonts(): Record<string, string> {
     playpen: path.join(fontsDir, "PlaypenSansArabic[wght].ttf"),
     cairo: path.join(fontsDir, "cairo-arabic.woff2"),
     markazi: path.join(fontsDir, "MarkaziText[wght].ttf"),
+    amiri: path.join(fontsDir, "Amiri-Bold.ttf"),
+    tajawal: path.join(fontsDir, "Tajawal-Bold.ttf"),
+    "ibm-plex": path.join(fontsDir, "IBMPlexSansArabic-Bold.ttf"),
+    changa: path.join(fontsDir, "Changa-Variable.ttf"),
+    lalezar: path.join(fontsDir, "Lalezar-Regular.ttf"),
   };
   const out: Record<string, string> = {};
   for (const [key, p] of Object.entries(candidates)) {

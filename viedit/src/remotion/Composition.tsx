@@ -17,7 +17,7 @@ import type {
   TakeCut,
   VideoEffectType,
 } from "../types.js";
-import { Captions } from "./Captions.js";
+import { Captions, resolveFontFamily } from "./Captions.js";
 import { MotionOverlayRenderer } from "./MotionTemplates.js";
 import {
   BrandBadgeOverlay,
@@ -193,7 +193,10 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
             from={from}
             durationInFrames={durationInFrames}
           >
-            <MotionOverlayRenderer overlay={mo} />
+            <MotionOverlayRenderer
+              overlay={mo}
+              fontFamily={resolveFontFamily(mo.font ?? plan.captionStyle?.font ?? "cairo")}
+            />
           </Sequence>
         );
       });
