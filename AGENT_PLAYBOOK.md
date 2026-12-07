@@ -62,10 +62,12 @@ Before starting any task, read:
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
    - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
    - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (each includes `visual_source`, `ken_burns`, `overlays`, `caption_style`, `agent_recipe`):
+     - `smart-hybrid` — **Recommended Adaptive Director**: Beat-by-beat mix of Google Flow/AI `brolls[]`, Remotion 16 `motionOverlays[]`, HyperFrames, Stickman, VFX, 8 Arabic fonts (`cairo`, `amiri`, `tajawal`, `ibm-plex`, `changa`, `lalezar`, `playpen`, `markazi`), and `paper-turn`/`paper-rustle` SFX.
+     - `remotion-editorial-motion`, `remotion-data-viz`, `remotion-timeline-flow`, `remotion-editorial-cover` — Native Remotion 16-template suite (`editorial-cover`, `chapter-title`, `stat-counter`, `comparison-chart`, `bar-chart`, `donut-chart`, `progress-steps`, `quote-highlight`, `subscribe-cta`, `timeline-era`, `funnel-chart`, `bullet-chart`, `explainer-flow`, `lower-third`, `grid-bg`, `bokeh-bg`) on real aged parchment/papyrus or dark theme, with `editorial` caption preset (`paintOrder: "stroke fill"`, `strokeWidth: 0`).
      - `flow-images-ken-burns` — 5 `9:16` images generated in Google Flow (CDP 9223) + `ffmpeg zoompan` (`visuals.mp4`) + `hook_card` + Cairo captions.
      - `ken-burns-hybrid` — Google Flow `9:16` images + Ken Burns + Stickman + Stat Counters.
      - `cinematic-flow` — `9:16` Google Flow Veo video B-rolls + Viedit VFX + Cairo captions.
-     - `editorial-paper` — Warm cream paper (`#EFE9D8`), double ink border, subtle grid, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
+     - `editorial-paper` — Warm parchment paper, double ink border, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
      - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
      - `split-compare` — VS comparison cards with animated counters.
      - `pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus` — Cheerful colorful HyperFrames palettes.
