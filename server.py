@@ -38,7 +38,7 @@ async def auth_middleware(request: Request, call_next):
         return await call_next(request)
 
     is_reels_html = (
-        (path == "/reels" or path.startswith("/reels/"))
+        (path in ("/reels", "/videos") or path.startswith(("/reels/", "/videos/")))
         and not path.startswith(("/reels/api/", "/reels/files/"))
         and request.method in ("GET", "HEAD")
     )
