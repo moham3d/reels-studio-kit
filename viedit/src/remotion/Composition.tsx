@@ -18,6 +18,7 @@ import type {
   VideoEffectType,
 } from "../types.js";
 import { Captions } from "./Captions.js";
+import { MotionOverlayRenderer } from "./MotionTemplates.js";
 import {
   BrandBadgeOverlay,
   buildVideoEffects,
@@ -175,8 +176,33 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
     return isSpeaking ? base * duckRatio : base;
   };
 
+  const renderMotionLayer = (
+    layer: "background" | "below-captions" | "above-captions"
+  ) =>
+    plan.motionOverlays
+      .filter((m) => (m.layer ?? "below-captions") === layer)
+      .map((mo, idx) => {
+        const from = Math.max(0, Math.round(mo.startSec * fps));
+        const durationInFrames = Math.max(
+          1,
+          Math.round((mo.endSec - mo.startSec) * fps)
+        );
+        return (
+          <Sequence
+            key={`motion-${layer}-${idx}-${mo.template}`}
+            from={from}
+            durationInFrames={durationInFrames}
+          >
+            <MotionOverlayRenderer overlay={mo} />
+          </Sequence>
+        );
+      });
+
   return (
     <AbsoluteFill style={{ background: plan.backgroundColor ?? "#000000" }}>
+      {/* Native Remotion motion templates (background layer) */}
+      {renderMotionLayer("background")}
+
       {/* Main talking-head cuts (supports @remotion/transitions & camera motion) */}
       {timeline.scheduledCuts.length > 0 ? (
         <AbsoluteFill style={{ filter: filterCss }}>
@@ -336,12 +362,18 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
           );
         })}
 
+      {/* Native Remotion motion templates (below captions) */}
+      {renderMotionLayer("below-captions")}
+
       {/* Captions */}
       <Captions
         captions={plan.captions}
         captionStyle={plan.captionStyle}
         fontUrls={fontUrls}
       />
+
+      {/* Native Remotion motion templates (above captions) */}
+      {renderMotionLayer("above-captions")}
 
       {/* HyperFrames overlays (above captions) */}
       {plan.hyperframes

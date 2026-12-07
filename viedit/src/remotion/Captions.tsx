@@ -162,20 +162,23 @@ export const Captions: React.FC<CaptionsProps> = ({
         : { bottom: 180 };
 
   const isCleanShadow = styleCfg.preset === "clean-shadow";
+  const isEditorial = styleCfg.preset === "editorial";
   const isWordPillPreset =
     styleCfg.preset === "word-pill" || styleCfg.animation === "karaoke-pill";
   const isNeon = styleCfg.preset === "neon";
 
   const containerBg =
-    isCleanShadow || styleCfg.preset === "word-pill"
+    isCleanShadow || isEditorial || styleCfg.preset === "word-pill"
       ? "transparent"
       : styleCfg.backgroundColor;
 
   const textShadowCss = isNeon
     ? `0 0 18px ${styleCfg.highlightColor}, 0 3px 14px rgba(0,0,0,0.9)`
-    : isCleanShadow
-      ? `0 4px 18px ${styleCfg.strokeColor}, 0 2px 6px rgba(0,0,0,0.95)`
-      : "0 2px 10px rgba(0, 0, 0, 0.65)";
+    : isEditorial
+      ? `0 2px 8px ${styleCfg.strokeColor}`
+      : isCleanShadow
+        ? `0 4px 18px ${styleCfg.strokeColor}, 0 2px 6px rgba(0,0,0,0.95)`
+        : "0 2px 10px rgba(0, 0, 0, 0.65)";
 
   const effectiveStrokeWidth =
     styleCfg.strokeWidth > 0 ? styleCfg.strokeWidth : isCleanShadow ? 2 : 0;
@@ -235,6 +238,7 @@ export const Captions: React.FC<CaptionsProps> = ({
               effectiveStrokeWidth > 0
                 ? `${effectiveStrokeWidth}px ${styleCfg.strokeColor}`
                 : undefined,
+            paintOrder: "stroke fill",
             fontFamily: FONT_FAMILIES[styleCfg.font] ?? FONT_FAMILIES.playpen,
             maxWidth: "100%",
             wordBreak: "break-word",

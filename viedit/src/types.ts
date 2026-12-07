@@ -212,6 +212,7 @@ export const CaptionPresetSchema = z.enum([
   "clean-shadow",
   "word-pill",
   "neon",
+  "editorial",
 ]);
 
 export type CaptionPreset = z.infer<typeof CaptionPresetSchema>;
@@ -303,6 +304,50 @@ export const CtaEndCardSchema = z.object({
 
 export type CtaEndCardConfig = z.infer<typeof CtaEndCardSchema>;
 
+export const MotionTemplateTypeSchema = z.enum([
+  "stat-counter",
+  "comparison-chart",
+  "bar-chart",
+  "donut-chart",
+  "progress-steps",
+  "quote-highlight",
+  "subscribe-cta",
+  "grid-bg",
+  "bokeh-bg",
+  "chapter-title",
+]);
+
+export const MotionOverlaySchema = z
+  .object({
+    template: MotionTemplateTypeSchema,
+    startSec: z.number().nonnegative(),
+    endSec: z.number().positive(),
+    layer: z
+      .enum(["background", "below-captions", "above-captions"])
+      .default("below-captions"),
+    placement: z
+      .enum(["top", "center", "bottom", "fullscreen"])
+      .default("center"),
+    theme: z.enum(["editorial", "dark", "custom"]).default("editorial"),
+    transparent: z.boolean().default(false),
+    rtl: z.boolean().default(true),
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    kicker: z.string().optional(),
+    metric: z.string().optional(),
+    highlightText: z.string().optional(),
+    items: z.array(z.string()).optional(),
+    values: z.array(z.number()).optional(),
+    bgColor: z.string().optional(),
+    accentColor: z.string().optional(),
+    inkColor: z.string().optional(),
+  })
+  .refine((m) => m.endSec > m.startSec, {
+    message: "MotionOverlay endSec must be greater than startSec.",
+  });
+
+export type MotionOverlay = z.infer<typeof MotionOverlaySchema>;
+
 const EditPlanBaseSchema = z.object({
   aspectPreset: AspectPresetSchema.optional(),
   width: z.number().int().positive().optional(),
@@ -318,6 +363,7 @@ const EditPlanBaseSchema = z.object({
   cuts: z.array(TakeCutSchema).default([]),
   brolls: z.array(BrollOverlaySchema).default([]),
   hyperframes: z.array(HyperframeOverlaySchema).default([]),
+  motionOverlays: z.array(MotionOverlaySchema).default([]),
   captions: z.array(CaptionSegmentSchema).default([]),
   captionStyle: CaptionStyleSchema.optional(),
   sfx: z.array(SfxEventSchema).default([]),
@@ -336,10 +382,11 @@ export const EditPlanSchema = EditPlanBaseSchema.refine(
     p.cuts.length > 0 ||
     p.brolls.length > 0 ||
     p.hyperframes.length > 0 ||
+    p.motionOverlays.length > 0 ||
     Boolean(p.ctaEndCard),
   {
     message:
-      "EditPlan must include at least one cut, broll, hyperframe scene, or ctaEndCard.",
+      "EditPlan must include at least one cut, broll, hyperframe scene, motionOverlay, or ctaEndCard.",
   }
 ).transform((p) => {
   const presetDims = p.aspectPreset

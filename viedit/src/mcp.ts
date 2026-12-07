@@ -46,6 +46,7 @@ import {
   ColorPresetSchema,
   CutTransitionTypeSchema,
   EditPlanSchema,
+  MotionTemplateTypeSchema,
   TakeCutSchema,
   VideoEffectTypeSchema,
 } from "./types.js";
@@ -141,6 +142,7 @@ export function createVieditMcpServer(): McpServer {
         captionFonts: CaptionFontSchema.options,
         captionPresets: CaptionPresetSchema.options,
         captionAnimations: CaptionAnimationSchema.options,
+        motionTemplates: MotionTemplateTypeSchema.options,
         bundledSfx: [
           "whoosh-in",
           "whoosh-out",

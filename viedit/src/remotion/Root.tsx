@@ -19,6 +19,7 @@ const DEFAULT_PLAN: EditPlan = {
   cuts: [{ clip: "sample.mp4", startSec: 0, endSec: 5, volume: 1, speed: 1 }],
   brolls: [],
   hyperframes: [],
+  motionOverlays: [],
   captions: [],
   sfx: [],
 };
