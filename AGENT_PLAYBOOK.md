@@ -17,7 +17,7 @@ Before starting any task, read:
 - **Project Root:** `/home/ubuntu/reels-studio-kit`
 - **Python Venv:** `/home/ubuntu/reels-studio-kit/.venv/bin/python`
 - **Reels Studio Server:** PM2 process `reels-studio` (`http://127.0.0.1:8000/reels`, public `https://app.digitexc.com/reels`).
-- **API Key:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header (or `?api_key=...` query parameter for media URLs).
+- **API Key:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header. The key is not accepted in query strings; browsers use an HttpOnly media-session cookie (`POST /reels/api/session`) for `/reels/files/*` media tags.
 - **Reels Data Directory:** `/home/ubuntu/reels-studio-kit/data/reels/{reel_id}/`
   - Contains: `metadata.json`, `script.txt`, `thumb_prompt.txt`, `vo.wav`, `thumb.jpg`, `final.mp4`.
 - **Viedit Projects Directory:** `/home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/`

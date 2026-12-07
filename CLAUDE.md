@@ -48,7 +48,9 @@ There are no Python tests and no linter config; Python is verified via the runni
 
 `server.py` loads `.env` into `os.environ` with `setdefault`, then wraps everything in an HTTP auth middleware:
 
-- Accepted credentials: `Authorization: Bearer <key>`, `X-Api-Key`, or `?api_key=` / `?apiKey=`, matched against `REELS_API_KEY`.
+- Accepted credentials: `Authorization: Bearer <key>` or `X-Api-Key`, matched against `REELS_API_KEY`. The key is **not** accepted in query strings.
+- Browser media tags (`<img>`/`<video>`/`<audio>`) cannot send headers, so `POST /reels/api/session` exchanges the key for an HttpOnly, HMAC-signed session cookie (`reels_session.py`). The cookie is accepted only for `GET`/`HEAD` under `/reels/files/*`, never for API/MCP calls. `DELETE /reels/api/session` clears it.
+- Failed credentials are rate-limited per client IP (`rate_limit.py`, 30 per 5 minutes). Expensive REST/MCP endpoints (render, review, voiceover, publish, Copy Motion, AI provider tests) are also limited.
 - OAuth 2.1 access tokens (minted by `reels_oauth.py`) are accepted **only** on `/reels/mcp`; REST API routes remain API-key only.
 - Public: `/`, `/health`, `OPTIONS`, all `/.well-known/*` and `/oauth/*` routes, and GET/HEAD requests under `/reels/` or `/videos/` **except** `/reels/api/*` and `/reels/files/*`. This means `/reels/bgm/*`, `/reels/fonts/*`, `/reels/templates-assets/*` are served without a key.
 - Everything else, including `/reels/mcp`, requires a credential. A 401 from `/reels/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"`, which is how OAuth clients discover the authorization server.
@@ -113,11 +115,14 @@ Rules:
 
 - `.env` is auto-restricted to `0600` at startup; `credentials/` is `0700` with `0600` files; `data/` is `0700`; `data/ai_providers.json`, `data/audio_settings.json`, and `data/oauth/oauth_store.json` are `0600`. None are tracked by git.
 - `server.py` refuses to start if `REELS_API_KEY` is empty or a template placeholder.
-- API/MCP auth: `X-Api-Key`, `Authorization: Bearer`, or raw `Authorization`. OAuth access tokens are accepted only on `/reels/mcp`. `?api_key=`/`?apiKey=` is accepted **only** for `/reels/files/*` media; API/MCP calls must use a header or OAuth.
+- API/MCP auth: `X-Api-Key`, `Authorization: Bearer`, or raw `Authorization`. OAuth access tokens are accepted only on `/reels/mcp`. Protected media uses the signed session cookie from `POST /reels/api/session`; the API key is never accepted in a query string.
+- Rate limiting (`rate_limit.py`) is in-memory and single-process: failed auth is capped per IP, and expensive endpoints are capped per bucket. Limits reset on restart.
+- Uvicorn access logs mask secret-bearing query parameters (`_RedactQuerySecrets` in `server.py`), so a stale client that sends `?api_key=` does not leak the key into pm2 logs.
+- Media session cookie: `REELS_SESSION_TTL_SECONDS` (default 7 days) sets its lifetime; `REELS_COOKIE_SECURE=0|1` overrides the `Secure` flag, which otherwise defaults to off for localhost and on for public hosts. The HMAC key is derived from `REELS_API_KEY`, so rotating the API key invalidates every existing media session.
 - `_save_upload_file` enforces `REELS_MAX_UPLOAD_MB` (default 500) and raises `UploadTooLarge`; `server.py` maps it to HTTP 413.
 - `ai_providers.upsert_provider` refuses to change a saved provider's base URL unless the API key is re-entered, preventing stored-key redirection.
 - Scan git history before publishing: `git log --all -S<secret>` must be empty for every local key/token. The current history is clean.
-- Known residuals: media URLs still embed `?api_key=`; expensive AI/render endpoints have no rate limit; provider keys are plaintext at `0600`; OAuth DCR is open but rate-limited and redirect-restricted. Address these before multi-user or public-tenant deployment.
+- Known residuals: the media session cookie is stateless and valid until expiry (sign out clears it); rate limits are per process, keyed on proxy-supplied client IP, and reset on restart; provider keys are plaintext at `0600`; OAuth DCR is open but rate-limited and redirect-restricted. Address these before multi-user or public-tenant deployment.
 
 ### Publishing
 

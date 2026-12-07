@@ -6,6 +6,7 @@
   var App = (window.App = {});
   var authListeners = [];
   var confirmResolve = null;
+  var sessionState = { key: null, promise: null };
 
   /* ---------------------------------------------------------------- storage */
 
@@ -13,14 +14,57 @@
     try { return localStorage.getItem(KEY_STORAGE) || ""; } catch (e) { return ""; }
   };
 
+  // Exchange the API key for an HttpOnly media-session cookie. Media tags
+  // (<img>/<video>/<audio>) cannot send headers, and the key must not travel
+  // in a URL. The cookie is created once per key per page and reused.
+  function ensureSession(key) {
+    key = key || App.getKey();
+    if (!key) return Promise.resolve(false);
+    if (sessionState.key === key && sessionState.promise) return sessionState.promise;
+    sessionState.key = key;
+    sessionState.promise = fetch("/reels/api/session", {
+      method: "POST",
+      headers: { "X-Api-Key": key },
+      credentials: "same-origin",
+      cache: "no-store"
+    }).then(function (res) {
+      if (!res.ok) {
+        sessionState.key = null;
+        sessionState.promise = null;
+      }
+      return res.ok;
+    }).catch(function () {
+      sessionState.key = null;
+      sessionState.promise = null;
+      return false;
+    });
+    return sessionState.promise;
+  }
+
+  App.ensureSession = ensureSession;
+
   App.setKey = function (value) {
     try { localStorage.setItem(KEY_STORAGE, String(value || "")); } catch (e) {}
+    sessionState.key = null;
+    sessionState.promise = null;
+    ensureSession();
     updateAuthUI();
     emitAuth();
   };
 
   App.clearKey = function () {
+    var key = App.getKey();
     try { localStorage.removeItem(KEY_STORAGE); } catch (e) {}
+    sessionState.key = null;
+    sessionState.promise = null;
+    if (key) {
+      fetch("/reels/api/session", {
+        method: "DELETE",
+        headers: { "X-Api-Key": key },
+        credentials: "same-origin",
+        cache: "no-store"
+      }).catch(function () {});
+    }
     updateAuthUI();
     emitAuth();
   };
@@ -55,10 +99,13 @@
 
   App.apiFetch = async function (url, opts) {
     opts = opts || {};
-    var headers = new Headers(opts.headers || {});
     var key = App.getKey();
+    // Make sure protected media loaded from this page's data has a session
+    // cookie before the page renders <img>/<video> URLs.
+    if (key) await ensureSession(key);
+    var headers = new Headers(opts.headers || {});
     if (key) headers.set("X-Api-Key", key);
-    var res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+    var res = await fetch(url, Object.assign({}, opts, { credentials: "same-origin", headers: headers }));
     if (res.status === 401) {
       openLogin("That key was rejected. Check it and try again.");
       var err = new Error("Unauthorized");
@@ -68,12 +115,12 @@
     return res;
   };
 
+  // Media URLs no longer carry the API key; the signed session cookie
+  // authorizes GET /reels/files/*. The function stays so pages keep working.
   App.mediaUrl = function (url) {
     if (!url) return "";
-    if (url.indexOf("/reels/files/") !== 0) return url;
-    var key = App.getKey();
-    if (!key) return url;
-    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "api_key=" + encodeURIComponent(key);
+    if (url.indexOf("/reels/files/") === 0 && App.getKey()) ensureSession();
+    return url;
   };
 
   App.thumbUrl = function (reel) {

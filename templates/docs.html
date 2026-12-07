@@ -112,7 +112,8 @@
 
       <section id="authentication" data-doc-section>
         <h2>Authentication</h2>
-        <p>All <code>/reels/api/*</code> routes and <code>/reels/files/*</code> media require <code>REELS_API_KEY</code>. Send it as <code>X-Api-Key: &lt;key&gt;</code>, <code>Authorization: Bearer &lt;key&gt;</code>, or <code>?api_key=&lt;key&gt;</code> for media URLs. The browser stores the key in <code>localStorage</code> and sends <code>X-Api-Key</code>.</p>
+        <p>All <code>/reels/api/*</code> routes and <code>/reels/files/*</code> media require <code>REELS_API_KEY</code>. Send it as <code>X-Api-Key: &lt;key&gt;</code> or <code>Authorization: Bearer &lt;key&gt;</code>. The browser stores the key in <code>localStorage</code>, sends <code>X-Api-Key</code>, and exchanges it once for an HttpOnly signed session cookie so media tags load without putting the key in the URL. The cookie only authorizes <code>GET /reels/files/*</code>.</p>
+        <p>Failed credentials and expensive operations (render, review, voiceover, publish, Copy Motion, AI tests) are rate-limited. A <code>429</code> response includes <code>Retry-After</code>.</p>
         <p>The public pages (<code>/reels</code>, <code>/videos</code>, <code>/reels/docs</code>), template previews, BGM files, and font files do not require a key. The remote MCP endpoint accepts either the API key or an OAuth 2.1 access token.</p>
         <div class="code-block">
           <button class="copy-btn" type="button" data-copy-target="#curl-auth">Copy</button>
@@ -196,7 +197,9 @@
             <table>
               <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
               <tbody>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/files/{reel_id}/{file}</code></td><td data-label="Purpose">Serve a reel asset. Requires the API key; use <code>?api_key=</code> for media tags.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/files/{reel_id}/{file}</code></td><td data-label="Purpose">Serve a reel asset. Requires the API key header, or the signed media session cookie created by <code>POST /reels/api/session</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/session</code></td><td data-label="Purpose">Exchange the API key for an HttpOnly media session cookie (7-day default).</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/session</code></td><td data-label="Purpose">Clear the media session cookie (sign out in the browser).</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/bgm/{file}</code></td><td data-label="Purpose">Public BGM audio.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/fonts/{file}</code></td><td data-label="Purpose">Public font file.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/templates-assets/{file}</code></td><td data-label="Purpose">Public template preview image.</td></tr>

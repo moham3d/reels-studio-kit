@@ -5,6 +5,8 @@ Run:
   python3 server.py
 """
 import os
+import logging
+import re
 import secrets
 import sys
 from fastapi import FastAPI, Request, Response
@@ -36,6 +38,8 @@ from reels_oauth import (
     validate_access_token,
     www_authenticate_header,
 )
+import rate_limit
+import reels_session
 
 API_KEY = os.environ.get("REELS_API_KEY", "CHANGE_ME_API_KEY")
 HOST = os.environ.get("REELS_HOST", "0.0.0.0")
@@ -49,6 +53,29 @@ if len(API_KEY) < 24:
     print("[security] REELS_API_KEY is short; use at least 24 random characters.", file=sys.stderr)
 
 app = FastAPI(title="Reels & Shorts Studio")
+
+# Defense in depth: the API key is not accepted in query strings, but a stale
+# client may still send one. Uvicorn's access log records the full path, so
+# mask known secret-bearing parameters before they reach the log.
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)\b(api_?key|access_token|refresh_token|id_token)=([^&\s\"']+)"
+)
+
+
+class _RedactQuerySecrets(logging.Filter):
+    def filter(self, record):
+        if record.args:
+            try:
+                record.args = tuple(
+                    _QUERY_SECRET_RE.sub(r"\1=[redacted]", arg) if isinstance(arg, str) else arg
+                    for arg in record.args
+                )
+            except (TypeError, ValueError):
+                pass
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_RedactQuerySecrets())
 
 
 @app.exception_handler(UploadTooLarge)
@@ -80,14 +107,8 @@ async def auth_middleware(request: Request, call_next):
     bearer = auth_header[7:].strip() if is_bearer else ""
     raw_auth = "" if is_bearer else auth_header
     x_api_key = (request.headers.get("X-Api-Key") or request.headers.get("x-api-key") or "").strip()
-    query_key = ""
-    # The API key is accepted in a query string only for protected media URLs
-    # (<img>/<video> tags cannot send headers). All API/MCP calls must use a
-    # header, OAuth Bearer token, or X-Api-Key.
-    if path.startswith("/reels/files/"):
-        query_key = (request.query_params.get("api_key") or request.query_params.get("apiKey") or "").strip()
 
-    api_key_candidates = (raw_auth, x_api_key, query_key, bearer)
+    api_key_candidates = (raw_auth, x_api_key, bearer)
     if any(
         candidate
         and secrets.compare_digest(candidate.encode("utf-8"), API_KEY.encode("utf-8"))
@@ -95,10 +116,31 @@ async def auth_middleware(request: Request, call_next):
     ):
         return await call_next(request)
 
+    # Browser media tags use an HttpOnly signed session cookie instead of an
+    # API key in the URL. The cookie is accepted only for reading protected
+    # media, never for API/MCP calls.
+    if path.startswith("/reels/files/") and request.method in ("GET", "HEAD"):
+        session_cookie = request.cookies.get(reels_session.COOKIE_NAME)
+        if reels_session.valid(API_KEY, session_cookie):
+            return await call_next(request)
+
     # OAuth 2.1 bearer tokens (Gemini, Claude, etc.) are accepted only by the
     # remote MCP endpoint; all other API routes remain API-key only.
     if path.rstrip("/") == "/reels/mcp" and bearer and validate_access_token(bearer):
         return await call_next(request)
+
+    # Rate-limit wrong credentials. Stale media cookies and requests with no
+    # credentials do not count, so an expired session does not wedge the page.
+    had_credential = bool(raw_auth or x_api_key or bearer)
+    if had_credential and not rate_limit.allow(
+        "auth-fail", rate_limit.client_ip(request), 30, 300
+    ):
+        return Response(
+            content='{"error":{"message":"Too many failed attempts","code":429}}',
+            status_code=429,
+            media_type="application/json",
+            headers={"Retry-After": "300"},
+        )
 
     headers = {}
     is_mcp = path.rstrip("/") == "/reels/mcp"

@@ -23,12 +23,14 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import ai_providers
 import audio_settings
 import copy_motion
+import rate_limit
 import reel_review
+import reels_session
 
 UPLOADS_BASE = os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 REELS_BASE = os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels"))
@@ -1087,7 +1089,10 @@ async def api_ai_delete_provider(provider_id: str):
 
 
 @router.post("/reels/api/settings/ai/providers/{provider_id}/test")
-async def api_ai_test_provider(provider_id: str):
+async def api_ai_test_provider(provider_id: str, request: Request):
+    limited = _rate_limited(request, "ai-test", 10)
+    if limited:
+        return limited
     provider = ai_providers.get_provider(provider_id)
     if not provider:
         return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
@@ -1095,7 +1100,10 @@ async def api_ai_test_provider(provider_id: str):
 
 
 @router.get("/reels/api/settings/ai/providers/{provider_id}/models")
-async def api_ai_provider_models(provider_id: str):
+async def api_ai_provider_models(provider_id: str, request: Request):
+    limited = _rate_limited(request, "ai-models", 20)
+    if limited:
+        return limited
     provider = ai_providers.get_provider(provider_id)
     if not provider:
         return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
@@ -1120,6 +1128,9 @@ async def api_ai_set_roles(request: Request):
 
 @router.post("/reels/api/settings/ai/test-role")
 async def api_ai_test_role(request: Request):
+    limited = _rate_limited(request, "ai-test", 10)
+    if limited:
+        return limited
     try:
         body = await request.json()
     except Exception:
@@ -1142,6 +1153,7 @@ def _copy_error(exc: Exception) -> Response:
 
 @router.post("/reels/api/copy-motion/jobs")
 async def api_copy_motion_create_job(
+    request: Request,
     rights_confirmed: str = Form(""),
     source_url: str = Form(""),
     format: str = Form("reel"),
@@ -1153,6 +1165,9 @@ async def api_copy_motion_create_job(
     render_motion_copy: str = Form("false"),
     file: Optional[UploadFile] = File(None),
 ):
+    limited = _rate_limited(request, "copy-job", 5)
+    if limited:
+        return limited
     rights = str(rights_confirmed).strip().lower() in ("1", "true", "on", "yes")
     if not rights:
         return Response(content='{"error":"Confirm that you own or have permission to analyze the reference."}', status_code=400, media_type="application/json")
@@ -1200,6 +1215,9 @@ async def api_copy_motion_contact_sheet(job_id: str):
 
 @router.post("/reels/api/copy-motion/jobs/{job_id}/rewrite")
 async def api_copy_motion_rewrite(job_id: str, request: Request):
+    limited = _rate_limited(request, "copy-rewrite", 10)
+    if limited:
+        return limited
     try:
         body = await request.json()
     except Exception:
@@ -1212,6 +1230,9 @@ async def api_copy_motion_rewrite(job_id: str, request: Request):
 
 @router.post("/reels/api/copy-motion/jobs/{job_id}/create")
 async def api_copy_motion_create_draft(job_id: str, request: Request):
+    limited = _rate_limited(request, "copy-draft", 10)
+    if limited:
+        return limited
     try:
         body = await request.json()
     except Exception:
@@ -1251,7 +1272,10 @@ async def api_audio_settings_update(request: Request):
 
 
 @router.get("/reels/api/settings/audio/voices")
-async def api_audio_voices():
+async def api_audio_voices(request: Request):
+    limited = _rate_limited(request, "audio-voices", 20)
+    if limited:
+        return limited
     try:
         voices = await asyncio.to_thread(audio_settings.list_voices)
         return {"voices": voices}
@@ -1261,6 +1285,9 @@ async def api_audio_voices():
 
 @router.post("/reels/api/settings/audio/test")
 async def api_audio_test(request: Request):
+    limited = _rate_limited(request, "audio-test", 10)
+    if limited:
+        return limited
     try:
         body = await request.json()
     except Exception:
@@ -1273,6 +1300,36 @@ async def api_audio_test(request: Request):
         )
     except Exception as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+# ---------- Media session ----------
+
+@router.post("/reels/api/session")
+async def api_create_session(request: Request):
+    api_key = (os.environ.get("REELS_API_KEY") or "").strip()
+    if not api_key:
+        return Response(content='{"error":"REELS_API_KEY is not configured"}', status_code=500, media_type="application/json")
+    response = JSONResponse({"status": "ok", "expires_in": reels_session.TTL})
+    reels_session.set_cookie(response, request, api_key)
+    return response
+
+
+@router.delete("/reels/api/session")
+async def api_delete_session():
+    response = JSONResponse({"status": "ok"})
+    reels_session.clear_cookie(response)
+    return response
+
+
+def _rate_limited(request: Request, bucket: str, limit: int, window: int = 600):
+    if rate_limit.allow(bucket, rate_limit.client_ip(request), limit, window):
+        return None
+    return Response(
+        content=json.dumps({"error": "Too many requests. Try again later."}),
+        status_code=429,
+        media_type="application/json",
+        headers={"Retry-After": str(window)},
+    )
 
 
 @router.get("/reels/api/{reel_id}")
@@ -1417,7 +1474,10 @@ async def api_serve_reel_file(reel_id: str, file_name: str):
 
 
 @router.post("/reels/api/{reel_id}/publish/youtube")
-async def api_publish_youtube(reel_id: str):
+async def api_publish_youtube(reel_id: str, request: Request):
+    limited = _rate_limited(request, "publish", 5)
+    if limited:
+        return limited
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
@@ -1639,6 +1699,9 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 @router.post("/reels/api/{reel_id}/render")
 async def api_render_reel(reel_id: str, request: Request):
     """Run the pre-render review (default) and then start a background Viedit render."""
+    limited = _rate_limited(request, "render", 10)
+    if limited:
+        return limited
     review_mode = "require"
     force = False
     try:
@@ -1655,6 +1718,9 @@ async def api_render_reel(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/review")
 async def api_review_reel(reel_id: str, request: Request):
+    limited = _rate_limited(request, "review", 10)
+    if limited:
+        return limited
     slug = _sanitize_reel_id(reel_id)
     if not os.path.isdir(_reel_dir(slug)):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
@@ -1684,6 +1750,9 @@ async def api_get_review(reel_id: str):
 
 @router.post("/reels/api/{reel_id}/voiceover")
 async def api_generate_voiceover(reel_id: str, request: Request):
+    limited = _rate_limited(request, "voiceover", 5)
+    if limited:
+        return limited
     slug = _sanitize_reel_id(reel_id)
     if not os.path.isdir(_reel_dir(slug)):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
@@ -1716,6 +1785,9 @@ async def api_generate_voiceover(reel_id: str, request: Request):
 @router.post("/reels/api/{reel_id}/publish/all")
 async def api_publish_all(reel_id: str, request: Request):
     """Unified multi-platform publish (YouTube + Facebook + Instagram) via publish_all.py."""
+    limited = _rate_limited(request, "publish", 5)
+    if limited:
+        return limited
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
     if not os.path.isfile(os.path.join(rdir, "final.mp4")):
@@ -1972,6 +2044,9 @@ def _mcp_require(args: dict, *keys: str) -> None:
 
 
 async def _dispatch_mcp_tool(name: str, args: dict):
+    if name in ("render_reel", "review_reel", "generate_voiceover"):
+        if not rate_limit.allow("mcp:" + name, "global", 30, 600):
+            return {"error": "Too many requests. Try again later."}
     if name == "get_capabilities":
         return await api_server_capabilities()
     if name == "list_templates":
