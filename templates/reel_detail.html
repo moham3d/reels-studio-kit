@@ -83,6 +83,7 @@
       </div>
       <div class="actions">
         <button class="btn btn-primary" onclick="saveReel()">💾 Save Changes</button>
+        <label class="btn" style="cursor:pointer;">📄 Upload edit_plan.json <input type="file" accept=".json,application/json" style="display:none;" onchange="uploadEditPlan(this.files[0])"></label>
         <button class="btn btn-warning" onclick="renderReel()">🎞️ Render (Viedit)</button>
         <button class="btn btn-success" onclick="publishYoutube()">▶ Publish YouTube (Public)</button>
         <button class="btn btn-primary" onclick="publishAll()">🚀 Publish All (YT + FB + IG + TT)</button>
@@ -398,6 +399,17 @@
       const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/upload`, { method: "POST", body: fd });
       if (res.ok) { setMsg(`Uploaded ${kind} ✓`); loadReel(); }
       else setMsg("Upload failed", true);
+    }
+
+    async function uploadEditPlan(file) {
+      if (!file) return;
+      setMsg("Uploading edit_plan.json...");
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/edit-plan`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (res.ok) setMsg("edit_plan.json saved ✓ (you can now click 🎞️ Render)");
+      else setMsg(data.error || "Failed to upload edit_plan.json", true);
     }
 
     async function renderReel() {

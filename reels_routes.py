@@ -580,259 +580,218 @@ TEMPLATES_CATALOG = [
     {
         "id": "smart-hybrid",
         "name": "المخرج الذكي المدمج (Smart Hybrid Studio)",
-        "desc": "Adaptive beat-by-beat director combining ALL Viedit engines: Google Flow/AI visuals, Remotion 16 motionOverlays, HyperFrames, Stickman, VFX, Paper/Whoosh SFX, and 8 Arabic fonts.",
+        "desc": "القالب الذكي الوحيد الموصى به: يمزج لكل مشهد أنسب أداة من السيرفر (Google Flow + Remotion 16 motionOverlays + HyperFrames + Stickman + VFX + Paper/Whoosh SFX + 8 خطوط عربية).",
         "tools": "Google Flow + Remotion motionOverlays + HyperFrames + Stickman + VFX + Paper SFX + 8 Arabic Fonts",
         "visual_source": "hybrid_multi_engine",
         "ken_burns": True,
-        "overlays": ["motionOverlays[] (editorial-cover, stat-counter, donut-chart, explainer-flow, timeline-era, progress-steps, quote-highlight)", "brolls (Flow video/images)", "hyperframes", "stickman-broll", "vfx-overlay"],
+        "overlays": ["motionOverlays[] (16 Remotion snippets)", "brolls[] (Flow video/images)", "hyperframes[]", "stickman-broll", "vfx-overlay"],
         "caption_style": "editorial / word-pill / karaoke-pill",
-        "example_reel": "",
+        "example_reel": "water-body",
         "font_spec": "8 Arabic Fonts: cairo, amiri, tajawal, ibm-plex, changa, lalezar, playpen, markazi",
-        "caption_spec": "Adaptive (Editorial Inline or Word-Pill · Solid PaintOrder)",
-        "motion_spec": "Beat-by-beat mix: Flow/AI hooks + Remotion SVG charts + Stickman/Flow + Paper/Whoosh SFX",
-        "best_for": "Flagship viral Reels & 16:9 Documentaries with maximum visual variety",
-        "agent_recipe": "1) Pick matching Arabic font (amiri for history/parchment, tajawal/ibm-plex for science/medical, lalezar/changa for high-energy hooks) -> 2) Mix per-beat: Flow/AI brolls for real scenes + Remotion motionOverlays[] for stats/charts/timelines/steps + stickman/vfx where expressive -> 3) Sync paper-turn/whoosh/pop SFX -> 4) Render via viedit.",
+        "caption_spec": "Adaptive (Editorial Parchment Inline or Word-Pill · Solid PaintOrder)",
+        "motion_spec": "Beat-by-beat mix: Flow/AI hooks + Remotion SVG charts + Stickman/HyperFrames + Paper/Whoosh SFX",
+        "best_for": "All Reels & 16:9 Documentaries (mixes every server snippet dynamically)",
+        "agent_recipe": "1) Fetch GET /reels/api/capabilities -> 2) Pick matching Arabic font per scene (amiri for parchment/history, ibm-plex/tajawal for science/data, lalezar/changa for hooks) -> 3) Mix brolls[], motionOverlays[], hyperframes[], sfx[] -> 4) POST /reels/api/{reel_id}/edit-plan -> 5) POST /reels/api/{reel_id}/render.",
         "preview_url": "/reels/templates-assets/smart-hybrid.png",
     },
     {
-        "id": "flow-images-ken-burns",
-        "name": "Flow Images + Ken Burns",
-        "desc": "5 custom 9:16 (or 16:9) Google Flow images animated smoothly with Ken Burns zoom/pan + VFX hook card.",
-        "tools": "Google Flow Images (CDP 9223) + ffmpeg zoompan + Cairo Captions",
-        "visual_source": "google_flow_images",
-        "ken_burns": True,
-        "overlays": ["vfx-overlay (hook_card)"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "egyptian-blue",
-        "font_spec": "Cairo ExtraBold 52px + Gold Keyword Highlight",
-        "caption_spec": "Bottom Pop · Dark Pill rgba(10,12,18,0.78)",
-        "motion_spec": "Slow alternating Ken Burns zoom-in / zoom-out (30fps)",
-        "best_for": "History, Science & Period stories without burning video quota",
-        "agent_recipe": "1) Generate 5 images in open Flow tab (CDP 9223) using art_style -> 2) Animate each with ffmpeg zoompan & concat into visuals.mp4 -> 3) Render hook_card -> 4) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
-    },
-    {
-        "id": "ken-burns-hybrid",
-        "name": "Hybrid (Flow Images + Stickman + Stats)",
-        "desc": "Google Flow images with Ken Burns motion + animated Stickman explainer + documentary stat counters.",
-        "tools": "Google Flow Images (CDP 9223) + ffmpeg zoompan + Viedit Stickman & Motion",
-        "visual_source": "google_flow_images",
-        "ken_burns": True,
-        "overlays": ["vfx-overlay", "stickman-broll", "motion-broll"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "egyptian-blue",
-        "font_spec": "Cairo ExtraBold 52px + Cyan/Gold Badges",
-        "caption_spec": "Bottom Pop · Dark Pill rgba(10,12,18,0.78)",
-        "motion_spec": "Ken Burns + Top Stickman 3-beat & Stat Counter overlays",
-        "best_for": "Educational explainers with recipes, steps & numbers",
-        "agent_recipe": "1) Generate 5 images in Flow -> 2) Ken Burns into visuals.mp4 -> 3) Render hook_card + stickman-broll + stat-counter -> 4) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/ken-burns-hybrid.png",
-    },
-    {
-        "id": "cinematic-flow",
-        "name": "Cinematic Google Flow Videos",
-        "desc": "Real 8-second AI video clips generated in Google Flow + Viedit VFX & stat overlays.",
-        "tools": "Google Flow Veo Videos (CDP 9223) + Viedit VFX + Cairo Captions",
-        "visual_source": "google_flow_video",
-        "ken_burns": False,
-        "overlays": ["vfx-overlay", "motion-broll"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "dinosaur-birds",
-        "font_spec": "Cairo ExtraBold 52px + Gold Keyword Highlight",
-        "caption_spec": "Bottom Pop · Dark Pill rgba(10,12,18,0.78)",
-        "motion_spec": "Full-motion AI video clips looped cleanly (30fps)",
-        "best_for": "Action, Nature, Dinosaurs, Space & high-retention hooks",
-        "agent_recipe": "1) Generate 8s videos in Flow -> 2) Download via Videos tab, strip audio (-an), loop/normalize -> 3) Render overlays -> 4) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/cinematic-flow.png",
-    },
-    {
-        "id": "editorial-paper",
-        "name": "Editorial Paper Infographic",
-        "desc": "Warm #EFE9D8 paper, double ink border, 24px grid paper, multi-layer 2D vector SVG + GSAP motion.",
-        "tools": "Viedit HyperFrames (HTML/CSS/SVG + GSAP) + Cairo Captions",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframe (multi-layer SVG+GSAP on grid paper, >=8 paths)"],
-        "caption_style": "editorial_inline_no_box",
-        "example_reel": "",
-        "font_spec": "Cairo 700–800 · Steel Blue (#4A7C9B) & Terracotta (#8B3A2B)",
-        "caption_spec": "Inline Editorial Text · No dark box",
-        "motion_spec": "GSAP SVG stroke-draw, pulsing rings & animated timers",
-        "best_for": "Medical, Biology, Physics & diagram-heavy explanations",
-        "agent_recipe": "1) Build HTML/SVG+GSAP scenes on #EFE9D8 paper with 24px grid & double ink border (no bare circles/lines) -> 2) Render each with viedit hyperframe -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/editorial-paper.png",
-    },
-    {
-        "id": "stickman-dark",
-        "name": "Dark Stickman & Motion-Copy",
-        "desc": "Fast dark-mode explainer with animated Stickman character & glassmorphic motion cards (no AI images).",
-        "tools": "Viedit stickman-broll + motion-copy + Cairo Captions",
-        "visual_source": "viedit_stickman",
-        "ken_burns": False,
-        "overlays": ["stickman-broll", "motion-copy"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo Bold 50px + Cyan/Amber Accents",
-        "caption_spec": "Bottom Pop · Dark Pill",
-        "motion_spec": "Animated 3-beat Stickman + whip-blur / glass-card",
-        "best_for": "Quick 3-step tips & fast production with zero image gen",
-        "agent_recipe": "1) Render 3-beat stickman-broll + motion-copy glass-card/whip-blur scenes -> 2) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/stickman-dark.png",
-    },
-    {
-        "id": "split-compare",
-        "name": "Split-Compare Documentary (VS)",
-        "desc": "Top/bottom or side-by-side VS comparison cards with animated number counters.",
-        "tools": "Viedit motion-broll (split-compare) + Flow/KenBurns",
-        "visual_source": "viedit_motion",
-        "ken_burns": False,
-        "overlays": ["motion-broll (--kind split-compare)", "motion-broll (--kind stat-counter)"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo Black 54px + Contrasting Cyan/Rose Panels",
-        "caption_spec": "Bottom Pop · Dark Pill",
-        "motion_spec": "Animated split panels & rolling number counters",
-        "best_for": "Before/After, Era comparisons & surprising stats",
-        "agent_recipe": "1) Render split-compare & stat-counter overlays -> 2) Combine with Flow visuals or dark background -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/split-compare.png",
-    },
-    {
-        "id": "pop-coral",
-        "name": "Sunny Coral Pop",
-        "desc": "Warm cheerful coral-to-peach gradient (#FF758C → #FFD166) with crisp white rounded cards.",
-        "tools": "Viedit HyperFrames / Motion-Copy + Cairo Captions",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframe (coral gradient #FF758C->#FFD166 + rounded white cards)"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo ExtraBold · Dark Slate on White + Coral Accents",
-        "caption_spec": "Bottom Pop · High-contrast Dark Pill",
-        "motion_spec": "Bouncy card entrances & playful icon pop",
-        "best_for": "Lifestyle, Psychology & upbeat everyday facts",
-        "agent_recipe": "1) Build HyperFrames scenes using coral-peach gradient & crisp white cards -> 2) Render with viedit hyperframe -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/pop-coral.png",
-    },
-    {
-        "id": "mint-breeze",
-        "name": "Fresh Mint & Sky Breeze",
-        "desc": "Refreshing mint-to-sky gradient (#06D6A0 → #38BDF8) with clean white cards and counters.",
-        "tools": "Viedit HyperFrames + Stat Counter + Cairo Captions",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframe (mint-sky gradient #06D6A0->#38BDF8)", "motion-broll"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo ExtraBold · Deep Teal & Sky Highlights",
-        "caption_spec": "Bottom Pop · Clean White/Dark Card",
-        "motion_spec": "Smooth slide transitions + stat counters",
-        "best_for": "Health, Habits, Nutrition & Science facts",
-        "agent_recipe": "1) Build HyperFrames scenes in mint/sky palette -> 2) Render with viedit hyperframe -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/mint-breeze.png",
-    },
-    {
-        "id": "lavender-dream",
-        "name": "Pastel Lavender & Rose",
-        "desc": "Soft pastel lavender-to-rose gradient (#C77DFF → #F7A8B8) with rounded glass cards.",
-        "tools": "Viedit HyperFrames + Glass Cards + Cairo Captions",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframe (lavender-rose pastel #C77DFF->#F7A8B8)"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo Bold · Deep Plum (#2D1B4E) & Rose Highlights",
-        "caption_spec": "Bottom Pop · Plum Pill",
-        "motion_spec": "Gentle float & soft fade transitions",
-        "best_for": "Music, Mind, Sleep & Culture stories",
-        "agent_recipe": "1) Build HyperFrames scenes in pastel lavender/rose -> 2) Render with viedit hyperframe -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/lavender-dream.png",
-    },
-    {
-        "id": "sunset-citrus",
-        "name": "Vibrant Sunset Citrus",
-        "desc": "High-energy tangerine, magenta & violet gradient (#FF7B00 → #FF006E) with bold hooks.",
-        "tools": "Viedit Motion-Copy + VFX + Cairo Captions",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframe (citrus-magenta #FF7B00->#FF006E)", "vfx-overlay"],
-        "caption_style": "cairo_bottom_pop",
-        "example_reel": "",
-        "font_spec": "Cairo Black · Bright White & Lemon Yellow (#FFE66D)",
-        "caption_spec": "Bottom Pop · Crisp White/Magenta Pill",
-        "motion_spec": "Fast kinetic text & energetic VFX",
-        "best_for": "Productivity, Challenges & High-energy hooks",
-        "agent_recipe": "1) Build HyperFrames scenes in vibrant orange/magenta -> 2) Render with viedit hyperframe -> 3) Render via viedit CLI.",
-        "preview_url": "/reels/templates-assets/sunset-citrus.png",
-    },
-    {
-        "id": "remotion-editorial-motion",
-        "name": "Remotion Editorial Parchment Motion",
-        "desc": "Native Remotion 16-template suite on aged parchment/papyrus paper with double ink borders, Cairo editorial captions, and paper-turn SFX.",
-        "tools": "Viedit Native Remotion (motionOverlays[]) + Editorial Captions + Paper SFX",
+        "id": "snippet-remotion-charts",
+        "name": "Snippet: Remotion Data & Charts",
+        "desc": "حزمة Snippets للرسوم البيانية والأرقام داخل motionOverlays[]: stat-counter, donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart.",
+        "tools": "Remotion motionOverlays[] (theme: editorial | dark | custom)",
         "visual_source": "remotion_motion_overlays",
         "ken_burns": False,
-        "overlays": ["motionOverlays (stat-counter, donut-chart, comparison-chart, explainer-flow, progress-steps, editorial-cover)", "sfx (paper-turn, paper-rustle)"],
-        "caption_style": "editorial",
-        "example_reel": "",
-        "font_spec": "Cairo 800-900 · Aged Parchment (#EADBC0) & Terracotta (#8B3A2B)",
-        "caption_spec": "Editorial Inline · Solid Cairo with Terracotta Highlights (no stroke hollowing)",
-        "motion_spec": "Spring physics, easeOutExpo counters, FadeEdges & paper-turn/rustle SFX",
-        "best_for": "Medical, Science, History, Documentary & Data-driven Arabic Shorts",
-        "agent_recipe": "1) Build motionOverlays[] in edit_plan.json using any of the 16 templates with theme='editorial' -> 2) Set captionStyle.preset='editorial' & strokeWidth=0 -> 3) Add paper-turn / paper-rustle SFX -> 4) Render via viedit.",
-        "preview_url": "/reels/templates-assets/remotion-editorial-motion.png",
-    },
-    {
-        "id": "remotion-data-viz",
-        "name": "Remotion Data Viz (Charts & Counters)",
-        "desc": "Animated SVG data charts (donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart, stat-counter) for crisp numbers and comparisons.",
-        "tools": "Viedit Native Remotion (motionOverlays[]) + Cairo Captions",
-        "visual_source": "remotion_motion_overlays",
-        "ken_burns": False,
-        "overlays": ["motionOverlays (donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart, stat-counter)"],
-        "caption_style": "editorial",
-        "example_reel": "",
-        "font_spec": "Cairo 800-900 · High-contrast Ink & Accent Bars",
-        "caption_spec": "Editorial / Word-Pill · RTL Numeric Formatting",
-        "motion_spec": "SVG strokeDashoffset arcs, staggered bar growth & easeOutExpo counting",
-        "best_for": "Statistics, Health Risks, Finance, Market & Study Comparisons",
-        "agent_recipe": "1) Add donut-chart / bar-chart / comparison-chart / funnel-chart / bullet-chart entries to motionOverlays[] -> 2) Pair with paper-turn SFX -> 3) Render via viedit.",
+        "overlays": ["stat-counter", "donut-chart", "bar-chart", "comparison-chart", "funnel-chart", "bullet-chart"],
+        "caption_style": "editorial / word-pill",
+        "example_reel": "water-body",
+        "font_spec": "Supports all 8 Arabic fonts via overlay.font (recommended: ibm-plex, tajawal, lalezar)",
+        "caption_spec": "Compatible with editorial & word-pill presets",
+        "motion_spec": "SVG strokeDashoffset arcs, easeOutExpo counting, staggered bars",
+        "best_for": "Statistics, Comparisons, Health/Finance metrics & Study breakdowns",
+        "agent_recipe": "Add to motionOverlays[]: {template:'donut-chart'|'bar-chart'|'stat-counter'|'comparison-chart'|'funnel-chart'|'bullet-chart', startSec, endSec, theme:'editorial'|'dark', font:'ibm-plex', items:[...], values:[...], metric:'%'}",
         "preview_url": "/reels/templates-assets/remotion-data-viz.png",
     },
     {
-        "id": "remotion-timeline-flow",
-        "name": "Remotion Timeline & Explainer Flow",
-        "desc": "Sequential cause-effect diagrams, vertical era timelines, and numbered action steps (explainer-flow, timeline-era, progress-steps).",
-        "tools": "Viedit Native Remotion (motionOverlays[]) + Paper SFX",
+        "id": "snippet-remotion-editorial",
+        "name": "Snippet: Parchment Covers & Quotes",
+        "desc": "حزمة Snippets للأغلفة والعناوين والاقتباسات على ورق البردي: editorial-cover, chapter-title, quote-highlight, lower-third, subscribe-cta.",
+        "tools": "Remotion motionOverlays[] + paper-turn / paper-rustle SFX",
         "visual_source": "remotion_motion_overlays",
         "ken_burns": False,
-        "overlays": ["motionOverlays (explainer-flow, timeline-era, progress-steps)"],
+        "overlays": ["editorial-cover", "chapter-title", "quote-highlight", "lower-third", "subscribe-cta"],
+        "caption_style": "editorial",
+        "example_reel": "water-body",
+        "font_spec": "Recommended: amiri, markazi, cairo, lalezar",
+        "caption_spec": "Editorial Inline (solid paintOrder, no dark box)",
+        "motion_spec": "Masthead rules, highlighter marker wipe, spring CTA & aged parchment fibers",
+        "best_for": "Hooks, Documentary Chapters, Quotes, Speaker Lower-Thirds & CTAs",
+        "agent_recipe": "Add to motionOverlays[]: {template:'editorial-cover'|'quote-highlight'|'lower-third'|'subscribe-cta', startSec, endSec, theme:'editorial', font:'amiri', kicker, title, subtitle, highlightText}",
+        "preview_url": "/reels/templates-assets/remotion-editorial-cover.png",
+    },
+    {
+        "id": "snippet-remotion-timeline",
+        "name": "Snippet: Timeline, Flow & Steps",
+        "desc": "حزمة Snippets للشرح المتسلسل والتواريخ والخطوات: timeline-era, explainer-flow, progress-steps.",
+        "tools": "Remotion motionOverlays[] + paper-turn SFX",
+        "visual_source": "remotion_motion_overlays",
+        "ken_burns": False,
+        "overlays": ["timeline-era", "explainer-flow", "progress-steps"],
         "caption_style": "editorial",
         "example_reel": "",
-        "font_spec": "Cairo 800 · Parchment Cards with Double Ink Borders",
-        "caption_spec": "Editorial Inline · Zero Dark Box",
-        "motion_spec": "Staggered step reveals, animated timeline track & directional flow arrows",
-        "best_for": "Historical timelines, Biological processes, How-to steps & Takeaways",
-        "agent_recipe": "1) Use timeline-era (items as 'Year | Event'), explainer-flow, and progress-steps in motionOverlays[] -> 2) Render via viedit.",
+        "font_spec": "Recommended: tajawal, ibm-plex, cairo",
+        "caption_spec": "Editorial Inline / Word-Pill",
+        "motion_spec": "Growing timeline track, staggered steps & directional cause-effect arrows",
+        "best_for": "History eras ('Year | Event'), Biological processes & Actionable steps",
+        "agent_recipe": "Add to motionOverlays[]: {template:'timeline-era'|'explainer-flow'|'progress-steps', startSec, endSec, items:[...], theme:'editorial', font:'tajawal'}",
         "preview_url": "/reels/templates-assets/remotion-timeline-flow.png",
     },
     {
-        "id": "remotion-editorial-cover",
-        "name": "Remotion Editorial Cover & Quotes",
-        "desc": "Newspaper/magazine masthead covers, chapter titles, lower-thirds, and marker-highlighted quote cards.",
-        "tools": "Viedit Native Remotion (motionOverlays[]) + Paper SFX",
-        "visual_source": "remotion_motion_overlays",
+        "id": "snippet-arabic-fonts",
+        "name": "Snippet: 8 Arabic Fonts & Caption Presets",
+        "desc": "الخطوط العربية الـ 8 المدمجة (cairo, amiri, tajawal, ibm-plex, changa, lalezar, playpen, markazi) + 5 أنماط كابشن (editorial, word-pill, boxed, clean-shadow, neon).",
+        "tools": "Viedit Bundled Fonts + Captions.tsx (paintOrder: stroke fill)",
+        "visual_source": "captions_and_fonts",
         "ken_burns": False,
-        "overlays": ["motionOverlays (editorial-cover, chapter-title, quote-highlight, lower-third, subscribe-cta)"],
-        "caption_style": "editorial",
+        "overlays": ["captionStyle.font", "motionOverlays[].font", "captionStyle.preset", "captionStyle.animation"],
+        "caption_style": "editorial / word-pill / boxed / clean-shadow / neon",
+        "example_reel": "water-body",
+        "font_spec": "amiri (Heritage/Parchment) · ibm-plex/tajawal (Tech/Med) · lalezar/changa (Bold Hooks) · cairo/playpen/markazi",
+        "caption_spec": "7 Animations: pop, slide-up, fade, karaoke-pill, typewriter, bounce, none",
+        "motion_spec": "Per-scene font override supported on every motionOverlay",
+        "best_for": "Matching typography tone to every niche & visual backdrop",
+        "agent_recipe": "Set captionStyle.font ('tajawal'|'amiri'|'ibm-plex'|'cairo'|'lalezar'|'changa'|'playpen'|'markazi') & per-overlay font in motionOverlays[].",
+        "preview_url": "/reels/templates-assets/remotion-editorial-motion.png",
+    },
+    {
+        "id": "snippet-hyperframes-svg",
+        "name": "Snippet: HyperFrames Custom SVG + GSAP",
+        "desc": "مشاهد HTML/CSS/SVG + GSAP مخصصة بالكامل لرسوم متجهة غنية (>8 مسارات) أو خلفيات ملونة (editorial-paper, pop-coral, mint-breeze, lavender-dream, sunset-citrus).",
+        "tools": "Viedit hyperframe CLI (HTML/CSS/SVG + GSAP)",
+        "visual_source": "hyperframes_svg",
+        "ken_burns": False,
+        "overlays": ["hyperframes[] (rendered HTML/SVG+GSAP scenes)"],
+        "caption_style": "editorial_inline_no_box",
         "example_reel": "",
-        "font_spec": "Cairo 900 Headlines · Editorial Serif/Sans Hierarchy",
-        "caption_spec": "Editorial Inline · Terracotta & Ink Highlights",
-        "motion_spec": "Animated masthead rules, highlight marker wipe & spring card reveals",
-        "best_for": "Strong Video Hooks, Quote Reels, Case Studies & Documentary Chapters",
-        "agent_recipe": "1) Open with editorial-cover -> 2) Highlight key statements with quote-highlight & lower-third -> 3) Close with subscribe-cta.",
-        "preview_url": "/reels/templates-assets/remotion-editorial-cover.png",
+        "font_spec": "Cairo / Custom Web Fonts in HTML",
+        "caption_spec": "Editorial Inline or Dark Pill",
+        "motion_spec": "GSAP stroke-dashoffset draw-on, pulsing rings & custom vector diagrams",
+        "best_for": "Bespoke anatomical/scientific illustrations not covered by standard charts",
+        "agent_recipe": "Render custom HTML/SVG+GSAP scene via `viedit hyperframe <proj> <sceneId> --html ...` and reference in hyperframes[].",
+        "preview_url": "/reels/templates-assets/editorial-paper.png",
+    },
+    {
+        "id": "snippet-stickman-vfx",
+        "name": "Snippet: Stickman, Motion-Copy & WebGL VFX",
+        "desc": "حزمة Snippets للشخصيات والحركات الجاهزة والمؤثرات البصرية: stickman-broll, motion-copy (10 وصفات), vfx-overlay (rgb-glitch, holo-pixel, crt-retro).",
+        "tools": "Viedit stickman-broll + motion-copy + vfx-overlay",
+        "visual_source": "viedit_stickman",
+        "ken_burns": False,
+        "overlays": ["stickman-broll", "motion-copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)", "vfx-overlay"],
+        "caption_style": "word-pill / neon",
+        "example_reel": "",
+        "font_spec": "Cairo / Changa / Lalezar",
+        "caption_spec": "Bottom Pop / Neon",
+        "motion_spec": "3-beat Stickman + 10 Motion-Copy recipes + WebGL shader overlays",
+        "best_for": "Fast-paced explainers, tech/glitch hooks & animated character beats",
+        "agent_recipe": "Render via `viedit stickman-broll`, `viedit motion-copy`, or `viedit vfx-overlay` and place in brolls[]/hyperframes[].",
+        "preview_url": "/reels/templates-assets/stickman-dark.png",
+    },
+    {
+        "id": "snippet-flow-kenburns",
+        "name": "Snippet: Google Flow AI Video & Ken Burns",
+        "desc": "توليد لقطات فيديو 9:16/16:9 عبر Google Flow Veo أو 5 صور AI متحركة بـ Ken Burns zoompan ودمجها كـ brolls[] تحت الكروت الشفافة.",
+        "tools": "Google Flow (CDP 9223) + ffmpeg zoompan + Remotion visualEffects",
+        "visual_source": "google_flow",
+        "ken_burns": True,
+        "overlays": ["brolls[] (fullscreen | pip, opacity 0..1)", "visualEffects (vignette, filmGrain, lightLeak, scanlines, particles)"],
+        "caption_style": "word-pill / boxed",
+        "example_reel": "egyptian-blue",
+        "font_spec": "Cairo / Tajawal / Lalezar",
+        "caption_spec": "Bottom Pop · Dark Pill",
+        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps)",
+        "best_for": "Photorealistic / dramatic period / nature scenes behind transparent overlays",
+        "agent_recipe": "Generate images/videos in open Flow tab (CDP 9223), place in brolls[], and layer transparent dark motionOverlays[] on top.",
+        "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
 ]
+
+SERVER_CAPABILITIES = {
+    "service": "reels-studio + viedit",
+    "version": "2.1",
+    "smart_template": "smart-hybrid",
+    "recommended_workflow": [
+        "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
+        "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
+        "3. Build edit_plan.json combining brolls[], motionOverlays[], hyperframes[], captions[], visualEffects, and sfx[] beat-by-beat.",
+        "4. Upload plan via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
+        "5. Trigger render via POST /reels/api/{reel_id}/render and poll GET /reels/api/{reel_id}.",
+    ],
+    "aspect_presets": {
+        "9:16": {"width": 1080, "height": 1920, "use": "Reels / Shorts / TikTok"},
+        "16:9": {"width": 1920, "height": 1080, "use": "YouTube Long Videos"},
+        "4:5": {"width": 1080, "height": 1350, "use": "Instagram Feed"},
+        "1:1": {"width": 1080, "height": 1080, "use": "Square Social"},
+    },
+    "fonts": [
+        {"id": "cairo", "family": "Cairo", "best_for": "General modern Arabic & clean UI"},
+        {"id": "amiri", "family": "Amiri", "best_for": "Aged parchment, history, quotes & editorial covers"},
+        {"id": "tajawal", "family": "Tajawal", "best_for": "Clean readable science, steps & captions"},
+        {"id": "ibm-plex", "family": "IBM Plex Sans Arabic", "best_for": "Medical, technical & data charts"},
+        {"id": "changa", "family": "Changa", "best_for": "Wide bold titles & social hooks"},
+        {"id": "lalezar", "family": "Lalezar", "best_for": "Heavy high-impact numbers & hooks"},
+        {"id": "playpen", "family": "Playpen Sans Arabic", "best_for": "Casual, friendly handwritten storytelling"},
+        {"id": "markazi", "family": "Markazi Text", "best_for": "Classic editorial & documentary subtitles"},
+        {"id": "system", "family": "Segoe UI / Tahoma", "best_for": "Fallback system font"},
+    ],
+    "caption_presets": ["editorial", "word-pill", "boxed", "clean-shadow", "neon"],
+    "caption_animations": ["pop", "slide-up", "fade", "karaoke-pill", "typewriter", "bounce", "none"],
+    "motion_snippets": [
+        {"template": "editorial-cover", "category": "Editorial", "fields": ["kicker", "metric", "title", "subtitle"], "description": "Newspaper/magazine masthead cover with animated rules."},
+        {"template": "chapter-title", "category": "Editorial", "fields": ["kicker", "title", "subtitle"], "description": "Section divider with kicker badge and expanding rule."},
+        {"template": "quote-highlight", "category": "Editorial", "fields": ["title", "highlightText", "subtitle"], "description": "Quote card with animated marker sweep over highlightText."},
+        {"template": "lower-third", "category": "Editorial", "fields": ["title", "subtitle"], "description": "Accent-bordered speaker/source lower-third bar."},
+        {"template": "subscribe-cta", "category": "CTA", "fields": ["title", "subtitle"], "description": "Spring-animated pulsing call-to-action pill."},
+        {"template": "stat-counter", "category": "Data Viz", "fields": ["kicker", "title", "subtitle", "values[0]", "metric"], "description": "easeOutExpo numeric counter with circular SVG ring."},
+        {"template": "donut-chart", "category": "Data Viz", "fields": ["kicker", "title", "values[0]", "metric"], "description": "Animated SVG ring percentage chart."},
+        {"template": "bar-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Staggered vertical bar chart with live labels."},
+        {"template": "comparison-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[2]", "values[2]", "metric"], "description": "Side-by-side 2-card comparison with progress bars."},
+        {"template": "funnel-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Stepped conversion/drop-off funnel bars."},
+        {"template": "bullet-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Metric bars measured against a vertical target marker."},
+        {"template": "progress-steps", "category": "Sequence", "fields": ["kicker", "title", "items[]"], "description": "Numbered sequential action cards sliding in with stagger."},
+        {"template": "timeline-era", "category": "Sequence", "fields": ["kicker", "title", "items[] ('Year | Event')"], "description": "Vertical milestone timeline with growing track."},
+        {"template": "explainer-flow", "category": "Sequence", "fields": ["kicker", "title", "items[] (max 4)"], "description": "Cause-and-effect node flow diagram with directional arrows."},
+        {"template": "grid-bg", "category": "Backdrop", "fields": ["title", "theme"], "description": "Animated parchment/dark parallax grid backdrop."},
+        {"template": "bokeh-bg", "category": "Backdrop", "fields": ["theme"], "description": "Deterministic seeded-random floating bokeh backdrop."},
+    ],
+    "motion_overlay_common_options": {
+        "layer": ["background", "below-captions", "above-captions"],
+        "placement": ["top", "center", "bottom", "fullscreen"],
+        "theme": ["editorial", "dark", "custom"],
+        "transparent": "boolean (true to overlay over brolls/video, false for full parchment/dark card)",
+        "rtl": "boolean (default true)",
+        "font": "any of the 8 Arabic fonts (optional, inherits captionStyle.font)",
+        "custom_colors": ["bgColor", "accentColor", "inkColor"],
+    },
+    "sfx_bundled": ["paper-turn", "paper-rustle", "whoosh-in", "whoosh-out", "pop", "shimmer", "tick", "thump", "ding", "swoosh-soft"],
+    "visual_effects": {
+        "vignette": {"enabled": "boolean", "strength": "0..1"},
+        "filmGrain": {"enabled": "boolean", "amount": "0..1"},
+        "lightLeak": {"enabled": "boolean", "seed": "number", "hueShift": "0..360", "opacity": "0..1", "atSec": "number", "durationSec": "number"},
+        "scanlines": {"enabled": "boolean", "opacity": "0..1"},
+        "particles": ["none", "snow", "rain", "starburst"],
+    },
+    "other_viedit_engines": {
+        "hyperframes": "Custom HTML/CSS/SVG + GSAP scenes via `viedit hyperframe`",
+        "stickman_broll": "3-beat transparent Stickman explainer via `viedit stickman-broll`",
+        "motion_copy_recipes": ["whip-blur", "morph-orbit", "node-journey", "blobs-reveal", "glass-card", "word-bars", "liquid-shape", "scramble-title", "end-card", "manifesto-reel"],
+        "vfx_overlay": ["rgb-glitch", "holo-pixel", "crt-retro"],
+    },
+    "edit_plan_endpoints": {
+        "get_plan": "GET /reels/api/{reel_id}/edit-plan",
+        "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
+        "trigger_render": "POST /reels/api/{reel_id}/render",
+    },
+}
 
 
 ART_STYLES = {
@@ -850,13 +809,25 @@ async def api_list_templates():
     return {"templates": TEMPLATES_CATALOG}
 
 
+@router.get("/reels/api/capabilities")
+async def api_server_capabilities():
+    os.makedirs(BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    return {
+        **SERVER_CAPABILITIES,
+        "art_styles": ART_STYLES,
+        "bgm_tracks": bgm,
+        "templates_and_snippets": TEMPLATES_CATALOG,
+    }
+
+
 @router.get("/reels/api/system")
 async def api_system_manifest():
     os.makedirs(BGM_DIR, exist_ok=True)
     bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
     return {
         "service": "reels-studio",
-        "version": "2.0",
+        "version": "2.1",
         "docs_ui": "/reels/docs",
         "endpoints": {
             "list_reels": "GET /reels/api/list",
@@ -864,10 +835,13 @@ async def api_system_manifest():
             "get_reel": "GET /reels/api/{reel_id}",
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
+            "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
+            "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan",
             "delete_reel": "DELETE /reels/api/{reel_id}",
             "render_reel": "POST /reels/api/{reel_id}/render",
             "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
             "list_templates": "GET /reels/api/templates",
+            "capabilities": "GET /reels/api/capabilities",
             "list_bgm": "GET /reels/api/bgm",
             "upload_bgm": "POST /reels/api/bgm/upload",
             "delete_bgm": "DELETE /reels/api/bgm/{file_name}",
@@ -1115,6 +1089,76 @@ async def api_publish_youtube(reel_id: str):
             status_code=500,
             media_type="application/json",
         )
+
+
+@router.get("/reels/api/{reel_id}/edit-plan")
+async def api_get_edit_plan(reel_id: str):
+    """Fetch work/edit_plan.json for a reel's Viedit project."""
+    slug = _sanitize_reel_id(reel_id)
+    plan_path = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "edit_plan.json")
+    if not os.path.isfile(plan_path):
+        return Response(
+            content=json.dumps({"error": f"No edit_plan.json found for '{slug}'"}),
+            status_code=404,
+            media_type="application/json",
+        )
+    with open(plan_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@router.post("/reels/api/{reel_id}/edit-plan")
+async def api_upload_edit_plan(reel_id: str, request: Request):
+    """Upload or replace work/edit_plan.json for a reel (accepts raw JSON body or multipart file)."""
+    slug = _sanitize_reel_id(reel_id)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    work_dir = os.path.join(proj_dir, "work")
+    brolls_dir = os.path.join(work_dir, "brolls")
+    os.makedirs(brolls_dir, exist_ok=True)
+    top_brolls = os.path.join(proj_dir, "brolls")
+    if not os.path.exists(top_brolls):
+        try:
+            os.symlink(brolls_dir, top_brolls)
+        except OSError:
+            pass
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    raw_bytes: bytes = b""
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        up = form.get("file") or form.get("edit_plan")
+        if up is None or not hasattr(up, "read"):
+            return Response(
+                content=json.dumps({"error": "Missing multipart 'file' or 'edit_plan' field"}),
+                status_code=400,
+                media_type="application/json",
+            )
+        raw_bytes = await up.read()
+    else:
+        raw_bytes = await request.body()
+
+    try:
+        plan_obj = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(plan_obj, dict):
+            raise ValueError("edit_plan.json root must be a JSON object")
+    except Exception as exc:
+        return Response(
+            content=json.dumps({"error": f"Invalid edit_plan.json: {exc}"}),
+            status_code=400,
+            media_type="application/json",
+        )
+
+    plan_path = os.path.join(work_dir, "edit_plan.json")
+    if os.path.isfile(plan_path):
+        shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
+    with open(plan_path, "w", encoding="utf-8") as f:
+        json.dump(plan_obj, f, ensure_ascii=False, indent=2)
+
+    return {
+        "status": "saved",
+        "reel_id": slug,
+        "path": plan_path,
+        "render_endpoint": f"/reels/api/{slug}/render",
+    }
 
 
 @router.post("/reels/api/{reel_id}/render")

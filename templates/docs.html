@@ -53,6 +53,10 @@
         <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
         <tbody>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/system</code></td><td>Full machine-readable manifest (endpoints, templates, BGM, CDP, audio &amp; cover protocols)</td></tr>
+          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/capabilities</code></td><td>Complete server capabilities: <code>smart-hybrid</code>, 16 Remotion <code>motion_snippets</code>, 8 Arabic fonts, SFX, VFX &amp; <code>edit_plan.json</code> schema guide</td></tr>
+          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/{reel_id}/edit-plan</code></td><td>Fetch the reel's current <code>work/edit_plan.json</code></td></tr>
+          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/edit-plan</code></td><td>Upload or replace <code>work/edit_plan.json</code> (JSON body or multipart file)</td></tr>
+          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/render</code></td><td>Trigger background Viedit render from <code>work/edit_plan.json</code></td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/list</code></td><td>List all reels, stats, assets, and preset metadata</td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/create</code></td><td>Create/upload reel package (multipart form with script, vo, thumb, presets)</td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/{reel_id}</code></td><td>Get single reel metadata + <code>script_text</code> + <code>thumb_prompt_text</code></td></tr>
