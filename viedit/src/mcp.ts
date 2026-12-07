@@ -152,6 +152,8 @@ export function createVieditMcpServer(): McpServer {
           "thump",
           "ding",
           "swoosh-soft",
+          "paper-turn",
+          "paper-rustle",
         ],
         remotionSfxPresets: Object.keys(REMOTION_SFX_PRESETS).map(
           (k) => `remotion:${k}`
