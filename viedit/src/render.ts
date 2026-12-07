@@ -201,6 +201,13 @@ function resolveBundledFonts(): Record<string, string> {
   for (const [key, p] of Object.entries(candidates)) {
     if (fs.existsSync(p)) out[key] = p;
   }
+  if (fs.existsSync(fontsDir)) {
+    for (const fn of fs.readdirSync(fontsDir)) {
+      if (!/\.(ttf|otf|woff2|woff)$/i.test(fn)) continue;
+      const key = fn.replace(/\.(ttf|otf|woff2|woff)$/i, "");
+      if (!out[key]) out[key] = path.join(fontsDir, fn);
+    }
+  }
   return out;
 }
 

@@ -186,7 +186,7 @@ export const HyperframeOverlaySchema = z.object({
 
 export type HyperframeOverlay = z.infer<typeof HyperframeOverlaySchema>;
 
-export const CaptionFontSchema = z.enum([
+export const BuiltInCaptionFontSchema = z.enum([
   "playpen",
   "cairo",
   "markazi",
@@ -196,6 +196,11 @@ export const CaptionFontSchema = z.enum([
   "changa",
   "lalezar",
   "system",
+]);
+
+export const CaptionFontSchema = z.union([
+  BuiltInCaptionFontSchema,
+  z.string().min(1),
 ]);
 
 export type CaptionFont = z.infer<typeof CaptionFontSchema>;

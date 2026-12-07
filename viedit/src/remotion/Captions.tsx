@@ -17,7 +17,9 @@ export const FONT_FAMILIES: Record<string, string> = {
 };
 
 export function resolveFontFamily(font?: string): string {
-  return FONT_FAMILIES[font ?? "cairo"] ?? FONT_FAMILIES.cairo;
+  const key = font ?? "cairo";
+  if (FONT_FAMILIES[key]) return FONT_FAMILIES[key];
+  return `'${key}', 'Cairo', system-ui, sans-serif`;
 }
 
 export interface CaptionsProps {
@@ -38,6 +40,27 @@ export const Captions: React.FC<CaptionsProps> = ({
   const active = captions.find(
     (c) => nowSec >= c.startSec && nowSec <= c.endSec
   );
+
+  const builtInKeys = new Set([
+    "playpen",
+    "cairo",
+    "markazi",
+    "amiri",
+    "tajawal",
+    "ibm-plex",
+    "changa",
+    "lalezar",
+  ]);
+  const customFontCss = Object.entries(fontUrls)
+    .filter(([k]) => !builtInKeys.has(k))
+    .map(([k, url]) => {
+      const fmt = url.endsWith(".woff2")
+        ? "woff2"
+        : url.endsWith(".otf")
+          ? "opentype"
+          : "truetype";
+      return `@font-face { font-family: '${k}'; src: url('${url}') format('${fmt}'); font-weight: 100 900; }`;
+    });
 
   const fontCss = [
     fontUrls.playpen
@@ -64,6 +87,7 @@ export const Captions: React.FC<CaptionsProps> = ({
     fontUrls.lalezar
       ? `@font-face { font-family: 'Lalezar'; src: url('${fontUrls.lalezar}') format('truetype'); font-weight: 400 900; }`
       : "",
+    ...customFontCss,
   ]
     .filter(Boolean)
     .join("\n");
@@ -263,7 +287,7 @@ export const Captions: React.FC<CaptionsProps> = ({
                 ? `${effectiveStrokeWidth}px ${styleCfg.strokeColor}`
                 : undefined,
             paintOrder: "stroke fill",
-            fontFamily: FONT_FAMILIES[styleCfg.font] ?? FONT_FAMILIES.playpen,
+            fontFamily: resolveFontFamily(styleCfg.font),
             maxWidth: "100%",
             wordBreak: "break-word",
             transform: animTransform,

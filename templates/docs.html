@@ -66,6 +66,9 @@
           <tr><td><span class="badge">GET</span></td><td><code>/reels/api/bgm</code></td><td>List all background music tracks in <code>static/bgm/</code></td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/bgm/upload</code></td><td>Upload a new BGM track (<code>.mp3/.wav/.m4a/.ogg</code>)</td></tr>
           <tr><td><span class="badge">DELETE</span></td><td><code>/reels/api/bgm/{file_name}</code></td><td>Delete a BGM track</td></tr>
+          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/fonts</code></td><td>List all built-in &amp; uploaded Arabic/Latin fonts in <code>viedit/assets/fonts/</code></td></tr>
+          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/fonts/upload</code></td><td>Upload a new font file (<code>.ttf/.otf/.woff2/.woff</code>)</td></tr>
+          <tr><td><span class="badge">DELETE</span></td><td><code>/reels/api/fonts/{file_name}</code></td><td>Delete a custom uploaded font</td></tr>
           <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/publish/youtube</code></td><td>Headless upload to YouTube Shorts via <code>youtube_upload.py</code></td></tr>
           <tr><td><span class="badge">GET</span></td><td><code>/reels/files/{reel_id}/{file}</code></td><td>Serve reel asset (<code>thumb.jpg</code>, <code>final.mp4</code>, <code>vo.wav</code>)</td></tr>
         </tbody>

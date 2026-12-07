@@ -576,6 +576,81 @@ async def api_delete_bgm(file_name: str):
     return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
 
 
+FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viedit", "assets", "fonts")
+BUILTIN_FONT_MAP = {
+    "cairo-arabic.woff2": "cairo",
+    "Amiri-Bold.ttf": "amiri",
+    "Tajawal-Bold.ttf": "tajawal",
+    "IBMPlexSansArabic-Bold.ttf": "ibm-plex",
+    "Changa-Variable.ttf": "changa",
+    "Lalezar-Regular.ttf": "lalezar",
+    "PlaypenSansArabic[wght].ttf": "playpen",
+    "MarkaziText[wght].ttf": "markazi",
+}
+
+
+def _list_fonts_catalog():
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    items = []
+    for fname in sorted(os.listdir(FONTS_DIR)):
+        if not fname.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
+            continue
+        fpath = os.path.join(FONTS_DIR, fname)
+        stem = os.path.splitext(fname)[0]
+        font_id = BUILTIN_FONT_MAP.get(fname, stem)
+        items.append({
+            "id": font_id,
+            "filename": fname,
+            "builtin": fname in BUILTIN_FONT_MAP,
+            "size_kb": round(os.path.getsize(fpath) / 1024, 1),
+            "url": f"/reels/fonts/{fname}",
+        })
+    return items
+
+
+@router.get("/reels/api/fonts")
+async def api_list_fonts():
+    return {"fonts": _list_fonts_catalog()}
+
+
+@router.post("/reels/api/fonts/upload")
+async def api_upload_font(file: UploadFile = File(...)):
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "CustomFont.ttf")).strip("-")
+    stem, ext = os.path.splitext(safe_name)
+    if not stem or stem == ".":
+        safe_name = f"CustomFont-{int(datetime.now().timestamp())}{ext or '.ttf'}"
+        stem = os.path.splitext(safe_name)[0]
+    if not safe_name.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
+        return Response(content='{"error":"Only .ttf/.otf/.woff2/.woff font files allowed"}', status_code=400, media_type="application/json")
+    dest = os.path.join(FONTS_DIR, safe_name)
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"uploaded": safe_name, "id": stem, "url": f"/reels/fonts/{safe_name}"}
+
+
+@router.get("/reels/fonts/{file_name}")
+async def api_serve_font(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(FONTS_DIR, safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "font/ttf")
+    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
+
+
+@router.delete("/reels/api/fonts/{file_name}")
+async def api_delete_font(file_name: str):
+    safe_name = os.path.basename(file_name)
+    if safe_name in BUILTIN_FONT_MAP:
+        return Response(content='{"error":"Cannot delete built-in font"}', status_code=400, media_type="application/json")
+    target = os.path.join(FONTS_DIR, safe_name)
+    if os.path.isfile(target):
+        os.remove(target)
+        return {"deleted": safe_name}
+    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
+
+
 TEMPLATES_CATALOG = [
     {
         "id": "smart-hybrid",
@@ -817,6 +892,7 @@ async def api_server_capabilities():
         **SERVER_CAPABILITIES,
         "art_styles": ART_STYLES,
         "bgm_tracks": bgm,
+        "installed_fonts": _list_fonts_catalog(),
         "templates_and_snippets": TEMPLATES_CATALOG,
     }
 
@@ -845,6 +921,9 @@ async def api_system_manifest():
             "list_bgm": "GET /reels/api/bgm",
             "upload_bgm": "POST /reels/api/bgm/upload",
             "delete_bgm": "DELETE /reels/api/bgm/{file_name}",
+            "list_fonts": "GET /reels/api/fonts",
+            "upload_font": "POST /reels/api/fonts/upload",
+            "delete_font": "DELETE /reels/api/fonts/{file_name}",
             "system_manifest": "GET /reels/api/system",
         },
         "preset_fields": [

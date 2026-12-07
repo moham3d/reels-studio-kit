@@ -147,7 +147,8 @@
       <div class="nav-links">
         <a class="nav-link" id="navReels" href="/reels">📱 Reels (9:16)</a>
         <a class="nav-link" id="navVideos" href="/videos">🖥️ Videos (16:9)</a>
-        <button type="button" class="nav-link" id="navTemplates" onclick="switchView('templates')">🎨 Templates</button>
+        <button type="button" class="nav-link" id="navTemplates" onclick="switchView('templates')">🎨 Templates &amp; Snippets</button>
+        <button type="button" class="nav-link" id="navFonts" onclick="switchView('fonts')">🔤 Fonts</button>
         <button type="button" class="nav-link" id="navBgm" onclick="switchView('bgm')">🎵 BGM Library</button>
         <a class="nav-link" href="/reels/docs">📖 Docs</a>
         <button class="btn btn-primary" id="newItemBtn" onclick="toggleCreate()">+ New Reel</button>
@@ -280,6 +281,15 @@
         <span id="bgmMsg" style="font-size:0.82rem;color:var(--primary);"></span>
       </div>
       <div class="grid" id="bgmGallery"></div>
+    </div>
+    <div id="fontsSection" style="display:none;">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;">
+        <span style="font-size:0.88rem;">Upload new Arabic/Latin font (.ttf / .woff2 / .otf):</span>
+        <input type="file" id="fontUploadInput" accept=".ttf,.otf,.woff2,.woff" style="max-width:260px;">
+        <button type="button" class="btn btn-primary" onclick="uploadFont()">⬆️ Upload Font</button>
+        <span id="fontMsg" style="font-size:0.82rem;color:var(--primary);"></span>
+      </div>
+      <div class="grid" id="fontsGallery"></div>
     </div>
   </div>
 
@@ -533,22 +543,92 @@
       }
     }
 
+    async function renderFonts() {
+      const box = document.getElementById("fontsGallery");
+      box.innerHTML = `<div style="color:var(--muted);">Loading fonts...</div>`;
+      try {
+        const res = await apiFetch("/reels/api/fonts");
+        const data = await res.json();
+        const fonts = data.fonts || [];
+        if (!fonts.length) {
+          box.innerHTML = `<div style="color:var(--muted);">No fonts found.</div>`;
+          return;
+        }
+        const styleEl = document.getElementById("dynamicFontsCss") || Object.assign(document.createElement("style"), { id: "dynamicFontsCss" });
+        styleEl.textContent = fonts.map(f => `@font-face { font-family: 'Preview-${f.id}'; src: url('${f.url}'); }`).join("\n");
+        if (!styleEl.parentNode) document.head.appendChild(styleEl);
+
+        box.innerHTML = fonts.map(f => `
+          <div class="reel-card" style="cursor:default;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div class="reel-title"><code>${esc(f.id)}</code></div>
+              <span class="pill ${f.builtin ? "ok" : ""}">${f.builtin ? "Built-in" : "Custom"} · ${f.size_kb} KB</span>
+            </div>
+            <div class="reel-id" style="margin-bottom:8px;">${esc(f.filename)}</div>
+            <div dir="rtl" style="font-family:'Preview-${esc(f.id)}', sans-serif;font-size:1.35rem;line-height:1.6;padding:14px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px;text-align:center;">
+              أهلاً بكم في عالم الحقائق والإنفوجرافيك · 12345%
+            </div>
+            <div style="margin-top:auto;display:flex;gap:8px;">
+              <button type="button" class="btn btn-primary" style="flex:1;font-size:0.82rem;" onclick="copyTplCmd('Use font ${esc(f.id)}', this)">📋 Copy Font ID</button>
+              ${!f.builtin ? `<button type="button" class="btn btn-danger" style="font-size:0.82rem;" onclick="deleteFont('${esc(f.filename)}')">🗑️</button>` : ""}
+            </div>
+          </div>
+        `).join("");
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">Failed to load fonts.</div>`;
+      }
+    }
+
+    async function uploadFont() {
+      const inp = document.getElementById("fontUploadInput");
+      const msg = document.getElementById("fontMsg");
+      if (!inp.files.length) { msg.textContent = "Choose a font file first"; return; }
+      const fd = new FormData();
+      fd.append("file", inp.files[0]);
+      msg.textContent = "Uploading...";
+      const res = await apiFetch("/reels/api/fonts/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (res.ok) {
+        msg.textContent = `Uploaded ✓ (font id: ${data.id})`;
+        inp.value = "";
+        renderFonts();
+      } else {
+        msg.textContent = data.error || "Upload failed";
+      }
+    }
+
+    async function deleteFont(fname) {
+      if (!confirm(`Delete custom font ${fname}?`)) return;
+      const res = await apiFetch(`/reels/api/fonts/${encodeURIComponent(fname)}`, { method: "DELETE" });
+      if (res.ok) renderFonts();
+    }
+
     function switchView(view) {
-      ["navReels", "navTemplates", "navBgm"].forEach(id => document.getElementById(id)?.classList.remove("active-nav"));
+      ["navReels", "navTemplates", "navFonts", "navBgm"].forEach(id => document.getElementById(id)?.classList.remove("active-nav"));
       const grid = document.getElementById("reelsGrid");
       const tpl = document.getElementById("templatesGallery");
       const bgm = document.getElementById("bgmSection");
+      const fnt = document.getElementById("fontsSection");
       const tb = document.getElementById("reelsToolbar");
       const st = document.getElementById("statsBar");
       grid.style.display = "none";
       tpl.style.display = "none";
       bgm.style.display = "none";
+      if (fnt) fnt.style.display = "none";
       if (view === "templates") {
         document.getElementById("navTemplates")?.classList.add("active-nav");
         tb.style.display = "none";
         st.style.display = "none";
         tpl.style.display = "grid";
         renderTemplates();
+        return;
+      }
+      if (view === "fonts") {
+        document.getElementById("navFonts")?.classList.add("active-nav");
+        tb.style.display = "none";
+        st.style.display = "none";
+        if (fnt) fnt.style.display = "block";
+        renderFonts();
         return;
       }
       if (view === "bgm") {
