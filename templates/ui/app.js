@@ -1,0 +1,341 @@
+/* Reels Studio — shared shell, auth, formatting, dialogs, toasts */
+(function () {
+  "use strict";
+
+  var KEY_STORAGE = "vram_gateway_api_key";
+  var App = (window.App = {});
+  var authListeners = [];
+  var confirmResolve = null;
+
+  /* ---------------------------------------------------------------- storage */
+
+  App.getKey = function () {
+    try { return localStorage.getItem(KEY_STORAGE) || ""; } catch (e) { return ""; }
+  };
+
+  App.setKey = function (value) {
+    try { localStorage.setItem(KEY_STORAGE, String(value || "")); } catch (e) {}
+    updateAuthUI();
+    emitAuth();
+  };
+
+  App.clearKey = function () {
+    try { localStorage.removeItem(KEY_STORAGE); } catch (e) {}
+    updateAuthUI();
+    emitAuth();
+  };
+
+  App.onAuthChange = function (fn) {
+    if (typeof fn === "function") authListeners.push(fn);
+  };
+
+  function emitAuth() {
+    authListeners.forEach(function (fn) {
+      try { fn(App.getKey()); } catch (e) { console.error(e); }
+    });
+  }
+
+  function updateAuthUI() {
+    var has = !!App.getKey();
+    document.querySelectorAll("[data-auth-label]").forEach(function (el) {
+      el.textContent = has ? "API key set" : "Connect";
+    });
+    document.querySelectorAll("[data-auth-state]").forEach(function (el) {
+      el.classList.toggle("is-connected", has);
+    });
+    document.querySelectorAll("[data-auth-signout]").forEach(function (el) {
+      el.hidden = !has;
+    });
+    document.querySelectorAll("[data-auth-button]").forEach(function (el) {
+      el.setAttribute("aria-label", has ? "API key set. Change key." : "Connect with an API key.");
+    });
+  }
+
+  /* ---------------------------------------------------------------- fetch */
+
+  App.apiFetch = async function (url, opts) {
+    opts = opts || {};
+    var headers = new Headers(opts.headers || {});
+    var key = App.getKey();
+    if (key) headers.set("X-Api-Key", key);
+    var res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+    if (res.status === 401) {
+      openLogin("That key was rejected. Check it and try again.");
+      var err = new Error("Unauthorized");
+      err.status = 401;
+      throw err;
+    }
+    return res;
+  };
+
+  App.mediaUrl = function (url) {
+    if (!url) return "";
+    if (url.indexOf("/reels/files/") !== 0) return url;
+    var key = App.getKey();
+    if (!key) return url;
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "api_key=" + encodeURIComponent(key);
+  };
+
+  App.thumbUrl = function (reel) {
+    var asset = reel && reel.assets && reel.assets.thumb;
+    var url = asset && asset.url
+      ? asset.url
+      : "/reels/files/" + encodeURIComponent(reel.reel_id) + "/thumb.jpg";
+    return App.mediaUrl(url);
+  };
+
+  /* ---------------------------------------------------------------- format */
+
+  App.esc = function (value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  };
+
+  App.fmtInt = function (value) {
+    return new Intl.NumberFormat("en-US").format(Number(value) || 0);
+  };
+
+  App.fmtNum = function (value) {
+    var n = Number(value) || 0;
+    if (n < 1000) return String(n);
+    return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+  };
+
+  App.fmtBytes = function (value) {
+    var n = Number(value) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  };
+
+  App.fmtDate = function (iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString("en-GB", {
+      year: "numeric", month: "short", day: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false
+    });
+  };
+
+  App.relTime = function (iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    var seconds = Math.round((Date.now() - d.getTime()) / 1000);
+    if (seconds < 60) return "just now";
+    if (seconds < 3600) return Math.round(seconds / 60) + "m ago";
+    if (seconds < 86400) return Math.round(seconds / 3600) + "h ago";
+    if (seconds < 604800) return Math.round(seconds / 86400) + "d ago";
+    return App.fmtDate(iso);
+  };
+
+  App.statusLabel = function (status) {
+    var labels = {
+      draft: "Draft",
+      ready: "Ready",
+      rendered: "Rendered",
+      scheduled: "Scheduled",
+      published: "Published"
+    };
+    return labels[status] || (status ? status.charAt(0).toUpperCase() + status.slice(1) : "Draft");
+  };
+
+  App.statusClass = function (status) {
+    return "status--" + (status || "draft");
+  };
+
+  /* ---------------------------------------------------------------- icons / toast / copy */
+
+  App.icon = function (name, className) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon " + (className || ""));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "/reels/ui/icons.svg#i-" + name);
+    svg.appendChild(use);
+    return svg;
+  };
+
+  App.toast = function (message, tone) {
+    var stack = document.getElementById("toastStack");
+    if (!stack) return;
+    var el = document.createElement("div");
+    el.className = "toast" + (tone === "error" ? " toast--error" : tone === "info" ? " toast--info" : "");
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(function () {
+      el.classList.add("is-out");
+      setTimeout(function () { el.remove(); }, 200);
+    }, 3800);
+  };
+
+  App.copy = async function (text, button) {
+    var value = String(text || "");
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      App.toast("Copied", "ok");
+      if (button) button.setAttribute("data-copied", "true");
+    } catch (e) {
+      App.toast("Could not copy to the clipboard", "error");
+    }
+  };
+
+  /* ---------------------------------------------------------------- dialogs */
+
+  function openLogin(message) {
+    var dialog = document.getElementById("loginDialog");
+    var status = document.getElementById("authStatus");
+    var input = document.getElementById("apiKeyInput");
+    if (!dialog || !status || !input) return;
+    status.classList.remove("is-error");
+    status.textContent = message || (App.getKey()
+      ? "A key is already set. Enter a new one to replace it."
+      : "Enter the studio API key. It stays in this browser.");
+    input.value = "";
+    if (!dialog.open) dialog.showModal();
+    setTimeout(function () { input.focus(); }, 30);
+  }
+
+  App.openLogin = openLogin;
+
+  App.confirm = function (message, label) {
+    var dialog = document.getElementById("confirmDialog");
+    if (!dialog) return Promise.resolve(window.confirm(message));
+    var text = document.getElementById("confirmText");
+    var ok = document.getElementById("confirmOk");
+    if (text) text.textContent = message;
+    if (ok) ok.textContent = label || "Delete";
+    return new Promise(function (resolve) {
+      confirmResolve = resolve;
+      dialog.showModal();
+    });
+  };
+
+  function finishConfirm(value) {
+    var dialog = document.getElementById("confirmDialog");
+    var resolve = confirmResolve;
+    confirmResolve = null;
+    if (dialog && dialog.open) dialog.close();
+    if (resolve) resolve(value);
+  }
+
+  /* ---------------------------------------------------------------- nav */
+
+  App.setActiveNav = function (name) {
+    document.querySelectorAll("[data-nav]").forEach(function (link) {
+      var active = link.getAttribute("data-nav") === name;
+      link.classList.toggle("is-active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+  };
+
+  function initNav() {
+    var path = (location.pathname || "/").replace(/\/+$/, "") || "/";
+    var view = new URLSearchParams(location.search).get("view") || "reels";
+    var active = "reels";
+    if (path === "/videos") active = "videos";
+    else if (path === "/reels/docs") active = "docs";
+    else if (path === "/reels") active = view === "reels" ? "reels" : view;
+    else if (path.indexOf("/reels/") === 0) active = "reels";
+    App.setActiveNav(active);
+  }
+
+  /* ---------------------------------------------------------------- init */
+
+  function init() {
+    updateAuthUI();
+    initNav();
+
+    var loginDialog = document.getElementById("loginDialog");
+    var loginForm = document.getElementById("loginForm");
+    var authInput = document.getElementById("apiKeyInput");
+    var authStatus = document.getElementById("authStatus");
+
+    if (loginForm && loginDialog && authInput) {
+      loginForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var key = authInput.value.trim();
+        if (!key) {
+          authStatus.textContent = "Enter an API key first.";
+          authStatus.classList.add("is-error");
+          authInput.focus();
+          return;
+        }
+        App.setKey(key);
+        loginDialog.close();
+        App.toast("Key saved", "ok");
+      });
+      loginDialog.addEventListener("close", function () {
+        authInput.value = "";
+        if (authStatus) {
+          authStatus.textContent = "";
+          authStatus.classList.remove("is-error");
+        }
+      });
+    }
+
+    var confirmDialog = document.getElementById("confirmDialog");
+    if (confirmDialog) {
+      confirmDialog.addEventListener("close", function () {
+        if (confirmResolve) {
+          var resolve = confirmResolve;
+          confirmResolve = null;
+          resolve(false);
+        }
+      });
+      confirmDialog.addEventListener("click", function (event) {
+        if (event.target === confirmDialog) finishConfirm(false);
+      });
+    }
+
+    document.querySelectorAll("dialog").forEach(function (dialog) {
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog) dialog.close();
+      });
+    });
+
+    document.addEventListener("click", function (event) {
+      var actionEl = event.target.closest("[data-action]");
+      if (actionEl) {
+        var action = actionEl.getAttribute("data-action");
+        if (action === "open-login") { openLogin(""); return; }
+        if (action === "close-login") { loginDialog && loginDialog.close(); return; }
+        if (action === "sign-out") {
+          App.clearKey();
+          if (loginDialog) loginDialog.close();
+          App.toast("Signed out", "info");
+          return;
+        }
+        if (action === "confirm-cancel") { finishConfirm(false); return; }
+        if (action === "confirm-ok") { finishConfirm(true); return; }
+      }
+
+      var copyEl = event.target.closest("[data-copy], [data-copy-target]");
+      if (copyEl) {
+        var target = copyEl.getAttribute("data-copy-target");
+        var text = target
+          ? (document.querySelector(target) || {}).textContent || ""
+          : copyEl.getAttribute("data-copy") || "";
+        App.copy(text, copyEl);
+      }
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

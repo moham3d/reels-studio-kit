@@ -85,3 +85,13 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
    - **Instagram:** Navigate to `https://www.instagram.com/`, click **Create**, upload `final.mp4`, select **9:16 / Original** aspect ratio, paste the same caption + hashtags, click **Share**, and capture the new Reel URL.
    - **Important:** Never attempt to bypass login screens, 2FA, or CAPTCHA / "Confirm you're human" challenges — stop and ask the user to complete them in VNC Chrome.
    - Save `facebook_url` and `instagram_url` back to `/reels/api/<reel_id>`.
+
+---
+
+## 4. Remote MCP & OAuth
+
+- **Endpoint:** `https://app.digitexc.com/reels/mcp` (local `http://127.0.0.1:8000/reels/mcp`). POST-only Streamable HTTP; a client probing the optional GET SSE stream receives `405 Allow: POST`.
+- **Tools:** `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`. `create_reel` writes text/metadata only; upload binary media via `POST /reels/api/{reel_id}/upload`.
+- **Auth:** send `X-Api-Key: $REELS_API_KEY` (or `Authorization: Bearer $REELS_API_KEY`). OAuth-only clients such as the Gemini app discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, self-register at `POST /oauth/register`, and approve the consent page with `REELS_OAUTH_PASSWORD` (falling back to `REELS_API_KEY`). Refresh tokens are returned unchanged.
+- **Hermes:** registered as the `reels-studio` MCP server with header auth; its tools appear as `mcp__reels-studio__<tool>`.
+- **UI:** the studio UI is English-only; Arabic reel content is rendered RTL via `dir="auto"`. `/reels/docs` is the public UI/API guide.

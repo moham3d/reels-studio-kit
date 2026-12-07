@@ -1,88 +1,270 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>System &amp; API Guide — Reels &amp; Shorts Studio</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>System &amp; API Guide — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
+  <script src="/reels/ui/app.js?v=2026-12-07"></script>
   <style>
-    :root { --bg:#0b0f19; --card:#131a2a; --border:#24304a; --text:#e2e8f0; --muted:#94a3b8; --primary:#38bdf8; --success:#4ade80; }
-    * { box-sizing: border-box; }
-    body { margin:0; font-family: system-ui, -apple-system, 'Plus Jakarta Sans', sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 18px 60px; }
-    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px; border-bottom:1px solid var(--border); padding-bottom:16px; }
-    h1 { margin:0; font-size:1.5rem; }
-    h2 { color:var(--primary); font-size:1.15rem; margin:0 0 12px; }
-    .btn { padding:8px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); text-decoration:none; font-size:0.86rem; cursor:pointer; }
-    .btn:hover { border-color:var(--primary); }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:18px; }
-    table { width:100%; border-collapse:collapse; font-size:0.86rem; text-align:left; }
-    th, td { padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-    th { color:var(--primary); font-weight:700; }
-    code, pre { background:#090d16; border:1px solid var(--border); border-radius:8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:0.82rem; }
-    code { padding:2px 6px; color:#7dd3fc; }
-    pre { padding:12px 14px; overflow-x:auto; color:#cbd5e1; margin:10px 0 0; }
-    ul { margin:6px 0 0; padding-left:20px; }
-    li { margin-bottom:6px; }
-    .badge { display:inline-block; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:700; background:rgba(56,189,248,0.14); color:var(--primary); }
+    .docs-head {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      gap: var(--space-4); flex-wrap: wrap;
+      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
+      margin-bottom: var(--space-5);
+    }
+    .docs-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
+    .docs-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); }
+    .docs-layout { grid-template-columns: 220px minmax(0, 1fr); }
+    .docs-layout > * { min-width: 0; }
+    .toc-details, .prose, .toc { min-width: 0; }
+    .table-wrap, .code-block { min-width: 0; max-width: 100%; }
+    .toc-details { position: sticky; top: 24px; }
+    .toc-details > summary { display: none; }
+    .toc-details .toc { margin-top: 0; }
+    [data-doc-section] { scroll-margin-top: 86px; }
+    .prose h2 { padding-top: 4px; }
+    .prose h3 { color: var(--paper); }
+    .callout {
+      margin: var(--space-3) 0 var(--space-4);
+      padding: 12px 14px;
+      background: var(--ink-850);
+      border: 1px solid var(--line);
+      border-inline-start: 3px solid var(--saffron);
+      border-radius: var(--radius-sm);
+      color: var(--paper-dim);
+      font-size: var(--fs-sm);
+      line-height: 1.7;
+    }
+    .callout strong { color: var(--paper); }
+    .endpoint-group { margin: var(--space-5) 0 var(--space-6); }
+    .endpoint-group h3 { margin-top: 0; }
+    .table-wrap td:first-child { white-space: nowrap; }
+    .doc-list { margin: 0 0 var(--space-4); padding-inline-start: 22px; }
+    .doc-list li { margin-bottom: 7px; }
+    .file-path { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--paper-dim); }
+    @media (max-width: 900px) {
+      .docs-layout { grid-template-columns: minmax(0, 1fr); }
+      .toc-details { position: static; }
+      .toc-details > summary {
+        display: block; padding: 9px 12px; cursor: pointer;
+        background: var(--ink-850); border: 1px solid var(--line);
+        border-radius: var(--radius-sm); color: var(--paper-dim);
+        font-size: var(--fs-sm); font-weight: 600; list-style: none;
+      }
+      .toc-details > summary::-webkit-details-marker { display: none; }
+      .toc-details .toc { margin-top: 8px; flex-direction: row; flex-wrap: wrap; gap: 4px; }
+      .toc-details .toc a { border-inline-start: 0; border: 1px solid var(--line); border-radius: var(--radius-full); padding: 5px 10px; }
+      .toc-details:not([open]) .toc { display: none; }
+    }
+    @media (max-width: 760px) {
+      td code { white-space: normal; overflow-wrap: anywhere; }
+    }
   </style>
 </head>
-<body>
-  <div class="wrap">
-    <header>
-      <h1>📖 System &amp; API Guide — Reels &amp; Shorts Studio</h1>
-      <div style="display:flex;gap:10px;">
-        <a class="btn" href="/reels">← Back to Dashboard</a>
-        <a class="btn" href="/reels/api/system" target="_blank">🔍 System Manifest JSON</a>
-      </div>
-    </header>
-
-    <div class="card">
-      <h2>1. How the Studio UI Works</h2>
-      <ul>
-        <li><strong>Create New Reel (<code>+ New Reel</code>):</strong> Set <code>reel_id</code>, title, upload <code>vo.wav</code> &amp; <code>script.txt</code>, and pick <strong>Production Presets</strong> (visual template, BGM track, offset, cover mode, and post-render publish plan).</li>
-        <li><strong>Templates Gallery (<code>🎨 Templates</code> in top menu):</strong> Browse all 10 governed 9:16 templates with visual previews, data sources, and one-click agent command copy.</li>
-        <li><strong>BGM Library (<code>🎵 BGM Library</code> in top menu):</strong> Listen to ambient tracks, upload new <code>.mp3 / .wav</code> files, or delete unused tracks.</li>
-        <li><strong>Schedule &amp; Status Tracking:</strong> Use status tabs and advanced filters (Category, Platform, Template, Sort, Search). Scheduled reels whose publish time has passed display <code>✅ Published (Scheduled)</code>.</li>
-      </ul>
+<body class="shell" data-page="docs">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="docs-head">
+    <div>
+      <h1>System &amp; API guide</h1>
+      <p>How the studio works, the REST contract, and the remote MCP endpoint.</p>
     </div>
+    <a class="btn btn--ghost btn--sm" href="/reels">
+      <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-chevron-left"></use></svg>
+      Back to reels
+    </a>
+  </header>
 
-    <div class="card">
-      <h2>2. Authentication &amp; REST API Endpoints</h2>
-      <p style="color:var(--muted);font-size:0.9rem;">All <code>/reels/api/*</code> endpoints require <code>REELS_API_KEY</code> via the <code>X-Api-Key</code> header (or <code>?api_key=...</code> for media URLs).</p>
-      <table>
-        <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
-        <tbody>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/system</code></td><td>Full machine-readable manifest (endpoints, templates, BGM, CDP, audio &amp; cover protocols)</td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/capabilities</code></td><td>Complete server capabilities: <code>smart-hybrid</code>, 16 Remotion <code>motion_snippets</code>, 8 Arabic fonts, SFX, VFX &amp; <code>edit_plan.json</code> schema guide</td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/{reel_id}/edit-plan</code></td><td>Fetch the reel's current <code>work/edit_plan.json</code></td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/edit-plan</code></td><td>Upload or replace <code>work/edit_plan.json</code> (JSON body or multipart file)</td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/render</code></td><td>Trigger background Viedit render from <code>work/edit_plan.json</code></td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/list</code></td><td>List all reels, stats, assets, and preset metadata</td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/create</code></td><td>Create/upload reel package (multipart form with script, vo, thumb, presets)</td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/{reel_id}</code></td><td>Get single reel metadata + <code>script_text</code> + <code>thumb_prompt_text</code></td></tr>
-          <tr><td><span class="badge">PUT</span></td><td><code>/reels/api/{reel_id}</code></td><td>Update metadata, status, <code>scheduled_at</code>, URLs, and Production Presets</td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/upload</code></td><td>Upload/replace <code>vo</code>, <code>script</code>, <code>thumb</code>, <code>video</code></td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/templates</code></td><td>List all 10 governed visual templates with IDs, recipes &amp; preview URLs</td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/bgm</code></td><td>List all background music tracks in <code>static/bgm/</code></td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/bgm/upload</code></td><td>Upload a new BGM track (<code>.mp3/.wav/.m4a/.ogg</code>)</td></tr>
-          <tr><td><span class="badge">DELETE</span></td><td><code>/reels/api/bgm/{file_name}</code></td><td>Delete a BGM track</td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/api/fonts</code></td><td>List all built-in &amp; uploaded Arabic/Latin fonts in <code>viedit/assets/fonts/</code></td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/fonts/upload</code></td><td>Upload a new font file (<code>.ttf/.otf/.woff2/.woff</code>)</td></tr>
-          <tr><td><span class="badge">DELETE</span></td><td><code>/reels/api/fonts/{file_name}</code></td><td>Delete a custom uploaded font</td></tr>
-          <tr><td><span class="badge">POST</span></td><td><code>/reels/api/{reel_id}/publish/youtube</code></td><td>Headless upload to YouTube Shorts via <code>youtube_upload.py</code></td></tr>
-          <tr><td><span class="badge">GET</span></td><td><code>/reels/files/{reel_id}/{file}</code></td><td>Serve reel asset (<code>thumb.jpg</code>, <code>final.mp4</code>, <code>vo.wav</code>)</td></tr>
-        </tbody>
-      </table>
-      <pre>curl -s -H "X-Api-Key: $REELS_API_KEY" http://127.0.0.1:8000/reels/api/system | jq .
-curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json" \
-  -d '{"template_id":"smart-hybrid","bgm_track":"pharaohs.wav","bgm_offset_sec":"15","publish_mode":"schedule"}' \
-  http://127.0.0.1:8000/reels/api/my-reel</pre>
-    </div>
+  <div class="docs-layout">
+    <details class="toc-details" open>
+      <summary>On this page</summary>
+      <nav class="toc" aria-label="On this page">
+        <span class="toc-title">On this page</span>
+        <a href="#overview">Overview</a>
+        <a href="#authentication">Authentication</a>
+        <a href="#endpoints">Endpoints</a>
+        <a href="#presets">Presets &amp; workflow</a>
+        <a href="#publishing">Publishing rules</a>
+        <a href="#mcp">MCP &amp; OAuth</a>
+        <a href="#playbook">Playbook</a>
+      </nav>
+    </details>
 
-    <div class="card">
-      <h2>2b. Remote External MCP (Streamable HTTP + API Key)</h2>
-      <p style="color:var(--muted);font-size:0.9rem;">Connect any external MCP client (Claude, Cursor, Windsurf, Antigravity, n8n) directly to <code>https://app.digitexc.com/reels/mcp</code> using your <code>REELS_API_KEY</code>.</p>
-      <pre>{
+    <article class="prose">
+      <section id="overview" data-doc-section>
+        <h2>Overview</h2>
+        <p>The studio is a filesystem-backed production queue. Each reel lives in its own folder under <code>data/reels/&lt;reel_id&gt;/</code> and is managed by a FastAPI service. The browser UI and the REST API operate on the same files.</p>
+        <ul class="doc-list">
+          <li><strong>Library:</strong> <code>/reels</code> lists 9:16 reels; <code>/videos</code> lists 16:9 long videos. Status is inferred from the assets and platform URLs when it is not set explicitly.</li>
+          <li><strong>Create and edit:</strong> create a package with a slug, title, script, voiceover, thumbnail, and production presets. Add or replace assets from the reel detail page.</li>
+          <li><strong>Render and publish:</strong> upload an <code>edit_plan.json</code> to the Viedit project, trigger a render, then publish to YouTube, Facebook, Instagram, or TikTok.</li>
+        </ul>
+        <div class="callout"><strong>Source of truth.</strong> For production rules, audio sync, covers, and presets, read <span class="file-path">AGENT_PLAYBOOK.md</span> and <span class="file-path">SKILL.md</span> in the repository. This page documents the API surface, not the full production playbook.</div>
+      </section>
+
+      <section id="authentication" data-doc-section>
+        <h2>Authentication</h2>
+        <p>All <code>/reels/api/*</code> routes and <code>/reels/files/*</code> media require <code>REELS_API_KEY</code>. Send it as <code>X-Api-Key: &lt;key&gt;</code>, <code>Authorization: Bearer &lt;key&gt;</code>, or <code>?api_key=&lt;key&gt;</code> for media URLs. The browser stores the key in <code>localStorage</code> and sends <code>X-Api-Key</code>.</p>
+        <p>The public pages (<code>/reels</code>, <code>/videos</code>, <code>/reels/docs</code>), template previews, BGM files, and font files do not require a key. The remote MCP endpoint accepts either the API key or an OAuth 2.1 access token.</p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy-target="#curl-auth">Copy</button>
+          <pre id="curl-auth">curl -s -H "X-Api-Key: $REELS_API_KEY" \
+  http://127.0.0.1:8000/reels/api/list?format=reel | python3 -m json.tool</pre>
+        </div>
+      </section>
+
+      <section id="endpoints" data-doc-section>
+        <h2>Endpoints</h2>
+        <p>All paths are relative to the studio origin. Replace <code>{reel_id}</code> with the slug shown in the library.</p>
+
+        <div class="endpoint-group">
+          <h3>Reels &amp; metadata</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/list</code></td><td data-label="Purpose">List reels and counts. Query: <code>format=reel|long</code>, <code>status=</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/create</code></td><td data-label="Purpose">Create or update a package. Multipart fields plus optional <code>vo_file</code>, <code>thumb_file</code>, <code>video_file</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}</code></td><td data-label="Purpose">Full metadata, assets, <code>script_text</code>, and <code>thumb_prompt_text</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--put">PUT</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}</code></td><td data-label="Purpose">Partial update of metadata, status, URLs, presets, script, and prompts.</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}</code></td><td data-label="Purpose">Delete the reel folder and all of its assets.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/migrate</code></td><td data-label="Purpose">Run the legacy upload migration.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Assets, edit plans &amp; render</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/upload</code></td><td data-label="Purpose">Replace one asset. Multipart <code>kind=vo|script|thumb_prompt|thumb|video</code> plus <code>file</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Read <code>work/edit_plan.json</code> from the Viedit project.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Upload or replace the plan (JSON body or multipart <code>file</code>).</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Start a background Viedit render. Poll the reel to watch <code>render_job</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Publishing</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/youtube</code></td><td data-label="Purpose">Upload to YouTube and save <code>youtube_url</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/all</code></td><td data-label="Purpose">Unified publish across the configured platforms. Optional JSON <code>{"platforms":[...],"force":true}</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Catalog, BGM &amp; fonts</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/templates</code></td><td data-label="Purpose">Live template and snippet catalog with preview URLs and agent recipes.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/capabilities</code></td><td data-label="Purpose">Templates, fonts, BGM, motion snippets, SFX, and edit-plan schema guide.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/system</code></td><td data-label="Purpose">Machine-readable manifest: endpoints, presets, formats, platforms, audio and cover protocols.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/bgm</code></td><td data-label="Purpose">List background tracks with names, sizes, and public URLs.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/bgm/upload</code></td><td data-label="Purpose">Upload a track (multipart <code>file</code>).</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/bgm/{file_name}</code></td><td data-label="Purpose">Delete a track.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/fonts</code></td><td data-label="Purpose">List built-in and uploaded fonts.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/fonts/upload</code></td><td data-label="Purpose">Upload a font (multipart <code>file</code>).</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/fonts/{file_name}</code></td><td data-label="Purpose">Delete a custom font. Built-in fonts are protected.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Files &amp; static media</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/files/{reel_id}/{file}</code></td><td data-label="Purpose">Serve a reel asset. Requires the API key; use <code>?api_key=</code> for media tags.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/bgm/{file}</code></td><td data-label="Purpose">Public BGM audio.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/fonts/{file}</code></td><td data-label="Purpose">Public font file.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/templates-assets/{file}</code></td><td data-label="Purpose">Public template preview image.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/mcp</code></td><td data-label="Purpose">MCP server info. A client probing the optional SSE stream receives <code>405 Allow: POST</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/mcp</code></td><td data-label="Purpose">Streamable HTTP MCP JSON-RPC endpoint. Accepts the API key or an OAuth token.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy-target="#curl-examples">Copy</button>
+          <pre id="curl-examples"># Read the machine manifest
+curl -s -H "X-Api-Key: $REELS_API_KEY" \
+  http://127.0.0.1:8000/reels/api/system | python3 -m json.tool
+
+# Create a package
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  -F "reel_id=mars-canyon" -F "title=Why Mars Has a Giant Canyon" \
+  -F "format=reel" -F "template_id=smart-hybrid" \
+  -F "vo_file=@vo.wav" -F "script_file=@script.txt" \
+  http://127.0.0.1:8000/reels/api/create
+
+# Update presets
+curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"template_id":"smart-hybrid","bgm_track":"pharaohs.wav","publish_mode":"render_only"}' \
+  http://127.0.0.1:8000/reels/api/mars-canyon
+
+# Render, then poll the reel for render_job.status
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  http://127.0.0.1:8000/reels/api/mars-canyon/render</pre>
+        </div>
+      </section>
+
+      <section id="presets" data-doc-section>
+        <h2>Presets &amp; workflow</h2>
+        <p>Production presets live in <code>metadata.json</code> and are returned by <code>GET /reels/api/{reel_id}</code>. When they are already filled, an agent can execute without repeating setup questions.</p>
+        <ul class="doc-list">
+          <li><strong>Format:</strong> <code>reel</code> derives 9:16 (1080×1920), <code>long</code> derives 16:9 (1920×1080). Never hardcode an aspect ratio.</li>
+          <li><strong>Visual direction:</strong> <code>template_id</code>, <code>art_style</code>, <code>caption_style</code>, and <code>audience_tone</code>.</li>
+          <li><strong>Audio:</strong> <code>bgm_track</code> and <code>bgm_offset_sec</code>. The playbook requires tightened speech, a 0.15s lead-in, and a gentle BGM bed.</li>
+          <li><strong>Cover:</strong> <code>cover_mode</code>, <code>hook_line1</code>, <code>hook_line2</code>, and <code>thumb_prompt.txt</code>.</li>
+          <li><strong>Publishing:</strong> <code>publish_mode</code>, <code>publish_platforms</code>, and <code>scheduled_at</code>.</li>
+        </ul>
+        <p>The current catalog, fonts, BGM tracks, and motion snippets are available from <code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code>. Do not rely on counts written in this page; the live catalog is authoritative.</p>
+      </section>
+
+      <section id="publishing" data-doc-section>
+        <h2>Publishing rules</h2>
+        <ul class="doc-list">
+          <li><strong>Single video at a time.</strong> Do not use bulk upload.</li>
+          <li><strong>Metadata completeness:</strong> include an Arabic title, full description, hashtags, and the cover where the platform supports it.</li>
+          <li><strong>YouTube:</strong> <code>youtube_upload.py</code> with the OAuth token in <code>credentials/yt_token.json</code>.</li>
+          <li><strong>Facebook and Instagram:</strong> Meta Graph API via <code>meta_upload.py</code>; Instagram stages the MP4 under <code>/var/www/html/uploads</code>.</li>
+          <li><strong>TikTok:</strong> API when configured, otherwise the Chrome CDP <code>9223</code> Studio upload.</li>
+          <li><strong>Audience:</strong> verify the post is public before submitting. Never bypass login, 2FA, or CAPTCHA challenges.</li>
+          <li><strong>Sync back:</strong> write the returned URLs and status to the reel with <code>PUT /reels/api/{reel_id}</code>.</li>
+        </ul>
+      </section>
+
+      <section id="mcp" data-doc-section>
+        <h2>MCP &amp; OAuth</h2>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, and <code>render_reel</code>.</p>
+
+        <h3>API key clients</h3>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy-target="#mcp-config">Copy</button>
+          <pre id="mcp-config">{
   "mcpServers": {
     "reels-studio": {
       "url": "https://app.digitexc.com/reels/mcp",
@@ -92,17 +274,57 @@ curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json
     }
   }
 }</pre>
-    </div>
+        </div>
 
-    <div class="card">
-      <h2>3. Preset-First Agent Workflow &amp; Cover Rule</h2>
-      <ul>
-        <li><strong>Zero-Q&amp;A Presets:</strong> When <code>format</code>, <code>template_id</code>, <code>art_style</code>, <code>caption_style</code>, <code>audience_tone</code>, and <code>publish_mode</code> are set in <code>metadata.json</code>, agents execute immediately without repeating setup questions.</li>
-      <li><strong>Cohesive Visual Art Direction (<code>art_style</code>):</strong> Agents pull the prompt suffix from <code>GET /reels/api/system</code> (<code>dramatic-period</code>, <code>cinematic-realistic</code>, <code>ink-sketch</code>, <code>vintage-painting</code>, <code>stylized-3d</code>, <code>minimal-editorial</code>) and inject it into every Google Flow scene prompt.</li>
-        <li><strong>Google Flow Covers:</strong> When <code>cover_mode: "regenerate"</code>, agents read <code>thumb_prompt.txt</code>, generate the 9:16 artwork in Google Flow (CDP <code>9223</code>), and overlay the Arabic hook lines with <code>make_reel_thumb.py</code>.</li>
-        <li><strong>Server Install:</strong> Run <code>./install.sh</code>, set <code>REELS_API_KEY</code> in <code>.env</code>, and start <code>server.py</code> via PM2.</li>
-      </ul>
-    </div>
+        <h3>OAuth clients (Gemini app)</h3>
+        <p>The Gemini app only accepts OAuth, so the server exposes a self-hosted OAuth 2.1 authorization server alongside the MCP endpoint. The flow is:</p>
+        <ol class="doc-list">
+          <li><code>POST /reels/mcp</code> without a key returns <code>401</code> with <code>WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"</code>.</li>
+          <li>The client reads <code>GET /.well-known/oauth-protected-resource</code> and then <code>GET /.well-known/oauth-authorization-server</code>.</li>
+          <li>The client self-registers with <code>POST /oauth/register</code> (redirect URIs are restricted to Google's redirector, localhost, and the configured allowlist).</li>
+          <li>The browser opens <code>GET /oauth/authorize</code> with PKCE S256. Enter the studio password (<code>REELS_OAUTH_PASSWORD</code>, falling back to <code>REELS_API_KEY</code>) and approve.</li>
+          <li>The client exchanges the code at <code>POST /oauth/token</code>, then calls <code>/reels/mcp</code> with the access token. Refresh tokens are returned unchanged so the connector stays linked.</li>
+          <li><code>POST /oauth/revoke</code> removes an access or refresh token.</li>
+        </ol>
+        <div class="callout"><strong>Transport note.</strong> The endpoint is POST-only. A client that probes the optional server-to-client SSE stream receives <code>405 Allow: POST</code>; that is the intended spec-compliant behavior, not a failure.</div>
+      </section>
+
+      <section id="playbook" data-doc-section>
+        <h2>Playbook</h2>
+        <p>The production playbook is the authoritative guide for scene generation, silence tightening, caption sync, cover rendering, and publishing. Read these files in the repository:</p>
+        <ul class="doc-list">
+          <li><span class="file-path">AGENT_PLAYBOOK.md</span> — the end-to-end operating manual.</li>
+          <li><span class="file-path">SKILL.md</span> — the condensed agent skill.</li>
+          <li><span class="file-path">CLAUDE.md</span> — repository architecture and UI conventions.</li>
+          <li><span class="file-path">viedit/AGENTS.md</span> and <span class="file-path">viedit/CLI.md</span> — renderer conventions and CLI reference.</li>
+        </ul>
+      </section>
+    </article>
   </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  document.addEventListener("DOMContentLoaded", function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+    var sections = links.map(function (link) {
+      return document.querySelector(link.getAttribute("href"));
+    }).filter(Boolean);
+    if (!("IntersectionObserver" in window) || !sections.length) return;
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        links.forEach(function (link) { link.removeAttribute("aria-current"); });
+        var link = links.find(function (candidate) {
+          return candidate.getAttribute("href") === "#" + entry.target.id;
+        });
+        if (link) link.setAttribute("aria-current", "true");
+      });
+    }, { rootMargin: "-15% 0px -75% 0px", threshold: 0 });
+    sections.forEach(function (section) { observer.observe(section); });
+  });
+})();
+</script>
 </body>
 </html>

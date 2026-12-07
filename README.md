@@ -42,6 +42,20 @@ chmod +x install.sh
    ```
 2. Copy `SKILL.md` to your agent's skills folder (e.g., `~/.gemini/config/skills/reels-studio/SKILL.md`).
 
+## Remote `reels-studio` MCP
+The running server exposes a POST-only Streamable HTTP MCP endpoint at `https://app.digitexc.com/reels/mcp` (local: `http://127.0.0.1:8000/reels/mcp`). Authenticate with `X-Api-Key: $REELS_API_KEY` or an OAuth 2.1 token (Gemini discovers `/.well-known/oauth-protected-resource` automatically). Tools cover capabilities, templates, fonts, BGM, reels, `create_reel`, edit plans, and render; binary media still uploads through `POST /reels/api/{reel_id}/upload`.
+
+```json
+{
+  "mcpServers": {
+    "reels-studio": {
+      "url": "https://app.digitexc.com/reels/mcp",
+      "headers": { "X-Api-Key": "YOUR_REELS_API_KEY" }
+    }
+  }
+}
+```
+
 ## Run
 ```bash
 nano .env   # set REELS_API_KEY

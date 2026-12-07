@@ -1,891 +1,1244 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reels & Shorts Studio</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>Reels — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
+  <script src="/reels/ui/app.js?v=2026-12-07"></script>
   <style>
-    :root {
-      --bg: #0b0f19;
-      --card: #111827;
-      --surface: #0d131f;
-      --border: #1f2937;
-      --primary: #38bdf8;
-      --accent: #818cf8;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #ef4444;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
+    .view { display: flex; flex-direction: column; }
+    .gallery-grid { display: grid; gap: 14px; }
+    .tpl-card {
+      display: flex; flex-direction: column; gap: 10px; min-width: 0;
+      padding: 10px; background: var(--ink-900);
+      border: 1px solid var(--line); border-radius: var(--radius-sm);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: 'Cairo', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-      background: radial-gradient(circle at top right, #111c33 0%, var(--bg) 55%);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 20px 16px;
-      display: flex;
-      justify-content: center;
+    .tpl-card__preview {
+      aspect-ratio: 9 / 16; width: 100%; object-fit: cover;
+      background: var(--ink-950); border-radius: var(--radius-xs);
+      border: 1px solid var(--line);
     }
-    .container { width: 100%; max-width: 1120px; display: flex; flex-direction: column; gap: 18px; }
-    header {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
-      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    .tpl-card__name { font-size: var(--fs-base); font-weight: 600; line-height: 1.5; }
+    .tpl-card__id { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
+    .tpl-card__desc { font-size: var(--fs-xs); color: var(--paper-dim); line-height: 1.7; }
+    .tpl-specs { display: grid; gap: 4px; padding: 9px 10px; background: var(--ink-950); border: 1px solid var(--line); border-radius: var(--radius-xs); }
+    .tpl-specs div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; font-size: var(--fs-2xs); color: var(--muted); }
+    .tpl-specs strong { color: var(--paper-dim); font-weight: 600; }
+    .tpl-specs span { overflow-wrap: anywhere; }
+    .tpl-actions { display: flex; gap: 6px; margin-top: auto; flex-wrap: wrap; }
+    .tpl-actions .btn { flex: 1; min-width: 120px; }
+
+    .upload-bar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 12px 14px; margin-bottom: 16px;
+      background: var(--ink-850); border: 1px solid var(--line); border-radius: var(--radius-md);
     }
-    h1 { font-size: 1.45rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .btn, .nav-link {
-      background: var(--card); color: var(--text); border: 1px solid var(--border);
-      padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
-      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
-      transition: border-color 0.15s, background 0.15s;
+    .upload-bar .label { margin: 0; }
+    .upload-bar .input[type="file"] { max-width: 300px; }
+    .upload-bar .form-note { flex: 1; margin: 0; }
+
+    .bgm-list { display: flex; flex-direction: column; gap: 8px; }
+    .bgm-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 340px) auto;
+      gap: 14px; align-items: center;
+      padding: 12px 14px; background: var(--ink-900);
+      border: 1px solid var(--line); border-radius: var(--radius-sm);
     }
-    .btn:hover, .nav-link:hover { border-color: var(--primary); }
-    .btn-primary { background: var(--primary); color: #08101c; border-color: var(--primary); }
-    .btn-primary:hover { opacity: 0.92; }
-    .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(6px);
-      display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px;
+    .bgm-row__name { font-size: var(--fs-sm); font-weight: 600; }
+    .bgm-row__meta { margin-top: 3px; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
+    .bgm-row audio { width: 100%; height: 34px; }
+    .bgm-row__actions { display: flex; gap: 6px; }
+    @media (max-width: 900px) {
+      .bgm-row { grid-template-columns: minmax(0, 1fr); }
+      .bgm-row__actions .btn { flex: 1; }
     }
-    .modal-backdrop.open { display: flex; }
-    .modal-card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 20px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+
+    .font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+    .font-card {
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 12px; background: var(--ink-900);
+      border: 1px solid var(--line); border-radius: var(--radius-sm);
     }
-    .modal-card input {
-      background: var(--surface); border: 1px solid var(--border); color: var(--text);
-      padding: 10px 12px; border-radius: 8px; font-size: 0.9rem; width: 100%;
+    .font-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .font-card__id { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
+    .font-card__file { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
+    .font-specimen {
+      padding: 16px 12px; background: var(--ink-950);
+      border: 1px solid var(--line); border-radius: var(--radius-xs);
+      font-size: 1.35rem; line-height: 1.75; text-align: center;
     }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
-    .stat-card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px 14px; display: flex; flex-direction: column; gap: 4px;
+    .font-card__actions { display: flex; gap: 6px; margin-top: auto; }
+    .font-card__actions .btn { flex: 1; }
+
+    .create-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .create-fieldset > legend {
+      padding: 0; margin-bottom: 10px;
+      font: 700 var(--fs-xs)/1.2 var(--font-ui); color: var(--saffron);
     }
-    .stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .stat-val { font-size: 1.35rem; font-weight: 700; }
-    .toolbar { display: flex; flex-direction: column; gap: 10px; }
-    .toolbar-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-    .adv-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .filter-select, .field select {
-      background: var(--card); border: 1px solid var(--border); color: var(--text);
-      padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-family: inherit;
-    }
-    .nav-link.active-nav { border-color: var(--primary); color: var(--primary); background: rgba(56, 189, 248, 0.12); }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-    .tab {
-      background: var(--card); border: 1px solid var(--border); color: var(--muted);
-      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
-    }
-    .tab.active { background: rgba(56, 189, 248, 0.15); color: var(--primary); border-color: var(--primary); }
-    .search-input {
-      background: var(--card); border: 1px solid var(--border); color: var(--text);
-      padding: 8px 12px; border-radius: 8px; font-size: 0.88rem; min-width: 220px;
-    }
-    .panel {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
-      display: none; flex-direction: column; gap: 12px;
-    }
-    .panel.open { display: flex; }
-    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-    .field { display: flex; flex-direction: column; gap: 5px; }
-    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
-    .field input, .field textarea {
-      background: var(--surface); border: 1px solid var(--border); color: var(--text);
-      padding: 8px 10px; border-radius: 6px; font-size: 0.86rem; font-family: inherit;
-    }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 14px; }
-    .reel-card {
-      background: rgba(17, 24, 39, 0.88); border: 1px solid var(--border); border-radius: 14px;
-      padding: 13px; display: flex; flex-direction: column; gap: 10px;
-      text-decoration: none; color: inherit; transition: transform 0.14s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-    .reel-card:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: 0 10px 26px rgba(2, 6, 23, 0.45); }
-    .reel-split { display: flex; gap: 14px; align-items: flex-start; flex: 1; }
-    .reel-thumb-box {
-      width: 92px; min-width: 92px; height: 164px; border-radius: 10px;
-      background: #070b14; border: 1px solid rgba(255,255,255,0.08);
-      overflow: hidden; display: flex; align-items: center; justify-content: center;
-      color: var(--muted); font-size: 1.4rem; flex-shrink: 0;
-    }
-    .is-videos-page .reel-thumb-box { width: 164px; min-width: 164px; height: 92px; }
-    .reel-thumb-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .reel-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .reel-title { font-size: 0.96rem; font-weight: 700; line-height: 1.4; }
-    .reel-id { font-size: 0.72rem; color: var(--muted); font-family: 'JetBrains Mono', monospace; word-break: break-all; }
-    .badge {
-      font-size: 0.68rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
-      text-transform: uppercase; white-space: nowrap;
-    }
-    .badge-draft { background: rgba(156,163,175,0.16); color: #d1d5db; }
-    .badge-ready { background: rgba(56,189,248,0.16); color: var(--primary); }
-    .badge-rendered { background: rgba(245,158,11,0.18); color: var(--warning); }
-    .badge-scheduled { background: rgba(167,139,250,0.18); color: #c4b5fd; }
-    .badge-published { background: rgba(16,185,129,0.18); color: var(--success); }
-    .pills { display: flex; flex-wrap: wrap; gap: 5px; }
-    .pill {
-      font-size: 0.68rem; padding: 2px 7px; border-radius: 6px;
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    }
-    .pill.ok { color: var(--success); border-color: rgba(16,185,129,0.4); }
-    .card-foot {
-      margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--muted);
-    }
-    .msg { font-size: 0.85rem; color: var(--warning); }
+    .create-fieldset .form-grid { margin-bottom: 4px; }
+    .create-fieldset .field--full { grid-column: 1 / -1; }
+    .lock-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   </style>
 </head>
-<body>
-  <div class="container">
-    <header>
-      <h1 id="pageHeaderTitle">📱 Reels (9:16)</h1>
-      <div class="nav-links">
-        <a class="nav-link" id="navReels" href="/reels">📱 Reels (9:16)</a>
-        <a class="nav-link" id="navVideos" href="/videos">🖥️ Videos (16:9)</a>
-        <button type="button" class="nav-link" id="navTemplates" onclick="switchView('templates')">🎨 Templates &amp; Snippets</button>
-        <button type="button" class="nav-link" id="navFonts" onclick="switchView('fonts')">🔤 Fonts</button>
-        <button type="button" class="nav-link" id="navBgm" onclick="switchView('bgm')">🎵 BGM Library</button>
-        <a class="nav-link" href="/reels/docs">📖 Docs</a>
-        <button class="btn btn-primary" id="newItemBtn" onclick="toggleCreate()">+ New Reel</button>
-        <button class="btn" id="loginBtn" onclick="openLoginModal()">🔑 Login</button>
-        <button class="btn" id="logoutBtn" style="display:none;color:var(--danger);border-color:rgba(239,68,68,0.4);" onclick="logoutKey()">🚪 Logout</button>
+<body class="shell" data-page="dashboard">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="page-head" id="pageHead">
+    <div>
+      <h1 class="library-count" id="libraryCount">Reels</h1>
+      <p class="library-meta" id="libraryMeta">Connect to load the library.</p>
+    </div>
+    <div class="page-actions">
+      <label class="search" for="searchInput">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-search"></use></svg>
+        <input id="searchInput" type="search" placeholder="Search title, ID, category" autocomplete="off">
+      </label>
+      <button class="btn btn--primary" id="newItemBtn" type="button" data-action="open-create">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-plus"></use></svg>
+        <span id="newItemLabel">New reel</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="view" id="reelsView" hidden>
+    <div class="filter-bar">
+      <div class="chips" id="filterChips" role="group" aria-label="Filter by status"></div>
+      <div class="filter-actions">
+        <button class="btn btn--ghost btn--sm" id="filterToggle" type="button" aria-expanded="false" aria-controls="advancedFilters">
+          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-filter"></use></svg>
+          Filters <span class="filter-count" id="filterCount" hidden></span>
+        </button>
+        <label class="sr-only" for="sortSelect">Sort reels</label>
+        <select class="select" id="sortSelect" style="min-width:190px">
+          <option value="updated">Recently updated</option>
+          <option value="views">Most views</option>
+          <option value="scheduled">Scheduled soonest</option>
+          <option value="title">Title A–Z</option>
+        </select>
       </div>
+    </div>
+
+    <div class="filter-panel" id="advancedFilters" hidden>
+      <div class="field" id="formatFilterField">
+        <label for="fFormat">Format</label>
+        <select class="select" id="fFormat">
+          <option value="">All formats</option>
+          <option value="reel">Reel (9:16)</option>
+          <option value="long">Long video (16:9)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="fCategory">Category</label>
+        <select class="select" id="fCategory"><option value="">All categories</option></select>
+      </div>
+      <div class="field">
+        <label for="fTemplateFilter">Template</label>
+        <select class="select" id="fTemplateFilter"><option value="">All templates</option></select>
+      </div>
+      <div class="field">
+        <label for="fPlatform">Platform</label>
+        <select class="select" id="fPlatform">
+          <option value="">All platforms</option>
+          <option value="yt">On YouTube</option>
+          <option value="fb">On Facebook</option>
+          <option value="tt">On TikTok</option>
+          <option value="none">Not published</option>
+        </select>
+      </div>
+      <button class="btn btn--ghost btn--sm" id="resetFilters" type="button">Clear filters</button>
+    </div>
+
+    <div class="sheet" id="reelsGrid" aria-live="polite"></div>
+    <div class="empty" id="reelsEmpty" hidden>
+      <h2 id="reelsEmptyTitle">No reels yet</h2>
+      <p id="reelsEmptyText">Create the first package, then add the voiceover, script, and cover on its detail page.</p>
+      <div class="lock-actions">
+        <button class="btn btn--primary" type="button" data-action="open-create" id="emptyCreateBtn">New reel</button>
+        <button class="btn btn--ghost" type="button" id="emptyClearBtn" hidden>Clear filters</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="templatesView" hidden>
+    <div class="section-head">
+      <div>
+        <h1 class="section-title">Templates</h1>
+        <p class="section-meta" id="templatesMeta">Governed visual recipes for the studio.</p>
+      </div>
+      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
+    </div>
+    <div class="gallery-grid" id="templatesGallery"></div>
+  </section>
+
+  <section class="view" id="bgmView" hidden>
+    <div class="section-head">
+      <div>
+        <h1 class="section-title">BGM library</h1>
+        <p class="section-meta" id="bgmMeta">Ambient tracks for the background bed.</p>
+      </div>
+      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
+    </div>
+    <div class="upload-bar">
+      <label class="label" for="bgmUploadInput">Add a track</label>
+      <input class="input" type="file" id="bgmUploadInput" accept="audio/*">
+      <button class="btn btn--primary btn--sm" type="button" id="bgmUploadBtn">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
+        Upload
+      </button>
+      <p class="form-note" id="bgmMsg" role="status"></p>
+    </div>
+    <div class="bgm-list" id="bgmGallery"></div>
+  </section>
+
+  <section class="view" id="fontsView" hidden>
+    <div class="section-head">
+      <div>
+        <h1 class="section-title">Fonts</h1>
+        <p class="section-meta" id="fontsMeta">Built-in and uploaded Arabic and Latin faces.</p>
+      </div>
+      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
+    </div>
+    <div class="upload-bar">
+      <label class="label" for="fontUploadInput">Add a font</label>
+      <input class="input" type="file" id="fontUploadInput" accept=".ttf,.otf,.woff2,.woff">
+      <button class="btn btn--primary btn--sm" type="button" id="fontUploadBtn">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
+        Upload
+      </button>
+      <p class="form-note" id="fontMsg" role="status"></p>
+    </div>
+    <div class="font-grid" id="fontsGallery"></div>
+  </section>
+
+  <section class="empty lock-panel" id="authLock" hidden>
+    <h1>Connect to the studio</h1>
+    <p>Enter the studio API key to load the reel library, upload assets, and trigger renders.</p>
+    <div class="lock-actions">
+      <button class="btn btn--primary" type="button" data-action="open-login">Unlock</button>
+    </div>
+  </section>
+</main>
+
+<dialog class="drawer" id="createDialog" aria-labelledby="createTitle">
+  <form class="drawer-card" id="createForm">
+    <header class="drawer-head">
+      <div>
+        <h2 id="createTitle">New reel</h2>
+        <p class="drawer-sub" id="createSub">Create the package now; add assets and render it from the detail page.</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-create" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
     </header>
 
-    <div class="modal-backdrop" id="loginModal" onclick="if(event.target===this) closeLoginModal()">
-      <div class="modal-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>🔑 Sign In (API Key)</strong>
-          <button type="button" class="btn" style="padding:4px 10px;" onclick="closeLoginModal()">✕</button>
-        </div>
-        <input type="password" id="apiKeyInput" placeholder="Enter gateway API key" onkeydown="if(event.key==='Enter') saveKey()">
-        <span id="authStatus" class="msg"></span>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn" onclick="closeLoginModal()">Cancel</button>
-          <button type="button" class="btn btn-primary" onclick="saveKey()">Unlock</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel" id="createPanel">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <strong>Create New Reel Package</strong>
-        <button class="btn" onclick="toggleCreate()">Close</button>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>Reel ID (slug, e.g. mars-canyon)</label><input id="c_id" placeholder="mars-canyon"></div>
-        <div class="field"><label>Title</label><input id="c_title" placeholder="Why Mars Has a Giant Canyon"></div>
-        <div class="field"><label>Category</label><input id="c_cat" placeholder="Space / History"></div>
-        <div class="field"><label>Hashtags</label><input id="c_tags" value="#shorts #reels"></div>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>Script Text (optional)</label><textarea id="c_script" rows="3" dir="auto"></textarea></div>
-        <div class="field"><label>Thumbnail Prompt (optional)</label><textarea id="c_thumb_prompt" rows="3" dir="auto"></textarea></div>
-        <div class="field"><label>Post Image Prompt (optional)</label><textarea id="c_post_prompt" rows="3" dir="auto"></textarea></div>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>VO Audio (.wav / .mp3)</label><input type="file" id="c_vo" accept="audio/*"></div>
-        <div class="field"><label>Thumbnail Image (.jpg / .png)</label><input type="file" id="c_thumb" accept="image/*"></div>
-        <div class="field"><label>Final Video (.mp4)</label><input type="file" id="c_video" accept="video/*"></div>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>Format</label><select id="c_format"><option value="reel">Reel (9:16)</option><option value="long">Long Video (16:9)</option></select></div>
-        <div class="field"><label>Visual Template Preset</label><select id="c_template"><option value="">-- Choose at runtime --</option></select></div>
-        <div class="field"><label>Art Style (Flow Visuals)</label><select id="c_art_style">
-          <option value="">Auto (match topic)</option>
-          <option value="dramatic-period">Dramatic Period (Sepia/Hyper-real)</option>
-          <option value="cinematic-realistic">Cinematic Realistic (35mm)</option>
-          <option value="ink-sketch">Ink &amp; Charcoal Sketch</option>
-          <option value="vintage-painting">Vintage Oil Painting</option>
-          <option value="stylized-3d">Stylized 3D Cinematic</option>
-          <option value="minimal-editorial">Minimal Editorial Vector</option>
-        </select></div>
-        <div class="field"><label>Caption Style</label><select id="c_caption_style">
-          <option value="cairo_bottom_pop">Cairo Bottom Pop (Boxed)</option>
-          <option value="editorial_inline_no_box">Editorial Inline (No Box)</option>
-          <option value="none">No Burned-in Captions</option>
-        </select></div>
-        <div class="field"><label>Audience Tone</label><select id="c_audience_tone">
-          <option value="curious-documentary">Curious Documentary</option>
-          <option value="dramatic-story">Dramatic Storytelling</option>
-          <option value="fast-punchy">Fast &amp; Punchy</option>
-        </select></div>
-        <div class="field"><label>Background Music (BGM)</label><select id="c_bgm"><option value="">No background music</option></select></div>
-        <div class="field"><label>BGM Start Offset (sec)</label><input id="c_bgm_offset" type="number" min="0" value="0"></div>
-        <div class="field"><label>Cover Mode</label><select id="c_cover_mode"><option value="keep">Keep existing thumb.jpg</option><option value="regenerate">Regenerate via Google Flow</option></select></div>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>Cover Hook Line 1 (optional)</label><input id="c_hook1" dir="auto" placeholder="Line 1"></div>
-        <div class="field"><label>Cover Hook Line 2 (optional)</label><input id="c_hook2" dir="auto" placeholder="Line 2"></div>
-        <div class="field"><label>Post-Render Action</label><select id="c_pub_mode"><option value="render_only">Render only (review first)</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
-        <div class="field"><label>Target Platforms</label><select id="c_pub_platforms"><option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option><option value="tiktok">TikTok only</option></select></div>
-        <div class="field"><label>Scheduled At (ISO, optional)</label><input id="c_scheduled_at" placeholder="2026-12-07T14:00:00+02:00"></div>
-      </div>
-      <div style="display:flex;gap:10px;align-items:center">
-        <button class="btn btn-primary" onclick="createReel()">Create &amp; Upload</button>
-        <span id="createMsg" class="msg"></span>
-      </div>
-    </div>
-
-    <div class="stats" id="statsBar"></div>
-
-    <div class="toolbar" id="reelsToolbar">
-      <div class="toolbar-row">
-        <div class="tabs" id="filterTabs">
-          <button class="tab active" data-filter="all" onclick="setFilter('all', this)">All</button>
-          <button class="tab" data-filter="draft" onclick="setFilter('draft', this)">Draft</button>
-          <button class="tab" data-filter="ready" onclick="setFilter('ready', this)">Ready</button>
-          <button class="tab" data-filter="rendered" onclick="setFilter('rendered', this)">Rendered</button>
-          <button class="tab" data-filter="scheduled" onclick="setFilter('scheduled', this)">Scheduled</button>
-          <button class="tab" data-filter="published" onclick="setFilter('published', this)">Published</button>
-        </div>
-        <input class="search-input" id="searchInput" placeholder="Search title, ID, category..." oninput="renderGrid()">
-      </div>
-      <div class="adv-filters">
-        <select class="filter-select" id="fFormat" onchange="renderGrid()">
-          <option value="">All Formats</option>
-          <option value="reel">Reel (9:16)</option>
-          <option value="long">Long Video (16:9)</option>
-        </select>
-        <select class="filter-select" id="fCategory" onchange="renderGrid()"><option value="">All Categories</option></select>
-        <select class="filter-select" id="fPlatform" onchange="renderGrid()">
-          <option value="">All Platforms</option>
-          <option value="yt">YouTube ✓</option>
-          <option value="fb">Facebook ✓</option>
-          <option value="tt">TikTok ✓</option>
-          <option value="none">Unpublished</option>
-        </select>
-        <select class="filter-select" id="fTemplateFilter" onchange="renderGrid()"><option value="">All Templates</option></select>
-        <select class="filter-select" id="fSort" onchange="renderGrid()">
-          <option value="updated">Sort: Recently Updated</option>
-          <option value="views">Sort: Most Views</option>
-          <option value="scheduled">Sort: Scheduled Soonest</option>
-          <option value="title">Sort: Title A–Z</option>
-        </select>
-        <button type="button" class="btn" style="padding:6px 12px;font-size:0.8rem;" onclick="resetFilters()">Reset</button>
-      </div>
-    </div>
-
-    <div class="grid" id="reelsGrid"></div>
-    <div class="grid" id="templatesGallery" style="display:none;"></div>
-    <div id="bgmSection" style="display:none;">
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;">
-        <span style="font-size:0.88rem;">Upload new BGM track (.mp3 / .wav):</span>
-        <input type="file" id="bgmUploadInput" accept="audio/*" style="max-width:260px;">
-        <button type="button" class="btn btn-primary" onclick="uploadBgm()">⬆️ Upload Track</button>
-        <span id="bgmMsg" style="font-size:0.82rem;color:var(--primary);"></span>
-      </div>
-      <div class="grid" id="bgmGallery"></div>
-    </div>
-    <div id="fontsSection" style="display:none;">
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;">
-        <span style="font-size:0.88rem;">Upload new Arabic/Latin font (.ttf / .woff2 / .otf):</span>
-        <input type="file" id="fontUploadInput" accept=".ttf,.otf,.woff2,.woff" style="max-width:260px;">
-        <button type="button" class="btn btn-primary" onclick="uploadFont()">⬆️ Upload Font</button>
-        <span id="fontMsg" style="font-size:0.82rem;color:var(--primary);"></span>
-      </div>
-      <div class="grid" id="fontsGallery"></div>
-    </div>
-  </div>
-
-  <script>
-    const KEY_STORAGE = "vram_gateway_api_key";
-    let allReels = [];
-    let currentFilter = "all";
-
-    function getKey() {
-      return localStorage.getItem(KEY_STORAGE) || "";
-    }
-    function setLoggedInUI(isIn) {
-      document.getElementById("loginBtn").style.display = isIn ? "none" : "inline-flex";
-      document.getElementById("logoutBtn").style.display = isIn ? "inline-flex" : "none";
-    }
-    function openLoginModal() {
-      document.getElementById("apiKeyInput").value = getKey();
-      document.getElementById("authStatus").textContent = "";
-      document.getElementById("loginModal").classList.add("open");
-      setTimeout(() => document.getElementById("apiKeyInput").focus(), 50);
-    }
-    function closeLoginModal() {
-      document.getElementById("loginModal").classList.remove("open");
-    }
-    function saveKey() {
-      const val = document.getElementById("apiKeyInput").value.trim();
-      localStorage.setItem(KEY_STORAGE, val);
-      loadReels();
-    }
-    function logoutKey() {
-      localStorage.removeItem(KEY_STORAGE);
-      allReels = [];
-      setLoggedInUI(false);
-      document.getElementById("statsBar").innerHTML = "";
-      document.getElementById("reelsGrid").innerHTML = `<div style="color:var(--muted);padding:24px;">سجّل الدخول بالمفتاح من زر <strong>🔑 Login</strong> بالأعلى لعرض الريلز.</div>`;
-    }
-    function toggleCreate() {
-      document.getElementById("createPanel").classList.toggle("open");
-    }
-    const TEMPLATES_REF = [
-      {
-        id: "smart-hybrid",
-        name: "المخرج الذكي المدمج (Smart Hybrid Studio)",
-        img: "/reels/templates-assets/smart-hybrid.png",
-        desc: "قالب ذكي مرن يجمع كل إمكانيات السيستم في فيديو واحد: Google Flow + قوالب Remotion الـ 16 + HyperFrames + Stickman + 8 خطوط عربية + مؤثرات ورقية وصوتية.",
-        tools: "Google Flow + Remotion motionOverlays + HyperFrames + Stickman + 8 Arabic Fonts",
-        cmd: "اعمل الفيديو بالقالب الذكي المدمج smart-hybrid واختر أنسب أداة وخط لكل مشهد"
-      },
-      {
-        id: "editorial-paper",
-        name: "الورق الإنفوجرافيك (Editorial Paper)",
-        img: "/reels/templates-assets/editorial-paper.png",
-        desc: "خلفية ورقية دافية #EFE9D8 + إطار حبر مزدوج + رسم Vector متحرك (SVG/GSAP) + تايبوجرافي ملون بدون صناديق سوداء.",
-        tools: "Viedit HyperFrames (HTML/CSS/SVG + GSAP) + Captions",
-        cmd: "اعمل الفيديو بقالب editorial-paper (الورق الإنفوجرافيك)"
-      },
-      {
-        id: "cinematic-flow",
-        name: "فيديو سينمائي (Google Flow 9:16)",
-        img: "/reels/templates-assets/cinematic-flow.png",
-        desc: "مشاهد فيديو حقيقية 9:16 مولّدة في Google Flow + طبقات VFX/عدادات + كابشن عربي Cairo.",
-        tools: "Google Flow Veo (CDP 9223) + Viedit VFX + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب cinematic-flow (فيديو Google Flow)"
-      },
-      {
-        id: "ken-burns-hybrid",
-        name: "صور + موشن (Ken Burns Hybrid)",
-        img: "/reels/templates-assets/ken-burns-hybrid.png",
-        desc: "صور 9:16 تتحرك بتقريب وإزاحة ناعمة (Ken Burns) + عداد حقائق + Stickman.",
-        tools: "AI 9:16 Images + ffmpeg zoompan + Viedit Motion/Stickman",
-        cmd: "اعمل الفيديو بقالب ken-burns-hybrid (صور + موشن)"
-      },
-      {
-        id: "stickman-dark",
-        name: "ستيك مان دارك (Stickman & Motion-Copy)",
-        img: "/reels/templates-assets/stickman-dark.png",
-        desc: "شرح سريع على خلفية داكنة بشخصية Stickman وكروت زجاجية متحركة بدون حاجة لصور AI.",
-        tools: "Viedit stickman-broll + motion-copy + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب stickman-dark (ستيك مان بدون صور)"
-      },
-      {
-        id: "split-compare",
-        name: "مقارنة بصرية (Split-Compare)",
-        img: "/reels/templates-assets/split-compare.png",
-        desc: "مقارنة بين رقمين أو حقيقتين (VS) بكروت متقابلة وأرقام متحركة.",
-        tools: "Viedit motion-broll (split-compare) + B-rolls/Flow",
-        cmd: "اعمل الفيديو بقالب split-compare (مقارنة بصرية)"
-      },
-      {
-        id: "pop-coral",
-        name: "كورال مشمس (Sunny Coral Pop)",
-        img: "/reels/templates-assets/pop-coral.png",
-        desc: "تدرّج كورال وخوخي دافي ومبهج (#FF758C → #FFD166) مع كروت بيضاء ناعمة.",
-        tools: "Viedit HyperFrames / Motion-Copy + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب pop-coral (ألوان كورال مبهجة)"
-      },
-      {
-        id: "mint-breeze",
-        name: "نعناع وسماوي منعش (Mint Breeze)",
-        img: "/reels/templates-assets/mint-breeze.png",
-        desc: "ألوان نعناع وسماوي منعشة (#06D6A0 → #38BDF8) مريحة للعين ومثالية للصحة والعلوم.",
-        tools: "Viedit HyperFrames + Stat Counter + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب mint-breeze (نعناع وسماوي منعش)"
-      },
-      {
-        id: "lavender-dream",
-        name: "لافندر باستيل (Pastel Lavender)",
-        img: "/reels/templates-assets/lavender-dream.png",
-        desc: "درجات لافندر ووردي ناعمة (#C77DFF → #F7A8B8) بأسلوب عصري لطيف.",
-        tools: "Viedit HyperFrames + Glass Cards + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب lavender-dream (لافندر باستيل)"
-      },
-      {
-        id: "sunset-citrus",
-        name: "غروب سيتروس (Sunset Citrus)",
-        img: "/reels/templates-assets/sunset-citrus.png",
-        desc: "تدرّج برتقالي وماجنتا وبنفسجي مشرق (#FF7B00 → #FF006E) مليء بالحيوية.",
-        tools: "Viedit Motion-Copy + VFX + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب sunset-citrus (غروب سيتروس مشرق)"
-      },
-      {
-        id: "remotion-editorial-motion",
-        name: "موشن ورق البردي (Remotion Editorial Motion)",
-        img: "/reels/templates-assets/remotion-editorial-motion.png",
-        desc: "16 قالب Remotion مدمج على خلفية ورق بردي حقيقي، كابشن عربي editorial صلب، وصوت تقليب الصفحات.",
-        tools: "Viedit Native Remotion (motionOverlays) + Editorial Captions + Paper SFX",
-        cmd: "اعمل الفيديو بقالب remotion-editorial-motion (موشن ورق البردي)"
-      },
-      {
-        id: "remotion-data-viz",
-        name: "رسوم بيانية وعدادات (Remotion Data Viz)",
-        img: "/reels/templates-assets/remotion-data-viz.png",
-        desc: "رسوم بيانية SVG متحركة (donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart, stat-counter).",
-        tools: "Viedit Native Remotion (motionOverlays) + Cairo Captions",
-        cmd: "اعمل الفيديو بقالب remotion-data-viz (رسوم بيانية Remotion)"
-      },
-      {
-        id: "remotion-timeline-flow",
-        name: "خط زمني وتسلسل (Timeline & Explainer Flow)",
-        img: "/reels/templates-assets/remotion-timeline-flow.png",
-        desc: "مخططات سبب ونتيجة وخطوط زمنية وخطوات مرقمة (timeline-era, explainer-flow, progress-steps).",
-        tools: "Viedit Native Remotion (motionOverlays) + Paper SFX",
-        cmd: "اعمل الفيديو بقالب remotion-timeline-flow (خط زمني وتسلسل)"
-      },
-      {
-        id: "remotion-editorial-cover",
-        name: "غلاف صحفي ومقتبسات (Editorial Cover & Quotes)",
-        img: "/reels/templates-assets/remotion-editorial-cover.png",
-        desc: "أغلفة مجلات وعناوين فصول واقتباسات بماركر ملون وشريط تعريفي سفلي (editorial-cover, quote-highlight, lower-third).",
-        tools: "Viedit Native Remotion (motionOverlays) + Paper SFX",
-        cmd: "اعمل الفيديو بقالب remotion-editorial-cover (غلاف صحفي ومقتبسات)"
-      }
-    ];
-
-    function copyTplCmd(cmd, btn) {
-      navigator.clipboard?.writeText(cmd);
-      const orig = btn.textContent;
-      btn.textContent = "✓ Copied";
-      setTimeout(() => btn.textContent = orig, 1500);
-    }
-
-    async function renderTemplates() {
-      const box = document.getElementById("templatesGallery");
-      box.innerHTML = `<div style="color:var(--muted);">Loading templates...</div>`;
-      try {
-        const res = await apiFetch("/reels/api/templates");
-        const data = await res.json();
-        const list = data.templates || [];
-        box.innerHTML = list.map(t => {
-          const cmd = `Use template ${t.id}`;
-          return `
-            <div class="reel-card" style="cursor:default;">
-              <img src="${t.preview_url}" alt="${esc(t.name)}" style="height:260px;width:auto;max-width:100%;aspect-ratio:9/16;object-fit:contain;border-radius:10px;border:1px solid var(--border);margin:0 auto 8px;background:#070b14;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <div class="reel-title">${esc(t.name)}</div>
-                ${t.example_reel ? `<a href="/reels/${encodeURIComponent(t.example_reel)}" style="font-size:0.72rem;color:var(--primary);text-decoration:none;white-space:nowrap;">▶ Watch Example</a>` : ""}
-              </div>
-              <div class="reel-id" style="margin-bottom:4px;">ID: <code>${esc(t.id)}</code></div>
-              <div style="font-size:0.82rem;color:var(--text);line-height:1.45;margin-bottom:6px;">${esc(t.desc)}</div>
-              <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.74rem;display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
-                <div><strong style="color:var(--primary);">🔤 Font:</strong> ${esc(t.font_spec || "")}</div>
-                <div><strong style="color:var(--primary);">💬 Captions:</strong> ${esc(t.caption_spec || t.caption_style || "")}</div>
-                <div><strong style="color:var(--primary);">🎞️ Motion:</strong> ${esc(t.motion_spec || "")}</div>
-                <div><strong style="color:var(--primary);">🎯 Best for:</strong> ${esc(t.best_for || "")}</div>
-              </div>
-              <div class="pills" style="margin-bottom:8px;">
-                <span class="pill ok">Source: ${esc(t.visual_source || "")}</span>
-                <span class="pill">Ken Burns: ${t.ken_burns ? "Yes" : "No"}</span>
-              </div>
-              <div style="margin-top:auto;display:flex;gap:8px;align-items:center;">
-                <button type="button" class="btn btn-primary" style="width:100%;font-size:0.82rem;" onclick="copyTplCmd('${cmd}', this)">📋 Copy Agent Command</button>
-              </div>
-            </div>
-          `;
-        }).join("");
-      } catch (e) {
-        box.innerHTML = `<div style="color:var(--danger);">Failed to load templates.</div>`;
-      }
-    }
-
-    async function renderBgm() {
-      const box = document.getElementById("bgmGallery");
-      box.innerHTML = `<div style="color:var(--muted);">Loading BGM library...</div>`;
-      try {
-        const res = await apiFetch("/reels/api/bgm");
-        const data = await res.json();
-        const tracks = data.tracks || [];
-        if (!tracks.length) {
-          box.innerHTML = `<div style="color:var(--muted);">No tracks uploaded yet.</div>`;
-          return;
-        }
-        box.innerHTML = tracks.map(t => {
-          const cmd = `Use background track ${t.filename} at low volume`;
-          return `
-            <div class="reel-card" style="cursor:default;">
-              <div class="reel-title">🎵 ${esc(t.name)}</div>
-              <div class="reel-id" style="margin-bottom:8px;"><code>${esc(t.filename)}</code> · ${t.size_kb} KB</div>
-              <audio controls preload="none" src="${t.url}" style="width:100%;margin-bottom:12px;"></audio>
-              <div style="margin-top:auto;display:flex;gap:8px;">
-                <button type="button" class="btn btn-primary" style="flex:1;font-size:0.82rem;" onclick="copyTplCmd('${cmd}', this)">📋 Copy Track Command</button>
-                <button type="button" class="btn" style="font-size:0.82rem;color:var(--danger);border-color:rgba(239,68,68,0.4);" onclick="deleteBgm('${esc(t.filename)}')">🗑️ Delete</button>
-              </div>
-            </div>
-          `;
-        }).join("");
-      } catch (e) {
-        box.innerHTML = `<div style="color:var(--danger);">Failed to load BGM library.</div>`;
-      }
-    }
-
-    async function deleteBgm(filename) {
-      if (!confirm(`Delete track ${filename}?`)) return;
-      const res = await apiFetch(`/reels/api/bgm/${encodeURIComponent(filename)}`, { method: "DELETE" });
-      if (res.ok) renderBgm();
-    }
-
-    async function uploadBgm() {
-      const inp = document.getElementById("bgmUploadInput");
-      const msg = document.getElementById("bgmMsg");
-      if (!inp.files[0]) { msg.textContent = "Select an audio file first"; return; }
-      const fd = new FormData();
-      fd.append("file", inp.files[0]);
-      msg.textContent = "Uploading...";
-      const res = await apiFetch("/reels/api/bgm/upload", { method: "POST", body: fd });
-      if (res.ok) {
-        msg.textContent = "Uploaded ✓";
-        inp.value = "";
-        renderBgm();
-      } else {
-        msg.textContent = "Upload failed";
-      }
-    }
-
-    async function renderFonts() {
-      const box = document.getElementById("fontsGallery");
-      box.innerHTML = `<div style="color:var(--muted);">Loading fonts...</div>`;
-      try {
-        const res = await apiFetch("/reels/api/fonts");
-        const data = await res.json();
-        const fonts = data.fonts || [];
-        if (!fonts.length) {
-          box.innerHTML = `<div style="color:var(--muted);">No fonts found.</div>`;
-          return;
-        }
-        const styleEl = document.getElementById("dynamicFontsCss") || Object.assign(document.createElement("style"), { id: "dynamicFontsCss" });
-        styleEl.textContent = fonts.map(f => `@font-face { font-family: 'Preview-${f.id}'; src: url('${f.url}'); }`).join("\n");
-        if (!styleEl.parentNode) document.head.appendChild(styleEl);
-
-        box.innerHTML = fonts.map(f => `
-          <div class="reel-card" style="cursor:default;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <div class="reel-title"><code>${esc(f.id)}</code></div>
-              <span class="pill ${f.builtin ? "ok" : ""}">${f.builtin ? "Built-in" : "Custom"} · ${f.size_kb} KB</span>
-            </div>
-            <div class="reel-id" style="margin-bottom:8px;">${esc(f.filename)}</div>
-            <div dir="rtl" style="font-family:'Preview-${esc(f.id)}', sans-serif;font-size:1.35rem;line-height:1.6;padding:14px;border-radius:10px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px;text-align:center;">
-              أهلاً بكم في عالم الحقائق والإنفوجرافيك · 12345%
-            </div>
-            <div style="margin-top:auto;display:flex;gap:8px;">
-              <button type="button" class="btn btn-primary" style="flex:1;font-size:0.82rem;" onclick="copyTplCmd('Use font ${esc(f.id)}', this)">📋 Copy Font ID</button>
-              ${!f.builtin ? `<button type="button" class="btn btn-danger" style="font-size:0.82rem;" onclick="deleteFont('${esc(f.filename)}')">🗑️</button>` : ""}
-            </div>
+    <div class="drawer-body">
+      <fieldset class="create-fieldset">
+        <legend>Identity</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="c_id">Reel ID</label>
+            <input class="input" id="c_id" placeholder="mars-canyon" required>
+            <span class="field-hint">Lowercase slug. This becomes the folder and URL.</span>
           </div>
-        `).join("");
-      } catch (e) {
-        box.innerHTML = `<div style="color:var(--danger);">Failed to load fonts.</div>`;
-      }
+          <div class="field">
+            <label for="c_title">Title</label>
+            <input class="input" id="c_title" placeholder="Why Mars Has a Giant Canyon" dir="auto">
+          </div>
+          <div class="field">
+            <label for="c_cat">Category</label>
+            <input class="input" id="c_cat" placeholder="Space / History">
+          </div>
+          <div class="field">
+            <label for="c_tags">Hashtags</label>
+            <input class="input" id="c_tags" value="#shorts #reels" dir="auto">
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="create-fieldset">
+        <legend>Content</legend>
+        <div class="form-grid">
+          <div class="field field--full">
+            <label for="c_script">Narration script</label>
+            <textarea class="textarea" id="c_script" rows="4" dir="auto" placeholder="Write the narration here. Arabic text is shown right-to-left."></textarea>
+          </div>
+          <div class="field field--full">
+            <label for="c_thumb_prompt">Thumbnail prompt</label>
+            <textarea class="textarea" id="c_thumb_prompt" rows="3" dir="auto" placeholder="Describe the cover art for Google Flow."></textarea>
+          </div>
+          <div class="field field--full">
+            <label for="c_post_prompt">Post image prompt</label>
+            <textarea class="textarea" id="c_post_prompt" rows="3" dir="auto" placeholder="Optional social post image prompt."></textarea>
+          </div>
+          <div class="field">
+            <label for="c_vo">Voiceover audio</label>
+            <input class="input" type="file" id="c_vo" accept="audio/*">
+          </div>
+          <div class="field">
+            <label for="c_thumb">Thumbnail image</label>
+            <input class="input" type="file" id="c_thumb" accept="image/*">
+          </div>
+          <div class="field">
+            <label for="c_video">Final video</label>
+            <input class="input" type="file" id="c_video" accept="video/*">
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="create-fieldset">
+        <legend>Production presets</legend>
+        <div class="form-grid form-grid--wide">
+          <div class="field">
+            <label for="c_format">Format</label>
+            <select class="select" id="c_format">
+              <option value="reel">Reel (9:16)</option>
+              <option value="long">Long video (16:9)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_template">Visual template</label>
+            <select class="select" id="c_template"><option value="">Choose at runtime</option></select>
+          </div>
+          <div class="field">
+            <label for="c_art_style">Art style</label>
+            <select class="select" id="c_art_style">
+              <option value="">Auto (match topic)</option>
+              <option value="dramatic-period">Dramatic period</option>
+              <option value="cinematic-realistic">Cinematic realistic</option>
+              <option value="ink-sketch">Ink and charcoal sketch</option>
+              <option value="vintage-painting">Vintage oil painting</option>
+              <option value="stylized-3d">Stylized 3D</option>
+              <option value="minimal-editorial">Minimal editorial vector</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_caption_style">Caption style</label>
+            <select class="select" id="c_caption_style">
+              <option value="cairo_bottom_pop">Cairo bottom pop</option>
+              <option value="editorial_inline_no_box">Editorial inline</option>
+              <option value="none">No burned-in captions</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_audience_tone">Audience tone</label>
+            <select class="select" id="c_audience_tone">
+              <option value="curious-documentary">Curious documentary</option>
+              <option value="dramatic-story">Dramatic story</option>
+              <option value="fast-punchy">Fast and punchy</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_bgm">Background music</label>
+            <select class="select" id="c_bgm"><option value="">No background music</option></select>
+          </div>
+          <div class="field">
+            <label for="c_bgm_offset">BGM start offset (sec)</label>
+            <input class="input" id="c_bgm_offset" type="number" min="0" value="0">
+          </div>
+          <div class="field">
+            <label for="c_cover_mode">Cover mode</label>
+            <select class="select" id="c_cover_mode">
+              <option value="keep">Keep existing thumb.jpg</option>
+              <option value="regenerate">Regenerate in Google Flow</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_hook1">Cover hook line 1</label>
+            <input class="input" id="c_hook1" dir="auto" placeholder="Optional">
+          </div>
+          <div class="field">
+            <label for="c_hook2">Cover hook line 2</label>
+            <input class="input" id="c_hook2" dir="auto" placeholder="Optional">
+          </div>
+          <div class="field">
+            <label for="c_pub_mode">Post-render action</label>
+            <select class="select" id="c_pub_mode">
+              <option value="render_only">Render only (review first)</option>
+              <option value="schedule">Schedule</option>
+              <option value="publish_now">Publish now</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_pub_platforms">Target platforms</label>
+            <select class="select" id="c_pub_platforms">
+              <option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option>
+              <option value="youtube,facebook">YouTube + Facebook</option>
+              <option value="youtube">YouTube only</option>
+              <option value="facebook">Facebook only</option>
+              <option value="tiktok">TikTok only</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c_scheduled_at">Scheduled at (ISO)</label>
+            <input class="input" id="c_scheduled_at" placeholder="2026-12-07T14:00:00+02:00" dir="ltr">
+          </div>
+        </div>
+      </fieldset>
+    </div>
+
+    <footer class="drawer-foot">
+      <p class="form-note" id="createMsg" role="status"></p>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-action="close-create">Cancel</button>
+      <button type="submit" class="btn btn--primary" id="createSubmit">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-plus"></use></svg>
+        <span id="createSubmitLabel">Create reel</span>
+      </button>
+    </footer>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+
+  var KEY = "vram_gateway_api_key";
+  var state = {
+    mode: location.pathname.indexOf("/videos") === 0 ? "long" : "reel",
+    view: "reels",
+    reels: [],
+    stats: { total: 0, counts: {} },
+    status: "all",
+    q: "",
+    sort: "updated",
+    format: "",
+    category: "",
+    platform: "",
+    template: "",
+    templates: [],
+    bgm: [],
+    fonts: [],
+    loaded: { templates: false, bgm: false, fonts: false }
+  };
+  var searchTimer = null;
+
+  function $(id) { return document.getElementById(id); }
+  function make(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function icon(name) { return App.icon(name); }
+
+  function modeLabel() { return state.mode === "long" ? "video" : "reel"; }
+  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+
+  function readUrl() {
+    var params = new URLSearchParams(location.search);
+    state.view = params.get("view") || "reels";
+    state.status = params.get("status") || "all";
+    state.q = params.get("q") || "";
+    state.sort = params.get("sort") || "updated";
+    state.format = params.get("format") || "";
+    state.category = params.get("category") || "";
+    state.platform = params.get("platform") || "";
+    state.template = params.get("template") || "";
+    if (state.mode === "long") state.format = "long";
+    $("searchInput").value = state.q;
+    $("sortSelect").value = state.sort;
+    $("fFormat").value = state.format;
+    $("fPlatform").value = state.platform;
+  }
+
+  function syncUrl() {
+    var params = new URLSearchParams();
+    if (state.view !== "reels") params.set("view", state.view);
+    if (state.status !== "all") params.set("status", state.status);
+    if (state.q) params.set("q", state.q);
+    if (state.sort !== "updated") params.set("sort", state.sort);
+    if (state.format && state.format !== state.mode) params.set("format", state.format);
+    if (state.category) params.set("category", state.category);
+    if (state.platform) params.set("platform", state.platform);
+    if (state.template) params.set("template", state.template);
+    var qs = params.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+  }
+
+  function showAuthLock(show) {
+    $("authLock").hidden = !show;
+    $("pageHead").hidden = show;
+    if (show) {
+      $("reelsView").hidden = true;
+      $("templatesView").hidden = true;
+      $("bgmView").hidden = true;
+      $("fontsView").hidden = true;
     }
+  }
 
-    async function uploadFont() {
-      const inp = document.getElementById("fontUploadInput");
-      const msg = document.getElementById("fontMsg");
-      if (!inp.files.length) { msg.textContent = "Choose a font file first"; return; }
-      const fd = new FormData();
-      fd.append("file", inp.files[0]);
-      msg.textContent = "Uploading...";
-      const res = await apiFetch("/reels/api/fonts/upload", { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok) {
-        msg.textContent = `Uploaded ✓ (font id: ${data.id})`;
-        inp.value = "";
-        renderFonts();
-      } else {
-        msg.textContent = data.error || "Upload failed";
-      }
-    }
+  function setView(view) {
+    state.view = view;
+    var isReels = view === "reels";
+    $("pageHead").hidden = !isReels || !App.getKey();
+    $("reelsView").hidden = !isReels || !App.getKey();
+    $("templatesView").hidden = view !== "templates" || !App.getKey();
+    $("bgmView").hidden = view !== "bgm" || !App.getKey();
+    $("fontsView").hidden = view !== "fonts" || !App.getKey();
+    $("authLock").hidden = !!App.getKey();
+    document.body.classList.toggle("is-videos", state.mode === "long");
+    App.setActiveNav(isReels ? (state.mode === "long" ? "videos" : "reels") : view);
+    syncUrl();
+    if (!App.getKey()) return;
+    if (view === "templates") loadTemplates();
+    if (view === "bgm") loadBgm();
+    if (view === "fonts") loadFonts();
+  }
 
-    async function deleteFont(fname) {
-      if (!confirm(`Delete custom font ${fname}?`)) return;
-      const res = await apiFetch(`/reels/api/fonts/${encodeURIComponent(fname)}`, { method: "DELETE" });
-      if (res.ok) renderFonts();
-    }
+  function renderSummary() {
+    var c = state.stats.counts || {};
+    var total = state.stats.total || state.reels.length || 0;
+    var noun = state.mode === "long" ? "video" : "reel";
+    $("libraryCount").textContent = total + " " + noun + (total === 1 ? "" : "s");
+    var meta = $("libraryMeta");
+    meta.replaceChildren();
+    var bits = [
+      ["published", c.published || 0],
+      ["rendered", c.rendered || 0],
+      ["scheduled", c.scheduled || 0],
+      ["ready", c.ready || 0],
+      ["draft", c.draft || 0]
+    ];
+    bits.forEach(function (bit, index) {
+      if (index) meta.appendChild(make("span", "muted", "·"));
+      var span = make("span", "");
+      span.appendChild(make("strong", "", String(bit[1])));
+      span.appendChild(document.createTextNode(" " + bit[0]));
+      meta.appendChild(span);
+    });
+  }
 
-    function switchView(view) {
-      ["navReels", "navTemplates", "navFonts", "navBgm"].forEach(id => document.getElementById(id)?.classList.remove("active-nav"));
-      const grid = document.getElementById("reelsGrid");
-      const tpl = document.getElementById("templatesGallery");
-      const bgm = document.getElementById("bgmSection");
-      const fnt = document.getElementById("fontsSection");
-      const tb = document.getElementById("reelsToolbar");
-      const st = document.getElementById("statsBar");
-      grid.style.display = "none";
-      tpl.style.display = "none";
-      bgm.style.display = "none";
-      if (fnt) fnt.style.display = "none";
-      if (view === "templates") {
-        document.getElementById("navTemplates")?.classList.add("active-nav");
-        tb.style.display = "none";
-        st.style.display = "none";
-        tpl.style.display = "grid";
-        renderTemplates();
-        return;
-      }
-      if (view === "fonts") {
-        document.getElementById("navFonts")?.classList.add("active-nav");
-        tb.style.display = "none";
-        st.style.display = "none";
-        if (fnt) fnt.style.display = "block";
-        renderFonts();
-        return;
-      }
-      if (view === "bgm") {
-        document.getElementById("navBgm")?.classList.add("active-nav");
-        tb.style.display = "none";
-        st.style.display = "none";
-        bgm.style.display = "block";
-        renderBgm();
-        return;
-      }
-      document.getElementById("navReels")?.classList.add("active-nav");
-      tb.style.display = "flex";
-      st.style.display = "grid";
-      grid.style.display = "grid";
-      renderGrid();
-    }
+  function renderChips() {
+    var box = $("filterChips");
+    box.replaceChildren();
+    var c = state.stats.counts || {};
+    var total = state.stats.total || state.reels.length || 0;
+    var statuses = [
+      ["all", "All", total],
+      ["draft", "Draft", c.draft || 0],
+      ["ready", "Ready", c.ready || 0],
+      ["rendered", "Rendered", c.rendered || 0],
+      ["scheduled", "Scheduled", c.scheduled || 0],
+      ["published", "Published", c.published || 0]
+    ];
+    statuses.forEach(function (entry) {
+      var btn = make("button", "chip", entry[1]);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", state.status === entry[0] ? "true" : "false");
+      btn.dataset.status = entry[0];
+      btn.appendChild(make("span", "chip__count", App.fmtInt(entry[2])));
+      box.appendChild(btn);
+    });
+  }
 
-    function setFilter(f, btn) {
-      currentFilter = f;
-      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-      btn.classList.add("active");
-      renderGrid();
-    }
+  function populateCategoryFilter() {
+    var select = $("fCategory");
+    var current = state.category;
+    var cats = Array.from(new Set(state.reels.map(function (r) { return r.category; }).filter(Boolean))).sort();
+    select.replaceChildren();
+    select.appendChild(new Option("All categories", ""));
+    cats.forEach(function (cat) { select.appendChild(new Option(cat, cat)); });
+    select.value = cats.indexOf(current) >= 0 ? current : "";
+    if (!select.value) state.category = "";
+  }
 
-    function resetFilters() {
-      currentFilter = "all";
-      document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.filter === "all"));
-      document.getElementById("searchInput").value = "";
-      document.getElementById("fFormat").value = "";
-      document.getElementById("fCategory").value = "";
-      document.getElementById("fPlatform").value = "";
-      document.getElementById("fTemplateFilter").value = "";
-      document.getElementById("fSort").value = "updated";
-      renderGrid();
-    }
+  function populatePresetOptions() {
+    var tSel = $("c_template");
+    var fTpl = $("fTemplateFilter");
+    tSel.replaceChildren(new Option("Choose at runtime", ""));
+    fTpl.replaceChildren(new Option("All templates", ""));
+    state.templates.forEach(function (tpl) {
+      tSel.appendChild(new Option(tpl.id, tpl.id));
+      fTpl.appendChild(new Option(tpl.id, tpl.id));
+    });
+    fTpl.value = state.template;
+    var bSel = $("c_bgm");
+    bSel.replaceChildren(new Option("No background music", ""));
+    state.bgm.forEach(function (track) {
+      bSel.appendChild(new Option(track.name, track.filename));
+    });
+  }
 
-    async function apiFetch(url, opts = {}) {
-      const headers = opts.headers || {};
-      headers["X-Api-Key"] = getKey();
-      const res = await fetch(url, { ...opts, headers });
-      if (res.status === 401) {
-        setLoggedInUI(false);
-        document.getElementById("authStatus").textContent = "Invalid or missing API Key";
-        openLoginModal();
-        throw new Error("Unauthorized");
-      }
-      setLoggedInUI(true);
-      closeLoginModal();
-      return res;
-    }
+  function loadPresets() {
+    Promise.all([
+      App.apiFetch("/reels/api/templates").then(function (r) { return r.json(); }),
+      App.apiFetch("/reels/api/bgm").then(function (r) { return r.json(); })
+    ]).then(function (results) {
+      state.templates = (results[0] && results[0].templates) || [];
+      state.bgm = (results[1] && results[1].tracks) || [];
+      populatePresetOptions();
+      if (state.view === "templates") renderTemplates();
+    }).catch(function (error) {
+      if (error.status !== 401) App.toast("Could not load templates or BGM options", "error");
+    });
+  }
 
-    async function loadPresetOptions() {
-      try {
-        const [tRes, bRes] = await Promise.all([apiFetch("/reels/api/templates"), apiFetch("/reels/api/bgm")]);
-        const tData = await tRes.json();
-        const bData = await bRes.json();
-        const tSel = document.getElementById("c_template");
-        const tfSel = document.getElementById("fTemplateFilter");
-        if (tSel) {
-          tSel.innerHTML = `<option value="">-- Choose at runtime --</option>`;
-          (tData.templates || []).forEach(t => {
-            const opt = document.createElement("option");
-            opt.value = t.id;
-            opt.textContent = `${t.id}`;
-            tSel.appendChild(opt);
-          });
-        }
-        if (tfSel) {
-          tfSel.innerHTML = `<option value="">All Templates</option>`;
-          (tData.templates || []).forEach(t => {
-            const opt = document.createElement("option");
-            opt.value = t.id;
-            opt.textContent = `Template: ${t.id}`;
-            tfSel.appendChild(opt);
-          });
-        }
-        const bSel = document.getElementById("c_bgm");
-        if (bSel) {
-          bSel.innerHTML = `<option value="">No background music</option>`;
-          (bData.tracks || []).forEach(tr => {
-            const opt = document.createElement("option");
-            opt.value = tr.filename;
-            opt.textContent = tr.name;
-            bSel.appendChild(opt);
-          });
-        }
-      } catch (e) {}
-    }
-
-    async function loadReels() {
-      const pageMode = location.pathname.startsWith("/videos") ? "long" : "reel";
-      if (pageMode === "long") {
-        document.body.classList.add("is-videos-page");
-        document.title = "Videos (16:9) — Taaraf Studio";
-        document.getElementById("pageHeaderTitle").textContent = "🖥️ Videos (16:9)";
-        document.getElementById("newItemBtn").textContent = "+ New Video";
-        document.getElementById("navVideos").classList.add("active-nav");
-      } else {
-        document.title = "Reels (9:16) — Taaraf Studio";
-        document.getElementById("navReels").classList.add("active-nav");
-      }
-      const cFmt = document.getElementById("c_format");
-      if (cFmt) cFmt.value = pageMode;
-      const fFmt = document.getElementById("fFormat");
-      if (fFmt) fFmt.style.display = "none";
-
-      const k = getKey();
-      if (!k) {
-        setLoggedInUI(false);
-        document.getElementById("reelsGrid").innerHTML = `<div style="color:var(--muted);padding:24px;">سجّل الدخول بالمفتاح من زر <strong>🔑 Login</strong> بالأعلى لعرض الريلز.</div>`;
-        return;
-      }
-      loadPresetOptions();
-      try {
-        const res = await apiFetch(`/reels/api/list?format=${pageMode}`);
-        const data = await res.json();
-        allReels = data.reels || [];
-        const cats = [...new Set(allReels.map(r => r.category).filter(Boolean))].sort();
-        const catSel = document.getElementById("fCategory");
-        if (catSel) {
-          catSel.innerHTML = `<option value="">All Categories</option>` + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
-        }
-        const c = data.stats?.counts || {};
-        document.getElementById("statsBar").innerHTML = `
-          <div class="stat-card"><span class="stat-label">Total</span><span class="stat-val">${data.stats?.total || 0}</span></div>
-          <div class="stat-card"><span class="stat-label">Draft</span><span class="stat-val">${c.draft || 0}</span></div>
-          <div class="stat-card"><span class="stat-label">Ready</span><span class="stat-val" style="color:var(--primary)">${c.ready || 0}</span></div>
-          <div class="stat-card"><span class="stat-label">Rendered</span><span class="stat-val" style="color:var(--warning)">${c.rendered || 0}</span></div>
-          <div class="stat-card"><span class="stat-label">Scheduled</span><span class="stat-val" style="color:#a78bfa">${allReels.filter(r => r.status === "scheduled").length}</span></div>
-          <div class="stat-card"><span class="stat-label">Published</span><span class="stat-val" style="color:var(--success)">${c.published || 0}</span></div>
-        `;
+  function loadReels() {
+    if (!App.getKey()) return;
+    App.apiFetch("/reels/api/list?format=" + encodeURIComponent(state.mode))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.reels = data.reels || [];
+        state.stats = data.stats || { total: 0, counts: {} };
+        renderSummary();
+        populateCategoryFilter();
+        renderChips();
         renderGrid();
-      } catch (e) { console.error(e); }
-    }
+      })
+      .catch(function (error) {
+        if (error.status === 401) return;
+        state.reels = [];
+        state.stats = { total: 0, counts: {} };
+        renderSummary();
+        renderChips();
+        renderGrid();
+        $("reelsEmpty").hidden = false;
+        $("reelsEmptyTitle").textContent = "Could not load the library";
+        $("reelsEmptyText").textContent = "Check the server and try again.";
+        $("emptyCreateBtn").hidden = true;
+        App.toast("Could not load the reel library", "error");
+      });
+  }
 
-    function renderGrid() {
-      const q = document.getElementById("searchInput").value.trim().toLowerCase();
-      const fmtF = document.getElementById("fFormat")?.value || "";
-      const cat = document.getElementById("fCategory")?.value || "";
-      const plat = document.getElementById("fPlatform")?.value || "";
-      const tplF = document.getElementById("fTemplateFilter")?.value || "";
-      const sortBy = document.getElementById("fSort")?.value || "updated";
-      const filtered = allReels.filter(r => {
-        if (currentFilter !== "all" && r.status !== currentFilter) return false;
-        if (fmtF && (r.format || "reel") !== fmtF) return false;
-        if (cat && r.category !== cat) return false;
-        if (tplF && r.template_id !== tplF) return false;
-        if (plat === "yt" && !r.youtube_url) return false;
-        if (plat === "fb" && !r.facebook_url) return false;
-        if (plat === "tt" && !r.tiktok_url) return false;
-        if (plat === "none" && (r.youtube_url || r.facebook_url || r.tiktok_url)) return false;
-        if (q) {
-          const hay = `${r.reel_id} ${r.title} ${r.category}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-      filtered.sort((a, b) => {
-        if (sortBy === "views") return (Number(b.youtube_views || b.views || 0)) - (Number(a.youtube_views || a.views || 0));
-        if (sortBy === "title") return (a.title || "").localeCompare(b.title || "");
-        if (sortBy === "scheduled") return (a.scheduled_at || "9999").localeCompare(b.scheduled_at || "9999");
-        return (b.updated_at || "").localeCompare(a.updated_at || "");
-      });
-      const grid = document.getElementById("reelsGrid");
-      if (!filtered.length) {
-        grid.innerHTML = `<div style="color:var(--muted);padding:20px;">No reels match the selected filters.</div>`;
-        return;
+  function filteredReels() {
+    var q = state.q.trim().toLowerCase();
+    var list = state.reels.filter(function (reel) {
+      if (state.status !== "all" && reel.status !== state.status) return false;
+      if (state.format && (reel.format || "reel") !== state.format) return false;
+      if (state.category && reel.category !== state.category) return false;
+      if (state.template && reel.template_id !== state.template) return false;
+      if (state.platform === "yt" && !reel.youtube_url) return false;
+      if (state.platform === "fb" && !reel.facebook_url) return false;
+      if (state.platform === "tt" && !reel.tiktok_url) return false;
+      if (state.platform === "none" && (reel.youtube_url || reel.facebook_url || reel.tiktok_url)) return false;
+      if (q) {
+        var hay = [reel.reel_id, reel.title, reel.category].join(" ").toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
       }
-      grid.innerHTML = filtered.map(r => {
-        const a = r.assets || {};
-        let schedHtml = "";
-        if (r.scheduled_at) {
-          const dt = new Date(r.scheduled_at);
-          const isPast = !isNaN(dt) && dt <= new Date();
-          const label = !isNaN(dt) ? dt.toLocaleString("en-GB", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : r.scheduled_at;
-          schedHtml = `<div style="font-size:0.78rem;margin-top:4px;color:${isPast ? "var(--success)" : "#a78bfa"}">${isPast ? "✅ Published (Scheduled)" : "🕒 Scheduled"}: ${esc(label)}</div>`;
-        }
-        const presetBits = [];
-        if ((r.format || "reel") === "long") presetBits.push("🖥️ 16:9 LONG");
-        if (r.template_id) presetBits.push(`🎨 ${r.template_id}`);
-        if (r.bgm_track) presetBits.push(`🎵 ${r.bgm_track}`);
-        const presetHtml = presetBits.length ? `<div style="font-size:0.71rem;color:#7dd3fc;">${esc(presetBits.join(" · "))}</div>` : "";
-        return `
-          <a class="reel-card" href="/reels/${encodeURIComponent(r.reel_id)}">
-            <div class="reel-split">
-              <div class="reel-thumb-box">
-                ${a.thumb ? `<img src="/reels/files/${encodeURIComponent(r.reel_id)}/thumb.jpg?api_key=${encodeURIComponent(getKey())}" alt="${esc(r.title)}" onerror="this.parentElement.innerHTML='🎬'">` : "🎬"}
-              </div>
-              <div class="reel-body">
-                <div class="card-top">
-                  <div class="reel-title" dir="auto">${esc(r.title)}</div>
-                  <span class="badge badge-${esc(r.status)}">${esc(r.status)}</span>
-                </div>
-                <div class="reel-id">${esc(r.reel_id)}${r.category ? " · " + esc(r.category) : ""}</div>
-                ${presetHtml}
-                ${schedHtml}
-                <div class="pills">
-                  <span class="pill ${a.vo ? "ok" : ""}">${a.vo ? "✓ VO" : "VO"}</span>
-                  <span class="pill ${a.script ? "ok" : ""}">${a.script ? "✓ Script" : "Script"}</span>
-                  <span class="pill ${a.thumb_prompt ? "ok" : ""}">${a.thumb_prompt ? "✓ Prompt" : "Prompt"}</span>
-                  <span class="pill ${a.thumb ? "ok" : ""}">${a.thumb ? "✓ Thumb" : "Thumb"}</span>
-                  <span class="pill ${a.video ? "ok" : ""}">${a.video ? "✓ Video" : "Video"}</span>
-                </div>
-                <div class="card-foot">
-                  <span>${r.youtube_url ? "YT ✓ " : ""}${r.facebook_url ? "FB ✓ " : ""}${r.tiktok_url ? "TT ✓ " : ""}${(r.youtube_views || r.views) ? "👁️ " + Number(r.youtube_views || r.views).toLocaleString() : ""}</span>
-                  <span style="color:var(--primary);font-weight:700;">Open →</span>
-                </div>
-              </div>
-            </div>
-          </a>
-        `;
-      }).join("");
+      return true;
+    });
+    list.sort(function (a, b) {
+      if (state.sort === "views") return (Number(b.youtube_views || b.views || 0)) - (Number(a.youtube_views || a.views || 0));
+      if (state.sort === "title") return String(a.title || "").localeCompare(String(b.title || ""));
+      if (state.sort === "scheduled") return String(a.scheduled_at || "9999").localeCompare(String(b.scheduled_at || "9999"));
+      return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    });
+    return list;
+  }
+
+  function statusNode(status) {
+    var wrap = make("span", "status " + App.statusClass(status));
+    wrap.appendChild(make("span", "status__dot"));
+    wrap.appendChild(make("span", "", App.statusLabel(status)));
+    return wrap;
+  }
+
+  function frameNode(reel, index) {
+    var link = make("a", "frame");
+    link.href = "/reels/" + encodeURIComponent(reel.reel_id);
+    link.title = reel.title || reel.reel_id;
+    link.dataset.status = reel.status || "draft";
+    if (index < 12) {
+      link.classList.add("is-reveal");
+      link.style.setProperty("--i", String(index));
     }
 
-    async function createReel() {
-      const id = document.getElementById("c_id").value.trim();
-      if (!id) { document.getElementById("createMsg").textContent = "Reel ID is required"; return; }
-      const fd = new FormData();
-      fd.append("reel_id", id);
-      fd.append("title", document.getElementById("c_title").value);
-      fd.append("category", document.getElementById("c_cat").value);
-      fd.append("hashtags", document.getElementById("c_tags").value);
-      fd.append("script_text", document.getElementById("c_script").value);
-      fd.append("thumb_prompt", document.getElementById("c_thumb_prompt").value);
-      fd.append("post_prompt", document.getElementById("c_post_prompt").value);
-      fd.append("format", document.getElementById("c_format").value || "reel");
-      fd.append("template_id", document.getElementById("c_template").value);
-      fd.append("art_style", document.getElementById("c_art_style").value);
-      fd.append("caption_style", document.getElementById("c_caption_style").value);
-      fd.append("audience_tone", document.getElementById("c_audience_tone").value);
-      fd.append("bgm_track", document.getElementById("c_bgm").value);
-      fd.append("bgm_offset_sec", document.getElementById("c_bgm_offset").value || "0");
-      fd.append("cover_mode", document.getElementById("c_cover_mode").value);
-      fd.append("hook_line1", document.getElementById("c_hook1").value);
-      fd.append("hook_line2", document.getElementById("c_hook2").value);
-      fd.append("publish_mode", document.getElementById("c_pub_mode").value);
-      fd.append("publish_platforms", document.getElementById("c_pub_platforms").value);
-      fd.append("scheduled_at", document.getElementById("c_scheduled_at").value);
-      if (document.getElementById("c_vo").files[0]) fd.append("vo_file", document.getElementById("c_vo").files[0]);
-      if (document.getElementById("c_thumb").files[0]) fd.append("thumb_file", document.getElementById("c_thumb").files[0]);
-      if (document.getElementById("c_video").files[0]) fd.append("video_file", document.getElementById("c_video").files[0]);
+    var thumb = make("div", "frame__thumb");
+    var rail = make("span", "frame__rail " + App.statusClass(reel.status));
+    thumb.appendChild(rail);
+    if (reel.assets && reel.assets.thumb) {
+      var img = document.createElement("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.alt = "";
+      img.src = App.thumbUrl(reel);
+      img.addEventListener("error", function () {
+        img.remove();
+        var fallback = make("div", "frame__thumb--empty", "NO THUMB");
+        fallback.style.position = "absolute";
+        fallback.style.inset = "0";
+        thumb.appendChild(fallback);
+      });
+      thumb.appendChild(img);
+    } else {
+      var empty = make("div", "frame__thumb--empty", "NO THUMB");
+      empty.style.position = "absolute";
+      empty.style.inset = "0";
+      thumb.appendChild(empty);
+    }
+    link.appendChild(thumb);
 
-      document.getElementById("createMsg").textContent = "Uploading...";
-      const res = await apiFetch("/reels/api/create", { method: "POST", body: fd });
-      const data = await res.json();
+    var body = make("div", "frame__body");
+    var title = make("span", "frame__title content", reel.title || reel.reel_id);
+    title.dir = "auto";
+    body.appendChild(title);
+
+    var meta = make("div", "frame__meta");
+    meta.appendChild(make("span", "", reel.reel_id));
+    if (reel.category) {
+      meta.appendChild(make("span", "dot", "·"));
+      meta.appendChild(make("span", "", reel.category));
+    }
+    body.appendChild(meta);
+
+    var subBits = [];
+    if ((reel.format || "reel") === "long") subBits.push("16:9 long");
+    if (reel.template_id) subBits.push(reel.template_id);
+    if (reel.updated_at) subBits.push("updated " + App.relTime(reel.updated_at));
+    body.appendChild(make("div", "frame__sub", subBits.join(" · ")));
+
+    var strip = make("div", "asset-strip");
+    var assets = reel.assets || {};
+    [
+      ["vo", "voiceover"],
+      ["script", "script"],
+      ["thumb_prompt", "thumbnail prompt"],
+      ["thumb", "thumbnail"],
+      ["video", "final video"]
+    ].forEach(function (entry) {
+      var seg = make("span", assets[entry[0]] ? "is-on" : "");
+      seg.title = entry[1] + (assets[entry[0]] ? ": present" : ": missing");
+      strip.appendChild(seg);
+    });
+    body.appendChild(strip);
+    link.appendChild(body);
+
+    var foot = make("div", "frame__foot");
+    var platforms = make("span", "frame__platforms");
+    if (reel.youtube_url) platforms.appendChild(make("span", "", "YT"));
+    if (reel.facebook_url) platforms.appendChild(make("span", "", "FB"));
+    if (reel.tiktok_url) platforms.appendChild(make("span", "", "TT"));
+    if (!platforms.childNodes.length) platforms.appendChild(make("span", "muted", "—"));
+    foot.appendChild(platforms);
+    var views = Number(reel.youtube_views || reel.views || 0);
+    if (views > 0) {
+      var viewEl = make("span", "frame__views");
+      viewEl.appendChild(icon("eye"));
+      viewEl.appendChild(make("span", "", App.fmtNum(views)));
+      foot.appendChild(viewEl);
+    }
+    foot.appendChild(statusNode(reel.status));
+    link.appendChild(foot);
+
+    return link;
+  }
+
+  function renderGrid() {
+    var list = filteredReels();
+    var grid = $("reelsGrid");
+    grid.classList.toggle("sheet--videos", state.mode === "long");
+    grid.replaceChildren();
+    var hasFilters = state.status !== "all" || state.q || state.category || state.platform || state.template || (state.format && state.format !== state.mode);
+    if (!list.length) {
+      grid.hidden = true;
+      $("reelsEmpty").hidden = false;
+      $("reelsEmptyTitle").textContent = hasFilters ? "No reels match these filters" : "No reels yet";
+      $("reelsEmptyText").textContent = hasFilters
+        ? "Try a different status, category, or search term."
+        : "Create the first package, then add the voiceover, script, and cover on its detail page.";
+      $("emptyCreateBtn").hidden = hasFilters;
+      $("emptyClearBtn").hidden = !hasFilters;
+      return;
+    }
+    grid.hidden = false;
+    $("reelsEmpty").hidden = true;
+    list.forEach(function (reel, index) { grid.appendChild(frameNode(reel, index)); });
+  }
+
+  function updateFilterCount() {
+    var count = 0;
+    if (state.format && state.format !== state.mode) count += 1;
+    if (state.category) count += 1;
+    if (state.platform) count += 1;
+    if (state.template) count += 1;
+    var badge = $("filterCount");
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
+
+  function loadTemplates() {
+    if (!App.getKey()) return;
+    var box = $("templatesGallery");
+    if (state.loaded.templates) { renderTemplates(); return; }
+    box.replaceChildren(make("p", "muted", "Loading templates…"));
+    App.apiFetch("/reels/api/templates")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.templates = data.templates || [];
+        state.loaded.templates = true;
+        populatePresetOptions();
+        renderTemplates();
+      })
+      .catch(function (error) {
+        if (error.status === 401) return;
+        box.replaceChildren(make("p", "form-note is-error", "Could not load templates."));
+      });
+  }
+
+  function renderTemplates() {
+    var box = $("templatesGallery");
+    box.replaceChildren();
+    $("templatesMeta").textContent = plural(state.templates.length, "template") + " in the live catalog.";
+    if (!state.templates.length) {
+      box.appendChild(make("p", "muted", "No templates returned."));
+      return;
+    }
+    box.className = "gallery-grid sheet--templates";
+    state.templates.forEach(function (tpl) {
+      var card = make("article", "tpl-card");
+      if (tpl.preview_url) {
+        var img = document.createElement("img");
+        img.className = "tpl-card__preview";
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.alt = "";
+        img.src = tpl.preview_url;
+        card.appendChild(img);
+      }
+      var name = make("h2", "tpl-card__name content", tpl.name || tpl.id);
+      name.dir = "auto";
+      card.appendChild(name);
+      card.appendChild(make("div", "tpl-card__id", tpl.id));
+
+      var desc = make("p", "tpl-card__desc content", tpl.desc || tpl.best_for || "");
+      desc.dir = "auto";
+      card.appendChild(desc);
+
+      var specs = make("div", "tpl-specs");
+      [
+        ["Source", tpl.visual_source],
+        ["Captions", tpl.caption_spec || tpl.caption_style],
+        ["Fonts", tpl.font_spec],
+        ["Best for", tpl.best_for]
+      ].forEach(function (row) {
+        if (!row[1]) return;
+        var line = make("div");
+        line.appendChild(make("strong", "", row[0]));
+        line.appendChild(make("span", "", row[1]));
+        specs.appendChild(line);
+      });
+      card.appendChild(specs);
+
+      var actions = make("div", "tpl-actions");
+      var copy = make("button", "btn btn--sm", "Copy agent command");
+      copy.type = "button";
+      copy.addEventListener("click", function () { App.copy("Use template " + tpl.id, copy); });
+      actions.appendChild(copy);
+      var use = make("button", "btn btn--primary btn--sm", "Use template");
+      use.type = "button";
+      use.addEventListener("click", function () {
+        openCreate(tpl.id);
+      });
+      actions.appendChild(use);
+      if (tpl.example_reel) {
+        var example = make("a", "btn btn--ghost btn--sm", "Example");
+        example.href = "/reels/" + encodeURIComponent(tpl.example_reel);
+        actions.appendChild(example);
+      }
+      card.appendChild(actions);
+      box.appendChild(card);
+    });
+  }
+
+  function loadBgm() {
+    if (!App.getKey()) return;
+    var box = $("bgmGallery");
+    if (state.loaded.bgm) { renderBgm(); return; }
+    box.replaceChildren(make("p", "muted", "Loading tracks…"));
+    App.apiFetch("/reels/api/bgm")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.bgm = data.tracks || [];
+        state.loaded.bgm = true;
+        populatePresetOptions();
+        renderBgm();
+      })
+      .catch(function (error) {
+        if (error.status === 401) return;
+        box.replaceChildren(make("p", "form-note is-error", "Could not load the BGM library."));
+      });
+  }
+
+  function renderBgm() {
+    var box = $("bgmGallery");
+    box.replaceChildren();
+    $("bgmMeta").textContent = plural(state.bgm.length, "track") + " available.";
+    if (!state.bgm.length) {
+      box.appendChild(make("p", "muted", "No tracks yet. Upload one above."));
+      return;
+    }
+    state.bgm.forEach(function (track) {
+      var row = make("div", "bgm-row");
+      var info = make("div");
+      info.appendChild(make("div", "bgm-row__name", track.name || track.filename));
+      info.appendChild(make("div", "bgm-row__meta", track.filename + " · " + App.fmtBytes(track.size_kb * 1024)));
+      row.appendChild(info);
+
+      var audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = track.url;
+      audio.setAttribute("aria-label", "Preview " + (track.name || track.filename));
+      row.appendChild(audio);
+
+      var actions = make("div", "bgm-row__actions");
+      var copy = make("button", "btn btn--sm", "Copy command");
+      copy.type = "button";
+      copy.addEventListener("click", function () {
+        App.copy("Use background track " + track.filename + " at low volume", copy);
+      });
+      actions.appendChild(copy);
+      var del = make("button", "btn btn--danger btn--sm", "Delete");
+      del.type = "button";
+      del.addEventListener("click", async function () {
+        var ok = await App.confirm("Delete the track " + track.filename + "?", "Delete");
+        if (!ok) return;
+        var res = await App.apiFetch("/reels/api/bgm/" + encodeURIComponent(track.filename), { method: "DELETE" });
+        if (res.ok) {
+          state.loaded.bgm = false;
+          App.toast("Track deleted", "ok");
+          loadBgm();
+        } else {
+          App.toast("Could not delete the track", "error");
+        }
+      });
+      actions.appendChild(del);
+      row.appendChild(actions);
+      box.appendChild(row);
+    });
+  }
+
+  function safeFontId(value) {
+    return String(value || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+  }
+
+  function loadFonts() {
+    if (!App.getKey()) return;
+    var box = $("fontsGallery");
+    if (state.loaded.fonts) { renderFonts(); return; }
+    box.replaceChildren(make("p", "muted", "Loading fonts…"));
+    App.apiFetch("/reels/api/fonts")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.fonts = data.fonts || [];
+        state.loaded.fonts = true;
+        renderFonts();
+      })
+      .catch(function (error) {
+        if (error.status === 401) return;
+        box.replaceChildren(make("p", "form-note is-error", "Could not load fonts."));
+      });
+  }
+
+  function renderFonts() {
+    var box = $("fontsGallery");
+    box.replaceChildren();
+    $("fontsMeta").textContent = plural(state.fonts.length, "face") + " available.";
+    var style = $("dynamicFontsCss");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "dynamicFontsCss";
+      document.head.appendChild(style);
+    }
+    style.textContent = state.fonts.map(function (font) {
+      return "@font-face{font-family:\"Preview-" + safeFontId(font.id) + "\";src:url(" + JSON.stringify(font.url) + ");font-display:swap;}";
+    }).join("\n");
+
+    if (!state.fonts.length) {
+      box.appendChild(make("p", "muted", "No fonts found."));
+      return;
+    }
+    state.fonts.forEach(function (font) {
+      var card = make("article", "font-card");
+      var head = make("div", "font-card__head");
+      var idWrap = make("div");
+      idWrap.appendChild(make("div", "font-card__id", font.id));
+      idWrap.appendChild(make("div", "font-card__file", font.filename));
+      head.appendChild(idWrap);
+      head.appendChild(make("span", "chip", font.builtin ? "Built-in" : "Custom"));
+      card.appendChild(head);
+
+      var specimen = make("div", "font-specimen content", "أهلاً بكم في عالم الحقائق · 12345%");
+      specimen.dir = "rtl";
+      specimen.style.fontFamily = "\"Preview-" + safeFontId(font.id) + "\", \"IBM Plex Sans Arabic\", \"CairoLocal\", sans-serif";
+      card.appendChild(specimen);
+      card.appendChild(make("div", "font-card__file", App.fmtBytes(font.size_kb * 1024)));
+
+      var actions = make("div", "font-card__actions");
+      var copy = make("button", "btn btn--sm", "Copy font ID");
+      copy.type = "button";
+      copy.addEventListener("click", function () { App.copy("Use font " + font.id, copy); });
+      actions.appendChild(copy);
+      if (!font.builtin) {
+        var del = make("button", "btn btn--danger btn--sm", "Delete");
+        del.type = "button";
+        del.addEventListener("click", async function () {
+          var ok = await App.confirm("Delete the custom font " + font.filename + "?", "Delete");
+          if (!ok) return;
+          var res = await App.apiFetch("/reels/api/fonts/" + encodeURIComponent(font.filename), { method: "DELETE" });
+          if (res.ok) {
+            state.loaded.fonts = false;
+            App.toast("Font deleted", "ok");
+            loadFonts();
+          } else {
+            App.toast("Could not delete the font", "error");
+          }
+        });
+        actions.appendChild(del);
+      }
+      card.appendChild(actions);
+      box.appendChild(card);
+    });
+  }
+
+  function openCreate(templateId) {
+    var dialog = $("createDialog");
+    if (!App.getKey()) { App.openLogin(""); return; }
+    $("createMsg").textContent = "";
+    $("createMsg").className = "form-note";
+    $("createTitle").textContent = state.mode === "long" ? "New video" : "New reel";
+    $("createSub").textContent = "Create the package now; add assets and render it from the detail page.";
+    $("createSubmitLabel").textContent = state.mode === "long" ? "Create video" : "Create reel";
+    $("c_format").value = state.mode;
+    if (templateId) $("c_template").value = templateId;
+    if (!dialog.open) dialog.showModal();
+    setTimeout(function () { $("c_id").focus(); }, 30);
+  }
+
+  function closeCreate() {
+    var dialog = $("createDialog");
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  async function submitCreate(event) {
+    event.preventDefault();
+    var id = $("c_id").value.trim();
+    var msg = $("createMsg");
+    if (!id) {
+      msg.textContent = "Reel ID is required.";
+      msg.className = "form-note is-error";
+      $("c_id").focus();
+      return;
+    }
+    var button = $("createSubmit");
+    button.disabled = true;
+    msg.textContent = "Creating and uploading…";
+    msg.className = "form-note";
+
+    var fd = new FormData();
+    fd.append("reel_id", id);
+    fd.append("title", $("c_title").value);
+    fd.append("category", $("c_cat").value);
+    fd.append("hashtags", $("c_tags").value);
+    fd.append("script_text", $("c_script").value);
+    fd.append("thumb_prompt", $("c_thumb_prompt").value);
+    fd.append("post_prompt", $("c_post_prompt").value);
+    fd.append("format", $("c_format").value || state.mode);
+    fd.append("template_id", $("c_template").value);
+    fd.append("art_style", $("c_art_style").value);
+    fd.append("caption_style", $("c_caption_style").value);
+    fd.append("audience_tone", $("c_audience_tone").value);
+    fd.append("bgm_track", $("c_bgm").value);
+    fd.append("bgm_offset_sec", $("c_bgm_offset").value || "0");
+    fd.append("cover_mode", $("c_cover_mode").value);
+    fd.append("hook_line1", $("c_hook1").value);
+    fd.append("hook_line2", $("c_hook2").value);
+    fd.append("publish_mode", $("c_pub_mode").value);
+    fd.append("publish_platforms", $("c_pub_platforms").value);
+    fd.append("scheduled_at", $("c_scheduled_at").value);
+    if ($("c_vo").files[0]) fd.append("vo_file", $("c_vo").files[0]);
+    if ($("c_thumb").files[0]) fd.append("thumb_file", $("c_thumb").files[0]);
+    if ($("c_video").files[0]) fd.append("video_file", $("c_video").files[0]);
+
+    try {
+      var res = await App.apiFetch("/reels/api/create", { method: "POST", body: fd });
+      var data = await res.json();
       if (data.page_url) {
         window.location.href = data.page_url;
+        return;
+      }
+      msg.textContent = data.error || "Could not create the package.";
+      msg.className = "form-note is-error";
+    } catch (error) {
+      if (error.status !== 401) {
+        msg.textContent = "Could not create the package. Check the server.";
+        msg.className = "form-note is-error";
+      }
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function uploadBgm() {
+    var input = $("bgmUploadInput");
+    var msg = $("bgmMsg");
+    if (!input.files[0]) {
+      msg.textContent = "Select an audio file first.";
+      msg.className = "form-note is-error";
+      return;
+    }
+    var fd = new FormData();
+    fd.append("file", input.files[0]);
+    msg.textContent = "Uploading…";
+    msg.className = "form-note";
+    try {
+      var res = await App.apiFetch("/reels/api/bgm/upload", { method: "POST", body: fd });
+      if (res.ok) {
+        input.value = "";
+        state.loaded.bgm = false;
+        App.toast("Track uploaded", "ok");
+        loadBgm();
       } else {
-        document.getElementById("createMsg").textContent = data.error || "Failed";
+        msg.textContent = "Upload failed.";
+        msg.className = "form-note is-error";
+      }
+    } catch (error) {
+      if (error.status !== 401) {
+        msg.textContent = "Upload failed.";
+        msg.className = "form-note is-error";
       }
     }
+  }
 
-    function esc(s) {
-      return String(s || "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  async function uploadFont() {
+    var input = $("fontUploadInput");
+    var msg = $("fontMsg");
+    if (!input.files[0]) {
+      msg.textContent = "Choose a font file first.";
+      msg.className = "form-note is-error";
+      return;
+    }
+    var fd = new FormData();
+    fd.append("file", input.files[0]);
+    msg.textContent = "Uploading…";
+    msg.className = "form-note";
+    try {
+      var res = await App.apiFetch("/reels/api/fonts/upload", { method: "POST", body: fd });
+      var data = await res.json();
+      if (res.ok) {
+        input.value = "";
+        state.loaded.fonts = false;
+        App.toast("Font uploaded" + (data.id ? " as " + data.id : ""), "ok");
+        loadFonts();
+      } else {
+        msg.textContent = data.error || "Upload failed.";
+        msg.className = "form-note is-error";
+      }
+    } catch (error) {
+      if (error.status !== 401) {
+        msg.textContent = "Upload failed.";
+        msg.className = "form-note is-error";
+      }
+    }
+  }
+
+  function resetFilters() {
+    state.status = "all";
+    state.q = "";
+    state.sort = "updated";
+    state.format = state.mode;
+    state.category = "";
+    state.platform = "";
+    state.template = "";
+    $("searchInput").value = "";
+    $("sortSelect").value = "updated";
+    $("fFormat").value = state.format;
+    $("fCategory").value = "";
+    $("fPlatform").value = "";
+    $("fTemplateFilter").value = "";
+    renderChips();
+    renderGrid();
+    updateFilterCount();
+    syncUrl();
+  }
+
+  function init() {
+    document.body.classList.toggle("is-videos", state.mode === "long");
+    $("newItemLabel").textContent = state.mode === "long" ? "New video" : "New reel";
+    $("emptyCreateBtn").textContent = state.mode === "long" ? "New video" : "New reel";
+    $("formatFilterField").hidden = state.mode === "long";
+    document.title = (state.mode === "long" ? "Videos" : "Reels") + " — Taaraf Studio";
+
+    readUrl();
+    setView(state.view);
+
+    App.onAuthChange(function (key) {
+      if (key) {
+        showAuthLock(false);
+        loadPresets();
+        loadReels();
+        setView(state.view);
+      } else {
+        showAuthLock(true);
+      }
+    });
+
+    if (App.getKey()) {
+      showAuthLock(false);
+      setView(state.view);
+      loadPresets();
+      loadReels();
+    } else {
+      showAuthLock(true);
     }
 
-    loadReels();
-  </script>
+    $("searchInput").addEventListener("input", function (event) {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        state.q = event.target.value;
+        renderGrid();
+        syncUrl();
+      }, 150);
+    });
+    $("sortSelect").addEventListener("change", function (event) {
+      state.sort = event.target.value;
+      renderGrid();
+      syncUrl();
+    });
+    $("filterChips").addEventListener("click", function (event) {
+      var chip = event.target.closest("[data-status]");
+      if (!chip) return;
+      state.status = chip.dataset.status;
+      renderChips();
+      renderGrid();
+      syncUrl();
+    });
+    $("filterToggle").addEventListener("click", function () {
+      var panel = $("advancedFilters");
+      var open = panel.hidden;
+      panel.hidden = !open;
+      $("filterToggle").setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    ["fFormat", "fCategory", "fPlatform", "fTemplateFilter"].forEach(function (id) {
+      $(id).addEventListener("change", function (event) {
+        var map = { fFormat: "format", fCategory: "category", fPlatform: "platform", fTemplateFilter: "template" };
+        state[map[id]] = event.target.value;
+        renderGrid();
+        updateFilterCount();
+        syncUrl();
+      });
+    });
+    $("resetFilters").addEventListener("click", resetFilters);
+    $("emptyClearBtn").addEventListener("click", resetFilters);
+    $("newItemBtn").addEventListener("click", function () { openCreate(); });
+    $("emptyCreateBtn").addEventListener("click", function () { openCreate(); });
+    $("createForm").addEventListener("submit", submitCreate);
+    document.querySelectorAll("[data-action='close-create']").forEach(function (btn) {
+      btn.addEventListener("click", closeCreate);
+    });
+    $("bgmUploadBtn").addEventListener("click", uploadBgm);
+    $("fontUploadBtn").addEventListener("click", uploadFont);
+    updateFilterCount();
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
+</script>
 </body>
 </html>

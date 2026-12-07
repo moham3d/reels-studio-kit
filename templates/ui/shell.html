@@ -1,0 +1,84 @@
+<a class="skip-link" href="#main">Skip to content</a>
+
+<aside class="rail" aria-label="Studio">
+  <a class="brand" href="/reels" aria-label="Taaraf Studio home">
+    <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg></span>
+    <span class="brand-text">TAARAF</span>
+  </a>
+
+  <nav class="rail-nav" aria-label="Primary">
+    <a class="rail-link" data-nav="reels" href="/reels" title="Reels" aria-label="Reels">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-reels"></use></svg>
+      <span class="rail-label">Reels</span>
+    </a>
+    <a class="rail-link" data-nav="videos" href="/videos" title="Videos" aria-label="Videos">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-videos"></use></svg>
+      <span class="rail-label">Videos</span>
+    </a>
+    <a class="rail-link" data-nav="templates" href="/reels?view=templates" title="Templates" aria-label="Templates">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-templates"></use></svg>
+      <span class="rail-label">Templates</span>
+    </a>
+    <a class="rail-link" data-nav="bgm" href="/reels?view=bgm" title="BGM library" aria-label="BGM library">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-bgm"></use></svg>
+      <span class="rail-label">BGM</span>
+    </a>
+    <a class="rail-link" data-nav="fonts" href="/reels?view=fonts" title="Fonts" aria-label="Fonts">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-fonts"></use></svg>
+      <span class="rail-label">Fonts</span>
+    </a>
+    <a class="rail-link" data-nav="docs" href="/reels/docs" title="Docs" aria-label="Docs">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-docs"></use></svg>
+      <span class="rail-label">Docs</span>
+    </a>
+  </nav>
+
+  <div class="rail-foot">
+    <button type="button" class="rail-auth" data-action="open-login" data-auth-button aria-haspopup="dialog" title="API key">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-key"></use></svg>
+      <span class="rail-label" data-auth-label>Connect</span>
+      <i class="auth-dot" data-auth-state aria-hidden="true"></i>
+    </button>
+  </div>
+</aside>
+
+<dialog class="dialog" id="loginDialog" aria-labelledby="loginTitle">
+  <form class="dialog-card" id="loginForm" novalidate>
+    <div class="dialog-head">
+      <div>
+        <h2 id="loginTitle">Connect to the studio</h2>
+        <p class="dialog-sub">Use the studio API key. It stays in this browser only.</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-login" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <div class="field">
+      <label for="apiKeyInput">API key</label>
+      <input class="input" id="apiKeyInput" type="password" autocomplete="current-password" placeholder="Paste the studio API key" dir="ltr">
+    </div>
+    <p class="form-note" id="authStatus" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn--ghost" data-auth-signout data-action="sign-out" hidden>Sign out</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-action="close-login">Cancel</button>
+      <button type="submit" class="btn btn--primary">Unlock</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="confirmDialog" aria-labelledby="confirmTitle">
+  <div class="dialog-card">
+    <div class="dialog-head">
+      <h2 id="confirmTitle">Confirm</h2>
+    </div>
+    <p class="dialog-sub" id="confirmText"></p>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-action="confirm-cancel">Cancel</button>
+      <button type="button" class="btn btn--danger" id="confirmOk" data-action="confirm-ok">Delete</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>

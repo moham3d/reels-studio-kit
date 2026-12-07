@@ -20,6 +20,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
@@ -29,6 +30,8 @@ REELS_BASE = os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels"
 DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
 VOICE_DIR = os.path.join(UPLOADS_BASE, "voice")
 VIDEOS_DIR = os.path.join(UPLOADS_BASE, "videos")
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
+UI_DIR = os.path.join(TEMPLATE_DIR, "ui")
 
 VIEDIT_PROJECTS_DIR = os.environ.get("VIEDIT_PROJECTS_DIR", os.path.join(UPLOADS_BASE, "viedit_projects"))
 VIEDIT_CLI = os.environ.get("VIEDIT_CLI", "viedit")
@@ -69,6 +72,18 @@ def _read_text_safe(path: str) -> str:
         except Exception:
             pass
     return ""
+
+
+def _render_page(filename: str) -> HTMLResponse:
+    """Serve an HTML template with the shared studio shell injected."""
+    page = _read_text_safe(os.path.join(TEMPLATE_DIR, filename))
+    if not page:
+        return HTMLResponse("<h1>Template not found</h1>", status_code=404)
+    shell = _read_text_safe(os.path.join(UI_DIR, "shell.html"))
+    return HTMLResponse(
+        page.replace("<!-- @shell -->", shell),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 def _parse_script_header(text: str, fallback_title: str) -> Dict[str, str]:
@@ -338,29 +353,38 @@ def _remove_existing_prefix(rdir: str, prefix: str, exts: set):
 @router.get("/videos", response_class=HTMLResponse)
 @router.get("/videos/", response_class=HTMLResponse)
 async def reels_dashboard_page():
-    tpl = os.path.join(os.path.dirname(__file__), "templates", "reels.html")
-    if os.path.isfile(tpl):
-        with open(tpl, "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    return HTMLResponse("<h1>Reels template not found</h1>", status_code=404)
+    return _render_page("reels.html")
 
 
 @router.get("/reels/docs", response_class=HTMLResponse)
 async def reels_docs_page():
-    tpl = os.path.join(os.path.dirname(__file__), "templates", "docs.html")
-    if os.path.isfile(tpl):
-        with open(tpl, "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    return HTMLResponse("<h1>Docs template not found</h1>", status_code=404)
+    return _render_page("docs.html")
+
+
+@router.get("/reels/ui/{file_name}")
+async def api_serve_ui_asset(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(UI_DIR, safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(
+            target,
+            media_type=mime_type or "application/octet-stream",
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+    return Response(content='{"error":"UI asset not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/mcp")
+async def mcp_server_info(request: Request):
+    # Must be registered before /reels/{reel_id}, otherwise the dynamic page
+    # route shadows this endpoint and MCP clients receive dashboard HTML.
+    return _mcp_server_info_payload(request)
 
 
 @router.get("/reels/{reel_id}", response_class=HTMLResponse)
 async def reel_detail_page(reel_id: str):
-    tpl = os.path.join(os.path.dirname(__file__), "templates", "reel_detail.html")
-    if os.path.isfile(tpl):
-        with open(tpl, "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    return HTMLResponse("<h1>Reel detail template not found</h1>", status_code=404)
+    return _render_page("reel_detail.html")
 
 
 # ==================== API ENDPOINTS (API KEY PROTECTED) ====================
@@ -1350,6 +1374,42 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "create_reel",
+        "description": (
+            "Create (or update) a reel folder with metadata + production presets and optional "
+            "script_text / thumb_prompt text. Binary media (vo, thumb, video) must be uploaded via "
+            "POST /reels/api/{reel_id}/upload."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel id / slug (required)"},
+                "title": {"type": "string"},
+                "category": {"type": "string"},
+                "description": {"type": "string"},
+                "hashtags": {"type": "string"},
+                "script_text": {"type": "string", "description": "Narration script (written to script.txt)"},
+                "thumb_prompt": {"type": "string", "description": "Thumbnail prompt (written to thumb_prompt.txt)"},
+                "post_prompt": {"type": "string"},
+                "art_style": {"type": "string"},
+                "caption_style": {"type": "string"},
+                "audience_tone": {"type": "string"},
+                "format": {"type": "string", "enum": ["reel", "long"]},
+                "template_id": {"type": "string"},
+                "bgm_track": {"type": "string"},
+                "bgm_offset_sec": {"type": "string"},
+                "cover_mode": {"type": "string"},
+                "hook_line1": {"type": "string"},
+                "hook_line2": {"type": "string"},
+                "publish_mode": {"type": "string"},
+                "publish_platforms": {"type": "string"},
+                "scheduled_at": {"type": "string"},
+                "force": {"type": "boolean", "description": "Overwrite script/thumb prompt on published/scheduled reels"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "get_reel",
         "description": "Get metadata, script_text, and thumb_prompt_text for a specific reel_id.",
         "inputSchema": {
@@ -1415,6 +1475,58 @@ def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     }
 
 
+def _mcp_create_reel(args: dict) -> dict:
+    """MCP counterpart of POST /reels/api/create (text/metadata only, no binary uploads)."""
+    reel_id = str(args.get("reel_id") or "").strip()
+    if not reel_id:
+        raise ValueError("reel_id is required")
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    force = bool(args.get("force", False))
+    script_text = str(args.get("script_text") or "")
+    thumb_prompt = str(args.get("thumb_prompt") or "")
+
+    if os.path.isdir(rdir) and not force:
+        cur_st = _load_meta(slug).get("status", "")
+        if cur_st in ("published", "scheduled") and (script_text.strip() or thumb_prompt.strip()):
+            return {"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite script/thumb prompt."}
+    os.makedirs(rdir, exist_ok=True)
+
+    if script_text.strip():
+        with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
+            f.write(script_text)
+    if thumb_prompt.strip():
+        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(thumb_prompt)
+
+    existing = _load_meta(slug)
+    for key in ("title", "category", "description", "hashtags"):
+        val = str(args.get(key) or "").strip()
+        if val:
+            existing[key] = val
+    for pkey in (
+        "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+        "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "scheduled_at",
+        "post_prompt", "art_style", "caption_style", "audience_tone",
+    ):
+        pval = args.get(pkey)
+        if pval is not None and str(pval).strip() != "":
+            existing[pkey] = str(pval).strip()
+    if args.get("format"):
+        existing["format"] = _normalize_format(args.get("format"))
+    if existing.get("status") not in ("published", "scheduled"):
+        existing["status"] = ""  # recompute from assets
+
+    saved = _save_meta(slug, existing)
+    return {"status": "ok", "reel_id": slug, "page_url": f"/reels/{slug}", "reel": saved}
+
+
+def _mcp_require(args: dict, *keys: str) -> None:
+    missing = [k for k in keys if args.get(k) in (None, "")]
+    if missing:
+        raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
+
+
 async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "get_capabilities":
         return await api_server_capabilities()
@@ -1429,27 +1541,184 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         if fmt == "all":
             fmt = None
         return await api_list_reels(format=fmt, status=args.get("status"))
+    if name == "create_reel":
+        return _mcp_create_reel(args)
     if name == "get_reel":
+        _mcp_require(args, "reel_id")
         return await api_get_reel(args["reel_id"])
     if name == "get_edit_plan":
+        _mcp_require(args, "reel_id")
         return await api_get_edit_plan(args["reel_id"])
     if name == "upload_edit_plan":
-        slug = _sanitize_reel_id(args["reel_id"])
-        plan = args["plan"]
+        _mcp_require(args, "reel_id")
+        plan = args.get("plan")
         if not isinstance(plan, dict):
             raise ValueError("plan must be a JSON object")
-        return _save_edit_plan_obj(slug, plan)
+        return _save_edit_plan_obj(_sanitize_reel_id(args["reel_id"]), plan)
     if name == "render_reel":
+        _mcp_require(args, "reel_id")
         return await api_render_reel(args["reel_id"])
     raise KeyError(f"Unknown tool: {name}")
 
 
-@router.get("/reels/mcp")
-async def mcp_server_info():
+MCP_PROTOCOL_VERSION = "2025-03-26"
+MCP_SUPPORTED_PROTOCOL_VERSIONS = (
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+    "2026-07-28",
+)
+
+
+def _mcp_origin_forbidden(request: Request) -> Optional[Response]:
+    """Reject cross-origin browser requests (MCP DNS-rebinding protection)."""
+    origin = (request.headers.get("origin") or "").strip()
+    if not origin:
+        return None
+    allowed = {
+        value.strip().rstrip("/")
+        for value in (os.environ.get("REELS_ALLOWED_ORIGINS") or "").split(",")
+        if value.strip()
+    }
+    try:
+        origin_host = (urlparse(origin).hostname or "").lower()
+    except Exception:
+        origin_host = ""
+    host_header = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    request_host = host_header.split(",")[0].split(":")[0].strip().lower()
+    if origin.rstrip("/") in allowed or (origin_host and origin_host == request_host):
+        return None
+    return Response(
+        content=json.dumps({
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Forbidden origin"},
+        }),
+        status_code=403,
+        media_type="application/json",
+    )
+
+
+def _mcp_version_error(request: Request) -> Optional[Response]:
+    """Reject unsupported MCP-Protocol-Version values (Streamable HTTP spec)."""
+    version = (request.headers.get("mcp-protocol-version") or "").strip()
+    if version and version not in MCP_SUPPORTED_PROTOCOL_VERSIONS:
+        return Response(
+            content=json.dumps({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": f"Unsupported MCP-Protocol-Version: {version}"},
+            }),
+            status_code=400,
+            media_type="application/json",
+        )
+    return None
+
+
+def _mcp_rpc_error(req_id: Any, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+async def _mcp_handle_message(message: Any) -> Optional[dict]:
+    """Handle one JSON-RPC message. Returns None for notifications/client responses."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return _mcp_rpc_error(None, -32600, "Invalid Request")
+
+    method = message.get("method")
+    req_id = message.get("id")
+
+    # Client responses (e.g. sampling/elicitation results) need no reply.
+    if method is None:
+        return None
+    # Notifications (notifications/initialized, notifications/cancelled, ...) get 202.
+    # Tolerate a stray id from non-compliant clients.
+    if isinstance(method, str) and method.startswith("notifications/"):
+        return None
+    if "id" not in message:
+        return None
+    if not isinstance(method, str):
+        return _mcp_rpc_error(req_id, -32600, "Invalid Request")
+
+    params = message.get("params") or {}
+    if not isinstance(params, dict):
+        return _mcp_rpc_error(req_id, -32602, "Invalid params")
+
+    if method == "initialize":
+        requested = str(params.get("protocolVersion") or "").strip()
+        version = requested if requested in MCP_SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS_SPEC}}
+
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        tool_args = params.get("arguments") or {}
+        if not isinstance(tool_name, str) or not tool_name:
+            return _mcp_rpc_error(req_id, -32602, "Missing tool name")
+        if not isinstance(tool_args, dict):
+            return _mcp_rpc_error(req_id, -32602, "Tool arguments must be an object")
+
+        try:
+            out = await _dispatch_mcp_tool(tool_name, tool_args)
+        except KeyError as exc:
+            return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
+        except ValueError as exc:
+            return _mcp_rpc_error(req_id, -32602, str(exc))
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
+            }
+
+        if isinstance(out, Response):
+            text = out.body.decode("utf-8", errors="replace")
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": text}], "isError": out.status_code >= 400},
+            }
+        is_error = isinstance(out, dict) and set(out.keys()) == {"error"}
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}],
+                "isError": is_error,
+            },
+        }
+
+    return _mcp_rpc_error(req_id, -32601, f"Method not found: {method}")
+
+
+def _mcp_server_info_payload(request: Request):
+    for guard in (_mcp_origin_forbidden(request), _mcp_version_error(request)):
+        if guard is not None:
+            return guard
+    # MCP clients open the optional server->client SSE stream with this GET.
+    # This server is POST-only, so the spec requires 405 (not a JSON body).
+    # Also return 405 to JSON-accepting clients so they never try to parse the
+    # human-readable info document as a JSON-RPC message.
+    accept = (request.headers.get("accept") or "").lower()
+    if "text/event-stream" in accept or "application/json" in accept:
+        return Response(status_code=405, headers={"Allow": "POST"})
     return {
         "name": "reels-studio-mcp",
         "version": "2.1.0",
-        "transport": "streamable-http",
+        "transport": "streamable-http (POST-only)",
+        "protocol_versions": list(MCP_SUPPORTED_PROTOCOL_VERSIONS),
         "endpoint": "/reels/mcp",
         "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
         "tools": [t["name"] for t in MCP_TOOLS_SPEC],
@@ -1458,6 +1727,10 @@ async def mcp_server_info():
 
 @router.post("/reels/mcp")
 async def mcp_jsonrpc_endpoint(request: Request):
+    for guard in (_mcp_origin_forbidden(request), _mcp_version_error(request)):
+        if guard is not None:
+            return guard
+
     try:
         payload = await request.json()
     except Exception:
@@ -1467,60 +1740,19 @@ async def mcp_jsonrpc_endpoint(request: Request):
             media_type="application/json",
         )
 
-    req_id = payload.get("id")
-    method = payload.get("method", "")
-    params = payload.get("params") or {}
+    if isinstance(payload, list):
+        if not payload:
+            return Response(
+                content=json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}),
+                status_code=400,
+                media_type="application/json",
+            )
+        responses = [out for out in [await _mcp_handle_message(m) for m in payload] if out is not None]
+        if not responses:
+            return Response(status_code=202)
+        return Response(content=json.dumps(responses, ensure_ascii=False), media_type="application/json")
 
-    if method == "notifications/initialized" or req_id is None and method.startswith("notifications/"):
+    out = await _mcp_handle_message(payload)
+    if out is None:
         return Response(status_code=202)
-
-    if method == "initialize":
-        result = {
-            "protocolVersion": "2025-03-26",
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
-        }
-        return {"jsonrpc": "2.0", "id": req_id, "result": result}
-
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
-
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS_SPEC}}
-
-    if method == "tools/call":
-        tname = params.get("name", "")
-        targs = params.get("arguments") or {}
-        try:
-            out = await _dispatch_mcp_tool(tname, targs)
-            if isinstance(out, Response):
-                txt = out.body.decode("utf-8", errors="replace")
-                is_err = out.status_code >= 400
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {"content": [{"type": "text", "text": txt}], "isError": is_err},
-                }
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]},
-            }
-        except KeyError as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32601, "message": str(exc)},
-            }
-        except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
-            }
-
-    return {
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "error": {"code": -32601, "message": f"Method not found: {method}"},
-    }
+    return Response(content=json.dumps(out, ensure_ascii=False), media_type="application/json")

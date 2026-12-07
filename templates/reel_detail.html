@@ -1,463 +1,1143 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reel Manager</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>Reel — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
+  <script src="/reels/ui/app.js?v=2026-12-07"></script>
   <style>
-    :root {
-      --bg: #0b0f19;
-      --card: #111827;
-      --surface: #0d131f;
-      --border: #1f2937;
-      --primary: #38bdf8;
-      --accent: #818cf8;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #ef4444;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
+    .breadcrumb {
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 10px; color: var(--muted); font-size: var(--fs-xs);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; scrollbar-width: thin; scrollbar-color: #334155 #0b0f19; }
-    *::-webkit-scrollbar { width: 6px; height: 6px; }
-    *::-webkit-scrollbar-track { background: #0b0f19; border-radius: 999px; }
-    *::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
-    *::-webkit-scrollbar-thumb:hover { background: var(--primary); }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg); color: var(--text); min-height: 100vh; padding: 20px 16px;
-      display: flex; justify-content: center;
+    .breadcrumb a { color: var(--muted); text-decoration: none; }
+    .breadcrumb a:hover { color: var(--paper); }
+
+    .detail-head {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: var(--space-4); flex-wrap: wrap;
+      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
     }
-    .container { width: 100%; max-width: 1120px; display: flex; flex-direction: column; gap: 16px; }
-    header {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
-      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    .detail-title { min-width: 0; }
+    .detail-title h1 {
+      max-width: 70ch; font-size: var(--fs-lg); font-weight: 700;
+      letter-spacing: -0.01em; line-height: 1.35;
     }
-    .btn {
-      background: var(--card); color: var(--text); border: 1px solid var(--border);
-      padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
-      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    .detail-meta {
+      display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
+      margin-top: 8px; color: var(--muted); font-size: var(--fs-xs);
     }
-    .btn:hover { border-color: var(--primary); }
-    .btn-primary { background: var(--primary); color: #08101c; border-color: var(--primary); }
-    .btn-success { background: var(--success); color: #062118; border-color: var(--success); }
-    .btn-warning { background: var(--warning); color: #1f1302; border-color: var(--warning); }
-    .btn-danger { background: rgba(239,68,68,0.16); color: var(--danger); border-color: rgba(239,68,68,0.4); }
-    .auth-bar {
-      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-      padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    .detail-meta .mono { color: var(--paper-dim); }
+
+    .job-strip {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 10px 0 14px; border-bottom: 1px solid var(--line);
     }
-    .auth-bar input {
-      flex: 1; min-width: 200px; background: var(--surface); border: 1px solid var(--border);
-      color: var(--text); padding: 7px 10px; border-radius: 6px;
+    .job-strip .form-note { margin: 0; flex: 1; min-width: 180px; }
+
+    .detail-layout {
+      display: grid; grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 18px; align-items: start; margin-top: 18px;
     }
-    .layout { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
-    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    .detail-form { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+    .dock { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .dock .panel { padding: 14px; }
+    .dock .panel-head { margin-bottom: 10px; }
+
+    .field--full { grid-column: 1 / -1; }
+    .quick-status { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .copy-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .copy-row .btn { flex: none; }
+
+    .media-box { display: flex; flex-direction: column; gap: 8px; }
+    .media-box video, .media-box img {
+      width: 100%; display: block; background: #000;
+      border: 1px solid var(--line); border-radius: var(--radius-sm);
     }
-    .field { display: flex; flex-direction: column; gap: 5px; }
-    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
-    .field input, .field textarea, .field select {
-      background: var(--surface); border: 1px solid var(--border); color: var(--text);
-      padding: 8px 10px; border-radius: 6px; font-size: 0.88rem; font-family: inherit;
+    .media-box audio { width: 100%; }
+    .asset-line {
+      display: flex; justify-content: space-between; gap: 8px;
+      font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted);
+      overflow-wrap: anywhere;
     }
-    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .status-msg { font-size: 0.85rem; color: var(--primary); }
-    video, audio { width: 100%; border-radius: 8px; background: #000; }
-    .thumb-img { width: 100%; max-height: 260px; object-fit: contain; border-radius: 8px; background: #000; }
-    .upload-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .upload-row input[type=file] { font-size: 0.8rem; color: var(--muted); max-width: 220px; }
+    .asset-line a { color: var(--saffron); text-decoration: none; }
+    .asset-line a:hover { text-decoration: underline; }
+    .upload-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .upload-row .input[type="file"] { flex: 1; min-width: 0; }
+
+    .menu { position: relative; display: inline-block; }
+    .menu > summary { list-style: none; cursor: pointer; }
+    .menu > summary::-webkit-details-marker { display: none; }
+    .menu[open] > summary { border-color: var(--saffron); color: var(--saffron); }
+    .menu-list {
+      position: absolute; inset-inline-end: 0; top: calc(100% + 6px); z-index: 30;
+      min-width: 240px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+      background: var(--ink-800); border: 1px solid var(--line-strong);
+      border-radius: var(--radius-sm); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .menu-list button, .menu-list label {
+      padding: 8px 10px; text-align: start; background: transparent;
+      border: 0; border-radius: var(--radius-xs); color: var(--paper-dim);
+      font: 500 var(--fs-sm)/1.4 var(--font-ui); cursor: pointer;
+    }
+    .menu-list button:hover, .menu-list label:hover { background: var(--ink-750); color: var(--paper); }
+    .menu-list .is-danger { color: var(--danger); }
+
+    .panel--danger { border-color: rgba(217, 108, 95, 0.35); }
+    .danger-copy { color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; margin-bottom: 10px; }
+
+    .save-bar {
+      position: fixed; inset-block-end: 0; inset-inline: 0; z-index: 45;
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 18px; background: var(--ink-850);
+      border-top: 1px solid var(--line-strong);
+    }
+
+    #planPre {
+      max-height: 60vh; margin: 0; padding: 14px; overflow: auto;
+      background: var(--ink-950); border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      font: 400 var(--fs-sm)/1.65 var(--font-mono); color: var(--paper-dim);
+    }
+    .plan-summary {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px;
+      margin-top: 8px; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted);
+    }
+    .plan-summary strong { color: var(--paper-dim); font-weight: 500; }
+
+    @media (max-width: 980px) {
+      .detail-layout { grid-template-columns: 1fr; }
+      .dock { position: static; }
+    }
+    @media (max-width: 720px) {
+      .detail-head .page-actions { width: 100%; }
+      .detail-head .page-actions > .btn, .detail-head .page-actions > .menu { flex: 1; }
+      .detail-head .page-actions > .menu > summary { width: 100%; }
+      .save-bar { justify-content: space-between; }
+    }
   </style>
 </head>
-<body>
-  <div class="container">
-    <header>
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <a class="btn" id="backListBtn" href="/reels/">← All Reels</a>
-        <a class="btn" href="/uploads/">📤 Uploads</a>
-        <a class="btn" href="/live/">🎙️ Audio Studio</a>
-        <h1 id="pageTitle" style="font-size:1.3rem;" dir="auto">Loading...</h1>
-      </div>
-      <div class="actions">
-        <button class="btn btn-primary" onclick="saveReel()">💾 Save Changes</button>
-        <label class="btn" style="cursor:pointer;">📄 Upload edit_plan.json <input type="file" accept=".json,application/json" style="display:none;" onchange="uploadEditPlan(this.files[0])"></label>
-        <button class="btn btn-warning" onclick="renderReel()">🎞️ Render (Viedit)</button>
-        <button class="btn btn-success" onclick="publishYoutube()">▶ Publish YouTube (Public)</button>
-        <button class="btn btn-primary" onclick="publishAll()">🚀 Publish All (YT + FB + IG + TT)</button>
-        <button class="btn" onclick="copyFbAndOpen()">📘 Post to FB Page</button>
-        <button class="btn btn-danger" onclick="deleteReel()">🗑️ Delete</button>
-      </div>
-    </header>
+<body class="shell" data-page="detail">
+<!-- @shell -->
+<main class="main" id="main">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/reels" id="backLink">All reels</a>
+    <span aria-hidden="true">/</span>
+    <span class="mono" id="crumbId">…</span>
+  </nav>
 
-    <div class="auth-bar">
-      <span style="font-size:0.84rem;color:var(--muted)">API Key:</span>
-      <input type="password" id="apiKeyInput" placeholder="Enter gateway API key">
-      <button class="btn btn-primary" onclick="saveKey()">Unlock</button>
-      <span id="statusMsg" class="status-msg"></span>
+  <header class="detail-head" id="detailHead">
+    <div class="detail-title">
+      <h1 id="pageTitle" class="content" dir="auto">Loading…</h1>
+      <p class="detail-meta">
+        <span class="status status--draft" id="statusPill"><span class="status__dot"></span><span id="statusText">Loading</span></span>
+        <span class="mono" id="reelId"></span>
+        <span id="detailUpdated"></span>
+      </p>
     </div>
-
-    <div class="layout">
-      <div class="card">
-        <div class="row2">
-          <div class="field"><label>Title</label><input id="f_title" dir="auto"></div>
-          <div class="field"><label>Category</label><input id="f_category" dir="auto"></div>
+    <div class="page-actions">
+      <button class="btn" type="button" data-action="save">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-save"></use></svg>
+        Save changes
+      </button>
+      <button class="btn" type="button" id="renderBtn" data-action="render">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg>
+        Render
+      </button>
+      <details class="menu" id="publishMenu">
+        <summary class="btn btn--primary">
+          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
+          Publish
+          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-chevron"></use></svg>
+        </summary>
+        <div class="menu-list">
+          <button type="button" data-action="publish-youtube">Publish YouTube (public)</button>
+          <button type="button" data-action="publish-all">Publish all platforms</button>
+          <button type="button" data-action="post-facebook">Copy caption + open Facebook</button>
         </div>
-        <div class="row2">
+      </details>
+      <details class="menu" id="moreMenu">
+        <summary class="btn btn--ghost" aria-label="More actions">
+          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-more"></use></svg>
+        </summary>
+        <div class="menu-list">
+          <button type="button" data-action="view-plan">View edit plan</button>
+          <label for="planUploadInput">Upload edit_plan.json</label>
+          <input type="file" id="planUploadInput" accept=".json,application/json" hidden>
+          <button type="button" data-action="delete-reel" class="is-danger">Delete reel</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <div class="job-strip" id="jobStrip">
+    <span class="status status--draft" id="renderStatus"><span class="status__dot"></span><span id="renderStatusText">Idle</span></span>
+    <p class="form-note" id="renderMessage">No render running.</p>
+    <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">
+      <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-refresh"></use></svg>
+      Check now
+    </button>
+  </div>
+
+  <section class="empty lock-panel" id="authLock" hidden>
+    <h1>Connect to the studio</h1>
+    <p>Enter the studio API key to open this reel, edit its metadata, upload assets, and render it.</p>
+    <div class="lock-actions">
+      <button class="btn btn--primary" type="button" data-action="open-login">Unlock</button>
+    </div>
+  </section>
+
+  <section class="empty" id="loadError" hidden>
+    <h2>Could not load this reel</h2>
+    <p id="loadErrorText">Check the server and try again.</p>
+    <button class="btn" type="button" data-action="retry">Try again</button>
+  </section>
+
+  <div class="detail-layout" id="detailLayout" hidden>
+    <form class="detail-form" id="reelForm">
+      <fieldset class="panel">
+        <legend>Identity</legend>
+        <div class="form-grid">
+          <div class="field field--full">
+            <label for="f_title">Title</label>
+            <input class="input" id="f_title" dir="auto" placeholder="Arabic or English reel title">
+          </div>
           <div class="field">
-            <label>Status</label>
-            <select id="f_status">
+            <label for="f_category">Category</label>
+            <input class="input" id="f_category" dir="auto" placeholder="History / Science">
+          </div>
+          <div class="field">
+            <label for="f_status">Status</label>
+            <select class="select" id="f_status">
               <option value="draft">Draft</option>
-              <option value="ready">Ready (VO + Script)</option>
+              <option value="ready">Ready (VO + script)</option>
               <option value="rendered">Rendered</option>
               <option value="scheduled">Scheduled</option>
               <option value="published">Published</option>
             </select>
-            <div style="display:flex;gap:6px;margin-top:6px;">
-              <button type="button" class="btn" style="padding:4px 10px;font-size:0.78rem;" onclick="setStatusQuick('scheduled')">📅 Scheduled</button>
-              <button type="button" class="btn" style="padding:4px 10px;font-size:0.78rem;" onclick="setStatusQuick('published')">✅ Published</button>
+            <div class="quick-status">
+              <button class="btn btn--ghost btn--sm" type="button" data-action="quick-status" data-status="scheduled">Mark scheduled</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-action="quick-status" data-status="published">Mark published</button>
             </div>
           </div>
-          <div class="field"><label>Scheduled At (ISO e.g. 2026-12-06T14:00:00+02:00)</label><input id="f_scheduled_at" placeholder="2026-12-06T14:00:00+02:00"></div>
-        </div>
-        <div class="field"><label>Hashtags</label><input id="f_hashtags" dir="auto"></div>
-        <div class="field"><label>Description</label><textarea id="f_desc" rows="3" dir="auto"></textarea></div>
-        <div class="row2">
-          <div class="field"><label>YouTube URL</label><input id="f_yt" placeholder="https://youtube.com/watch?v=..."></div>
-          <div class="field"><label>Facebook URL</label><input id="f_fb" placeholder="https://www.facebook.com/Taaraf.ar/reels/"></div>
-        </div>
-        <div class="row2">
-          <div class="field"><label>Instagram URL</label><input id="f_ig" placeholder="https://www.instagram.com/reels/"></div>
-          <div class="field"><label>TikTok URL</label><input id="f_tt" placeholder="https://www.tiktok.com/@taaraf.eg/video/..."></div>
-        </div>
-        <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:12px;">
-          <strong style="font-size:0.9rem;color:var(--primary);">⚙️ Production Presets</strong>
-          <div class="row2" style="margin-top:10px;">
-            <div class="field"><label>Format (derived 9:16 vs 16:9)</label><select id="f_format"><option value="reel">Reel (9:16)</option><option value="long">Long Video (16:9)</option></select></div>
-            <div class="field"><label>Visual Template</label><select id="f_template"><option value="">-- Choose at runtime --</option></select></div>
+          <div class="field">
+            <label for="f_scheduled_at">Scheduled at (ISO)</label>
+            <input class="input" id="f_scheduled_at" dir="ltr" placeholder="2026-12-07T14:00:00+02:00">
           </div>
-          <div class="row2">
-            <div class="field"><label>Art Style (Flow Visuals)</label><select id="f_art_style">
+          <div class="field">
+            <label for="f_hashtags">Hashtags</label>
+            <input class="input" id="f_hashtags" dir="auto">
+          </div>
+          <div class="field field--full">
+            <label for="f_desc">Description</label>
+            <textarea class="textarea" id="f_desc" rows="4" dir="auto"></textarea>
+          </div>
+          <div class="field">
+            <label for="f_yt">YouTube URL</label>
+            <input class="input" id="f_yt" dir="ltr" placeholder="https://youtube.com/watch?v=…">
+          </div>
+          <div class="field">
+            <label for="f_fb">Facebook URL</label>
+            <input class="input" id="f_fb" dir="ltr" placeholder="https://facebook.com/…">
+          </div>
+          <div class="field">
+            <label for="f_ig">Instagram URL</label>
+            <input class="input" id="f_ig" dir="ltr" placeholder="https://instagram.com/reels/…">
+          </div>
+          <div class="field">
+            <label for="f_tt">TikTok URL</label>
+            <input class="input" id="f_tt" dir="ltr" placeholder="https://tiktok.com/@…/video/…">
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="panel">
+        <legend>Production presets</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="f_format">Format</label>
+            <select class="select" id="f_format">
+              <option value="reel">Reel (9:16)</option>
+              <option value="long">Long video (16:9)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_template">Visual template</label>
+            <select class="select" id="f_template"><option value="">Choose at runtime</option></select>
+          </div>
+          <div class="field">
+            <label for="f_art_style">Art style</label>
+            <select class="select" id="f_art_style">
               <option value="">Auto (match topic)</option>
-              <option value="dramatic-period">Dramatic Period (Sepia/Hyper-real)</option>
-              <option value="cinematic-realistic">Cinematic Realistic (35mm)</option>
-              <option value="ink-sketch">Ink &amp; Charcoal Sketch</option>
-              <option value="vintage-painting">Vintage Oil Painting</option>
-              <option value="stylized-3d">Stylized 3D Cinematic</option>
-              <option value="minimal-editorial">Minimal Editorial Vector</option>
-            </select></div>
-            <div class="field"><label>Caption Style</label><select id="f_caption_style">
-              <option value="cairo_bottom_pop">Cairo Bottom Pop (Boxed)</option>
-              <option value="editorial_inline_no_box">Editorial Inline (No Box)</option>
-              <option value="none">No Burned-in Captions</option>
-            </select></div>
+              <option value="dramatic-period">Dramatic period</option>
+              <option value="cinematic-realistic">Cinematic realistic</option>
+              <option value="ink-sketch">Ink and charcoal sketch</option>
+              <option value="vintage-painting">Vintage oil painting</option>
+              <option value="stylized-3d">Stylized 3D</option>
+              <option value="minimal-editorial">Minimal editorial vector</option>
+            </select>
           </div>
-          <div class="row2">
-            <div class="field"><label>Audience Tone</label><select id="f_audience_tone">
-              <option value="curious-documentary">Curious Documentary</option>
-              <option value="dramatic-story">Dramatic Storytelling</option>
-              <option value="fast-punchy">Fast &amp; Punchy</option>
-            </select></div>
-            <div class="field"><label>Background Music (BGM)</label><select id="f_bgm"><option value="">No background music</option></select></div>
+          <div class="field">
+            <label for="f_caption_style">Caption style</label>
+            <select class="select" id="f_caption_style">
+              <option value="cairo_bottom_pop">Cairo bottom pop</option>
+              <option value="editorial_inline_no_box">Editorial inline</option>
+              <option value="none">No burned-in captions</option>
+            </select>
           </div>
-          <div class="row2">
-            <div class="field"><label>BGM Start Offset (sec)</label><input id="f_bgm_offset" type="number" min="0" value="0"></div>
-            <div class="field"><label>Cover Mode</label><select id="f_cover_mode"><option value="keep">Keep existing thumb.jpg</option><option value="regenerate">Regenerate via Google Flow</option></select></div>
+          <div class="field">
+            <label for="f_audience_tone">Audience tone</label>
+            <select class="select" id="f_audience_tone">
+              <option value="curious-documentary">Curious documentary</option>
+              <option value="dramatic-story">Dramatic story</option>
+              <option value="fast-punchy">Fast and punchy</option>
+            </select>
           </div>
-          <div class="row2">
-            <div class="field"><label>Cover Hook Line 1</label><input id="f_hook1" dir="auto"></div>
-            <div class="field"><label>Cover Hook Line 2</label><input id="f_hook2" dir="auto"></div>
+          <div class="field">
+            <label for="f_bgm">Background music</label>
+            <select class="select" id="f_bgm"><option value="">No background music</option></select>
           </div>
-          <div class="row2">
-            <div class="field"><label>Post-Render Action</label><select id="f_pub_mode"><option value="render_only">Render only</option><option value="schedule">Schedule</option><option value="publish_now">Publish now</option></select></div>
-            <div class="field"><label>Target Platforms</label><select id="f_pub_platforms"><option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option><option value="youtube,facebook">YouTube + Facebook</option><option value="youtube">YouTube only</option><option value="facebook">Facebook only</option><option value="tiktok">TikTok only</option></select></div>
+          <div class="field">
+            <label for="f_bgm_offset">BGM start offset (sec)</label>
+            <input class="input" id="f_bgm_offset" type="number" min="0" value="0">
+          </div>
+          <div class="field">
+            <label for="f_cover_mode">Cover mode</label>
+            <select class="select" id="f_cover_mode">
+              <option value="keep">Keep existing thumb.jpg</option>
+              <option value="regenerate">Regenerate in Google Flow</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_hook1">Cover hook line 1</label>
+            <input class="input" id="f_hook1" dir="auto">
+          </div>
+          <div class="field">
+            <label for="f_hook2">Cover hook line 2</label>
+            <input class="input" id="f_hook2" dir="auto">
+          </div>
+          <div class="field">
+            <label for="f_pub_mode">Post-render action</label>
+            <select class="select" id="f_pub_mode">
+              <option value="render_only">Render only</option>
+              <option value="schedule">Schedule</option>
+              <option value="publish_now">Publish now</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_pub_platforms">Target platforms</label>
+            <select class="select" id="f_pub_platforms">
+              <option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option>
+              <option value="youtube,facebook">YouTube + Facebook</option>
+              <option value="youtube">YouTube only</option>
+              <option value="facebook">Facebook only</option>
+              <option value="tiktok">TikTok only</option>
+            </select>
           </div>
         </div>
-        <div class="field"><label>Script (script.txt)</label><textarea id="f_script" rows="10" dir="auto"></textarea></div>
+      </fieldset>
+
+      <fieldset class="panel">
+        <legend>Script &amp; prompts</legend>
         <div class="field">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <label>Thumbnail Prompt (thumb_prompt.txt)</label>
-            <button type="button" class="btn" style="padding:3px 9px;font-size:0.74rem;" onclick="copyThumbPrompt(this)">📋 Copy Prompt</button>
-          </div>
-          <textarea id="f_thumb_prompt" rows="4" dir="auto"></textarea>
+          <label for="f_script">Narration script (script.txt)</label>
+          <textarea class="textarea" id="f_script" rows="10" dir="auto"></textarea>
         </div>
+        <div class="field" style="margin-top:12px">
+          <div class="copy-row">
+            <label for="f_thumb_prompt">Thumbnail prompt (thumb_prompt.txt)</label>
+            <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_thumb_prompt">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
+              Copy
+            </button>
+          </div>
+          <textarea class="textarea" id="f_thumb_prompt" rows="4" dir="auto"></textarea>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <div class="copy-row">
+            <label for="f_post_prompt">Post image prompt</label>
+            <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_post_prompt">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
+              Copy
+            </button>
+          </div>
+          <textarea class="textarea" id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt for the social post image"></textarea>
+        </div>
+      </fieldset>
+    </form>
+
+    <aside class="dock" aria-label="Reel assets and render status">
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Preview</h2></div>
+        <div class="media-box">
+          <div id="thumbBox" class="muted">No thumbnail yet.</div>
+          <div id="videoBox" class="muted">No final video yet.</div>
+          <div id="voBox" class="muted">No voiceover yet.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Render job</h2></div>
+        <div id="renderDock" class="muted">No render running.</div>
+        <div class="upload-row">
+          <button class="btn btn--sm" type="button" data-action="render">Render this reel</button>
+          <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">Check now</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Assets</h2></div>
         <div class="field">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <label>Post Image Prompt (post_prompt)</label>
-            <button type="button" class="btn" style="padding:3px 9px;font-size:0.74rem;" onclick="copyFieldText('f_post_prompt', this)">📋 Copy Post Prompt</button>
-          </div>
-          <textarea id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt to generate social post image..."></textarea>
-        </div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:16px">
-        <div class="card">
-          <strong>Final Video (final.mp4)</strong>
-          <div id="videoBox" style="color:var(--muted);font-size:0.85rem;">No video yet.</div>
+          <label for="up_video">Final video (final.mp4)</label>
+          <div id="videoAssetInfo" class="asset-line"><span>No file</span></div>
           <div class="upload-row">
-            <input type="file" id="up_video" accept="video/*">
-            <button class="btn" onclick="uploadAsset('video', 'up_video')">Upload Video</button>
+            <input class="input" type="file" id="up_video" accept="video/*">
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="video" data-input="up_video">Upload</button>
           </div>
         </div>
-
-        <div class="card">
-          <strong>Voiceover (vo.wav)</strong>
-          <div id="voBox" style="color:var(--muted);font-size:0.85rem;">No VO uploaded yet.</div>
+        <div class="field" style="margin-top:12px">
+          <label for="up_vo">Voiceover (vo.wav)</label>
+          <div id="voAssetInfo" class="asset-line"><span>No file</span></div>
           <div class="upload-row">
-            <input type="file" id="up_vo" accept="audio/*">
-            <button class="btn" onclick="uploadAsset('vo', 'up_vo')">Upload VO</button>
+            <input class="input" type="file" id="up_vo" accept="audio/*">
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="vo" data-input="up_vo">Upload</button>
           </div>
         </div>
-
-        <div class="card">
-          <strong>Thumbnail Image</strong>
-          <div id="thumbBox" style="color:var(--muted);font-size:0.85rem;">No thumbnail image yet.</div>
+        <div class="field" style="margin-top:12px">
+          <label for="up_thumb">Thumbnail (thumb.jpg)</label>
+          <div id="thumbAssetInfo" class="asset-line"><span>No file</span></div>
           <div class="upload-row">
-            <input type="file" id="up_thumb" accept="image/*">
-            <button class="btn" onclick="uploadAsset('thumb', 'up_thumb')">Upload Thumbnail</button>
+            <input class="input" type="file" id="up_thumb" accept="image/*">
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="thumb" data-input="up_thumb">Upload</button>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Edit plan</h2></div>
+        <p class="panel-sub" id="planState">Checking for edit_plan.json…</p>
+        <div class="plan-summary" id="planSummary"></div>
+        <div class="upload-row">
+          <button class="btn btn--sm" type="button" data-action="view-plan" id="viewPlanBtn" disabled>View JSON</button>
+          <label class="btn btn--ghost btn--sm" for="planUploadInput2">Upload plan</label>
+          <input type="file" id="planUploadInput2" accept=".json,application/json" hidden>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2 class="panel-title">Publish results</h2></div>
+        <div id="publishResults" class="muted">No publish attempt in this session.</div>
+      </section>
+
+      <section class="panel panel--danger">
+        <div class="panel-head"><h2 class="panel-title">Danger zone</h2></div>
+        <p class="danger-copy">Deleting this reel removes its metadata, script, voiceover, thumbnail, and final video.</p>
+        <button class="btn btn--danger btn--sm" type="button" data-action="delete-reel">
+          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-trash"></use></svg>
+          Delete reel
+        </button>
+      </section>
+    </aside>
   </div>
 
-  <script>
-    const KEY_STORAGE = "vram_gateway_api_key";
-    const reelId = decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop());
+  <div class="save-bar" id="saveBar" hidden>
+    <span class="status status--draft"><span class="status__dot" style="background:var(--saffron)"></span>Unsaved changes</span>
+    <span class="spacer"></span>
+    <button class="btn btn--primary" type="button" data-action="save">Save changes</button>
+  </div>
+</main>
 
-    function getKey() { return localStorage.getItem(KEY_STORAGE) || ""; }
-    function saveKey() {
-      localStorage.setItem(KEY_STORAGE, document.getElementById("apiKeyInput").value.trim());
-      loadReel();
+<dialog class="dialog" id="planDialog" aria-labelledby="planTitle">
+  <div class="dialog-card" style="width:min(760px, calc(100vw - 32px))">
+    <div class="dialog-head">
+      <div>
+        <h2 id="planTitle">Edit plan</h2>
+        <p class="dialog-sub">Read-only view of work/edit_plan.json.</p>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-plan" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <pre id="planPre"></pre>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button class="btn" type="button" data-action="copy-plan">Copy JSON</button>
+      <button class="btn" type="button" data-action="close-plan">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+
+  var reelId = decodeURIComponent((location.pathname.split("/").filter(Boolean).pop()) || "");
+  var state = { reel: null, plan: null, dirty: false, filling: false, poll: null, busy: false };
+
+  function $(id) { return document.getElementById(id); }
+  function make(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function setVal(id, value) {
+    var el = $(id);
+    if (el) el.value = value == null ? "" : value;
+  }
+  function icon(name) { return App.icon(name); }
+
+  function showLock(show) {
+    $("authLock").hidden = !show;
+    $("detailHead").hidden = show;
+    $("jobStrip").hidden = show;
+    $("detailLayout").hidden = show || !state.reel;
+    if (show) $("loadError").hidden = true;
+  }
+
+  function showError(message) {
+    $("loadError").hidden = false;
+    $("loadErrorText").textContent = message || "Check the server and try again.";
+    $("detailHead").hidden = false;
+    $("jobStrip").hidden = true;
+    $("detailLayout").hidden = true;
+  }
+
+  function setActiveNavFor(format) {
+    App.setActiveNav(format === "long" ? "videos" : "reels");
+    var back = $("backLink");
+    back.href = format === "long" ? "/videos" : "/reels";
+    back.textContent = format === "long" ? "All videos" : "All reels";
+  }
+
+  function updateStatus(status) {
+    var pill = $("statusPill");
+    pill.className = "status " + App.statusClass(status);
+    $("statusText").textContent = App.statusLabel(status);
+    if (!state.dirty) $("f_status").value = status || "draft";
+  }
+
+  function renderHeader(d) {
+    var title = d.title || d.reel_id;
+    $("pageTitle").textContent = title;
+    $("pageTitle").dir = "auto";
+    $("reelId").textContent = d.reel_id;
+    $("crumbId").textContent = d.reel_id;
+    $("detailUpdated").textContent = d.updated_at ? "updated " + App.relTime(d.updated_at) : "";
+    document.title = title + " — Taaraf Studio";
+    setActiveNavFor(d.format || "reel");
+    updateStatus(d.status);
+  }
+
+  function jobLabel(status) {
+    var labels = { idle: "Idle", running: "Running", done: "Done", error: "Error" };
+    return labels[status] || status || "Idle";
+  }
+
+  function updateJob(job) {
+    job = job || { status: "idle", message: "" };
+    var status = job.status || "idle";
+    var pill = $("renderStatus");
+    var cls = status === "running" ? "status--scheduled" : status === "done" ? "status--rendered" : status === "error" ? "status--error" : "status--draft";
+    pill.className = "status " + cls;
+    $("renderStatusText").textContent = jobLabel(status);
+    $("renderMessage").textContent = job.message || (status === "idle" ? "No render running." : "");
+    var dock = $("renderDock");
+    dock.replaceChildren();
+    dock.appendChild(make("div", "status " + cls, jobLabel(status)));
+    if (job.message) dock.appendChild(make("p", "asset-line", job.message));
+    var renderBtns = document.querySelectorAll('[data-action="render"]');
+    renderBtns.forEach(function (btn) { btn.disabled = status === "running"; });
+    if (status === "running") startPolling();
+    else stopPolling();
+  }
+
+  function startPolling() {
+    if (state.poll) return;
+    state.poll = setInterval(refreshJob, 4000);
+  }
+
+  function stopPolling() {
+    if (state.poll) {
+      clearInterval(state.poll);
+      state.poll = null;
     }
-    function setMsg(txt, err = false) {
-      const el = document.getElementById("statusMsg");
-      el.textContent = txt;
-      el.style.color = err ? "var(--danger)" : "var(--primary)";
+  }
+
+  async function fetchReel() {
+    var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId));
+    var data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || "Could not load this reel.");
+    return data;
+  }
+
+  function clearDock(el) { el.replaceChildren(); }
+
+  function fileLine(asset, download) {
+    var line = make("div", "asset-line");
+    if (!asset) {
+      line.appendChild(make("span", "", "No file"));
+      return line;
+    }
+    line.appendChild(make("span", "", asset.name + " · " + App.fmtBytes(asset.size_bytes)));
+    if (download) {
+      var link = make("a", "", "Download");
+      link.href = App.mediaUrl(asset.url);
+      link.setAttribute("download", asset.name);
+      line.appendChild(link);
+    }
+    return line;
+  }
+
+  function renderAssets(assets) {
+    assets = assets || {};
+    var thumbBox = $("thumbBox");
+    clearDock(thumbBox);
+    if (assets.thumb) {
+      var img = document.createElement("img");
+      img.src = App.mediaUrl(assets.thumb.url);
+      img.alt = "Thumbnail";
+      img.loading = "lazy";
+      img.decoding = "async";
+      thumbBox.appendChild(img);
+    } else {
+      thumbBox.textContent = "No thumbnail yet.";
+      thumbBox.className = "muted";
     }
 
-    async function apiFetch(url, opts = {}) {
-      const headers = opts.headers || {};
-      headers["X-Api-Key"] = getKey();
-      const res = await fetch(url, { ...opts, headers });
-      if (res.status === 401) {
-        setMsg("Invalid or missing API Key", true);
-        throw new Error("401");
+    var videoBox = $("videoBox");
+    clearDock(videoBox);
+    if (assets.video) {
+      var video = document.createElement("video");
+      video.controls = true;
+      video.preload = "metadata";
+      video.src = App.mediaUrl(assets.video.url);
+      video.setAttribute("aria-label", "Final video preview");
+      videoBox.appendChild(video);
+      videoBox.appendChild(fileLine(assets.video, true));
+    } else {
+      videoBox.textContent = "No final video yet.";
+    }
+
+    var voBox = $("voBox");
+    clearDock(voBox);
+    if (assets.vo) {
+      var audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none";
+      audio.src = App.mediaUrl(assets.vo.url);
+      audio.setAttribute("aria-label", "Voiceover preview");
+      voBox.appendChild(audio);
+      voBox.appendChild(fileLine(assets.vo, true));
+    } else {
+      voBox.textContent = "No voiceover yet.";
+    }
+
+    $("videoAssetInfo").replaceWith(Object.assign(fileLine(assets.video, true), { id: "videoAssetInfo" }));
+    $("voAssetInfo").replaceWith(Object.assign(fileLine(assets.vo, true), { id: "voAssetInfo" }));
+    $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.thumb, true), { id: "thumbAssetInfo" }));
+  }
+
+  async function loadPlan() {
+    state.plan = null;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/edit-plan");
+      if (res.ok) state.plan = await res.json();
+    } catch (e) {
+      state.plan = null;
+    }
+    $("viewPlanBtn").disabled = !state.plan;
+    var summary = $("planSummary");
+    summary.replaceChildren();
+    if (!state.plan) {
+      $("planState").textContent = "No edit_plan.json found yet.";
+      return;
+    }
+    $("planState").textContent = "work/edit_plan.json is ready.";
+    var p = state.plan;
+    var rows = [
+      ["Aspect", p.aspectPreset || ((p.width || "?") + "×" + (p.height || "?"))],
+      ["FPS", String(p.fps || "—")],
+      ["B-rolls", String((p.brolls || []).length)],
+      ["HyperFrames", String((p.hyperframes || []).length)],
+      ["Motion", String((p.motionOverlays || []).length)],
+      ["Captions", String((p.captions || []).length)]
+    ];
+    rows.forEach(function (row) {
+      var line = make("div");
+      line.appendChild(make("strong", "", row[0]));
+      line.appendChild(document.createTextNode(" " + row[1]));
+      summary.appendChild(line);
+    });
+  }
+
+  function fillForm(d) {
+    state.filling = true;
+    setVal("f_title", d.title);
+    setVal("f_category", d.category);
+    setVal("f_status", d.status || "draft");
+    setVal("f_scheduled_at", d.scheduled_at);
+    setVal("f_hashtags", d.hashtags);
+    setVal("f_desc", d.description);
+    setVal("f_yt", d.youtube_url);
+    setVal("f_fb", d.facebook_url);
+    setVal("f_ig", d.instagram_url);
+    setVal("f_tt", d.tiktok_url);
+    setVal("f_format", d.format || "reel");
+    setVal("f_template", d.template_id);
+    setVal("f_art_style", d.art_style);
+    setVal("f_caption_style", d.caption_style || "cairo_bottom_pop");
+    setVal("f_audience_tone", d.audience_tone || "curious-documentary");
+    setVal("f_bgm", d.bgm_track);
+    setVal("f_bgm_offset", d.bgm_offset_sec || "0");
+    setVal("f_cover_mode", d.cover_mode || "keep");
+    setVal("f_hook1", d.hook_line1);
+    setVal("f_hook2", d.hook_line2);
+    setVal("f_pub_mode", d.publish_mode || "render_only");
+    setVal("f_pub_platforms", d.publish_platforms || "youtube,facebook");
+    setVal("f_script", d.script_text);
+    setVal("f_thumb_prompt", d.thumb_prompt_text);
+    setVal("f_post_prompt", d.post_prompt);
+    state.filling = false;
+    state.dirty = false;
+    updateSaveBar();
+  }
+
+  function ensureOption(select, value) {
+    if (!value) return;
+    var exists = Array.prototype.some.call(select.options, function (option) {
+      return option.value === value;
+    });
+    if (!exists) select.appendChild(new Option(value + " (not in catalog)", value));
+  }
+
+  async function loadPresets() {
+    try {
+      var results = await Promise.all([
+        App.apiFetch("/reels/api/templates").then(function (r) { return r.json(); }),
+        App.apiFetch("/reels/api/bgm").then(function (r) { return r.json(); })
+      ]);
+      var templates = (results[0] && results[0].templates) || [];
+      var tracks = (results[1] && results[1].tracks) || [];
+      var tSel = $("f_template");
+      var currentTemplate = tSel.value;
+      tSel.replaceChildren(new Option("Choose at runtime", ""));
+      templates.forEach(function (tpl) { tSel.appendChild(new Option(tpl.id, tpl.id)); });
+      ensureOption(tSel, (state.reel && state.reel.template_id) || currentTemplate);
+      if (currentTemplate) tSel.value = currentTemplate;
+      var bSel = $("f_bgm");
+      var currentBgm = bSel.value;
+      bSel.replaceChildren(new Option("No background music", ""));
+      tracks.forEach(function (track) { bSel.appendChild(new Option(track.name, track.filename)); });
+      ensureOption(bSel, (state.reel && state.reel.bgm_track) || currentBgm);
+      if (currentBgm) bSel.value = currentBgm;
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not load presets", "error");
+    }
+  }
+
+  async function loadReel() {
+    stopPolling();
+    try {
+      var d = await fetchReel();
+      state.reel = d;
+      showLock(false);
+      $("loadError").hidden = true;
+      $("detailLayout").hidden = false;
+      await loadPresets();
+      fillForm(d);
+      renderHeader(d);
+      renderAssets(d.assets);
+      updateJob(d.render_job);
+      await loadPlan();
+      if (d.render_job && d.render_job.status === "running") startPolling();
+    } catch (e) {
+      if (e.status === 401) {
+        showLock(true);
+        return;
       }
-      return res;
+      showError(e.message || "Could not load this reel.");
     }
+  }
 
-    function withKey(url) {
-      return `${url}?api_key=${encodeURIComponent(getKey())}`;
+  async function refreshJob() {
+    if (document.hidden) return;
+    try {
+      var wasRunning = !!(state.reel && state.reel.render_job && state.reel.render_job.status === "running");
+      var d = await fetchReel();
+      state.reel = Object.assign({}, state.reel, {
+        assets: d.assets,
+        render_job: d.render_job,
+        status: d.status,
+        format: d.format,
+        youtube_url: d.youtube_url,
+        facebook_url: d.facebook_url,
+        instagram_url: d.instagram_url,
+        tiktok_url: d.tiktok_url
+      });
+      renderAssets(d.assets);
+      updateJob(d.render_job);
+      updateStatus(d.status);
+      if (!d.render_job || d.render_job.status !== "running") {
+        stopPolling();
+        if (wasRunning) App.toast("Render " + jobLabel(d.render_job && d.render_job.status).toLowerCase(), "ok");
+      }
+    } catch (e) {
+      if (e.status !== 401) stopPolling();
     }
+  }
 
-    async function loadReel() {
-      document.getElementById("apiKeyInput").value = getKey();
-      if (!getKey()) { setMsg("Enter API Key to load reel"); return; }
-      try {
-        const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`);
-        const d = await res.json();
-        if (d.error) { setMsg(d.error, true); return; }
-
-        document.title = `${d.title} — Reel Manager`;
-        document.getElementById("pageTitle").textContent = `${d.title} (${d.reel_id})`;
-        document.getElementById("f_title").value = d.title || "";
-        document.getElementById("f_category").value = d.category || "";
-        document.getElementById("f_status").value = d.status || "draft";
-        document.getElementById("f_scheduled_at").value = d.scheduled_at || "";
-        document.getElementById("f_hashtags").value = d.hashtags || "";
-        document.getElementById("f_desc").value = d.description || "";
-        document.getElementById("f_yt").value = d.youtube_url || "";
-        document.getElementById("f_fb").value = d.facebook_url || "";
-        try {
-          const [tRes, bRes] = await Promise.all([apiFetch("/reels/api/templates"), apiFetch("/reels/api/bgm")]);
-          const tData = await tRes.json();
-          const bData = await bRes.json();
-          const tSel = document.getElementById("f_template");
-          tSel.innerHTML = `<option value="">-- Choose at runtime --</option>`;
-          (tData.templates || []).forEach(t => {
-            const o = document.createElement("option");
-            o.value = t.id;
-            o.textContent = `${t.id}`;
-            tSel.appendChild(o);
-          });
-          const bSel = document.getElementById("f_bgm");
-          bSel.innerHTML = `<option value="">No background music</option>`;
-          (bData.tracks || []).forEach(tr => {
-            const o = document.createElement("option");
-            o.value = tr.filename;
-            o.textContent = tr.name;
-            bSel.appendChild(o);
-          });
-        } catch (e) {}
-        document.getElementById("f_ig").value = d.instagram_url || "";
-        document.getElementById("f_tt").value = d.tiktok_url || "";
-        document.getElementById("f_format").value = d.format || "reel";
-        const backBtn = document.getElementById("backListBtn");
-        if (backBtn && (d.format || "reel") === "long") {
-          backBtn.href = "/videos/";
-          backBtn.textContent = "← All Videos (16:9)";
-        }
-        document.getElementById("f_template").value = d.template_id || "";
-        document.getElementById("f_art_style").value = d.art_style || "";
-        document.getElementById("f_caption_style").value = d.caption_style || "cairo_bottom_pop";
-        document.getElementById("f_audience_tone").value = d.audience_tone || "curious-documentary";
-        document.getElementById("f_bgm").value = d.bgm_track || "";
-        document.getElementById("f_bgm_offset").value = d.bgm_offset_sec || "0";
-        document.getElementById("f_cover_mode").value = d.cover_mode || "keep";
-        document.getElementById("f_hook1").value = d.hook_line1 || "";
-        document.getElementById("f_hook2").value = d.hook_line2 || "";
-        document.getElementById("f_pub_mode").value = d.publish_mode || "render_only";
-        document.getElementById("f_pub_platforms").value = d.publish_platforms || "youtube,facebook";
-        document.getElementById("f_script").value = d.script_text || "";
-        document.getElementById("f_thumb_prompt").value = d.thumb_prompt_text || "";
-        document.getElementById("f_post_prompt").value = d.post_prompt || "";
-
-        const a = d.assets || {};
-        document.getElementById("videoBox").innerHTML = a.video
-          ? `<video controls src="${withKey(a.video.url)}"></video><div style="margin-top:6px;font-size:0.78rem;"><a style="color:var(--primary)" href="${withKey(a.video.url)}" download="${a.video.name}">Download ${a.video.name} (${(a.video.size_bytes/1048576).toFixed(1)} MB)</a></div>`
-          : "No video yet.";
-        document.getElementById("voBox").innerHTML = a.vo
-          ? `<audio controls src="${withKey(a.vo.url)}"></audio>`
-          : "No VO uploaded yet.";
-        document.getElementById("thumbBox").innerHTML = a.thumb
-          ? `<img class="thumb-img" src="${withKey(a.thumb.url)}">`
-          : "No thumbnail image yet.";
-
-        if (d.render_job && d.render_job.status && d.render_job.status !== "idle") {
-          setMsg(`Render: ${d.render_job.status} — ${d.render_job.message || ""}`);
-        } else {
-          setMsg("Loaded ✓");
-        }
-      } catch (e) { console.error(e); }
+  async function refreshDock() {
+    try {
+      var d = await fetchReel();
+      state.reel = Object.assign({}, state.reel, {
+        assets: d.assets,
+        render_job: d.render_job,
+        status: d.status,
+        format: d.format,
+        youtube_url: d.youtube_url,
+        facebook_url: d.facebook_url,
+        instagram_url: d.instagram_url,
+        tiktok_url: d.tiktok_url
+      });
+      renderAssets(d.assets);
+      updateJob(d.render_job);
+      updateStatus(d.status);
+      await loadPlan();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not refresh the reel", "error");
     }
+  }
 
-    function copyFieldText(id, btn) {
-      const txt = document.getElementById(id).value || "";
-      navigator.clipboard?.writeText(txt);
-      const orig = btn.textContent;
-      btn.textContent = "✓ Copied";
-      setTimeout(() => btn.textContent = orig, 1500);
-    }
+  function buildPayload() {
+    return {
+      title: $("f_title").value,
+      category: $("f_category").value,
+      status: $("f_status").value,
+      scheduled_at: $("f_scheduled_at").value,
+      hashtags: $("f_hashtags").value,
+      description: $("f_desc").value,
+      youtube_url: $("f_yt").value,
+      facebook_url: $("f_fb").value,
+      instagram_url: $("f_ig").value,
+      tiktok_url: $("f_tt").value,
+      format: $("f_format").value || "reel",
+      template_id: $("f_template").value,
+      art_style: $("f_art_style").value,
+      caption_style: $("f_caption_style").value,
+      audience_tone: $("f_audience_tone").value,
+      bgm_track: $("f_bgm").value,
+      bgm_offset_sec: $("f_bgm_offset").value || "0",
+      cover_mode: $("f_cover_mode").value,
+      hook_line1: $("f_hook1").value,
+      hook_line2: $("f_hook2").value,
+      publish_mode: $("f_pub_mode").value,
+      publish_platforms: $("f_pub_platforms").value,
+      script_text: $("f_script").value,
+      thumb_prompt_text: $("f_thumb_prompt").value,
+      post_prompt: $("f_post_prompt").value
+    };
+  }
 
-    function copyThumbPrompt(btn) {
-      copyFieldText("f_thumb_prompt", btn);
-    }
+  function markDirty() {
+    if (state.filling || state.busy) return;
+    state.dirty = true;
+    updateSaveBar();
+  }
 
-    function setStatusQuick(st) {
-      document.getElementById("f_status").value = st;
-      saveReel();
-    }
+  function updateSaveBar() {
+    $("saveBar").hidden = !state.dirty;
+  }
 
-    async function saveReel() {
-      setMsg("Saving...");
-      const payload = {
-        title: document.getElementById("f_title").value,
-        category: document.getElementById("f_category").value,
-        status: document.getElementById("f_status").value,
-        scheduled_at: document.getElementById("f_scheduled_at").value,
-        hashtags: document.getElementById("f_hashtags").value,
-        description: document.getElementById("f_desc").value,
-        youtube_url: document.getElementById("f_yt").value,
-        facebook_url: document.getElementById("f_fb").value,
-        instagram_url: document.getElementById("f_ig").value,
-        tiktok_url: document.getElementById("f_tt").value,
-        format: document.getElementById("f_format").value || "reel",
-        template_id: document.getElementById("f_template").value,
-        art_style: document.getElementById("f_art_style").value,
-        caption_style: document.getElementById("f_caption_style").value,
-        audience_tone: document.getElementById("f_audience_tone").value,
-        bgm_track: document.getElementById("f_bgm").value,
-        bgm_offset_sec: document.getElementById("f_bgm_offset").value || "0",
-        cover_mode: document.getElementById("f_cover_mode").value,
-        hook_line1: document.getElementById("f_hook1").value,
-        hook_line2: document.getElementById("f_hook2").value,
-        publish_mode: document.getElementById("f_pub_mode").value,
-        publish_platforms: document.getElementById("f_pub_platforms").value,
-        script_text: document.getElementById("f_script").value,
-        thumb_prompt_text: document.getElementById("f_thumb_prompt").value,
-        post_prompt: document.getElementById("f_post_prompt").value,
-      };
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`, {
+  async function saveReel() {
+    if (state.busy) return;
+    state.busy = true;
+    var buttons = document.querySelectorAll('[data-action="save"]');
+    buttons.forEach(function (b) { b.disabled = true; });
+    App.toast("Saving changes…", "info");
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(buildPayload())
       });
-      if (res.ok) { setMsg("Saved ✓"); loadReel(); }
-      else setMsg("Save failed", true);
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Could not save changes", "error");
+        return;
+      }
+      state.dirty = false;
+      updateSaveBar();
+      App.toast("Changes saved", "ok");
+      await loadReel();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not save changes", "error");
+    } finally {
+      state.busy = false;
+      buttons.forEach(function (b) { b.disabled = false; });
     }
+  }
 
-    async function uploadAsset(kind, inputId) {
-      const f = document.getElementById(inputId).files[0];
-      if (!f) { setMsg("Choose a file first", true); return; }
-      setMsg(`Uploading ${kind}...`);
-      const fd = new FormData();
-      fd.append("kind", kind);
-      fd.append("file", f);
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/upload`, { method: "POST", body: fd });
-      if (res.ok) { setMsg(`Uploaded ${kind} ✓`); loadReel(); }
-      else setMsg("Upload failed", true);
+  async function quickStatus(status) {
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: status })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Could not update the status", "error");
+        return;
+      }
+      state.reel = Object.assign({}, state.reel, { status: status });
+      $("f_status").value = status;
+      updateStatus(status);
+      App.toast("Status set to " + App.statusLabel(status), "ok");
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not update the status", "error");
     }
+  }
 
-    async function uploadEditPlan(file) {
-      if (!file) return;
-      setMsg("Uploading edit_plan.json...");
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/edit-plan`, { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok) setMsg("edit_plan.json saved ✓ (you can now click 🎞️ Render)");
-      else setMsg(data.error || "Failed to upload edit_plan.json", true);
+  async function renderReel() {
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/render", { method: "POST" });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Could not start the render", "error");
+        return;
+      }
+      App.toast("Render started", "ok");
+      updateJob({ status: "running", message: "Rendering via Viedit…" });
+      startPolling();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not start the render", "error");
     }
+  }
 
-    async function renderReel() {
-      setMsg("Starting Viedit render...");
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/render`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) { setMsg(data.error || "Render error", true); return; }
-      setMsg("Rendering in background... refreshing in 10s");
-      setTimeout(loadReel, 10000);
+  async function uploadAsset(kind, inputId, button) {
+    var input = $(inputId);
+    if (!input.files || !input.files[0]) {
+      App.toast("Choose a file first", "error");
+      return;
     }
+    button.disabled = true;
+    var fd = new FormData();
+    fd.append("kind", kind);
+    fd.append("file", input.files[0]);
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/upload", { method: "POST", body: fd });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Upload failed", "error");
+        return;
+      }
+      input.value = "";
+      App.toast(kind + " uploaded", "ok");
+      await refreshDock();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Upload failed", "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
 
-    async function publishAll() {
-      if (!confirm("Publish this video across YouTube, Facebook, and Instagram?")) return;
-      setMsg("Publishing to YouTube + Facebook + Instagram...");
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/publish/all`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) { setMsg(data.error || "Unified publish failed", true); return; }
-      setMsg("Published across platforms ✓");
+  async function uploadPlan(file) {
+    if (!file) return;
+    var fd = new FormData();
+    fd.append("file", file);
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/edit-plan", { method: "POST", body: fd });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Could not upload the edit plan", "error");
+        return;
+      }
+      App.toast("edit_plan.json saved", "ok");
+      await loadPlan();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not upload the edit plan", "error");
+    }
+  }
+
+  function showPlan() {
+    if (!state.plan) {
+      App.toast("No edit plan found for this reel", "info");
+      return;
+    }
+    $("planPre").textContent = JSON.stringify(state.plan, null, 2);
+    $("planDialog").showModal();
+  }
+
+  function publishResults(data) {
+    var box = $("publishResults");
+    box.replaceChildren();
+    var results = data.results || {};
+    var entries = Object.entries(results);
+    if (data.youtube_url) entries.push(["youtube", { url: data.youtube_url }]);
+    if (!entries.length) {
+      box.textContent = "Published. No platform URLs were returned.";
+      return;
+    }
+    entries.forEach(function (entry) {
+      var platform = entry[0];
+      var value = entry[1] || {};
+      var row = make("div", "asset-line");
+      row.appendChild(make("span", "", platform + (value.skipped ? " · skipped" : value.error ? " · error" : " · ok")));
+      if (value.url) {
+        var link = make("a", "", "Open");
+        link.href = value.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        row.appendChild(link);
+      } else if (value.error) {
+        row.appendChild(make("span", "", String(value.error).slice(0, 80)));
+      }
+      box.appendChild(row);
+    });
+  }
+
+  async function publish(kind) {
+    var isAll = kind === "all";
+    var ok = await App.confirm(
+      isAll ? "Publish this reel across the configured platforms?" : "Upload and publish this video publicly to YouTube?",
+      "Publish"
+    );
+    if (!ok) return;
+    var buttons = document.querySelectorAll('[data-action="publish-all"], [data-action="publish-youtube"]');
+    buttons.forEach(function (b) { b.disabled = true; });
+    $("publishResults").textContent = "Publishing…";
+    try {
+      var res = await App.apiFetch(
+        "/reels/api/" + encodeURIComponent(reelId) + (isAll ? "/publish/all" : "/publish/youtube"),
+        { method: "POST" }
+      );
+      var data = await res.json();
+      if (!res.ok) {
+        $("publishResults").textContent = data.error || "Publish failed.";
+        App.toast(data.error || "Publish failed", "error");
+        return;
+      }
+      publishResults(data);
+      App.toast("Published", "ok");
+      await refreshDock();
+    } catch (e) {
+      if (e.status !== 401) {
+        $("publishResults").textContent = "Publish failed.";
+        App.toast("Publish failed", "error");
+      }
+    } finally {
+      buttons.forEach(function (b) { b.disabled = false; });
+    }
+  }
+
+  function postFacebook() {
+    var text = [$("f_desc").value.trim(), $("f_hashtags").value.trim()].filter(Boolean).join("\n\n");
+    App.copy(text);
+    App.toast("Caption copied. Opening Facebook Reels…", "info");
+    window.open("https://www.facebook.com/reels/create/", "_blank", "noopener");
+  }
+
+  async function deleteReel() {
+    var ok = await App.confirm("Delete " + reelId + " and all of its files? This cannot be undone.", "Delete reel");
+    if (!ok) return;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId), { method: "DELETE" });
+      if (!res.ok) {
+        App.toast("Could not delete the reel", "error");
+        return;
+      }
+      window.location.href = (state.reel && state.reel.format === "long") ? "/videos" : "/reels";
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not delete the reel", "error");
+    }
+  }
+
+  function closeMenus(except) {
+    document.querySelectorAll("details.menu[open]").forEach(function (menu) {
+      if (menu !== except && !menu.contains(except)) menu.open = false;
+    });
+  }
+
+  function init() {
+    if (!App.getKey()) {
+      showLock(true);
+    } else {
+      showLock(false);
       loadReel();
     }
 
-    async function publishYoutube() {
-      if (!confirm("Upload and publish this video PUBLICLY to YouTube?")) return;
-      setMsg("Uploading to YouTube (public)...");
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}/publish/youtube`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) { setMsg(data.error || "YouTube publish failed", true); return; }
-      setMsg(`Published to YouTube: ${data.youtube_url}`);
-      loadReel();
-    }
+    App.onAuthChange(function (key) {
+      if (key) loadReel();
+      else {
+        state.reel = null;
+        showLock(true);
+      }
+    });
 
-    function copyFbAndOpen() {
-      const desc = document.getElementById("f_desc").value.trim();
-      const tags = document.getElementById("f_hashtags").value.trim();
-      const text = `${desc}\n\n${tags}`.trim();
-      navigator.clipboard?.writeText(text);
-      setMsg("Copied caption + hashtags! Opening Facebook Reels composer...");
-      window.open("https://www.facebook.com/reels/create/", "_blank");
-    }
+    $("reelForm").addEventListener("input", markDirty);
+    $("reelForm").addEventListener("change", markDirty);
+    $("reelForm").addEventListener("submit", function (event) {
+      event.preventDefault();
+      saveReel();
+    });
+    $("planUploadInput").addEventListener("change", function () { uploadPlan(this.files[0]); this.value = ""; });
+    $("planUploadInput2").addEventListener("change", function () { uploadPlan(this.files[0]); this.value = ""; });
 
-    async function deleteReel() {
-      if (!confirm(`Delete reel '${reelId}' and all its files?`)) return;
-      const res = await apiFetch(`/reels/api/${encodeURIComponent(reelId)}`, { method: "DELETE" });
-      if (res.ok) window.location.href = "/reels";
-      else setMsg("Delete failed", true);
-    }
+    document.addEventListener("click", function (event) {
+      var actionEl = event.target.closest("[data-action]");
+      if (actionEl) {
+        var action = actionEl.getAttribute("data-action");
+        if (action === "save") { event.preventDefault(); saveReel(); return; }
+        if (action === "render") { event.preventDefault(); renderReel(); return; }
+        if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
+        if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }
+        if (action === "upload-asset") {
+          event.preventDefault();
+          uploadAsset(actionEl.getAttribute("data-kind"), actionEl.getAttribute("data-input"), actionEl);
+          return;
+        }
+        if (action === "view-plan") { event.preventDefault(); showPlan(); return; }
+        if (action === "close-plan") { event.preventDefault(); $("planDialog").close(); return; }
+        if (action === "copy-plan") {
+          event.preventDefault();
+          App.copy($("planPre").textContent || "");
+          return;
+        }
+        if (action === "publish-all") { event.preventDefault(); publish("all"); return; }
+        if (action === "publish-youtube") { event.preventDefault(); publish("youtube"); return; }
+        if (action === "post-facebook") { event.preventDefault(); postFacebook(); return; }
+        if (action === "delete-reel") { event.preventDefault(); deleteReel(); return; }
+        if (action === "retry") { event.preventDefault(); loadReel(); return; }
+      }
+      var copyField = event.target.closest("[data-copy-field]");
+      if (copyField) {
+        event.preventDefault();
+        var field = $(copyField.getAttribute("data-copy-field"));
+        App.copy(field ? field.value : "");
+        return;
+      }
+      var menu = event.target.closest("details.menu");
+      if (!menu) closeMenus(null);
+      else closeMenus(menu);
+    });
 
-    loadReel();
-  </script>
+    window.addEventListener("beforeunload", function (event) {
+      if (!state.dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
+</script>
 </body>
 </html>
