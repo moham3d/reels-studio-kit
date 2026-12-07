@@ -1313,3 +1313,214 @@ async def api_publish_all(reel_id: str, request: Request):
     import publish_all
     results = await asyncio.to_thread(publish_all.publish_unified, slug, platforms, "public", force)
     return {"status": "ok", "results": results, "reel": _load_meta(slug)}
+
+
+# ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------
+
+MCP_TOOLS_SPEC = [
+    {
+        "name": "get_capabilities",
+        "description": "Get full server capabilities: smart-hybrid template, 16 Remotion motionOverlays snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json schema guide.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_templates",
+        "description": "List the Smart Hybrid template and available server snippets & fonts.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_fonts",
+        "description": "List all built-in and uploaded Arabic/Latin fonts available for captions and motionOverlays.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_bgm",
+        "description": "List all background music tracks available on the server.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_reels",
+        "description": "List reels or 16:9 videos on the server.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "format": {"type": "string", "enum": ["reel", "long", "all"], "description": "Filter by format"},
+                "status": {"type": "string", "description": "Optional status filter (draft, rendered, published, etc.)"},
+            },
+        },
+    },
+    {
+        "name": "get_reel",
+        "description": "Get metadata, script_text, and thumb_prompt_text for a specific reel_id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"reel_id": {"type": "string"}},
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "get_edit_plan",
+        "description": "Fetch work/edit_plan.json for a reel_id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"reel_id": {"type": "string"}},
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "upload_edit_plan",
+        "description": "Save or replace work/edit_plan.json for a reel_id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "plan": {"type": "object", "description": "Complete EditPlan JSON object"},
+            },
+            "required": ["reel_id", "plan"],
+        },
+    },
+    {
+        "name": "render_reel",
+        "description": "Trigger background Viedit render for a reel_id from its work/edit_plan.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"reel_id": {"type": "string"}},
+            "required": ["reel_id"],
+        },
+    },
+]
+
+
+def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    work_dir = os.path.join(proj_dir, "work")
+    brolls_dir = os.path.join(work_dir, "brolls")
+    os.makedirs(brolls_dir, exist_ok=True)
+    top_brolls = os.path.join(proj_dir, "brolls")
+    if not os.path.exists(top_brolls):
+        try:
+            os.symlink(brolls_dir, top_brolls)
+        except OSError:
+            pass
+    plan_path = os.path.join(work_dir, "edit_plan.json")
+    if os.path.isfile(plan_path):
+        shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
+    with open(plan_path, "w", encoding="utf-8") as f:
+        json.dump(plan_obj, f, ensure_ascii=False, indent=2)
+    return {
+        "status": "saved",
+        "reel_id": slug,
+        "path": plan_path,
+        "render_endpoint": f"/reels/api/{slug}/render",
+    }
+
+
+async def _dispatch_mcp_tool(name: str, args: dict):
+    if name == "get_capabilities":
+        return await api_server_capabilities()
+    if name == "list_templates":
+        return await api_list_templates()
+    if name == "list_fonts":
+        return await api_list_fonts()
+    if name == "list_bgm":
+        return await api_list_bgm()
+    if name == "list_reels":
+        fmt = args.get("format")
+        if fmt == "all":
+            fmt = None
+        return await api_list_reels(format=fmt, status=args.get("status"))
+    if name == "get_reel":
+        return await api_get_reel(args["reel_id"])
+    if name == "get_edit_plan":
+        return await api_get_edit_plan(args["reel_id"])
+    if name == "upload_edit_plan":
+        slug = _sanitize_reel_id(args["reel_id"])
+        plan = args["plan"]
+        if not isinstance(plan, dict):
+            raise ValueError("plan must be a JSON object")
+        return _save_edit_plan_obj(slug, plan)
+    if name == "render_reel":
+        return await api_render_reel(args["reel_id"])
+    raise KeyError(f"Unknown tool: {name}")
+
+
+@router.get("/reels/mcp")
+async def mcp_server_info():
+    return {
+        "name": "reels-studio-mcp",
+        "version": "2.1.0",
+        "transport": "streamable-http",
+        "endpoint": "/reels/mcp",
+        "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
+        "tools": [t["name"] for t in MCP_TOOLS_SPEC],
+    }
+
+
+@router.post("/reels/mcp")
+async def mcp_jsonrpc_endpoint(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(
+            content=json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}),
+            status_code=400,
+            media_type="application/json",
+        )
+
+    req_id = payload.get("id")
+    method = payload.get("method", "")
+    params = payload.get("params") or {}
+
+    if method == "notifications/initialized" or req_id is None and method.startswith("notifications/"):
+        return Response(status_code=202)
+
+    if method == "initialize":
+        result = {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
+        }
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS_SPEC}}
+
+    if method == "tools/call":
+        tname = params.get("name", "")
+        targs = params.get("arguments") or {}
+        try:
+            out = await _dispatch_mcp_tool(tname, targs)
+            if isinstance(out, Response):
+                txt = out.body.decode("utf-8", errors="replace")
+                is_err = out.status_code >= 400
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": txt}], "isError": is_err},
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]},
+            }
+        except KeyError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": str(exc)},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
+            }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }

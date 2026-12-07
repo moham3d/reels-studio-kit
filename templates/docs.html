@@ -75,8 +75,23 @@
       </table>
       <pre>curl -s -H "X-Api-Key: $REELS_API_KEY" http://127.0.0.1:8000/reels/api/system | jq .
 curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" -H "Content-Type: application/json" \
-  -d '{"template_id":"flow-images-ken-burns","bgm_track":"pharaohs.wav","bgm_offset_sec":"15","publish_mode":"schedule"}' \
+  -d '{"template_id":"smart-hybrid","bgm_track":"pharaohs.wav","bgm_offset_sec":"15","publish_mode":"schedule"}' \
   http://127.0.0.1:8000/reels/api/my-reel</pre>
+    </div>
+
+    <div class="card">
+      <h2>2b. Remote External MCP (Streamable HTTP + API Key)</h2>
+      <p style="color:var(--muted);font-size:0.9rem;">Connect any external MCP client (Claude, Cursor, Windsurf, Antigravity, n8n) directly to <code>https://digitexc.com/reels/mcp</code> using your <code>REELS_API_KEY</code>.</p>
+      <pre>{
+  "mcpServers": {
+    "reels-studio": {
+      "url": "https://digitexc.com/reels/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_REELS_API_KEY"
+      }
+    }
+  }
+}</pre>
     </div>
 
     <div class="card">
