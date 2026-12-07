@@ -49,6 +49,16 @@ chmod +x install.sh
 - **ElevenLabs voiceover:** `/reels/settings` has an Audio/ElevenLabs card (key, default voice, model, language, voice list, test sample). The reel detail page and Copy Motion draft can generate a voiceover from the saved script. It uses the existing viedit TTS CLI, saves `vo.mp3` + `work/brolls/vo.wav` (0.15s lead-in), and updates the edit plan's `audioTrack`. Keys can come from the settings store or `ELEVENLABS_API_KEY` in `.env`.
 - **Pre-render review:** `POST /reels/api/{reel_id}/review` (or MCP `review_reel`) reads the reel folder and returns `ok` or a structured `needs_changes` verdict + modification plan. Rendering defaults to `review: "require"`; a `needs_changes` verdict returns HTTP 409 with the plan. `{force: true}` overrides. The reel detail Review panel shows the checks and modifications.
 
+## Security
+
+- **No secrets in the repo:** `.env`, `credentials/`, `data/`, provider stores, and OAuth stores are gitignored and never tracked. `git` history was scanned for the actual local key/token values — no hits.
+- **File permissions:** `.env` is kept at `0600` (the server auto-restricts it on start); `credentials/` is `0700` with `0600` files; `data/` is `0700`; provider/audio/OAuth stores are `0600`.
+- **Auth boundary:** `/reels/api/*` and `/reels/files/*` require `REELS_API_KEY` via `X-Api-Key`, `Authorization: Bearer`, or a raw `Authorization` value. OAuth 2.1 Bearer tokens are accepted **only** on `/reels/mcp`. `?api_key=` is accepted **only** for protected `/reels/files/*` media, not for API/MCP calls.
+- **Fail closed:** the server refuses to start if `REELS_API_KEY` is empty or still the template placeholder.
+- **Uploads:** a single asset is capped by `REELS_MAX_UPLOAD_MB` (default 500).
+- **Provider settings:** changing a saved AI provider's base URL requires re-entering its API key, so a stored key cannot be redirected to another host. Provider/Audio keys are stored server-side (`data/ai_providers.json`, `data/audio_settings.json`, `0600`) and never returned to the browser.
+- **Residual risks to consider:** protected media URLs still carry `?api_key=` in browser history/logs (move to signed URLs or an HttpOnly session cookie for stronger isolation); expensive endpoints (TTS, render, review, Copy Motion) are not rate-limited; provider keys are plaintext at `0600` (same trust boundary as `.env`).
+
 ## Remote `reels-studio` MCP
 The running server exposes a POST-only Streamable HTTP MCP endpoint at `https://app.digitexc.com/reels/mcp` (local: `http://127.0.0.1:8000/reels/mcp`). Authenticate with `X-Api-Key: $REELS_API_KEY` or an OAuth 2.1 token (Gemini discovers `/.well-known/oauth-protected-resource` automatically). Tools cover capabilities, templates, fonts, BGM, reels, `create_reel`, edit plans, and render; binary media still uploads through `POST /reels/api/{reel_id}/upload`.
 

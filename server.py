@@ -8,7 +8,7 @@ import os
 import secrets
 import sys
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 # Load .env if present
 ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
@@ -20,10 +20,17 @@ if os.path.isfile(ENV_PATH):
                 continue
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    try:
+        mode = os.stat(ENV_PATH).st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(ENV_PATH, 0o600)
+            print(f"[security] restricted {ENV_PATH} to 0600", file=sys.stderr)
+    except OSError:
+        pass
 
 os.environ.setdefault("YOUTUBE_PYTHON", sys.executable)
 
-from reels_routes import router as reels_router
+from reels_routes import router as reels_router, UploadTooLarge
 from reels_oauth import (
     router as oauth_router,
     validate_access_token,
@@ -34,7 +41,19 @@ API_KEY = os.environ.get("REELS_API_KEY", "CHANGE_ME_API_KEY")
 HOST = os.environ.get("REELS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("REELS_PORT", "8000"))
 
+INSECURE_API_KEYS = {"", "CHANGE_ME", "CHANGE_ME_API_KEY", "CHANGE_ME_TO_A_STRONG_KEY"}
+if API_KEY in INSECURE_API_KEYS:
+    print("[security] REELS_API_KEY is missing or still the placeholder; refusing to start.", file=sys.stderr)
+    sys.exit(1)
+if len(API_KEY) < 24:
+    print("[security] REELS_API_KEY is short; use at least 24 random characters.", file=sys.stderr)
+
 app = FastAPI(title="Reels & Shorts Studio")
+
+
+@app.exception_handler(UploadTooLarge)
+async def upload_too_large_handler(request: Request, exc: UploadTooLarge):
+    return JSONResponse({"error": str(exc)}, status_code=413)
 
 
 @app.middleware("http")
@@ -61,7 +80,12 @@ async def auth_middleware(request: Request, call_next):
     bearer = auth_header[7:].strip() if is_bearer else ""
     raw_auth = "" if is_bearer else auth_header
     x_api_key = (request.headers.get("X-Api-Key") or request.headers.get("x-api-key") or "").strip()
-    query_key = (request.query_params.get("api_key") or request.query_params.get("apiKey") or "").strip()
+    query_key = ""
+    # The API key is accepted in a query string only for protected media URLs
+    # (<img>/<video> tags cannot send headers). All API/MCP calls must use a
+    # header, OAuth Bearer token, or X-Api-Key.
+    if path.startswith("/reels/files/"):
+        query_key = (request.query_params.get("api_key") or request.query_params.get("apiKey") or "").strip()
 
     api_key_candidates = (raw_auth, x_api_key, query_key, bearer)
     if any(

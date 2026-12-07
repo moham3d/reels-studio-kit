@@ -273,6 +273,11 @@ def upsert_provider(payload: Dict[str, Any]) -> Dict[str, Any]:
         existing = next((p for p in settings["providers"] if p["id"] == requested_id), None)
         provider = _provider_from_payload(payload, existing)
         if existing:
+            old_url = str(existing.get("base_url") or "").rstrip("/")
+            new_url = str(provider.get("base_url") or "").rstrip("/")
+            if old_url and new_url != old_url and not str(payload.get("api_key") or "").strip():
+                raise ValueError("Re-enter the API key when changing a provider's base URL.")
+        if existing:
             existing.update(provider)
             result = existing
         else:

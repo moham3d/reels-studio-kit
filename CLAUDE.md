@@ -109,6 +109,16 @@ Rules:
 - Dashboard views are linkable via `?view=reels|templates|bgm|fonts`; `/videos` switches the library to 16:9. Detail pages group actions (Save/Render/Publish/More), poll `render_job` only while running, and never overwrite unsaved form fields while polling.
 - HTML pages are read per request, so template/CSS/JS edits are live. Only Python route/helper changes need `pm2 restart reels-studio`.
 
+### Security hardening
+
+- `.env` is auto-restricted to `0600` at startup; `credentials/` is `0700` with `0600` files; `data/` is `0700`; `data/ai_providers.json`, `data/audio_settings.json`, and `data/oauth/oauth_store.json` are `0600`. None are tracked by git.
+- `server.py` refuses to start if `REELS_API_KEY` is empty or a template placeholder.
+- API/MCP auth: `X-Api-Key`, `Authorization: Bearer`, or raw `Authorization`. OAuth access tokens are accepted only on `/reels/mcp`. `?api_key=`/`?apiKey=` is accepted **only** for `/reels/files/*` media; API/MCP calls must use a header or OAuth.
+- `_save_upload_file` enforces `REELS_MAX_UPLOAD_MB` (default 500) and raises `UploadTooLarge`; `server.py` maps it to HTTP 413.
+- `ai_providers.upsert_provider` refuses to change a saved provider's base URL unless the API key is re-entered, preventing stored-key redirection.
+- Scan git history before publishing: `git log --all -S<secret>` must be empty for every local key/token. The current history is clean.
+- Known residuals: media URLs still embed `?api_key=`; expensive AI/render endpoints have no rate limit; provider keys are plaintext at `0600`; OAuth DCR is open but rate-limited and redirect-restricted. Address these before multi-user or public-tenant deployment.
+
 ### Publishing
 
 - `youtube_upload.py` — OAuth2 with `credentials/yt_token.json`, resumable upload.

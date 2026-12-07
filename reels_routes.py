@@ -47,6 +47,13 @@ VOICE_EXTS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".opus"}
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
+MAX_UPLOAD_MB = int(os.environ.get("REELS_MAX_UPLOAD_MB", "500"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+
+
+class UploadTooLarge(ValueError):
+    """Raised when a single uploaded asset exceeds REELS_MAX_UPLOAD_MB."""
+
 os.makedirs(REELS_BASE, exist_ok=True)
 
 router = APIRouter()
@@ -334,13 +341,23 @@ migrate_existing_uploads()
 
 async def _save_upload_file(up: UploadFile, dest_path: str) -> int:
     total = 0
-    with open(dest_path, "wb") as f:
-        while True:
-            chunk = await up.read(1024 * 1024)
-            if not chunk:
-                break
-            f.write(chunk)
-            total += len(chunk)
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    try:
+        with open(dest_path, "wb") as f:
+            while True:
+                chunk = await up.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise UploadTooLarge(f"Upload exceeds the {MAX_UPLOAD_MB} MB limit.")
+                f.write(chunk)
+    except UploadTooLarge:
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        raise
     return total
 
 
