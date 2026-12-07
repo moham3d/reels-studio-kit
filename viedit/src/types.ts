@@ -315,6 +315,12 @@ export const MotionTemplateTypeSchema = z.enum([
   "grid-bg",
   "bokeh-bg",
   "chapter-title",
+  "editorial-cover",
+  "timeline-era",
+  "funnel-chart",
+  "bullet-chart",
+  "explainer-flow",
+  "lower-third",
 ]);
 
 export const MotionOverlaySchema = z
