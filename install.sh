@@ -8,9 +8,9 @@ echo "=== 1. Python venv & Reels Studio dependencies ==="
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client playwright
+pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client playwright yt-dlp
 
-mkdir -p data/reels data/viedit_projects credentials static/bgm static/templates
+mkdir -p data/reels data/viedit_projects data/copy_jobs credentials static/bgm static/templates
 
 echo "=== 2. Building bundled Viedit (Remotion + HyperFrames + MCP) ==="
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
@@ -42,6 +42,12 @@ if [ -x /opt/google/chrome/chrome ] || command -v google-chrome >/dev/null 2>&1;
   echo "  [OK] Google Chrome found (used by make_reel_thumb.py & /browser)"
 else
   echo "  [MISSING] Google Chrome — install google-chrome-stable for thumbnails & /browser"
+fi
+
+if command -v whisper >/dev/null 2>&1; then
+  echo "  [OK] whisper found (Copy Motion transcription)"
+else
+  echo "  [MISSING] whisper — install openai-whisper (e.g. pipx install openai-whisper) for Copy Motion"
 fi
 
 echo ""

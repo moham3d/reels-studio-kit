@@ -206,7 +206,7 @@ bdi { unicode-bidi: isolate; }
   background: var(--saffron);
 }
 
-.rail-foot { margin-top: auto; width: 100%; display: flex; justify-content: center; }
+.rail-foot { margin-top: auto; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 
 .rail-auth {
   position: relative;
@@ -313,6 +313,8 @@ bdi { unicode-bidi: isolate; }
 }
 .btn--primary:hover { background: #f0b64c; border-color: #f0b64c; }
 .btn--ghost { background: transparent; }
+.btn--warning { color: var(--saffron); border-color: rgba(226, 166, 58, 0.45); background: transparent; }
+.btn--warning:hover { background: var(--saffron-soft); border-color: var(--saffron); }
 .btn--danger { color: var(--danger); border-color: rgba(217, 108, 95, 0.4); background: transparent; }
 .btn--danger:hover { background: var(--danger-soft); border-color: var(--danger); }
 .btn--sm { min-height: 30px; padding: 5px 10px; font-size: var(--fs-xs); }
@@ -838,7 +840,7 @@ td code { white-space: nowrap; }
   .rail-nav { flex-direction: row; width: auto; gap: 2px; }
   .rail-link { width: auto; flex-direction: row; gap: 5px; padding: 7px 9px; font-size: var(--fs-xs); }
   .rail-link.is-active::before { inset-block: auto; inset-block-end: -8px; inset-inline-start: 8px; width: auto; height: 2px; inset-inline-end: 8px; }
-  .rail-foot { margin-top: 0; margin-inline-start: auto; width: auto; }
+  .rail-foot { margin-top: 0; margin-inline-start: auto; width: auto; flex-direction: row; }
   .rail-auth { width: auto; flex-direction: row; gap: 5px; padding: 7px 9px; font-size: var(--fs-xs); }
   .auth-dot { position: static; }
   .main { padding: 20px 18px 56px; }

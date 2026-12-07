@@ -42,6 +42,12 @@ chmod +x install.sh
    ```
 2. Copy `SKILL.md` to your agent's skills folder (e.g., `~/.gemini/config/skills/reels-studio/SKILL.md`).
 
+## AI settings, Copy Motion & pre-render review
+
+- **AI settings:** `/reels/settings` manages DeepSeek/Gemini/OpenAI-compatible providers and the `text`/`vision` roles. Keys live server-side in `data/ai_providers.json` (0600) and are never returned to the browser.
+- **Copy Motion:** `/reels/copy-motion` accepts an uploaded video or a public YouTube/TikTok URL (rights confirmation required), transcribes with Whisper, extracts structure/pacing/motion, rewrites the idea into an original script, and creates a draft reel + `edit_plan.json`. URL downloads use `yt-dlp` (installed by `install.sh`); the upload path is the reliable fallback.
+- **Pre-render review:** `POST /reels/api/{reel_id}/review` (or MCP `review_reel`) reads the reel folder and returns `ok` or a structured `needs_changes` verdict + modification plan. Rendering defaults to `review: "require"`; a `needs_changes` verdict returns HTTP 409 with the plan. `{force: true}` overrides. The reel detail Review panel shows the checks and modifications.
+
 ## Remote `reels-studio` MCP
 The running server exposes a POST-only Streamable HTTP MCP endpoint at `https://app.digitexc.com/reels/mcp` (local: `http://127.0.0.1:8000/reels/mcp`). Authenticate with `X-Api-Key: $REELS_API_KEY` or an OAuth 2.1 token (Gemini discovers `/.well-known/oauth-protected-resource` automatically). Tools cover capabilities, templates, fonts, BGM, reels, `create_reel`, edit plans, and render; binary media still uploads through `POST /reels/api/{reel_id}/upload`.
 

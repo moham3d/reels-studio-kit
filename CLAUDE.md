@@ -34,6 +34,10 @@ npx vitest run tests/pipeline.test.ts -t "part of a test name"   # single test
 
 # Render (use the CLI, never the MCP tool — MCP calls time out at ~3 min)
 node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js render <projectDir>
+
+# AI review (REST)
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  http://127.0.0.1:8000/reels/api/<reel_id>/review
 ```
 
 There are no Python tests and no linter config; Python is verified via the running service and `curl`.
@@ -68,7 +72,7 @@ Each reel is a folder at `REELS_DATA_DIR/<slug>/` (default `./data/reels`) conta
 
 ### Remote MCP
 
-`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
+`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true` to render despite a failed review. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
 
 ### OAuth (`reels_oauth.py`)
 
@@ -80,6 +84,13 @@ The consumer Gemini app (and other OAuth-only MCP clients) cannot use static API
 - Tokens: `POST /oauth/token` issues opaque access tokens (1 h) and refresh tokens (180 d). Refresh does **not** rotate the refresh token (Google's Gemini guidance; rotating unlinks the connector). `POST /oauth/revoke` deletes either token.
 - State is hashed and persisted to `REELS_OAUTH_STORE` (default `data/oauth/oauth_store.json`, mode 0600); the implementation assumes one server process.
 - OAuth tokens are only usable on `/reels/mcp`; tool execution still goes through the same internal functions as the REST API.
+
+### AI providers, Copy Motion & pre-render review
+
+- **Providers** (`ai_providers.py`): the `/reels/settings` page manages providers and the `text`/`vision` roles. State lives in `data/ai_providers.json` (0600, gitignored); keys are never returned to the browser. Presets cover DeepSeek, Gemini, OpenAI, OpenRouter, SubQ, and custom OpenAI-compatible endpoints. Requests use `httpx` only (no SDK). Gemini uses `x-goog-api-key`; OpenAI-compatible providers use Bearer auth. JSON output is validated/retried locally.
+- **Copy Motion** (`copy_motion.py`): `/reels/copy-motion` accepts an upload or a public YouTube/TikTok URL (rights confirmation required), downloads with `yt-dlp`, probes with `ffprobe`, transcribes with the host `whisper` CLI (`small`/`tiny`), runs scene detection + a contact sheet, asks the vision/text role for a reference brief, then the text role for an **original** rewrite. Jobs live in `data/copy_jobs/<id>` (0700, TTL cleanup) and are never served publicly. `POST /create` builds a draft reel + `edit_plan.json`; existing reels get `edit_plan.copy.json` and are never overwritten. Optional motion-copy overlays render in a background thread.
+- **Review** (`reel_review.py`): `POST/GET /reels/api/{reel_id}/review` and MCP `review_reel` run deterministic checks (metadata, assets, plan refs, caption timing, audio/video specs, cover, publishing, copy rights) plus a tool-less LLM review. Results are saved to `data/reels/<slug>/review.json` (0600). The render gate defaults to `review: "require"`; `needs_changes` returns **409** with the modification plan, and `{force:true}` overrides. Details are in the reel detail Review panel.
+- **AI dependencies:** `install.sh` adds `yt-dlp` to the venv. Transcription uses the host `whisper` CLI (the venv does not import it); if Whisper is missing, URL/upload analysis fails with a clear error. `ffmpeg`/`ffprobe` are required.
 
 ### Studio UI (`templates/` + `/reels/ui/*`)
 
@@ -120,3 +131,6 @@ Rules:
 - Static single-segment GET routes under `/reels/` must be declared before `/reels/{reel_id}`, or the detail page shadows them — `/reels/docs` is declared early, and `/reels/mcp` has an early delegating stub for this reason.
 - Shared UI pages use `<!-- @shell -->` plus `class="shell"` on `<body>`; a page missing either renders without navigation/styles. The shell lives in `templates/ui/shell.html`.
 - OAuth consent uses `REELS_OAUTH_PASSWORD` (fallback `REELS_API_KEY`); `REELS_PUBLIC_BASE_URL` must match the public host or discovery metadata will advertise the wrong URLs. The OAuth store lives under `data/`, which is gitignored — back it up only if you care about keeping connectors linked across host rebuilds.
+- AI provider keys live in `data/ai_providers.json` (0600, gitignored). Never commit, log, or return them. A blank `api_key` in a settings update preserves the existing key.
+- Copy Motion jobs and reference files live in `data/copy_jobs/` (0700, TTL `REELS_COPY_TTL_DAYS`) and are never exposed publicly. URL ingestion requires a rights confirmation and never bypasses logins, cookies, or DRM.
+- The render gate runs the review by default. Agents must handle `409` + `review` (apply the modification plan) or explicitly pass `force: true`; do not force without user confirmation.

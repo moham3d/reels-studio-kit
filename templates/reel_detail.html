@@ -112,6 +112,20 @@
     }
     .plan-summary strong { color: var(--paper-dim); font-weight: 500; }
 
+    .review-verdict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+    .review-badge { padding: 2px 8px; border-radius: var(--radius-full); border: 1px solid var(--line-strong); font-size: var(--fs-2xs); font-weight: 600; }
+    .review-badge.ok { color: var(--sage); border-color: rgba(141,182,161,.5); }
+    .review-badge.bad { color: var(--danger); border-color: rgba(217,108,95,.5); }
+    .review-check { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-2xs); line-height: 1.55; }
+    .review-check:last-child { border-bottom: 0; }
+    .review-check .status { font-family: var(--font-mono); font-weight: 600; }
+    .review-check .pass { color: var(--sage); }
+    .review-check .warn { color: var(--ochre); }
+    .review-check .fail { color: var(--danger); }
+    .review-mod { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-2xs); line-height: 1.55; color: var(--paper-dim); }
+    .review-mod:last-child { border-bottom: 0; }
+    .review-mod strong { color: var(--paper); }
+
     @media (max-width: 980px) {
       .detail-layout { grid-template-columns: 1fr; }
       .dock { position: static; }
@@ -389,6 +403,23 @@
         <div class="upload-row">
           <button class="btn btn--sm" type="button" data-action="render">Render this reel</button>
           <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">Check now</button>
+        </div>
+      </section>
+
+      <section class="panel" id="reviewPanel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Review</h2>
+            <p class="panel-sub">Pre-render checks and modification plan.</p>
+          </div>
+          <button class="btn btn--sm" type="button" data-action="run-review" id="runReviewBtn">Run review</button>
+        </div>
+        <div id="reviewVerdict" class="muted">No review yet. Run review, or render (the review runs automatically).</div>
+        <div id="reviewChecks"></div>
+        <div id="reviewMods"></div>
+        <div class="upload-row" style="margin-top:8px">
+          <button class="btn btn--warning btn--sm" type="button" data-action="render-force" id="renderForceBtn" hidden>Render anyway</button>
+          <a class="btn btn--ghost btn--sm" href="/reels/settings">AI settings</a>
         </div>
       </section>
 
@@ -757,6 +788,7 @@
       renderAssets(d.assets);
       updateJob(d.render_job);
       await loadPlan();
+      await loadReview();
       if (d.render_job && d.render_job.status === "running") startPolling();
     } catch (e) {
       if (e.status === 401) {
@@ -906,14 +938,107 @@
     }
   }
 
-  async function renderReel() {
+  async function loadReview() {
     try {
-      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/render", { method: "POST" });
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/review");
+      if (res.status === 404) {
+        renderReview(null);
+        return;
+      }
       var data = await res.json();
+      if (res.ok) renderReview(data);
+    } catch (e) {
+      if (e.status !== 401) renderReview(null);
+    }
+  }
+
+  function renderReview(review) {
+    var verdictBox = $("reviewVerdict");
+    var checksBox = $("reviewChecks");
+    var modsBox = $("reviewMods");
+    checksBox.replaceChildren();
+    modsBox.replaceChildren();
+    if (!review) {
+      verdictBox.className = "muted";
+      verdictBox.textContent = "No review yet. Run review, or render (the review runs automatically).";
+      $("renderForceBtn").hidden = true;
+      return;
+    }
+    verdictBox.className = "review-verdict";
+    verdictBox.replaceChildren();
+    var ok = review.verdict === "ok";
+    verdictBox.appendChild(make("span", "review-badge " + (ok ? "ok" : "bad"), ok ? "OK" : "Needs changes"));
+    verdictBox.appendChild(make("span", "mono muted", (review.score != null ? review.score + "/100 · " : "") + (review.model || "")));
+    if (review.summary) {
+      var summary = make("p", "content", review.summary);
+      summary.dir = "auto";
+      summary.style.marginTop = "6px";
+      summary.style.fontSize = "var(--fs-xs)";
+      verdictBox.appendChild(summary);
+    }
+    (review.checks || []).forEach(function (check) {
+      var row = make("div", "review-check");
+      row.appendChild(make("span", "status " + check.status, String(check.status).toUpperCase()));
+      var detail = make("span", "content", check.detail || check.id || "");
+      detail.dir = "auto";
+      row.appendChild(detail);
+      checksBox.appendChild(row);
+    });
+    (review.modifications || []).forEach(function (mod) {
+      var row = make("div", "review-mod");
+      row.appendChild(make("strong", "", "[" + (mod.priority || "medium") + "] " + (mod.area || "change") + ": "));
+      row.appendChild(document.createTextNode(mod.rationale || ""));
+      if (mod.target) row.appendChild(make("span", "mono", " → " + mod.target));
+      modsBox.appendChild(row);
+    });
+    $("renderForceBtn").hidden = ok;
+  }
+
+  async function runReview() {
+    var button = $("runReviewBtn");
+    button.disabled = true;
+    $("renderMessage").textContent = "Running review…";
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Review failed", "error");
+        return;
+      }
+      renderReview(data);
+      App.toast(data.verdict === "ok" ? "Review passed" : "Review needs changes", data.verdict === "ok" ? "ok" : "error");
+    } catch (e) {
+      if (e.status !== 401) App.toast("Review failed", "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function renderReel(force) {
+    try {
+      $("renderMessage").textContent = force ? "Rendering anyway…" : "Reviewing, then starting render…";
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review: "require", force: !!force })
+      });
+      var data = await res.json();
+      if (res.status === 409) {
+        renderReview(data.review);
+        $("renderForceBtn").hidden = false;
+        $("renderMessage").textContent = "Review needs changes. See the Review panel.";
+        App.toast("Review needs changes", "error");
+        return;
+      }
       if (!res.ok) {
         App.toast(data.error || "Could not start the render", "error");
         return;
       }
+      if (data.review) renderReview(data.review);
       App.toast("Render started", "ok");
       updateJob({ status: "running", message: "Rendering via Viedit…" });
       startPolling();
@@ -1096,7 +1221,9 @@
       if (actionEl) {
         var action = actionEl.getAttribute("data-action");
         if (action === "save") { event.preventDefault(); saveReel(); return; }
-        if (action === "render") { event.preventDefault(); renderReel(); return; }
+        if (action === "render") { event.preventDefault(); renderReel(false); return; }
+        if (action === "render-force") { event.preventDefault(); renderReel(true); return; }
+        if (action === "run-review") { event.preventDefault(); runReview(); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
         if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }
         if (action === "upload-asset") {

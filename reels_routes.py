@@ -25,6 +25,10 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
+import ai_providers
+import copy_motion
+import reel_review
+
 UPLOADS_BASE = os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 REELS_BASE = os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels"))
 DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
@@ -359,6 +363,16 @@ async def reels_dashboard_page():
 @router.get("/reels/docs", response_class=HTMLResponse)
 async def reels_docs_page():
     return _render_page("docs.html")
+
+
+@router.get("/reels/settings", response_class=HTMLResponse)
+async def reels_settings_page():
+    return _render_page("settings.html")
+
+
+@router.get("/reels/copy-motion", response_class=HTMLResponse)
+async def reels_copy_motion_page():
+    return _render_page("copy_motion.html")
 
 
 @router.get("/reels/ui/{file_name}")
@@ -823,7 +837,8 @@ SERVER_CAPABILITIES = {
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
         "3. Build edit_plan.json combining brolls[], motionOverlays[], hyperframes[], captions[], visualEffects, and sfx[] beat-by-beat.",
         "4. Upload plan via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
-        "5. Trigger render via POST /reels/api/{reel_id}/render and poll GET /reels/api/{reel_id}.",
+        "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
+        "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}.",
     ],
     "aspect_presets": {
         "9:16": {"width": 1080, "height": 1920, "use": "Reels / Shorts / TikTok"},
@@ -888,7 +903,31 @@ SERVER_CAPABILITIES = {
     "edit_plan_endpoints": {
         "get_plan": "GET /reels/api/{reel_id}/edit-plan",
         "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
-        "trigger_render": "POST /reels/api/{reel_id}/render",
+        "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool})",
+    },
+    "ai_settings": {
+        "page": "/reels/settings",
+        "endpoint": "GET/POST/PUT/DELETE /reels/api/settings/ai...",
+        "roles": ["text", "vision"],
+        "presets": ["deepseek", "gemini", "openai", "openrouter", "subq", "custom"],
+        "key_storage": "data/ai_providers.json (0600, server-side; keys never returned)",
+    },
+    "copy_motion": {
+        "page": "/reels/copy-motion",
+        "create_job": "POST /reels/api/copy-motion/jobs (multipart file or source_url + rights_confirmed)",
+        "job_status": "GET /reels/api/copy-motion/jobs/{job_id}",
+        "rewrite": "POST /reels/api/copy-motion/jobs/{job_id}/rewrite",
+        "create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
+        "limits": {"max_duration_sec": 180, "max_mb": 250, "ttl_days": 7},
+        "tools": ["yt-dlp", "ffmpeg/ffprobe", "whisper"],
+        "rights_confirmation": "required; no login/cookies/DRM bypass",
+    },
+    "pre_render_review": {
+        "rest": "POST/GET /reels/api/{reel_id}/review",
+        "mcp_tool": "review_reel",
+        "render_gate": "POST /reels/api/{reel_id}/render defaults to review=require; needs_changes -> 409 + review; force=true overrides",
+        "artifacts": "data/reels/{reel_id}/review.json (0600)",
+        "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing", "copy_rights"],
     },
 }
 
@@ -938,7 +977,13 @@ async def api_system_manifest():
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan",
             "delete_reel": "DELETE /reels/api/{reel_id}",
-            "render_reel": "POST /reels/api/{reel_id}/render",
+            "render_reel": "POST /reels/api/{reel_id}/render (body: review, force)",
+            "review_reel": "POST /reels/api/{reel_id}/review",
+            "get_reel_review": "GET /reels/api/{reel_id}/review",
+            "ai_settings": "GET/POST/PUT/DELETE /reels/api/settings/ai...",
+            "copy_motion_jobs": "POST /reels/api/copy-motion/jobs",
+            "copy_motion_job": "GET /reels/api/copy-motion/jobs/{job_id}",
+            "copy_motion_create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
             "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
             "list_templates": "GET /reels/api/templates",
             "capabilities": "GET /reels/api/capabilities",
@@ -985,6 +1030,177 @@ async def api_system_manifest():
     }
 
 
+# ---------- AI provider settings ----------
+
+@router.get("/reels/api/settings/ai")
+async def api_ai_settings():
+    return ai_providers.public_settings()
+
+
+@router.post("/reels/api/settings/ai/providers")
+async def api_ai_upsert_provider(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        provider = ai_providers.upsert_provider(body)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    return {"status": "ok", "provider": provider, "settings": ai_providers.public_settings()}
+
+
+@router.delete("/reels/api/settings/ai/providers/{provider_id}")
+async def api_ai_delete_provider(provider_id: str):
+    deleted = ai_providers.delete_provider(provider_id)
+    return {"status": "ok", "deleted": deleted, "settings": ai_providers.public_settings()}
+
+
+@router.post("/reels/api/settings/ai/providers/{provider_id}/test")
+async def api_ai_test_provider(provider_id: str):
+    provider = ai_providers.get_provider(provider_id)
+    if not provider:
+        return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
+    return await asyncio.to_thread(ai_providers.test_provider, provider)
+
+
+@router.get("/reels/api/settings/ai/providers/{provider_id}/models")
+async def api_ai_provider_models(provider_id: str):
+    provider = ai_providers.get_provider(provider_id)
+    if not provider:
+        return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
+    try:
+        models = await asyncio.to_thread(ai_providers.list_models, provider)
+        return {"models": models}
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=502, media_type="application/json")
+
+
+@router.put("/reels/api/settings/ai/roles")
+async def api_ai_set_roles(request: Request):
+    try:
+        body = await request.json()
+        roles = ai_providers.set_roles(body)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    return {"status": "ok", "roles": roles, "settings": ai_providers.public_settings()}
+
+
+@router.post("/reels/api/settings/ai/test-role")
+async def api_ai_test_role(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    role = str(body.get("role") or "text").strip().lower()
+    if role not in ("text", "vision"):
+        return Response(content='{"error":"role must be text or vision"}', status_code=400, media_type="application/json")
+    return await asyncio.to_thread(ai_providers.test_role, role)
+
+
+# ---------- Copy Motion ----------
+
+def _copy_error(exc: Exception) -> Response:
+    if isinstance(exc, FileNotFoundError):
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    if isinstance(exc, ValueError):
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/copy-motion/jobs")
+async def api_copy_motion_create_job(
+    rights_confirmed: str = Form(""),
+    source_url: str = Form(""),
+    format: str = Form("reel"),
+    language: str = Form("ar"),
+    tone: str = Form("curious-documentary"),
+    target_duration: str = Form("45"),
+    target_reel_id: str = Form(""),
+    template_id: str = Form("smart-hybrid"),
+    render_motion_copy: str = Form("false"),
+    file: Optional[UploadFile] = File(None),
+):
+    rights = str(rights_confirmed).strip().lower() in ("1", "true", "on", "yes")
+    if not rights:
+        return Response(content='{"error":"Confirm that you own or have permission to analyze the reference."}', status_code=400, media_type="application/json")
+    if file is None and not str(source_url).strip():
+        return Response(content='{"error":"Upload a video or provide a YouTube/TikTok URL."}', status_code=400, media_type="application/json")
+    try:
+        options = {
+            "rights_confirmed": rights,
+            "format": format,
+            "language": language,
+            "tone": tone,
+            "target_duration": target_duration,
+            "target_reel_id": target_reel_id,
+            "template_id": template_id,
+            "render_motion_copy": str(render_motion_copy).strip().lower() in ("1", "true", "on", "yes"),
+        }
+        job = copy_motion.new_job(options, source_url="" if file is not None else source_url)
+        if file is not None:
+            await copy_motion.save_upload(job["job_id"], file)
+        else:
+            copy_motion.start_job(job["job_id"])
+        return job
+    except Exception as exc:
+        return _copy_error(exc)
+
+
+@router.get("/reels/api/copy-motion/jobs/{job_id}")
+async def api_copy_motion_job(job_id: str):
+    try:
+        return copy_motion.public_job(job_id)
+    except Exception as exc:
+        return _copy_error(exc)
+
+
+@router.get("/reels/api/copy-motion/jobs/{job_id}/contact-sheet")
+async def api_copy_motion_contact_sheet(job_id: str):
+    try:
+        path = copy_motion.contact_sheet_path(job_id)
+    except Exception as exc:
+        return _copy_error(exc)
+    if not path:
+        return Response(content='{"error":"Contact sheet not ready"}', status_code=404, media_type="application/json")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/reels/api/copy-motion/jobs/{job_id}/rewrite")
+async def api_copy_motion_rewrite(job_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        return await asyncio.to_thread(copy_motion.regenerate_rewrite, job_id, body if isinstance(body, dict) else {})
+    except Exception as exc:
+        return _copy_error(exc)
+
+
+@router.post("/reels/api/copy-motion/jobs/{job_id}/create")
+async def api_copy_motion_create_draft(job_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        return await asyncio.to_thread(copy_motion.create_draft, job_id, body if isinstance(body, dict) else {})
+    except Exception as exc:
+        return _copy_error(exc)
+
+
+@router.delete("/reels/api/copy-motion/jobs/{job_id}")
+async def api_copy_motion_delete_job(job_id: str):
+    try:
+        copy_motion.delete_job(job_id)
+        return {"status": "deleted", "job_id": job_id}
+    except Exception as exc:
+        return _copy_error(exc)
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -994,6 +1210,12 @@ async def api_get_reel(reel_id: str):
     meta = _load_meta(slug)
     meta["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
     meta["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    review = reel_review.latest_review(slug)
+    if review:
+        meta["review"] = {
+            key: review.get(key)
+            for key in ("verdict", "ok", "score", "summary", "blocking", "model", "generated_at")
+        }
     return meta
 
 
@@ -1264,10 +1486,8 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     }
 
 
-@router.post("/reels/api/{reel_id}/render")
-async def api_render_reel(reel_id: str):
-    """Trigger a background Viedit render for a reel if a Viedit project exists at /media/data/viedit_projects/{reel_id}."""
-    slug = _sanitize_reel_id(reel_id)
+async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False):
+    slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
 
@@ -1282,7 +1502,37 @@ async def api_render_reel(reel_id: str):
             media_type="application/json",
         )
 
-    meta["render_job"] = {"status": "running", "message": f"Rendering via viedit at {_now_iso()}"}
+    review = None
+    if review_mode != "skip":
+        try:
+            allowed, review = await asyncio.to_thread(reel_review.gate, slug, review_mode, force)
+        except Exception as exc:
+            if not force:
+                return Response(
+                    content=json.dumps({"error": f"Pre-render review failed: {exc}"}),
+                    status_code=502,
+                    media_type="application/json",
+                )
+            review = {"verdict": "error", "summary": str(exc), "blocking": False}
+        if not allowed:
+            return Response(
+                content=json.dumps({
+                    "error": "Reel review requires changes",
+                    "review": review,
+                }, ensure_ascii=False),
+                status_code=409,
+                media_type="application/json",
+            )
+
+    render_job = {
+        "status": "running",
+        "message": f"Rendering via viedit at {_now_iso()}",
+    }
+    if review:
+        render_job["review_verdict"] = review.get("verdict")
+        render_job["review_generated_at"] = review.get("generated_at")
+        render_job["review_override"] = bool(force and review.get("verdict") not in (None, "ok"))
+    meta["render_job"] = render_job
     _save_meta(slug, meta)
 
     async def _run_render():
@@ -1309,7 +1559,53 @@ async def api_render_reel(reel_id: str):
             _save_meta(slug, cur)
 
     asyncio.create_task(_run_render())
-    return {"status": "started", "reel": _load_meta(slug)}
+    return {"status": "started", "review": review, "reel": _load_meta(slug)}
+
+
+@router.post("/reels/api/{reel_id}/render")
+async def api_render_reel(reel_id: str, request: Request):
+    """Run the pre-render review (default) and then start a background Viedit render."""
+    review_mode = "require"
+    force = False
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            requested = str(body.get("review") or "require").strip().lower()
+            if requested in ("require", "skip"):
+                review_mode = requested
+            force = bool(body.get("force", False))
+    except Exception:
+        pass
+    return await _render_reel_impl(reel_id, review_mode, force)
+
+
+@router.post("/reels/api/{reel_id}/review")
+async def api_review_reel(reel_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    strict = False
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            strict = bool(body.get("strict", False))
+    except Exception:
+        pass
+    try:
+        return await asyncio.to_thread(reel_review.run_review, slug, strict)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/{reel_id}/review")
+async def api_get_review(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    review = reel_review.latest_review(slug)
+    if not review:
+        return Response(content='{"error":"No review yet"}', status_code=404, media_type="application/json")
+    return review
 
 
 @router.post("/reels/api/{reel_id}/publish/all")
@@ -1441,10 +1737,33 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "render_reel",
-        "description": "Trigger background Viedit render for a reel_id from its work/edit_plan.json.",
+        "description": (
+            "Run the pre-render review (default) and trigger a background Viedit render. "
+            "If the review needs changes the call returns a 409-style error with the modification plan; "
+            "pass force=true to render anyway."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"reel_id": {"type": "string"}},
+            "properties": {
+                "reel_id": {"type": "string"},
+                "review": {"type": "string", "enum": ["require", "skip"], "description": "Review mode (default require)"},
+                "force": {"type": "boolean", "description": "Render even when the review needs changes"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "review_reel",
+        "description": (
+            "Run the project-internal AI pre-render review on a reel. Returns a structured verdict "
+            "(ok or needs_changes), checks, and a modification plan. Read-only; never modifies the reel."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "strict": {"type": "boolean", "description": "Block when the AI provider is unavailable"},
+            },
             "required": ["reel_id"],
         },
     },
@@ -1557,7 +1876,17 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return _save_edit_plan_obj(_sanitize_reel_id(args["reel_id"]), plan)
     if name == "render_reel":
         _mcp_require(args, "reel_id")
-        return await api_render_reel(args["reel_id"])
+        review_mode = str(args.get("review") or "require").strip().lower()
+        if review_mode not in ("require", "skip"):
+            raise ValueError("review must be 'require' or 'skip'")
+        return await _render_reel_impl(args["reel_id"], review_mode, bool(args.get("force", False)))
+    if name == "review_reel":
+        _mcp_require(args, "reel_id")
+        return await asyncio.to_thread(
+            reel_review.run_review,
+            _sanitize_reel_id(args["reel_id"]),
+            bool(args.get("strict", False)),
+        )
     raise KeyError(f"Unknown tool: {name}")
 
 

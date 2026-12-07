@@ -189,6 +189,34 @@ Verify `final.mp4` with `ffprobe` (`1080x1920`, `h264`, `aac`, expected duration
 
 ---
 
+## 7b. Pre-render review gate (MANDATORY)
+
+Before rendering, run the project-internal reviewer:
+
+```bash
+# REST
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  http://127.0.0.1:8000/reels/api/{reel_id}/review | jq .
+
+# Or via the remote MCP tool
+# tools/call: review_reel { "reel_id": "..." }
+```
+
+- The reviewer reads the reel folder (metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields, Copy Motion provenance) and runs deterministic checks plus a tool-less DeepSeek/Gemini review. Results are stored in `data/reels/{reel_id}/review.json`.
+- `POST /reels/api/{reel_id}/render` runs the review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with `review` (checks + modification plan).
+- Apply the modification plan, rerun the review, and only then render. `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently. The reel detail page shows the Review panel and a “Render anyway” action.
+- If no AI provider is configured, the reviewer still returns deterministic findings; the task UI links to `/reels/settings`.
+
+## 7c. Copy Motion (reference → original draft)
+
+Use `/reels/copy-motion` (or `POST /reels/api/copy-motion/jobs`) when a reference video or URL is available:
+
+1. Confirm rights. Only public YouTube/TikTok URLs are accepted; no login/cookies/DRM bypass. Limits: 180s / 250 MB. Upload is the reliable fallback.
+2. The job downloads (`yt-dlp`), probes (`ffprobe`), transcribes (`whisper` CLI), detects cuts, builds a contact sheet, asks the vision/text provider for a reference brief, then the text provider for an **original rewrite**.
+3. Review the brief and edit the rewrite in the page, then create a draft reel. New drafts get `script.txt`, `thumb_prompt.txt`, `copy_analysis.json`, `copy_rewrite.json`, and a Viedit project with `work/edit_plan.json`; an existing reel gets `edit_plan.copy.json` and is not overwritten.
+4. The draft has **no voiceover**. Generate/record the VO, align captions to the tightened speech timeline, add Brolls/art, run the review gate, then render.
+5. Never reproduce the reference's wording, audio, or visuals verbatim. The draft plan and review flag high overlap.
+
 ## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
 - **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.
 - **Metadata completeness:** Always include Arabic title, full description, hashtags, and `thumb.jpg` (where supported).

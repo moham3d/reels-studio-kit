@@ -92,6 +92,7 @@
         <a href="#endpoints">Endpoints</a>
         <a href="#presets">Presets &amp; workflow</a>
         <a href="#publishing">Publishing rules</a>
+        <a href="#ai">Copy Motion &amp; review</a>
         <a href="#mcp">MCP &amp; OAuth</a>
         <a href="#playbook">Playbook</a>
       </nav>
@@ -257,9 +258,65 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         </ul>
       </section>
 
+      <section id="ai" data-doc-section>
+        <h2>Copy Motion, AI &amp; review</h2>
+        <p>AI providers are managed in <code>/reels/settings</code>. Copy Motion is at <code>/reels/copy-motion</code>. The pre-render reviewer reads the reel folder and returns an OK / modification-plan verdict.</p>
+
+        <div class="endpoint-group">
+          <h3>AI settings</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai</code></td><td data-label="Purpose">Masked providers, text/vision roles, presets.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers</code></td><td data-label="Purpose">Create/update a provider. A blank <code>api_key</code> keeps the existing key.</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}</code></td><td data-label="Purpose">Remove a provider and clear its roles.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}/test</code></td><td data-label="Purpose">Test a provider; returns latency and models.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}/models</code></td><td data-label="Purpose">Fetch live models.</td></tr>
+                <tr><td data-label="Method"><span class="method method--put">PUT</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/roles</code></td><td data-label="Purpose">Set the text and vision provider/model.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/test-role</code></td><td data-label="Purpose">Test a role end-to-end.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Copy Motion</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs</code></td><td data-label="Purpose">Upload or URL reference + rights confirmation; starts analysis.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}</code></td><td data-label="Purpose">Stage, progress, transcript, analysis, rewrite.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/contact-sheet</code></td><td data-label="Purpose">Protected reference contact sheet.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/rewrite</code></td><td data-label="Purpose">Regenerate the original rewrite.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/create</code></td><td data-label="Purpose">Create a draft reel or an <code>edit_plan.copy.json</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}</code></td><td data-label="Purpose">Discard the reference and its temporary files.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
+          <h3>Pre-render review</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/review</code></td><td data-label="Purpose">Run the review; body <code>{"strict": false}</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/review</code></td><td data-label="Purpose">Latest stored review verdict.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Review then render. Body <code>{"review":"require"|"skip","force":false}</code>; <code>needs_changes</code> returns 409.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="callout"><strong>Rights &amp; limits.</strong> Copy Motion accepts public YouTube/TikTok URLs and uploads up to 180s / 250 MB; it never bypasses logins, cookies, or DRM. It rewrites the idea; never republish the reference's script, audio, or visuals verbatim.</div>
+      </section>
+
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, and <code>render_reel</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, and <code>render_reel</code>.</p>
+        <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
 
         <h3>API key clients</h3>
         <div class="code-block">
