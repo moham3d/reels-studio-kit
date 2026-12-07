@@ -76,7 +76,7 @@
   <div class="container">
     <header>
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <a class="btn" href="/reels/">← All Reels</a>
+        <a class="btn" id="backListBtn" href="/reels/">← All Reels</a>
         <a class="btn" href="/uploads/">📤 Uploads</a>
         <a class="btn" href="/live/">🎙️ Audio Studio</a>
         <h1 id="pageTitle" style="font-size:1.3rem;" dir="auto">Loading...</h1>
@@ -294,6 +294,11 @@
         document.getElementById("f_ig").value = d.instagram_url || "";
         document.getElementById("f_tt").value = d.tiktok_url || "";
         document.getElementById("f_format").value = d.format || "reel";
+        const backBtn = document.getElementById("backListBtn");
+        if (backBtn && (d.format || "reel") === "long") {
+          backBtn.href = "/videos/";
+          backBtn.textContent = "← All Videos (16:9)";
+        }
         document.getElementById("f_template").value = d.template_id || "";
         document.getElementById("f_art_style").value = d.art_style || "";
         document.getElementById("f_caption_style").value = d.caption_style || "cairo_bottom_pop";

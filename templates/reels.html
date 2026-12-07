@@ -112,6 +112,7 @@
       overflow: hidden; display: flex; align-items: center; justify-content: center;
       color: var(--muted); font-size: 1.4rem; flex-shrink: 0;
     }
+    .is-videos-page .reel-thumb-box { width: 164px; min-width: 164px; height: 92px; }
     .reel-thumb-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .reel-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
     .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -142,13 +143,14 @@
 <body>
   <div class="container">
     <header>
-      <h1>🎬 Reels &amp; Shorts Studio</h1>
+      <h1 id="pageHeaderTitle">📱 Reels (9:16)</h1>
       <div class="nav-links">
-        <button type="button" class="nav-link active-nav" id="navReels" onclick="switchView('reels')">🎬 Reels</button>
+        <a class="nav-link" id="navReels" href="/reels">📱 Reels (9:16)</a>
+        <a class="nav-link" id="navVideos" href="/videos">🖥️ Videos (16:9)</a>
         <button type="button" class="nav-link" id="navTemplates" onclick="switchView('templates')">🎨 Templates</button>
         <button type="button" class="nav-link" id="navBgm" onclick="switchView('bgm')">🎵 BGM Library</button>
         <a class="nav-link" href="/reels/docs">📖 Docs</a>
-        <button class="btn btn-primary" onclick="toggleCreate()">+ New Reel</button>
+        <button class="btn btn-primary" id="newItemBtn" onclick="toggleCreate()">+ New Reel</button>
         <button class="btn" id="loginBtn" onclick="openLoginModal()">🔑 Login</button>
         <button class="btn" id="logoutBtn" style="display:none;color:var(--danger);border-color:rgba(239,68,68,0.4);" onclick="logoutKey()">🚪 Logout</button>
       </div>
@@ -597,6 +599,22 @@
     }
 
     async function loadReels() {
+      const pageMode = location.pathname.startsWith("/videos") ? "long" : "reel";
+      if (pageMode === "long") {
+        document.body.classList.add("is-videos-page");
+        document.title = "Videos (16:9) — Taaraf Studio";
+        document.getElementById("pageHeaderTitle").textContent = "🖥️ Videos (16:9)";
+        document.getElementById("newItemBtn").textContent = "+ New Video";
+        document.getElementById("navVideos").classList.add("active-nav");
+      } else {
+        document.title = "Reels (9:16) — Taaraf Studio";
+        document.getElementById("navReels").classList.add("active-nav");
+      }
+      const cFmt = document.getElementById("c_format");
+      if (cFmt) cFmt.value = pageMode;
+      const fFmt = document.getElementById("fFormat");
+      if (fFmt) fFmt.style.display = "none";
+
       const k = getKey();
       if (!k) {
         setLoggedInUI(false);
@@ -605,7 +623,7 @@
       }
       loadPresetOptions();
       try {
-        const res = await apiFetch("/reels/api/list");
+        const res = await apiFetch(`/reels/api/list?format=${pageMode}`);
         const data = await res.json();
         allReels = data.reels || [];
         const cats = [...new Set(allReels.map(r => r.category).filter(Boolean))].sort();

@@ -335,6 +335,8 @@ def _remove_existing_prefix(rdir: str, prefix: str, exts: set):
 
 @router.get("/reels", response_class=HTMLResponse)
 @router.get("/reels/", response_class=HTMLResponse)
+@router.get("/videos", response_class=HTMLResponse)
+@router.get("/videos/", response_class=HTMLResponse)
 async def reels_dashboard_page():
     tpl = os.path.join(os.path.dirname(__file__), "templates", "reels.html")
     if os.path.isfile(tpl):
