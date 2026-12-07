@@ -75,15 +75,15 @@ const FadeEdges: React.FC<{
 
 const PALETTES = {
   editorial: {
-    bg: "#EFE9D8",
-    card: "#FAF6EC",
-    ink: "#1A1612",
+    bg: "#EADBC0",
+    card: "#F8EED8",
+    ink: "#1F1812",
     accent: "#8B3A2B",
     secondary: "#4A7C9B",
     highlight: "#FDE047",
-    border: "#1A1612",
-    gridLine: "rgba(26, 22, 18, 0.06)",
-    muted: "#574F45",
+    border: "#2A1F16",
+    gridLine: "rgba(42, 31, 22, 0.08)",
+    muted: "#5C4D3C",
   },
   dark: {
     bg: "#0B1120",
@@ -123,6 +123,9 @@ function getPlacementStyle(
   return { justifyContent: "center" };
 }
 
+const PARCHMENT_NOISE_SVG =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.42  0 0 0 0 0.30  0 0 0 0 0.16  0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23p)'/%3E%3C/svg%3E\")";
+
 const EditorialPaperShell: React.FC<{
   theme: ResolvedTheme;
   isEditorial: boolean;
@@ -133,21 +136,37 @@ const EditorialPaperShell: React.FC<{
   if (transparent) {
     return <>{children}</>;
   }
+  const paperBg = isEditorial
+    ? `radial-gradient(ellipse at 50% 42%, #F4E8CE 0%, ${theme.bg} 66%, #D7BE94 100%)`
+    : theme.bg;
+  const papyrusFibers = isEditorial
+    ? `${PARCHMENT_NOISE_SVG}, repeating-linear-gradient(0deg, rgba(105,72,38,0.03) 0px, rgba(105,72,38,0.03) 1px, transparent 1px, transparent 5px), repeating-linear-gradient(90deg, rgba(105,72,38,0.025) 0px, rgba(105,72,38,0.025) 1px, transparent 1px, transparent 7px)`
+    : `radial-gradient(circle at 82% 14%, ${theme.accent}1a, transparent 36%), linear-gradient(${theme.gridLine} 1px, transparent 1px), linear-gradient(90deg, ${theme.gridLine} 1px, transparent 1px)`;
+
   return (
     <AbsoluteFill
       style={{
         backgroundColor: theme.bg,
-        backgroundImage: `radial-gradient(circle at 82% 14%, ${theme.accent}1a, transparent 36%), linear-gradient(${theme.gridLine} 1px, transparent 1px), linear-gradient(90deg, ${theme.gridLine} 1px, transparent 1px)`,
-        backgroundSize: "100% 100%, 24px 24px, 24px 24px",
+        backgroundImage: paperBg,
         padding: isEditorial ? (isPortrait ? 34 : 28) : 24,
       }}
     >
+      {/* Real paper / papyrus fiber grain & aged edge vignette */}
+      <AbsoluteFill
+        style={{
+          backgroundImage: papyrusFibers,
+          backgroundSize: isEditorial ? "260px 260px, 100% 100%, 100% 100%" : "100% 100%, 24px 24px, 24px 24px",
+          boxShadow: isEditorial ? "inset 0 0 140px rgba(84, 52, 22, 0.28)" : undefined,
+          pointerEvents: "none",
+        }}
+      />
       {isEditorial ? (
         <div
           style={{
+            position: "relative",
             width: "100%",
             height: "100%",
-            border: `5px solid ${theme.border}`,
+            border: `4px solid ${theme.border}`,
             padding: 10,
             boxSizing: "border-box",
           }}
@@ -954,11 +973,6 @@ const DonutChartTemplate: React.FC<TemplateCtx> = (ctx) => {
               </div>
             </div>
           </div>
-          {overlay.subtitle ? (
-            <div style={{ marginTop: 20, fontSize: 26, color: theme.muted, fontWeight: 700 }}>
-              {overlay.subtitle}
-            </div>
-          ) : null}
         </div>
       </div>
     </EditorialPaperShell>
