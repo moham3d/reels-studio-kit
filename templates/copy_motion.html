@@ -316,6 +316,10 @@
             <span class="form-note" id="createMsg" role="status"></span>
           </div>
           <div class="draft-link" id="draftLink" hidden></div>
+          <div class="upload-row" style="margin-top:8px">
+            <button class="btn btn--sm" type="button" id="generateVoBtn" hidden>Generate voiceover</button>
+            <span class="form-note" id="voMsg" role="status"></span>
+          </div>
         </section>
       </div>
     </div>
@@ -333,7 +337,8 @@
     contactUrl: null,
     templatesLoaded: false,
     reelsLoaded: false,
-    providers: null
+    providers: null,
+    draftReelId: null
   };
   var STAGES = ["downloading", "probing", "transcribing", "scenes", "analyzing", "rewriting", "ready"];
 
@@ -658,6 +663,9 @@
     }
     $("createDraftBtn").disabled = true;
     setNote("createMsg", "Creating the draft…");
+    state.draftReelId = null;
+    $("generateVoBtn").hidden = true;
+    setNote("voMsg", "");
     try {
       var res = await App.apiFetch("/reels/api/copy-motion/jobs/" + encodeURIComponent(state.jobId) + "/create", {
         method: "POST",
@@ -678,12 +686,53 @@
       box.appendChild(link);
       if (data.motion_copy_queued) box.appendChild(make("span", "", "Motion-copy overlays are rendering in the background."));
       if ((data.warnings || []).length) box.appendChild(make("span", "muted", data.warnings.join(" ")));
+      state.draftReelId = data.reel_id;
+      $("generateVoBtn").hidden = false;
       App.toast("Draft ready", "ok");
       setNote("createMsg", "Draft created.", "ok");
     } catch (e) {
       if (e.status !== 401) setNote("createMsg", "Could not create the draft.", "error");
     } finally {
       $("createDraftBtn").disabled = false;
+    }
+  }
+
+  async function generateDraftVoiceover() {
+    if (!state.draftReelId) return;
+    var button = $("generateVoBtn");
+    button.disabled = true;
+    setNote("voMsg", "Generating voiceover…");
+    var text = $("rwScript").value;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(state.draftReelId) + "/voiceover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text, force: false })
+      });
+      var data = await res.json();
+      if (res.status === 409) {
+        var replace = await App.confirm("This draft already has a voiceover. Replace it?", "Regenerate");
+        if (replace) {
+          res = await App.apiFetch("/reels/api/" + encodeURIComponent(state.draftReelId) + "/voiceover", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: text, force: true })
+          });
+          data = await res.json();
+        }
+      }
+      if (!res.ok) {
+        setNote("voMsg", data.error || "Voiceover failed.", "error");
+        return;
+      }
+      var note = "Voiceover generated.";
+      if ((data.warnings || []).length) note += " " + data.warnings.join(" ");
+      setNote("voMsg", note, "ok");
+      App.toast("Voiceover generated", "ok");
+    } catch (e) {
+      if (e.status !== 401) setNote("voMsg", "Voiceover failed.", "error");
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -733,6 +782,7 @@
     $("discardBtn").addEventListener("click", discard);
     $("regenerateBtn").addEventListener("click", regenerate);
     $("createDraftBtn").addEventListener("click", createDraft);
+    $("generateVoBtn").addEventListener("click", generateDraftVoiceover);
     setTargetMode();
     if (state.providers) $("providerWarning").hidden = !!(state.providers.text_configured || state.providers.vision_configured);
   }

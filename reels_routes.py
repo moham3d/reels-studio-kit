@@ -26,6 +26,7 @@ from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
 import ai_providers
+import audio_settings
 import copy_motion
 import reel_review
 
@@ -929,6 +930,16 @@ SERVER_CAPABILITIES = {
         "artifacts": "data/reels/{reel_id}/review.json (0600)",
         "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing", "copy_rights"],
     },
+    "elevenlabs_voiceover": {
+        "settings": "GET/PUT /reels/api/settings/audio (server-side key; env fallback)",
+        "voices": "GET /reels/api/settings/audio/voices",
+        "test": "POST /reels/api/settings/audio/test",
+        "generate": "POST /reels/api/{reel_id}/voiceover (text, voice_id, model, language, force)",
+        "mcp_tool": "generate_voiceover",
+        "env": ["ELEVENLABS_API_KEY", "ELEVENLABS_DEFAULT_VOICE_ID", "ELEVENLABS_MODEL", "ELEVENLABS_LANGUAGE"],
+        "output": "data/reels/{reel_id}/vo.mp3 + data/viedit_projects/{reel_id}/work/brolls/vo.wav",
+        "plan_update": "sets edit_plan.audioTrack to brolls/vo.wav (duckDuringSpeech=false)",
+    },
 }
 
 
@@ -980,6 +991,8 @@ async def api_system_manifest():
             "render_reel": "POST /reels/api/{reel_id}/render (body: review, force)",
             "review_reel": "POST /reels/api/{reel_id}/review",
             "get_reel_review": "GET /reels/api/{reel_id}/review",
+            "generate_voiceover": "POST /reels/api/{reel_id}/voiceover",
+            "audio_settings": "GET/PUT /reels/api/settings/audio",
             "ai_settings": "GET/POST/PUT/DELETE /reels/api/settings/ai...",
             "copy_motion_jobs": "POST /reels/api/copy-motion/jobs",
             "copy_motion_job": "GET /reels/api/copy-motion/jobs/{job_id}",
@@ -1199,6 +1212,50 @@ async def api_copy_motion_delete_job(job_id: str):
         return {"status": "deleted", "job_id": job_id}
     except Exception as exc:
         return _copy_error(exc)
+
+
+# ---------- ElevenLabs audio settings ----------
+
+@router.get("/reels/api/settings/audio")
+async def api_audio_settings():
+    return audio_settings.public_settings()
+
+
+@router.put("/reels/api/settings/audio")
+async def api_audio_settings_update(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        return {"status": "ok", "settings": audio_settings.upsert(body)}
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.get("/reels/api/settings/audio/voices")
+async def api_audio_voices():
+    try:
+        voices = await asyncio.to_thread(audio_settings.list_voices)
+        return {"voices": voices}
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/settings/audio/test")
+async def api_audio_test(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        return await asyncio.to_thread(
+            audio_settings.test_voice,
+            str(body.get("text") or ""),
+            str(body.get("voice_id") or ""),
+        )
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
 
 
 @router.get("/reels/api/{reel_id}")
@@ -1608,6 +1665,37 @@ async def api_get_review(reel_id: str):
     return review
 
 
+@router.post("/reels/api/{reel_id}/voiceover")
+async def api_generate_voiceover(reel_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        return await asyncio.to_thread(
+            audio_settings.generate_reel_voiceover,
+            slug,
+            str(body.get("text") or ""),
+            str(body.get("voice_id") or ""),
+            str(body.get("model") or ""),
+            str(body.get("language") or ""),
+            bool(body.get("force", False)),
+        )
+    except audio_settings.VoiceoverConflict as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=409, media_type="application/json")
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except audio_settings.VoiceoverError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/publish/all")
 async def api_publish_all(reel_id: str, request: Request):
     """Unified multi-platform publish (YouTube + Facebook + Instagram) via publish_all.py."""
@@ -1767,6 +1855,26 @@ MCP_TOOLS_SPEC = [
             "required": ["reel_id"],
         },
     },
+    {
+        "name": "generate_voiceover",
+        "description": (
+            "Generate or replace a reel voiceover with ElevenLabs using the studio's configured key and voice. "
+            "Runs the existing viedit TTS CLI, saves vo.mp3, creates work/brolls/vo.wav, and updates the edit plan audioTrack. "
+            "Pass force=true to replace an existing voiceover."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "text": {"type": "string", "description": "Optional text; defaults to script.txt"},
+                "voice_id": {"type": "string"},
+                "model": {"type": "string"},
+                "language": {"type": "string"},
+                "force": {"type": "boolean"},
+            },
+            "required": ["reel_id"],
+        },
+    },
 ]
 
 
@@ -1886,6 +1994,17 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             reel_review.run_review,
             _sanitize_reel_id(args["reel_id"]),
             bool(args.get("strict", False)),
+        )
+    if name == "generate_voiceover":
+        _mcp_require(args, "reel_id")
+        return await asyncio.to_thread(
+            audio_settings.generate_reel_voiceover,
+            _sanitize_reel_id(args["reel_id"]),
+            str(args.get("text") or ""),
+            str(args.get("voice_id") or ""),
+            str(args.get("model") or ""),
+            str(args.get("language") or ""),
+            bool(args.get("force", False)),
         )
     raise KeyError(f"Unknown tool: {name}")
 

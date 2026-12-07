@@ -440,6 +440,11 @@
             <input class="input" type="file" id="up_vo" accept="audio/*">
             <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="vo" data-input="up_vo">Upload</button>
           </div>
+          <div class="upload-row" style="margin-top:8px">
+            <button class="btn btn--sm" type="button" data-action="generate-voiceover">Generate voiceover</button>
+            <a class="btn btn--ghost btn--sm" href="/reels/settings">ElevenLabs settings</a>
+          </div>
+          <p class="form-note" id="voiceoverMsg" role="status">Uses the script and the default ElevenLabs voice. If the voice needs a higher tier, switch it in <a href="/reels/settings" style="color:var(--saffron)">Settings</a>.</p>
         </div>
         <div class="field" style="margin-top:12px">
           <label for="up_thumb">Thumbnail (thumb.jpg)</label>
@@ -674,6 +679,8 @@
     $("videoAssetInfo").replaceWith(Object.assign(fileLine(assets.video, true), { id: "videoAssetInfo" }));
     $("voAssetInfo").replaceWith(Object.assign(fileLine(assets.vo, true), { id: "voAssetInfo" }));
     $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.thumb, true), { id: "thumbAssetInfo" }));
+    var voButton = document.querySelector('[data-action="generate-voiceover"]');
+    if (voButton) voButton.textContent = assets.vo ? "Regenerate voiceover" : "Generate voiceover";
   }
 
   async function loadPlan() {
@@ -1018,6 +1025,44 @@
     }
   }
 
+  async function generateVoiceover() {
+    var hasVo = !!(state.reel && state.reel.assets && state.reel.assets.vo);
+    if (hasVo) {
+      var ok = await App.confirm("Replace the current voiceover with a new ElevenLabs voiceover?", "Regenerate");
+      if (!ok) return;
+    }
+    var button = document.querySelector('[data-action="generate-voiceover"]');
+    if (button) button.disabled = true;
+    $("voiceoverMsg").textContent = "Generating voiceover…";
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/voiceover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: $("f_script").value, force: hasVo })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        $("voiceoverMsg").textContent = data.error || "Voiceover failed.";
+        App.toast(data.error || "Voiceover failed", "error");
+        return;
+      }
+      var note = "Voiceover generated.";
+      if ((data.warnings || []).length) note += " " + data.warnings.join(" ");
+      $("voiceoverMsg").textContent = note;
+      App.toast("Voiceover generated", "ok");
+      await refreshDock();
+      await loadPlan();
+      await loadReview();
+    } catch (e) {
+      if (e.status !== 401) {
+        $("voiceoverMsg").textContent = "Voiceover failed.";
+        App.toast("Voiceover failed", "error");
+      }
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   async function renderReel(force) {
     try {
       $("renderMessage").textContent = force ? "Rendering anyway…" : "Reviewing, then starting render…";
@@ -1224,6 +1269,7 @@
         if (action === "render") { event.preventDefault(); renderReel(false); return; }
         if (action === "render-force") { event.preventDefault(); renderReel(true); return; }
         if (action === "run-review") { event.preventDefault(); runReview(); return; }
+        if (action === "generate-voiceover") { event.preventDefault(); generateVoiceover(); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
         if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }
         if (action === "upload-asset") {

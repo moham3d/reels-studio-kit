@@ -46,6 +46,7 @@ chmod +x install.sh
 
 - **AI settings:** `/reels/settings` manages DeepSeek/Gemini/OpenAI-compatible providers and the `text`/`vision` roles. Keys live server-side in `data/ai_providers.json` (0600) and are never returned to the browser.
 - **Copy Motion:** `/reels/copy-motion` accepts an uploaded video or a public YouTube/TikTok URL (rights confirmation required), transcribes with Whisper, extracts structure/pacing/motion, rewrites the idea into an original script, and creates a draft reel + `edit_plan.json`. URL downloads use `yt-dlp` (installed by `install.sh`); the upload path is the reliable fallback.
+- **ElevenLabs voiceover:** `/reels/settings` has an Audio/ElevenLabs card (key, default voice, model, language, voice list, test sample). The reel detail page and Copy Motion draft can generate a voiceover from the saved script. It uses the existing viedit TTS CLI, saves `vo.mp3` + `work/brolls/vo.wav` (0.15s lead-in), and updates the edit plan's `audioTrack`. Keys can come from the settings store or `ELEVENLABS_API_KEY` in `.env`.
 - **Pre-render review:** `POST /reels/api/{reel_id}/review` (or MCP `review_reel`) reads the reel folder and returns `ok` or a structured `needs_changes` verdict + modification plan. Rendering defaults to `review: "require"`; a `needs_changes` verdict returns HTTP 409 with the plan. `{force: true}` overrides. The reel detail Review panel shows the checks and modifications.
 
 ## Remote `reels-studio` MCP

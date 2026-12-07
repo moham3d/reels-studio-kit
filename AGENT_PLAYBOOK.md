@@ -214,8 +214,9 @@ Use `/reels/copy-motion` (or `POST /reels/api/copy-motion/jobs`) when a referenc
 1. Confirm rights. Only public YouTube/TikTok URLs are accepted; no login/cookies/DRM bypass. Limits: 180s / 250 MB. Upload is the reliable fallback.
 2. The job downloads (`yt-dlp`), probes (`ffprobe`), transcribes (`whisper` CLI), detects cuts, builds a contact sheet, asks the vision/text provider for a reference brief, then the text provider for an **original rewrite**.
 3. Review the brief and edit the rewrite in the page, then create a draft reel. New drafts get `script.txt`, `thumb_prompt.txt`, `copy_analysis.json`, `copy_rewrite.json`, and a Viedit project with `work/edit_plan.json`; an existing reel gets `edit_plan.copy.json` and is not overwritten.
-4. The draft has **no voiceover**. Generate/record the VO, align captions to the tightened speech timeline, add Brolls/art, run the review gate, then render.
-5. Never reproduce the reference's wording, audio, or visuals verbatim. The draft plan and review flag high overlap.
+4. **Voiceover:** generate it from the edited script with `POST /reels/api/{reel_id}/voiceover` (or MCP `generate_voiceover`). The endpoint uses the configured ElevenLabs voice, saves `data/reels/{reel_id}/vo.mp3`, creates `work/brolls/vo.wav` with a 0.15s lead-in, and sets `edit_plan.audioTrack`. Use `force: true` only to replace an existing VO.
+5. The draft has no Brolls/art yet. Generate/record the VO, align captions to the tightened speech timeline, add Brolls/art, run the review gate, then render.
+6. Never reproduce the reference's wording, audio, or visuals verbatim. The draft plan and review flag high overlap.
 
 ## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
 - **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.

@@ -126,6 +126,49 @@
     <section class="panel">
       <div class="panel-head">
         <div>
+          <h2 class="panel-title">Audio / ElevenLabs</h2>
+          <p class="panel-sub">Voiceover generation for drafts and reels. The key is stored server-side or read from ELEVENLABS_API_KEY in .env.</p>
+        </div>
+        <button class="btn btn--sm" type="button" id="saveAudioBtn">Save audio</button>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="elKey">API key</label>
+          <input class="input" id="elKey" type="password" dir="ltr" autocomplete="new-password" placeholder="Leave blank to keep the current key">
+          <span class="provider-form-note" id="elKeyState"></span>
+        </div>
+        <div class="field">
+          <label for="elVoice">Default voice ID</label>
+          <input class="input" id="elVoice" dir="ltr" placeholder="ElevenLabs voice ID">
+          <span class="provider-form-note" id="elVoiceState"></span>
+          <span class="provider-form-note">If ElevenLabs returns a tier/permission error, use a voice available on your plan (premade George: <code>JBFqnCBsd6RMkjVDRZzb</code>) or grant <code>voices_read</code> + <code>text_to_speech</code> to the API key.</span>
+        </div>
+        <div class="field">
+          <label for="elModel">Model</label>
+          <input class="input" id="elModel" dir="ltr" value="eleven_v4">
+        </div>
+        <div class="field">
+          <label for="elLanguage">Language</label>
+          <select class="select" id="elLanguage">
+            <option value="ar">Arabic</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="field field--full">
+          <div class="upload-row">
+            <button class="btn btn--ghost btn--sm" type="button" id="listVoicesBtn">List voices</button>
+            <select class="select" id="elVoiceList" hidden></select>
+            <button class="btn btn--ghost btn--sm" type="button" id="testVoiceBtn">Test voice</button>
+          </div>
+          <audio id="elTestAudio" controls hidden style="width:100%;margin-top:8px"></audio>
+          <p class="form-note" id="elAudioMsg" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
           <h2 class="panel-title">Where these are used</h2>
           <p class="panel-sub">Copy Motion and the review gate read these roles at request time.</p>
         </div>
@@ -229,6 +272,7 @@
       state.settings = data;
       renderProviders();
       renderRoles();
+      await loadAudio();
     } catch (e) {
       if (e.status !== 401) App.toast("Could not load AI settings", "error");
     }
@@ -568,6 +612,105 @@
     }
   }
 
+  async function loadAudio() {
+    try {
+      var res = await App.apiFetch("/reels/api/settings/audio");
+      var data = await res.json();
+      $("elKey").value = "";
+      $("elVoice").value = data.default_voice_id || "";
+      $("elModel").value = data.model || "eleven_v4";
+      $("elLanguage").value = data.language || "ar";
+      $("elKey").placeholder = data.api_key_set ? "Leave blank to keep the current key" : "Paste the ElevenLabs API key";
+      $("elKeyState").textContent = data.api_key_set
+        ? (data.key_source === "env" ? "Using ELEVENLABS_API_KEY from the environment." : "Key set in the studio.")
+        : "No ElevenLabs key configured.";
+      $("elVoiceState").textContent = data.default_voice_id
+        ? (data.voice_source === "env" ? "Voice from the environment." : "Voice saved in the studio.")
+        : "No voice ID configured.";
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not load audio settings", "error");
+    }
+  }
+
+  async function saveAudio() {
+    try {
+      var res = await App.apiFetch("/reels/api/settings/audio", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: $("elKey").value,
+          default_voice_id: $("elVoice").value,
+          model: $("elModel").value,
+          language: $("elLanguage").value
+        })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        App.toast(data.error || "Could not save audio settings", "error");
+        return;
+      }
+      $("elKey").value = "";
+      App.toast("Audio settings saved", "ok");
+      await loadAudio();
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not save audio settings", "error");
+    }
+  }
+
+  async function listVoices() {
+    var button = $("listVoicesBtn");
+    button.disabled = true;
+    $("elAudioMsg").textContent = "Loading voices…";
+    try {
+      var res = await App.apiFetch("/reels/api/settings/audio/voices");
+      var data = await res.json();
+      if (!res.ok) {
+        $("elAudioMsg").textContent = data.error || "Could not load voices.";
+        return;
+      }
+      var select = $("elVoiceList");
+      select.replaceChildren();
+      select.appendChild(new Option("Choose a voice", ""));
+      (data.voices || []).forEach(function (voice) {
+        select.appendChild(new Option(voice.name + (voice.category ? " · " + voice.category : ""), voice.voice_id));
+      });
+      select.hidden = false;
+      $("elAudioMsg").textContent = (data.voices || []).length + " voices loaded.";
+    } catch (e) {
+      if (e.status !== 401) $("elAudioMsg").textContent = "Could not load voices.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function testVoice() {
+    var button = $("testVoiceBtn");
+    button.disabled = true;
+    $("elAudioMsg").textContent = "Generating a test sample…";
+    try {
+      var res = await App.apiFetch("/reels/api/settings/audio/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice_id: $("elVoice").value })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        $("elAudioMsg").textContent = data.error || "Voice test failed.";
+        return;
+      }
+      var audio = $("elTestAudio");
+      audio.src = "data:" + (data.mime || "audio/mpeg") + ";base64," + data.audio_base64;
+      audio.hidden = false;
+      audio.play().catch(function () {});
+      $("elAudioMsg").textContent = "Test ready · " + data.latency_ms + " ms"
+        + (data.voice_fallback ? " · used premade George (configured voice needs a higher tier)" : "");
+    } catch (e) {
+      if (e.status !== 401) $("elAudioMsg").textContent = "Voice test failed.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function init() {
     App.setActiveNav("settings");
     if (!App.getKey()) {
@@ -585,6 +728,12 @@
       btn.addEventListener("click", function () { $("providerDialog").close(); });
     });
     $("saveRolesBtn").addEventListener("click", saveRoles);
+    $("saveAudioBtn").addEventListener("click", saveAudio);
+    $("listVoicesBtn").addEventListener("click", listVoices);
+    $("testVoiceBtn").addEventListener("click", testVoice);
+    $("elVoiceList").addEventListener("change", function () {
+      if (this.value) $("elVoice").value = this.value;
+    });
     document.querySelectorAll("[data-role-test]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var role = btn.getAttribute("data-role-test");

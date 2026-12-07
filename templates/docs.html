@@ -260,7 +260,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="ai" data-doc-section>
         <h2>Copy Motion, AI &amp; review</h2>
-        <p>AI providers are managed in <code>/reels/settings</code>. Copy Motion is at <code>/reels/copy-motion</code>. The pre-render reviewer reads the reel folder and returns an OK / modification-plan verdict.</p>
+        <p>AI providers are managed in <code>/reels/settings</code>. Copy Motion is at <code>/reels/copy-motion</code>. The pre-render reviewer reads the reel folder and returns an OK / modification-plan verdict. ElevenLabs voiceovers are configured and generated from the same settings/detail flow.</p>
 
         <div class="endpoint-group">
           <h3>AI settings</h3>
@@ -298,6 +298,21 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         </div>
 
         <div class="endpoint-group">
+          <h3>ElevenLabs voiceover</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span> <span class="method method--put">PUT</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio</code></td><td data-label="Purpose">Read/update the ElevenLabs key, default voice, model, and language. A blank key preserves the current key.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio/voices</code></td><td data-label="Purpose">List ElevenLabs voices.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio/test</code></td><td data-label="Purpose">Generate a short test sample; returns base64 MP3.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/voiceover</code></td><td data-label="Purpose">Generate/replace a reel VO from <code>script.txt</code> or supplied <code>text</code>; saves <code>vo.mp3</code> + <code>work/brolls/vo.wav</code> and sets <code>audioTrack</code>. Body: <code>{"text","voice_id","model","language","force"}</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
           <h3>Pre-render review</h3>
           <div class="table-wrap">
             <table>
@@ -315,7 +330,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, and <code>render_reel</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>generate_voiceover</code>, and <code>render_reel</code>.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
 
         <h3>API key clients</h3>
