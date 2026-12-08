@@ -1375,6 +1375,65 @@ async def api_update_reel(reel_id: str, request: Request):
     return saved
 
 
+def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
+    """Normalize & pad data/reels/{slug}/vo.* into work/brolls/vo.wav (and mix vo_bgm.wav if bgm_track is set)."""
+    rdir = _reel_dir(slug)
+    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    if not vo_src_name:
+        return {"synced": False, "reason": "no_vo"}
+    vo_src = os.path.join(rdir, vo_src_name)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+    vo_dst = os.path.join(brolls_dir, "vo.wav")
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+
+    proc = subprocess.run(
+        [
+            ffmpeg, "-y", "-i", vo_src,
+            "-af", "adelay=150:all=1",
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", vo_dst,
+        ],
+        capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+    )
+    if proc.returncode != 0 or not os.path.isfile(vo_dst):
+        raise RuntimeError(f"Failed to normalize VO into work/brolls/vo.wav: {(proc.stderr or '')[-300:]}")
+
+    out: Dict[str, Any] = {"synced": True, "vo_wav": vo_dst}
+    meta = _load_meta(slug)
+    bgm_name = str(meta.get("bgm_track") or "").strip()
+    bgm_path = os.path.join(BGM_DIR, os.path.basename(bgm_name)) if bgm_name else ""
+    if bgm_name and os.path.isfile(bgm_path):
+        try:
+            offset = max(0.0, float(meta.get("bgm_offset_sec") or 0))
+        except Exception:
+            offset = 0.0
+        vo_bgm_dst = os.path.join(brolls_dir, "vo_bgm.wav")
+        mix = subprocess.run(
+            [
+                ffmpeg, "-y",
+                "-i", vo_dst,
+                "-ss", str(offset), "-stream_loop", "-1", "-i", bgm_path,
+                "-filter_complex", "[1:a]volume=0.22[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[out]",
+                "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", vo_bgm_dst,
+            ],
+            capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+        )
+        if mix.returncode == 0 and os.path.isfile(vo_bgm_dst):
+            out["vo_bgm_wav"] = vo_bgm_dst
+
+    try:
+        pr = subprocess.run(
+            [ffprobe, "-v", "quiet", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", vo_dst],
+            capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+        )
+        if pr.returncode == 0:
+            out["duration_sec"] = round(float((pr.stdout or "0").strip() or 0), 2)
+    except Exception:
+        pass
+    return out
+
+
 @router.post("/reels/api/{reel_id}/upload")
 async def api_upload_reel_asset(
     reel_id: str,
@@ -1420,11 +1479,17 @@ async def api_upload_reel_asset(
         return Response(content='{"error":"Invalid asset kind"}', status_code=400, media_type="application/json")
 
     await _save_upload_file(file, dest)
+    sync_info: Dict[str, Any] = {}
+    if kind == "vo":
+        try:
+            sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
+        except Exception as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
     meta = _load_meta(slug)
     if kind == "video" and meta["status"] in ("draft", "ready"):
         meta["status"] = "rendered"
     saved = _save_meta(slug, meta)
-    return {"status": "ok", "kind": kind, "reel": saved}
+    return {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
 
 
 @router.delete("/reels/api/{reel_id}")
@@ -1581,7 +1646,13 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     slug = _sanitize_reel_id(reel_id)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    _ensure_brolls_symlink(proj_dir)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    vo_dst = os.path.join(brolls_dir, "vo.wav")
+    if vo_src_name:
+        vo_src = os.path.join(rdir, vo_src_name)
+        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
+            await asyncio.to_thread(_sync_vo_to_viedit, slug)
 
     content_type = (request.headers.get("content-type") or "").lower()
     raw_bytes: bytes = b""
@@ -1638,7 +1709,13 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             status_code=400,
             media_type="application/json",
         )
-    _ensure_brolls_symlink(proj_dir)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    vo_dst = os.path.join(brolls_dir, "vo.wav")
+    if vo_src_name:
+        vo_src = os.path.join(rdir, vo_src_name)
+        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
+            await asyncio.to_thread(_sync_vo_to_viedit, slug)
 
     review = None
     if review_mode != "skip":
@@ -1794,6 +1871,71 @@ async def api_render_reel(reel_id: str, request: Request):
     except Exception:
         pass
     return await _render_reel_impl(reel_id, review_mode, force)
+
+
+@router.post("/reels/api/{reel_id}/render-all")
+async def api_render_all(reel_id: str, request: Request):
+    """Queue Viedit render + Google Flow Cover + Post image generation together."""
+    limited = _rate_limited(request, "render-all", 10)
+    if limited:
+        return limited
+    review_mode = "require"
+    force = False
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if isinstance(body, dict):
+        requested = str(body.get("review") or "require").strip().lower()
+        if requested in ("require", "skip"):
+            review_mode = requested
+        force = bool(body.get("force", False))
+
+    render_res = await _render_reel_impl(reel_id, review_mode, force)
+    if isinstance(render_res, Response):
+        return render_res
+
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    queued_media: Dict[str, Any] = {}
+
+    thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
+    if thumb_prompt:
+        aspect = str(meta.get("aspect_ratio") or "9:16").strip()
+        h1 = str(meta.get("hook_line1") or "").strip()
+        h2 = str(meta.get("hook_line2") or "").strip()
+
+        async def _run_cov(job: dict) -> str:
+            res = await flow_media.generate_reel_cover(
+                rdir=rdir, prompt=thumb_prompt, aspect_ratio=aspect,
+                hook_line1=h1, hook_line2=h2, apply_hooks=True,
+            )
+            return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
+
+        queued_media["cover"] = job_queue.queue.enqueue(
+            lane="flow", job_type="cover", reel_id=slug,
+            title=meta.get("title") or slug, runner=_run_cov,
+        )["job"]
+
+    post_prompt = str(meta.get("post_prompt") or "").strip()
+    if post_prompt:
+        p_aspect = "16:9" if "16:9" in post_prompt else (meta.get("aspect_ratio") or "16:9")
+
+        async def _run_pst(job: dict) -> str:
+            res = await flow_media.generate_reel_post(rdir=rdir, prompt=post_prompt, aspect_ratio=p_aspect)
+            return f"Post saved ({res.get('size_bytes', 0)} bytes)"
+
+        queued_media["post"] = job_queue.queue.enqueue(
+            lane="flow", job_type="post", reel_id=slug,
+            title=meta.get("title") or slug, runner=_run_pst,
+        )["job"]
+
+    return {
+        **render_res,
+        "cover_job": queued_media.get("cover"),
+        "post_job": queued_media.get("post"),
+    }
 
 
 @router.post("/reels/api/{reel_id}/review")
@@ -2120,7 +2262,13 @@ MCP_TOOLS_SPEC = [
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    _ensure_brolls_symlink(proj_dir)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    vo_dst = os.path.join(brolls_dir, "vo.wav")
+    if vo_src_name:
+        vo_src = os.path.join(rdir, vo_src_name)
+        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
+            await asyncio.to_thread(_sync_vo_to_viedit, slug)
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
         shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))

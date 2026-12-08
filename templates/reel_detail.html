@@ -423,6 +423,7 @@
         <div id="renderDock" class="muted">No render running.</div>
         <div class="upload-row">
           <button class="btn btn--sm" type="button" data-action="render">Render this reel</button>
+          <button class="btn btn--primary btn--sm" type="button" data-action="render-all">Render + Cover + Post</button>
           <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">Check now</button>
         </div>
       </section>
@@ -1176,10 +1177,13 @@
     });
   });
 
-  async function renderReel(force) {
+  async function renderReel(force, withMedia) {
     try {
-      $("renderMessage").textContent = force ? "Rendering anyway…" : "Reviewing, then starting render…";
-      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/render", {
+      $("renderMessage").textContent = force
+        ? "Rendering anyway…"
+        : (withMedia ? "Reviewing, then queuing Render + Cover + Post…" : "Reviewing, then starting render…");
+      var endpoint = withMedia ? "/render-all" : "/render";
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ review: "require", force: !!force })
@@ -1197,8 +1201,14 @@
         return;
       }
       if (data.review) renderReview(data.review);
+      if (data.cover_job && data.cover_job.id) {
+        state.pendingFlowJobs[data.cover_job.id] = { kind: "cover", msgEl: $("coverGenMsg") };
+      }
+      if (data.post_job && data.post_job.id) {
+        state.pendingFlowJobs[data.post_job.id] = { kind: "post", msgEl: $("postGenMsg") };
+      }
       var rj = (data.reel && data.reel.render_job) || { status: data.status === "queued" ? "queued" : "running", message: "Queued for render…" };
-      App.toast(rj.status === "queued" ? "Render queued" : "Render started", "ok");
+      App.toast(withMedia ? "Render + Cover + Post queued" : (rj.status === "queued" ? "Render queued" : "Render started"), "ok");
       updateJob(rj);
       startPolling();
       if (App.refreshQueue) App.refreshQueue();
@@ -1381,8 +1391,9 @@
       if (actionEl) {
         var action = actionEl.getAttribute("data-action");
         if (action === "save") { event.preventDefault(); saveReel(); return; }
-        if (action === "render") { event.preventDefault(); renderReel(false); return; }
-        if (action === "render-force") { event.preventDefault(); renderReel(true); return; }
+        if (action === "render") { event.preventDefault(); renderReel(false, false); return; }
+        if (action === "render-all") { event.preventDefault(); renderReel(false, true); return; }
+        if (action === "render-force") { event.preventDefault(); renderReel(true, false); return; }
         if (action === "run-review") { event.preventDefault(); runReview(); return; }
         if (action === "apply-cover-preset") { event.preventDefault(); applyPromptPreset("cover"); return; }
         if (action === "apply-post-preset") { event.preventDefault(); applyPromptPreset("post"); return; }

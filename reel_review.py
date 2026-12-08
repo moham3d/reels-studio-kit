@@ -349,6 +349,38 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         if re.search(r"[؀-ۿ]", script) and caption_style.get("rtl") is False:
             _check(checks, "caption_rtl", "warn", "Arabic script has rtl=false in captionStyle.")
 
+    # Audio sync & EditPlan duration governance
+    if vo and ctx.get("vo_path") and os.path.isfile(ctx["vo_path"]):
+        brolls_vo = os.path.join(ctx["work_dir"], "brolls", "vo.wav")
+        if os.path.isfile(brolls_vo):
+            src_mtime = os.path.getmtime(ctx["vo_path"])
+            dst_mtime = os.path.getmtime(brolls_vo)
+            if src_mtime > dst_mtime + 2.0:
+                _check(
+                    checks, "audio_sync", "fail",
+                    "Uploaded vo.* is newer than work/brolls/vo.wav — re-sync audio before rendering.",
+                )
+            else:
+                _check(checks, "audio_sync", "pass", "work/brolls/vo.wav is in sync with latest vo.*.")
+
+        vo_dur = float(vo.get("duration") or 0)
+        if plan and vo_dur > 0:
+            plan_end = 0.0
+            for grp in ("captions", "motionOverlays", "hyperframes", "brolls"):
+                for item in plan.get(grp) or []:
+                    if isinstance(item, dict):
+                        try:
+                            plan_end = max(plan_end, float(item.get("endSec") or 0))
+                        except Exception:
+                            pass
+            if plan_end > 0 and abs(plan_end - vo_dur) > 1.8:
+                _check(
+                    checks, "vo_plan_duration", "fail",
+                    f"VO duration ({vo_dur:.2f}s) differs from edit_plan timeline ({plan_end:.2f}s) by >1.8s — update captions/scenes to match the new VO.",
+                )
+            elif plan_end > 0:
+                _check(checks, "vo_plan_duration", "pass", f"VO ({vo_dur:.2f}s) matches edit_plan ({plan_end:.2f}s).")
+
     # Audio
     if vo and final:
         vo_dur = float(vo.get("duration") or 0)
