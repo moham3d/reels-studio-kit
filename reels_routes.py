@@ -733,6 +733,31 @@ TEMPLATES_CATALOG = [
         "preview_url": "/reels/templates-assets/smart-hybrid.png",
     },
     {
+        "id": "paper-3d-motion",
+        "name": "الورق ثلاثي الأبعاد والرسوم المتحركة (Paper-Cut 2.5D Motion)",
+        "desc": "قالب بصري يجمع بين ورق البردي الدافئ ورسوم توضيحية متحركة مقصوصة متعددة الطبقات (أمواج، قطرات، كريستالات، مجسمات علمية) بظلال ساقطة وعمق 2.5D وحركة مستمرة بدل الكروت المسطحة.",
+        "tools": "HyperFrames (Paper-Cut SVG + GSAP 2.5D) + Remotion Editorial Backdrop & Captions + Paper/Whoosh SFX",
+        "visual_source": "paper_cut_25d_hyperframes",
+        "ken_burns": False,
+        "overlays": [
+            "hyperframes[] (layered paper-cut SVG + drop-shadow depth)",
+            "motionOverlays[] (editorial-cover + grid-bg / charts with shadows)",
+            "visualEffects (vignette, filmGrain)",
+        ],
+        "caption_style": "editorial_inline_no_box",
+        "example_reel": "",
+        "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink)",
+        "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · crimson/coral keyword highlight)",
+        "motion_spec": "Multi-layer SVG parallax + continuous ambient motion (waves, droplets, floating crystals) + layered soft drop-shadows (2.5D paper-cut depth)",
+        "best_for": "Science, Nature, Geography & Documentary Reels needing rich illustrated motion and tangible depth on parchment paper",
+        "agent_recipe": (
+            "1) Use editorial parchment palette (#EADBC0 / #F4E8CE) via grid-bg or editorial shell -> "
+            "2) Build custom HyperFrames HTML/SVG scenes (transparent background) with 3+ depth layers, SVG feDropShadow / CSS drop-shadow, subtle 3D tilt/parallax, and continuous ambient motion (waves, droplets, rotating crystals, particles) -> "
+            "3) Place HyperFrames in hyperframes[] (layer:'below-captions') paired with editorial captions (captionStyle.preset:'editorial') and paper-turn/shimmer/whoosh SFX."
+        ),
+        "preview_url": "/reels/templates-assets/paper-3d-motion.png",
+    },
+    {
         "id": "snippet-remotion-charts",
         "name": "Snippet: Remotion Data & Charts",
         "desc": "حزمة Snippets للرسوم البيانية والأرقام داخل motionOverlays[]: stat-counter, donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart.",
@@ -857,6 +882,25 @@ SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": "2.1",
     "smart_template": "smart-hybrid",
+    "paper_3d_motion_spec": {
+        "template_id": "paper-3d-motion",
+        "style": "Paper-cut 2.5D layered SVG/HTML illustrations with soft cast shadows over warm parchment paper",
+        "palette": {
+            "parchment_bg": "#EADBC0",
+            "parchment_center": "#F4E8CE",
+            "ink": "#1F1812",
+            "accent_terracotta": "#8B3A2B",
+            "water_deep": "#2A5775",
+            "water_mid": "#4A7C9B",
+            "water_light": "#78A7C2",
+            "highlight_red": "#DC2626",
+        },
+        "depth_and_shadows": [
+            "Every foreground illustration uses SVG feDropShadow or CSS drop-shadow(0 12px 20px rgba(31,24,18,0.22)) so elements feel lifted off the paper.",
+            "Layer 1: parchment grid-bg (layer:'background'). Layer 2: mid-ground waves/diagrams. Layer 3: foreground hero objects (droplets, faceted crystals, callouts) with stronger shadows and parallax.",
+            "Keep continuous ambient motion (gentle wave oscillation, falling droplets with ripples, rotating 3D-shaded polygons) instead of static cards.",
+        ],
+    },
     "recommended_workflow": [
         "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
@@ -1853,12 +1897,12 @@ async def api_publish_all(reel_id: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities: smart-hybrid template, 16 Remotion motionOverlays snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json schema guide.",
+        "description": "Get full server capabilities: smart-hybrid & paper-3d-motion templates, 16 Remotion motionOverlays snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json schema guide.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "list_templates",
-        "description": "List the Smart Hybrid template and available server snippets & fonts.",
+        "description": "List available templates (smart-hybrid, paper-3d-motion) and server snippets & fonts.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
