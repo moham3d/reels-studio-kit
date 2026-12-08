@@ -486,9 +486,10 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     if plan:
         audio_asset = str((plan.get("audioTrack") or {}).get("asset") or "").replace("\\", "/")
+        vo_bgm_path = os.path.join(ctx["work_dir"], "brolls", "vo_bgm.wav")
+        vo_bgm_exists = os.path.isfile(vo_bgm_path) and os.path.getsize(vo_bgm_path) > 0
         if audio_asset.endswith("vo_bgm.wav"):
-            vo_bgm_path = os.path.join(ctx["work_dir"], "brolls", "vo_bgm.wav")
-            if not os.path.isfile(vo_bgm_path) or os.path.getsize(vo_bgm_path) <= 0:
+            if not vo_bgm_exists:
                 _check(
                     checks, "bgm_mix_file", "fail",
                     "edit_plan audioTrack.asset points to vo_bgm.wav, but work/brolls/vo_bgm.wav does not exist on disk.",
@@ -505,6 +506,13 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             else:
                 _check(checks, "bgm_mix", "pass", "work/brolls/vo_bgm.wav exists and is in sync with vo.*.",
                        reason_code="BGM_MIXED_OK")
+        elif vo_bgm_exists:
+            _check(
+                checks, "bgm_mix_plan", "fail",
+                f"work/brolls/vo_bgm.wav exists on disk, but edit_plan audioTrack.asset is '{audio_asset or 'missing'}' (expected brolls/vo_bgm.wav).",
+                {"audio_asset": audio_asset, "vo_bgm_path": vo_bgm_path},
+                reason_code="BGM_NOT_IN_PLAN",
+            )
 
     # Audio
     if vo and final:

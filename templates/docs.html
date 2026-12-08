@@ -263,7 +263,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="ai" data-doc-section>
         <h2>Flow Cover/Post &amp; review</h2>
-        <p>The pre-render reviewer runs free deterministic checks (0 tokens), returning structured <code>reason_codes</code> (such as <code>AUDIO_OUT_OF_SYNC</code>, <code>BGM_FILE_MISSING</code>, <code>BGM_OUT_OF_SYNC</code>, <code>MISSING_HYPERFRAMES</code>, <code>VISUAL_GAP_TOO_LONG</code> for VO speech-span gaps &gt; 7s) and honoring an explicit <code>style_override</code> in <code>edit_plan.json</code> for intentional minimalist renders. Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
+        <p>The pre-render reviewer runs free deterministic checks (0 tokens), returning structured <code>reason_codes</code> (such as <code>AUDIO_OUT_OF_SYNC</code>, <code>BGM_NOT_IN_PLAN</code>, <code>BGM_FILE_MISSING</code>, <code>BGM_OUT_OF_SYNC</code>, <code>MISSING_HYPERFRAMES</code>, <code>VISUAL_GAP_TOO_LONG</code> for VO speech-span gaps &gt; 7s) and honoring an explicit <code>style_override</code> in <code>edit_plan.json</code> for intentional minimalist renders. Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
 
         <div class="endpoint-group">
           <h3>Background queue &amp; cancellation</h3>

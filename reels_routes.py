@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -1265,13 +1266,52 @@ async def api_update_reel(reel_id: str, request: Request):
             f.write(str(body["thumb_prompt_text"]))
 
     saved = _save_meta(slug, meta)
+    if ("bgm_track" in body or "bgm_offset_sec" in body) and _find_asset(rdir, "vo", VOICE_EXTS):
+        sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
+        saved["audio_sync"] = sync_info
     saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
     saved["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
     return saved
 
 
+def _set_plan_audio_track(proj_dir: str, asset_rel: str) -> bool:
+    """Atomically set audioTrack.asset in work/edit_plan.json if it exists."""
+    work_dir = os.path.join(proj_dir, "work")
+    plan_path = os.path.join(work_dir, "edit_plan.json")
+    if not os.path.isfile(plan_path):
+        return False
+    try:
+        with open(plan_path, "r", encoding="utf-8") as f:
+            plan = json.load(f)
+        if not isinstance(plan, dict):
+            return False
+    except Exception:
+        return False
+
+    audio_track = plan.get("audioTrack")
+    if not isinstance(audio_track, dict):
+        audio_track = {}
+        plan["audioTrack"] = audio_track
+    if audio_track.get("asset") == asset_rel:
+        return False
+    audio_track["asset"] = asset_rel
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".edit_plan_", suffix=".json", dir=work_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(plan, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, plan_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return True
+
+
 def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
-    """Normalize & pad data/reels/{slug}/vo.* into work/brolls/vo.wav (and mix vo_bgm.wav if bgm_track is set)."""
+    """Normalize & pad data/reels/{slug}/vo.* into work/brolls/vo.wav, mix vo_bgm.wav if bgm_track is set, and sync edit_plan audioTrack."""
     rdir = _reel_dir(slug)
     vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
     if not vo_src_name:
@@ -1298,12 +1338,12 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
     meta = _load_meta(slug)
     bgm_name = str(meta.get("bgm_track") or "").strip()
     bgm_path = os.path.join(BGM_DIR, os.path.basename(bgm_name)) if bgm_name else ""
+    vo_bgm_dst = os.path.join(brolls_dir, "vo_bgm.wav")
     if bgm_name and os.path.isfile(bgm_path):
         try:
             offset = max(0.0, float(meta.get("bgm_offset_sec") or 0))
         except Exception:
             offset = 0.0
-        vo_bgm_dst = os.path.join(brolls_dir, "vo_bgm.wav")
         mix = subprocess.run(
             [
                 ffmpeg, "-y",
@@ -1314,8 +1354,21 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
             ],
             capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
         )
-        if mix.returncode == 0 and os.path.isfile(vo_bgm_dst):
-            out["vo_bgm_wav"] = vo_bgm_dst
+        if mix.returncode != 0 or not os.path.isfile(vo_bgm_dst):
+            raise RuntimeError(f"Failed to mix BGM into work/brolls/vo_bgm.wav: {(mix.stderr or '')[-300:]}")
+        updated = _set_plan_audio_track(proj_dir, "brolls/vo_bgm.wav")
+        out["vo_bgm_wav"] = vo_bgm_dst
+        out["audio_track_asset"] = "brolls/vo_bgm.wav"
+        out["edit_plan_updated"] = updated
+    elif not bgm_name:
+        if os.path.isfile(vo_bgm_dst):
+            try:
+                os.remove(vo_bgm_dst)
+            except OSError:
+                pass
+        updated = _set_plan_audio_track(proj_dir, "brolls/vo.wav")
+        out["audio_track_asset"] = "brolls/vo.wav"
+        out["edit_plan_updated"] = updated
 
     try:
         pr = subprocess.run(
@@ -1568,6 +1621,12 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
             status_code=400,
             media_type="application/json",
         )
+
+    vo_bgm_file = os.path.join(work_dir, "brolls", "vo_bgm.wav")
+    if os.path.isfile(vo_bgm_file) and os.path.getsize(vo_bgm_file) > 0:
+        if not isinstance(plan_obj.get("audioTrack"), dict):
+            plan_obj["audioTrack"] = {}
+        plan_obj["audioTrack"]["asset"] = "brolls/vo_bgm.wav"
 
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
@@ -2152,6 +2211,12 @@ def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
     _ensure_brolls_symlink(proj_dir)
+    vo_bgm_file = os.path.join(work_dir, "brolls", "vo_bgm.wav")
+    if os.path.isfile(vo_bgm_file) and os.path.getsize(vo_bgm_file) > 0:
+        if not isinstance(plan_obj.get("audioTrack"), dict):
+            plan_obj["audioTrack"] = {}
+        plan_obj["audioTrack"]["asset"] = "brolls/vo_bgm.wav"
+
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
         shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
@@ -2208,6 +2273,8 @@ def _mcp_create_reel(args: dict) -> dict:
         existing["status"] = ""  # recompute from assets
 
     saved = _save_meta(slug, existing)
+    if ("bgm_track" in args or "bgm_offset_sec" in args) and _find_asset(rdir, "vo", VOICE_EXTS):
+        _sync_vo_to_viedit(slug)
     return {"status": "ok", "reel_id": slug, "page_url": f"/reels/{slug}", "reel": saved}
 
 
