@@ -131,15 +131,6 @@ def _silence_stats(path: Optional[str]) -> Dict[str, Any]:
     }
 
 
-def _make_contact_sheet(source: Optional[str], out_path: str, duration: float) -> Optional[str]:
-    if not source or not os.path.isfile(source):
-        return None
-    try:
-        return copy_motion._contact_sheet(source, out_path, max(duration, 1.0)) or None
-    except Exception:
-        return None
-
-
 def _image_dimensions(path: Optional[str]) -> Dict[str, Any]:
     if not path or not os.path.isfile(path):
         return {}
