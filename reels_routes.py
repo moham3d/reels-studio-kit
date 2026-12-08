@@ -1646,13 +1646,7 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     slug = _sanitize_reel_id(reel_id)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    brolls_dir = _ensure_brolls_symlink(proj_dir)
-    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
-    vo_dst = os.path.join(brolls_dir, "vo.wav")
-    if vo_src_name:
-        vo_src = os.path.join(rdir, vo_src_name)
-        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
-            await asyncio.to_thread(_sync_vo_to_viedit, slug)
+    _ensure_brolls_symlink(proj_dir)
 
     content_type = (request.headers.get("content-type") or "").lower()
     raw_bytes: bytes = b""
@@ -2262,13 +2256,7 @@ MCP_TOOLS_SPEC = [
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    brolls_dir = _ensure_brolls_symlink(proj_dir)
-    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
-    vo_dst = os.path.join(brolls_dir, "vo.wav")
-    if vo_src_name:
-        vo_src = os.path.join(rdir, vo_src_name)
-        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
-            await asyncio.to_thread(_sync_vo_to_viedit, slug)
+    _ensure_brolls_symlink(proj_dir)
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
         shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
