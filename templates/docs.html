@@ -92,7 +92,7 @@
         <a href="#endpoints">Endpoints</a>
         <a href="#presets">Presets &amp; workflow</a>
         <a href="#publishing">Publishing rules</a>
-        <a href="#ai">Copy Motion &amp; review</a>
+        <a href="#ai">Flow &amp; review</a>
         <a href="#mcp">MCP &amp; OAuth</a>
         <a href="#playbook">Playbook</a>
       </nav>
@@ -262,8 +262,8 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
       </section>
 
       <section id="ai" data-doc-section>
-        <h2>Copy Motion, Flow &amp; review</h2>
-        <p>Copy Motion at <code>/reels/copy-motion</code> extracts reference scenes and transcripts locally with 0 tokens. The pre-render reviewer runs free deterministic checks, while Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images can be generated via Google Flow (CDP 9223) right from the reel detail page.</p>
+        <h2>Flow Cover/Post &amp; review</h2>
+        <p>The pre-render reviewer runs free deterministic checks (0 tokens). Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
 
         <div class="endpoint-group">
           <h3>Flow cover &amp; post generation</h3>
@@ -279,20 +279,8 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         </div>
 
         <div class="endpoint-group">
-          <h3>Copy Motion</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
-              <tbody>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs</code></td><td data-label="Purpose">Upload or URL reference + rights confirmation; starts analysis.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}</code></td><td data-label="Purpose">Stage, progress, transcript, analysis, rewrite.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/contact-sheet</code></td><td data-label="Purpose">Protected reference contact sheet.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/rewrite</code></td><td data-label="Purpose">Regenerate the original rewrite.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}/create</code></td><td data-label="Purpose">Create a draft reel or an <code>edit_plan.copy.json</code>.</td></tr>
-                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/copy-motion/jobs/{job_id}</code></td><td data-label="Purpose">Discard the reference and its temporary files.</td></tr>
-              </tbody>
-            </table>
-          </div>
+          <h3>Caption &amp; cover templates</h3>
+          <p><code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code> return video templates (<code>smart-hybrid</code>, <code>paper-3d-motion</code>), <code>caption_templates</code> (<code>cairo_bottom_pop</code>, <code>editorial_inline_no_box</code>, <code>paper_tarot_serif</code>, <code>science_clean_shadow</code>, <code>neon_high_impact</code>, <code>boxed_documentary</code>), and <code>cover_prompt_templates</code> (including <code>tarot-parchment</code> and <code>tarot-post-16x9</code> drawn in color on aged parchment <code>#EADBC0</code>).</p>
         </div>
 
         <div class="endpoint-group">
@@ -308,7 +296,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
             </table>
           </div>
         </div>
-        <div class="callout"><strong>Rights &amp; limits.</strong> Copy Motion accepts public YouTube/TikTok URLs and uploads up to 180s / 250 MB; it never bypasses logins, cookies, or DRM. It rewrites the idea; never republish the reference's script, audio, or visuals verbatim.</div>
+        <div class="callout"><strong>Zero-token design.</strong> Review uses free deterministic checks; qualitative review, scriptwriting, and EditPlan design are handled by your external agent over MCP/REST.</div>
       </section>
 
       <section id="mcp" data-doc-section>

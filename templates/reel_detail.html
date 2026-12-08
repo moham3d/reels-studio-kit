@@ -302,7 +302,11 @@
             <label for="f_caption_style">Caption style</label>
             <select class="select" id="f_caption_style">
               <option value="cairo_bottom_pop">Cairo bottom pop</option>
-              <option value="editorial_inline_no_box">Editorial inline</option>
+              <option value="editorial_inline_no_box">Editorial parchment inline</option>
+              <option value="paper_tarot_serif">Tarot ink &amp; crimson (Amiri)</option>
+              <option value="science_clean_shadow">Science clean shadow (IBM Plex)</option>
+              <option value="neon_high_impact">Bold hook neon (Lalezar)</option>
+              <option value="boxed_documentary">Documentary boxed (Markazi)</option>
               <option value="none">No burned-in captions</option>
             </select>
           </div>
@@ -367,7 +371,11 @@
         <div class="field" style="margin-top:12px">
           <div class="copy-row">
             <label for="f_thumb_prompt">Thumbnail prompt (thumb_prompt.txt)</label>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <select class="select" id="f_cover_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Cover prompt template">
+                <option value="tarot-parchment">Tarot Card on Parchment (9:16)</option>
+              </select>
+              <button class="btn btn--ghost btn--sm" type="button" data-action="apply-cover-preset">Apply template</button>
               <button class="btn btn--sm" type="button" data-action="generate-cover">Generate cover (Flow)</button>
               <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_thumb_prompt">
                 <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
@@ -381,7 +389,11 @@
         <div class="field" style="margin-top:12px">
           <div class="copy-row">
             <label for="f_post_prompt">Post image prompt</label>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <select class="select" id="f_post_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Post prompt template">
+                <option value="tarot-post-16x9">Tarot Parchment Post (16:9)</option>
+              </select>
+              <button class="btn btn--ghost btn--sm" type="button" data-action="apply-post-preset">Apply template</button>
               <button class="btn btn--sm" type="button" data-action="generate-post">Generate post (Flow)</button>
               <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_post_prompt">
                 <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
@@ -791,7 +803,23 @@
         App.apiFetch("/reels/api/bgm").then(function (r) { return r.json(); })
       ]);
       var templates = (results[0] && results[0].templates) || [];
+      var coverPresets = (results[0] && results[0].cover_prompt_templates) || [];
       var tracks = (results[1] && results[1].tracks) || [];
+      state.coverPresets = coverPresets;
+      var cSel = $("f_cover_preset");
+      var pSel = $("f_post_preset");
+      if (cSel && coverPresets.length) {
+        cSel.replaceChildren();
+        coverPresets.filter(function (p) { return p.kind !== "post"; }).forEach(function (p) {
+          cSel.appendChild(new Option(p.name || p.id, p.id));
+        });
+      }
+      if (pSel && coverPresets.length) {
+        pSel.replaceChildren();
+        coverPresets.filter(function (p) { return p.kind === "post" || p.kind === "both"; }).forEach(function (p) {
+          pSel.appendChild(new Option(p.name || p.id, p.id));
+        });
+      }
       var tSel = $("f_template");
       var currentTemplate = tSel.value;
       tSel.replaceChildren(new Option("Choose at runtime", ""));
@@ -1053,6 +1081,25 @@
     }
   }
 
+  function applyPromptPreset(kind) {
+    var isCover = kind === "cover";
+    var presetId = $(isCover ? "f_cover_preset" : "f_post_preset").value;
+    var list = state.coverPresets || [];
+    var found = list.find(function (p) { return p.id === presetId; });
+    if (!found) return;
+    var title = ($("f_title").value || reelId || "").trim();
+    var h1 = ($("f_hook1").value || title || "اكتشف الحقيقة").trim();
+    var h2 = ($("f_hook2").value || "").trim();
+    var filled = String(found.prompt_template || "")
+      .replace(/\{title\}/g, title)
+      .replace(/\{hook_line1\}/g, h1)
+      .replace(/\{hook_line2\}/g, h2);
+    var target = $(isCover ? "f_thumb_prompt" : "f_post_prompt");
+    target.value = filled;
+    markDirty();
+    App.toast("Prompt template applied — click Save or Generate", "ok");
+  }
+
   async function generateFlowAsset(kind) {
     var isCover = kind === "cover";
     var endpoint = isCover ? "/generate-cover" : "/generate-post";
@@ -1305,6 +1352,8 @@
         if (action === "render") { event.preventDefault(); renderReel(false); return; }
         if (action === "render-force") { event.preventDefault(); renderReel(true); return; }
         if (action === "run-review") { event.preventDefault(); runReview(); return; }
+        if (action === "apply-cover-preset") { event.preventDefault(); applyPromptPreset("cover"); return; }
+        if (action === "apply-post-preset") { event.preventDefault(); applyPromptPreset("post"); return; }
         if (action === "generate-cover") { event.preventDefault(); generateFlowAsset("cover"); return; }
         if (action === "generate-post") { event.preventDefault(); generateFlowAsset("post"); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }

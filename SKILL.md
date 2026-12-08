@@ -91,35 +91,26 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 ## 4. Remote MCP & OAuth
 
 - **Endpoint:** `https://app.digitexc.com/reels/mcp` (local `http://127.0.0.1:8000/reels/mcp`). POST-only Streamable HTTP; a client probing the optional GET SSE stream receives `405 Allow: POST`.
-- **Tools:** `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`, `generate_voiceover`. `create_reel` writes text/metadata only; upload binary media via `POST /reels/api/{reel_id}/upload`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true`; a `needs_changes` verdict returns a 409-style error with the modification plan.
+- **Tools:** `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`. `create_reel` writes text/metadata only; upload binary media via `POST /reels/api/{reel_id}/upload`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true`; a `needs_changes` verdict returns a 409-style error.
 - **Auth:** send `X-Api-Key: $REELS_API_KEY` (or `Authorization: Bearer $REELS_API_KEY`). OAuth-only clients such as the Gemini app discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, self-register at `POST /oauth/register`, and approve the consent page with `REELS_OAUTH_PASSWORD` (falling back to `REELS_API_KEY`). Refresh tokens are returned unchanged.
 - **Hermes:** registered as the `reels-studio` MCP server with header auth; its tools appear as `mcp__reels-studio__<tool>`.
 - **UI:** the studio UI is English-only; Arabic reel content is rendered RTL via `dir="auto"`. `/reels/docs` is the public UI/API guide.
 
 ---
 
-## 5. Copy Motion (reference → original draft)
+## 5. Templates, Caption Presets & Flow Cover/Post Generation
 
-Use `/reels/copy-motion` (or `POST /reels/api/copy-motion/jobs`) when the brief supplies a YouTube/TikTok reference or an uploaded video.
+- **Video templates (`GET /reels/api/templates`):** `smart-hybrid` and `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows over `#EADBC0` parchment).
+- **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (`amiri` + `#DC2626` crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
+- **Cover & post prompt templates (`cover_prompt_templates`):** includes `tarot-parchment` (9:16 colored tarot illustration on parchment `#EADBC0` for `paper-3d-motion`) and `tarot-post-16x9`.
+- **Flow media endpoints:** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) to save `cover_bg.jpg` + `thumb.jpg` and `post.jpg`.
 
-- **Rights:** confirm the reference is yours or permitted; never republish its script, audio, or visuals verbatim.
-- **Pipeline:** upload/URL → `yt-dlp` (URL) → `ffprobe` → Whisper transcript → scene/contact-sheet analysis → vision/text provider brief → **original rewrite** → draft reel + `edit_plan.json`.
-- **Output:** a draft in `data/reels/<slug>/` with `script.txt`, `thumb_prompt.txt`, `copy_analysis.json`, `copy_rewrite.json`, and a Viedit project with `work/edit_plan.json`. The draft has **no voiceover**; generate/record the VO and align captions before rendering.
-- **Voiceover:** after creating the draft, call `POST /reels/api/{reel_id}/voiceover` (or MCP `generate_voiceover`) with the edited `text` to generate an ElevenLabs VO. It saves `vo.mp3`, creates `work/brolls/vo.wav` with a 0.15s lead-in, and sets the plan's `audioTrack`. Use `force: true` to replace an existing VO.
-- **Limits:** public YouTube/TikTok URLs only, max 180s / 250 MB, no login/cookie/DRM bypass. Upload is the reliable fallback when a platform blocks downloads.
-- **Rewrite:** the reference transcript is untrusted data. Do not quote it; produce a new script in the target language/tone.
+---
 
-## 6. AI provider settings
+## 6. Deterministic Pre-Render Review Gate (0 Tokens, MANDATORY before render)
 
-- `/reels/settings` manages providers and roles. Start with **DeepSeek** for text and **Gemini** for vision (the role can also point at a vision-capable DeepSeek/OpenAI-compatible model).
-- Keys are server-side (`data/ai_providers.json`, 0600); never return, log, or commit them. A blank key on update preserves the existing key.
-- If no provider is configured, Copy Motion and the qualitative review degrade to deterministic checks; the task UI links to Settings.
-- **Audio / ElevenLabs:** `/reels/settings` also manages the ElevenLabs key, default voice, model, and language (voice list + test sample). `POST /reels/api/{reel_id}/voiceover` uses the existing viedit TTS suite. Keys can come from the 0600 studio store or `ELEVENLABS_API_KEY` in `.env`; never return or commit them.
-
-## 7. Pre-render review gate (MANDATORY before render)
-
-- Call `POST /reels/api/{reel_id}/review` or MCP `review_reel` before rendering, or simply call `POST /reels/api/{reel_id}/render`; it runs the review first by default.
-- The reviewer reads metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields, and copy provenance. It returns `ok` or `needs_changes` plus checks and a modification plan.
-- On `needs_changes`, the render returns **HTTP 409** with the review. Apply the plan, rerun the review, and only then render. Use `force: true` only with explicit user approval.
+- Call `POST /reels/api/{reel_id}/review` or MCP `review_reel` before rendering, or simply call `POST /reels/api/{reel_id}/render`; it runs deterministic checks first by default (`model: "deterministic"`).
+- The reviewer checks metadata, script, VO/final media facts, thumbnail aspect, Brolls/overlays/hyperframes refs, caption timings, and publishing fields. Qualitative review is handled by the external agent.
+- On `needs_changes`, the render returns **HTTP 409** with the review. Fix the failing checks, rerun the review, and only then render. Use `force: true` only with explicit user approval.
 - `review: "skip"` exists for emergencies; do not use it silently.
 - Results are stored at `data/reels/<slug>/review.json` and shown in the reel detail Review panel.

@@ -202,21 +202,15 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 # tools/call: review_reel { "reel_id": "..." }
 ```
 
-- The reviewer reads the reel folder (metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields, Copy Motion provenance) and runs deterministic checks plus a tool-less DeepSeek/Gemini review. Results are stored in `data/reels/{reel_id}/review.json`.
-- `POST /reels/api/{reel_id}/render` runs the review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with `review` (checks + modification plan).
-- Apply the modification plan, rerun the review, and only then render. `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently. The reel detail page shows the Review panel and a “Render anyway” action.
-- If no AI provider is configured, the reviewer still returns deterministic findings; the task UI links to `/reels/settings`.
+- The reviewer reads the reel folder (metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields) and runs **zero-token deterministic checks** (`model: "deterministic"`). Results are stored in `data/reels/{reel_id}/review.json`. Qualitative script/design review is handled directly by the external agent.
+- `POST /reels/api/{reel_id}/render` runs the deterministic review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with `review` (checks).
+- Fix any failing checks, rerun the review, and only then render. `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently.
 
-## 7c. Copy Motion (reference → original draft)
+## 7c. Paper-Cut 2.5D, Caption Templates & Tarot Cover Presets
 
-Use `/reels/copy-motion` (or `POST /reels/api/copy-motion/jobs`) when a reference video or URL is available:
-
-1. Confirm rights. Only public YouTube/TikTok URLs are accepted; no login/cookies/DRM bypass. Limits: 180s / 250 MB. Upload is the reliable fallback.
-2. The job downloads (`yt-dlp`), probes (`ffprobe`), transcribes (`whisper` CLI), detects cuts, builds a contact sheet, asks the vision/text provider for a reference brief, then the text provider for an **original rewrite**.
-3. Review the brief and edit the rewrite in the page, then create a draft reel. New drafts get `script.txt`, `thumb_prompt.txt`, `copy_analysis.json`, `copy_rewrite.json`, and a Viedit project with `work/edit_plan.json`; an existing reel gets `edit_plan.copy.json` and is not overwritten.
-4. **Voiceover:** generate it from the edited script with `POST /reels/api/{reel_id}/voiceover` (or MCP `generate_voiceover`). The endpoint uses the configured ElevenLabs voice, saves `data/reels/{reel_id}/vo.mp3`, creates `work/brolls/vo.wav` with a 0.15s lead-in, and sets `edit_plan.audioTrack`. Use `force: true` only to replace an existing VO.
-5. The draft has no Brolls/art yet. Generate/record the VO, align captions to the tightened speech timeline, add Brolls/art, run the review gate, then render.
-6. Never reproduce the reference's wording, audio, or visuals verbatim. The draft plan and review flag high overlap.
+- **Video templates (`GET /reels/api/templates`):** `smart-hybrid` (multi-engine) and **`paper-3d-motion`** (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows and continuous ambient motion over warm parchment `#EADBC0`).
+- **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (Amiri + crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
+- **Cover & post prompt templates (`cover_prompt_templates`):** includes **`tarot-parchment`** (9:16 colored ink & watercolor tarot card on `#EADBC0` parchment for `paper-3d-motion`) and **`tarot-post-16x9`**, triggerable from the reel detail page or `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` (Google Flow over CDP `9223`).
 
 ## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
 - **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.

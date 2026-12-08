@@ -74,7 +74,7 @@ Each reel is a folder at `REELS_DATA_DIR/<slug>/` (default `./data/reels`) conta
 
 ### Remote MCP
 
-`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`, `generate_voiceover`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true` to render despite a failed review. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
+`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true` to render despite a failed review. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
 
 ### OAuth (`reels_oauth.py`)
 
@@ -87,13 +87,12 @@ The consumer Gemini app (and other OAuth-only MCP clients) cannot use static API
 - State is hashed and persisted to `REELS_OAUTH_STORE` (default `data/oauth/oauth_store.json`, mode 0600); the implementation assumes one server process.
 - OAuth tokens are only usable on `/reels/mcp`; tool execution still goes through the same internal functions as the REST API.
 
-### AI providers, Copy Motion & pre-render review
+### Zero-Token Review, Templates & Flow Media
 
-- **Providers** (`ai_providers.py`): the `/reels/settings` page manages providers and the `text`/`vision` roles. State lives in `data/ai_providers.json` (0600, gitignored); keys are never returned to the browser. Presets cover DeepSeek, Gemini, OpenAI, OpenRouter, SubQ, and custom OpenAI-compatible endpoints. Requests use `httpx` only (no SDK). Gemini uses `x-goog-api-key`; OpenAI-compatible providers use Bearer auth. JSON output is validated/retried locally.
-- **Copy Motion** (`copy_motion.py`): `/reels/copy-motion` accepts an upload or a public YouTube/TikTok URL (rights confirmation required), downloads with `yt-dlp`, probes with `ffprobe`, transcribes with the host `whisper` CLI (`small`/`tiny`), runs scene detection + a contact sheet, asks the vision/text role for a reference brief, then the text role for an **original** rewrite. Jobs live in `data/copy_jobs/<id>` (0700, TTL cleanup) and are never served publicly. `POST /create` builds a draft reel + `edit_plan.json`; existing reels get `edit_plan.copy.json` and are never overwritten. Optional motion-copy overlays render in a background thread.
-- **Review** (`reel_review.py`): `POST/GET /reels/api/{reel_id}/review` and MCP `review_reel` run deterministic checks (metadata, assets, plan refs, caption timing, audio/video specs, cover, publishing, copy rights) plus a tool-less LLM review. Results are saved to `data/reels/<slug>/review.json` (0600). The render gate defaults to `review: "require"`; `needs_changes` returns **409** with the modification plan, and `{force:true}` overrides. Details are in the reel detail Review panel.
-- **ElevenLabs voiceover** (`audio_settings.py`): `/reels/settings` has an Audio/ElevenLabs card (key, default voice, model, language, voice list, test sample). `POST /reels/api/{reel_id}/voiceover` and MCP `generate_voiceover` run the existing `viedit elevenlabs-tts` CLI, save `data/reels/<slug>/vo.mp3`, create `work/brolls/vo.wav` with a 0.15s lead-in, and set `edit_plan.audioTrack` to `brolls/vo.wav` (`duckDuringSpeech: false`). Keys resolve from `data/audio_settings.json` (0600) → process env → root `.env` → `viedit/.env`; they are never returned.
-- **AI dependencies:** `install.sh` adds `yt-dlp` to the venv. Transcription uses the host `whisper` CLI (the venv does not import it); if Whisper is missing, URL/upload analysis fails with a clear error. `ffmpeg`/`ffprobe` are required.
+- **Review** (`reel_review.py`): `POST/GET /reels/api/{reel_id}/review` and MCP `review_reel` run zero-token deterministic checks (metadata, assets, plan refs, caption timing, audio/video specs, cover, publishing). Results are saved to `data/reels/<slug>/review.json` (0600). The render gate defaults to `review: "require"`; `needs_changes` returns **409**, and `{force:true}` overrides.
+- **Templates (`TEMPLATES_CATALOG`, `CAPTION_TEMPLATES`, `COVER_PROMPT_TEMPLATES`):** `smart-hybrid` and `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames over parchment `#EADBC0`), 6 caption presets (`cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif`, `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`), and 5 cover/post prompt presets including `tarot-parchment` & `tarot-post-16x9`.
+- **Flow Cover & Post (`flow_media.py`):** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) directly from `reel_detail.html`, saving `cover_bg.jpg` + `thumb.jpg` and `post.jpg` (stopping cleanly with `409` if sign-in/CAPTCHA is needed).
+- *(Removed: `ai_providers.py`, `audio_settings.py`, `copy_motion.py`, `/reels/settings`, and `/reels/copy-motion` to eliminate in-system AI token burn and privacy risks.)*
 
 ### Studio UI (`templates/` + `/reels/ui/*`)
 
@@ -113,16 +112,14 @@ Rules:
 
 ### Security hardening
 
-- `.env` is auto-restricted to `0600` at startup; `credentials/` is `0700` with `0600` files; `data/` is `0700`; `data/ai_providers.json`, `data/audio_settings.json`, and `data/oauth/oauth_store.json` are `0600`. None are tracked by git.
+- `.env` is auto-restricted to `0600` at startup; `credentials/` is `0700` with `0600` files; `data/` is `0700`; `data/oauth/oauth_store.json` is `0600`. None are tracked by git.
 - `server.py` refuses to start if `REELS_API_KEY` is empty or a template placeholder.
 - API/MCP auth: `X-Api-Key`, `Authorization: Bearer`, or raw `Authorization`. OAuth access tokens are accepted only on `/reels/mcp`. Protected media uses the signed session cookie from `POST /reels/api/session`; the API key is never accepted in a query string.
 - Rate limiting (`rate_limit.py`) is in-memory and single-process: failed auth is capped per IP, and expensive endpoints are capped per bucket. Limits reset on restart.
 - Uvicorn access logs mask secret-bearing query parameters (`_RedactQuerySecrets` in `server.py`), so a stale client that sends `?api_key=` does not leak the key into pm2 logs.
 - Media session cookie: `REELS_SESSION_TTL_SECONDS` (default 7 days) sets its lifetime; `REELS_COOKIE_SECURE=0|1` overrides the `Secure` flag, which otherwise defaults to off for localhost and on for public hosts. The HMAC key is derived from `REELS_API_KEY`, so rotating the API key invalidates every existing media session.
 - `_save_upload_file` enforces `REELS_MAX_UPLOAD_MB` (default 500) and raises `UploadTooLarge`; `server.py` maps it to HTTP 413.
-- `ai_providers.upsert_provider` refuses to change a saved provider's base URL unless the API key is re-entered, preventing stored-key redirection.
-- Scan git history before publishing: `git log --all -S<secret>` must be empty for every local key/token. The current history is clean.
-- Known residuals: the media session cookie is stateless and valid until expiry (sign out clears it); rate limits are per process, keyed on proxy-supplied client IP, and reset on restart; provider keys are plaintext at `0600`; OAuth DCR is open but rate-limited and redirect-restricted. Address these before multi-user or public-tenant deployment.
+- Known residuals: the media session cookie is stateless and valid until expiry (sign out clears it); rate limits are per process, keyed on proxy-supplied client IP, and reset on restart; OAuth DCR is open but rate-limited and redirect-restricted. Address these before multi-user or public-tenant deployment.
 
 ### Publishing
 
@@ -147,7 +144,4 @@ Rules:
 - Static single-segment GET routes under `/reels/` must be declared before `/reels/{reel_id}`, or the detail page shadows them — `/reels/docs` is declared early, and `/reels/mcp` has an early delegating stub for this reason.
 - Shared UI pages use `<!-- @shell -->` plus `class="shell"` on `<body>`; a page missing either renders without navigation/styles. The shell lives in `templates/ui/shell.html`.
 - OAuth consent uses `REELS_OAUTH_PASSWORD` (fallback `REELS_API_KEY`); `REELS_PUBLIC_BASE_URL` must match the public host or discovery metadata will advertise the wrong URLs. The OAuth store lives under `data/`, which is gitignored — back it up only if you care about keeping connectors linked across host rebuilds.
-- AI provider keys live in `data/ai_providers.json` (0600, gitignored). Never commit, log, or return them. A blank `api_key` in a settings update preserves the existing key.
-- Copy Motion jobs and reference files live in `data/copy_jobs/` (0700, TTL `REELS_COPY_TTL_DAYS`) and are never exposed publicly. URL ingestion requires a rights confirmation and never bypasses logins, cookies, or DRM.
-- The render gate runs the review by default. Agents must handle `409` + `review` (apply the modification plan) or explicitly pass `force: true`; do not force without user confirmation.
-- Voiceover generation replaces `vo.*` only with `force: true`; it writes `script.txt` when explicit text is passed and updates the plan `audioTrack`. It does not mix BGM; the audio protocol in `AGENT_PLAYBOOK.md` still applies for final polish.
+- The render gate runs deterministic review by default. Agents must handle `409` + `review` (fix failing checks) or explicitly pass `force: true`; do not force without user confirmation.

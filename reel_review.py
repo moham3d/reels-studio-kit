@@ -9,12 +9,14 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-import copy_motion
+FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
+FFPROBE = shutil.which("ffprobe") or "ffprobe"
 
 _lock = threading.RLock()
 
@@ -26,7 +28,10 @@ VALID_TEMPLATES = {
 }
 VALID_FONTS = {"cairo", "amiri", "tajawal", "ibm-plex", "changa", "lalezar", "playpen", "markazi", "system"}
 VALID_CAPTION_PRESETS = {"editorial", "word-pill", "boxed", "clean-shadow", "neon"}
-VALID_CAPTION_STYLES = {"cairo_bottom_pop", "editorial_inline_no_box", "none"}
+VALID_CAPTION_STYLES = {
+    "cairo_bottom_pop", "editorial_inline_no_box", "paper_tarot_serif",
+    "science_clean_shadow", "neon_high_impact", "boxed_documentary", "none",
+}
 VALID_LAYERS = {"background", "below-captions", "above-captions"}
 VALID_PLACEMENTS = {"top", "center", "bottom", "fullscreen"}
 
@@ -66,7 +71,31 @@ def _probe_safe(path: Optional[str]) -> Dict[str, Any]:
     if not path or not os.path.isfile(path):
         return {}
     try:
-        return copy_motion._probe(path)
+        proc = subprocess.run(
+            [FFPROBE, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", path],
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode != 0:
+            return {}
+        raw = json.loads(proc.stdout or "{}")
+        streams = raw.get("streams") or []
+        v = next((s for s in streams if s.get("codec_type") == "video"), {})
+        a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        fmt = raw.get("format") or {}
+        fps = 0.0
+        rate = str(v.get("r_frame_rate") or "")
+        if "/" in rate:
+            num, den = rate.split("/", 1)
+            if float(den or 0) > 0:
+                fps = round(float(num) / float(den), 2)
+        return {
+            "duration": round(float(fmt.get("duration") or 0), 2),
+            "size_bytes": os.path.getsize(path),
+            "width": int(v.get("width") or 0),
+            "height": int(v.get("height") or 0),
+            "fps": fps,
+            "has_audio": a is not None,
+        }
     except Exception:
         return {}
 
@@ -74,11 +103,11 @@ def _probe_safe(path: Optional[str]) -> Dict[str, Any]:
 def _silence_stats(path: Optional[str]) -> Dict[str, Any]:
     if not path or not os.path.isfile(path):
         return {}
-    proc = copy_motion._run([
-        copy_motion.FFMPEG, "-i", path,
+    proc = subprocess.run([
+        FFMPEG, "-i", path,
         "-af", "silencedetect=noise=-35dB:d=0.35",
         "-f", "null", "-",
-    ], timeout=180)
+    ], capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
     text = proc.stderr or ""
     starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", text)]
     ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", text)]

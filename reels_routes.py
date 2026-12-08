@@ -26,7 +26,6 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-import copy_motion
 import flow_media
 import rate_limit
 import reel_review
@@ -396,9 +395,9 @@ async def reels_settings_removed():
     return Response(content='{"error":"Settings page removed (zero-token mode)"}', status_code=404, media_type="application/json")
 
 
-@router.get("/reels/copy-motion", response_class=HTMLResponse)
-async def reels_copy_motion_page():
-    return _render_page("copy_motion.html")
+@router.get("/reels/copy-motion")
+async def reels_copy_motion_removed():
+    return Response(content='{"error":"Copy Motion has been removed"}', status_code=404, media_type="application/json")
 
 
 @router.get("/reels/ui/{file_name}")
@@ -975,29 +974,195 @@ SERVER_CAPABILITIES = {
         "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
         "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool})",
     },
-    "copy_motion": {
-        "page": "/reels/copy-motion",
-        "create_job": "POST /reels/api/copy-motion/jobs (multipart file or source_url + rights_confirmed)",
-        "job_status": "GET /reels/api/copy-motion/jobs/{job_id}",
-        "rewrite": "POST /reels/api/copy-motion/jobs/{job_id}/rewrite",
-        "create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
-        "limits": {"max_duration_sec": 180, "max_mb": 250, "ttl_days": 7},
-        "tools": ["yt-dlp", "ffmpeg/ffprobe", "whisper (0-token local extraction)"],
-        "rights_confirmation": "required; no login/cookies/DRM bypass",
-    },
     "pre_render_review": {
         "rest": "POST/GET /reels/api/{reel_id}/review",
         "mcp_tool": "review_reel",
         "mode": "deterministic (0 tokens; external agent handles qualitative review)",
         "render_gate": "POST /reels/api/{reel_id}/render defaults to review=require; needs_changes -> 409 + review; force=true overrides",
         "artifacts": "data/reels/{reel_id}/review.json (0600)",
-        "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing", "copy_rights"],
+        "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing"],
     },
     "flow_media": {
         "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> cover_bg.jpg + thumb.jpg)",
         "generate_post": "POST /reels/api/{reel_id}/generate-post (Google Flow over CDP 9223 -> post.jpg)",
     },
 }
+
+
+CAPTION_TEMPLATES = [
+    {
+        "id": "cairo_bottom_pop",
+        "name": "Cairo Bottom Pop",
+        "desc": "كابشن عربي عصري بكبسولة داكنة أسفل الشاشة مع تمييز ذهبي.",
+        "best_for": "smart-hybrid, dark/cinematic brolls",
+        "captionStyle": {
+            "font": "cairo",
+            "preset": "word-pill",
+            "animation": "pop",
+            "position": "bottom",
+            "fontSize": 52,
+            "textColor": "#FFFFFF",
+            "highlightColor": "#FACC15",
+            "backgroundColor": "rgba(10, 12, 18, 0.78)",
+        },
+    },
+    {
+        "id": "editorial_inline_no_box",
+        "name": "Editorial Parchment Inline",
+        "desc": "حبر داكن أنيق مباشرة على ورق البردي بدون صندوق خلفي مع تمييز طيني/قرمزي.",
+        "best_for": "paper-3d-motion, editorial parchment reels",
+        "captionStyle": {
+            "font": "tajawal",
+            "preset": "editorial",
+            "animation": "pop",
+            "position": "bottom",
+            "fontSize": 48,
+            "textColor": "#1F1812",
+            "highlightColor": "#8B3A2B",
+            "strokeColor": "#EADBC0",
+            "strokeWidth": 0,
+        },
+    },
+    {
+        "id": "paper_tarot_serif",
+        "name": "Tarot Ink & Crimson (Amiri)",
+        "desc": "خط أميري كلاسيكي على ورق البردي مع تمييز قرمزي — مثالي مع أغلفة التاروت وpaper-3d-motion.",
+        "best_for": "paper-3d-motion, tarot-parchment covers, history/science stories",
+        "captionStyle": {
+            "font": "amiri",
+            "preset": "editorial",
+            "animation": "fade",
+            "position": "bottom",
+            "fontSize": 50,
+            "textColor": "#1F1812",
+            "highlightColor": "#DC2626",
+            "strokeColor": "#EADBC0",
+            "strokeWidth": 0,
+        },
+    },
+    {
+        "id": "science_clean_shadow",
+        "name": "Science Clean Shadow (IBM Plex)",
+        "desc": "خط علمي واضح بظل نظيف وتمييز سماوي للأرقام والحقائق.",
+        "best_for": "Science & medical explainers over visuals",
+        "captionStyle": {
+            "font": "ibm-plex",
+            "preset": "clean-shadow",
+            "animation": "slide-up",
+            "position": "bottom",
+            "fontSize": 48,
+            "textColor": "#FFFFFF",
+            "highlightColor": "#38BDF8",
+            "strokeColor": "rgba(0, 0, 0, 0.85)",
+            "strokeWidth": 2,
+        },
+    },
+    {
+        "id": "neon_high_impact",
+        "name": "Bold Hook Neon (Lalezar)",
+        "desc": "خط ثقيل عالي التأثير في المنتصف بوهج ذهبي للهوك السريع.",
+        "best_for": "Fast hooks & dramatic reveals",
+        "captionStyle": {
+            "font": "lalezar",
+            "preset": "neon",
+            "animation": "bounce",
+            "position": "center",
+            "fontSize": 58,
+            "textColor": "#FFFFFF",
+            "highlightColor": "#FACC15",
+            "strokeColor": "rgba(0, 0, 0, 0.9)",
+            "strokeWidth": 2,
+        },
+    },
+    {
+        "id": "boxed_documentary",
+        "name": "Documentary Boxed (Markazi)",
+        "desc": "صندوق داكن دافئ مع خط مركزي وثائقي واضح.",
+        "best_for": "16:9 & 9:16 documentaries",
+        "captionStyle": {
+            "font": "markazi",
+            "preset": "boxed",
+            "animation": "fade",
+            "position": "bottom",
+            "fontSize": 52,
+            "textColor": "#F8FAFC",
+            "highlightColor": "#F59E0B",
+            "backgroundColor": "rgba(24, 20, 16, 0.84)",
+        },
+    },
+]
+
+COVER_PROMPT_TEMPLATES = [
+    {
+        "id": "tarot-parchment",
+        "name": "Tarot Card on Parchment (9:16 · paper-3d-motion)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "paper-3d-motion",
+        "desc": "كارت تاروت مرسوم بالألوان والحبر على نفس ورق البردي الدافئ (#EADBC0) بإطار مزخرف وظلال 2.5D.",
+        "prompt_template": (
+            "Vertical 9:16 vintage tarot card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
+            "ornate double-line tarot border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
+            "In the center, a symbolic, vivid colored editorial illustration representing: {title}. "
+            "Top ornate parchment ribbon reading \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline, "
+            "and a clean lower ribbon reading \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no watermark."
+        ),
+    },
+    {
+        "id": "tarot-post-16x9",
+        "name": "Tarot Parchment Post (16:9 · Teaser)",
+        "kind": "post",
+        "aspect_ratio": "16:9",
+        "recommended_template": "paper-3d-motion",
+        "desc": "بوست تشويقي أفقي 16:9 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0).",
+        "prompt_template": (
+            "Landscape 16:9 editorial tarot-card diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
+            "with a classic double-line tarot frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Bold Arabic headline on the left: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
+            "High contrast, archival paper grain, no watermark, no clutter."
+        ),
+    },
+    {
+        "id": "macro-crystal-parchment",
+        "name": "Macro Realistic + Parchment Border (9:16)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "smart-hybrid",
+        "desc": "لقطة ماكرو واقعية عالية التباين مؤطرة بحافة ورقية مع نص عربي عريض في الثلث العلوي.",
+        "prompt_template": (
+            "Vertical 9:16 documentary thumbnail framed with a subtle hand-drawn ink border and distressed parchment margin (#EADBC0). "
+            "Dramatic macro photograph representing {title}, moody natural lighting, crisp specular highlights and depth. "
+            "Large bold Arabic text in the upper third: \"{hook_line1}\" in thick white letters with a dark outline, and a smaller second line below: \"{hook_line2}\". "
+            "High contrast, no watermark, no clutter."
+        ),
+    },
+    {
+        "id": "dramatic-period-poster",
+        "name": "Dramatic Period Illustration (9:16)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "smart-hybrid",
+        "desc": "رسم تاريخي/وثائقي درامي بإضاءة جانبية قوية وتدرج ذهبي.",
+        "prompt_template": (
+            "Vertical 9:16 hyper-realistic period documentary illustration depicting {title}, desaturated sepia-and-teal cinematic grade, dramatic rim light, atmospheric depth. "
+            "Large bold Arabic hook text at the top: \"{hook_line1}\" in thick golden-white letters with dark shadow, and second line: \"{hook_line2}\". "
+            "No watermark."
+        ),
+    },
+    {
+        "id": "minimal-editorial-diagram",
+        "name": "Colored Ink Diagram on Paper (9:16 / 16:9)",
+        "kind": "both",
+        "aspect_ratio": "9:16",
+        "recommended_template": "paper-3d-motion",
+        "desc": "رسم توضيحي علمي ملون بالحبر وألوان مائية على ورق البردي مع ظلال خفيفة.",
+        "prompt_template": (
+            "Editorial colored ink and watercolor scientific illustration on warm textured parchment paper (#EADBC0) with soft 2.5D paper-cut shadows explaining {title}. "
+            "Clean terracotta (#8B3A2B) and ocean blue (#2A5775) accents, bold Arabic title \"{hook_line1}\" and subtitle \"{hook_line2}\" at the top. "
+            "Crisp, uncluttered, no watermark."
+        ),
+    },
+]
 
 
 ART_STYLES = {
@@ -1012,7 +1177,11 @@ ART_STYLES = {
 
 @router.get("/reels/api/templates")
 async def api_list_templates():
-    return {"templates": TEMPLATES_CATALOG}
+    return {
+        "templates": TEMPLATES_CATALOG,
+        "caption_templates": CAPTION_TEMPLATES,
+        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
+    }
 
 
 @router.get("/reels/api/capabilities")
@@ -1024,6 +1193,8 @@ async def api_server_capabilities():
         "art_styles": ART_STYLES,
         "bgm_tracks": bgm,
         "installed_fonts": _list_fonts_catalog(),
+        "caption_templates": CAPTION_TEMPLATES,
+        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
         "templates_and_snippets": TEMPLATES_CATALOG,
     }
 
@@ -1050,9 +1221,6 @@ async def api_system_manifest():
             "get_reel_review": "GET /reels/api/{reel_id}/review",
             "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
             "generate_post": "POST /reels/api/{reel_id}/generate-post",
-            "copy_motion_jobs": "POST /reels/api/copy-motion/jobs",
-            "copy_motion_job": "GET /reels/api/copy-motion/jobs/{job_id}",
-            "copy_motion_create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
             "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
             "list_templates": "GET /reels/api/templates",
             "capabilities": "GET /reels/api/capabilities",
@@ -1097,117 +1265,6 @@ async def api_system_manifest():
             "fallback": "keep existing thumb.jpg when cover_mode=keep",
         },
     }
-
-
-# ---------- Copy Motion (0-token local extraction) ----------
-
-def _copy_error(exc: Exception) -> Response:
-    if isinstance(exc, FileNotFoundError):
-        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
-    if isinstance(exc, ValueError):
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-    return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
-
-
-@router.post("/reels/api/copy-motion/jobs")
-async def api_copy_motion_create_job(
-    request: Request,
-    rights_confirmed: str = Form(""),
-    source_url: str = Form(""),
-    format: str = Form("reel"),
-    language: str = Form("ar"),
-    tone: str = Form("curious-documentary"),
-    target_duration: str = Form("45"),
-    target_reel_id: str = Form(""),
-    template_id: str = Form("smart-hybrid"),
-    render_motion_copy: str = Form("false"),
-    file: Optional[UploadFile] = File(None),
-):
-    limited = _rate_limited(request, "copy-job", 5)
-    if limited:
-        return limited
-    rights = str(rights_confirmed).strip().lower() in ("1", "true", "on", "yes")
-    if not rights:
-        return Response(content='{"error":"Confirm that you own or have permission to analyze the reference."}', status_code=400, media_type="application/json")
-    if file is None and not str(source_url).strip():
-        return Response(content='{"error":"Upload a video or provide a YouTube/TikTok URL."}', status_code=400, media_type="application/json")
-    try:
-        options = {
-            "rights_confirmed": rights,
-            "format": format,
-            "language": language,
-            "tone": tone,
-            "target_duration": target_duration,
-            "target_reel_id": target_reel_id,
-            "template_id": template_id,
-            "render_motion_copy": str(render_motion_copy).strip().lower() in ("1", "true", "on", "yes"),
-        }
-        job = copy_motion.new_job(options, source_url="" if file is not None else source_url)
-        if file is not None:
-            await copy_motion.save_upload(job["job_id"], file)
-        else:
-            copy_motion.start_job(job["job_id"])
-        return job
-    except Exception as exc:
-        return _copy_error(exc)
-
-
-@router.get("/reels/api/copy-motion/jobs/{job_id}")
-async def api_copy_motion_job(job_id: str):
-    try:
-        return copy_motion.public_job(job_id)
-    except Exception as exc:
-        return _copy_error(exc)
-
-
-@router.get("/reels/api/copy-motion/jobs/{job_id}/contact-sheet")
-async def api_copy_motion_contact_sheet(job_id: str):
-    try:
-        path = copy_motion.contact_sheet_path(job_id)
-    except Exception as exc:
-        return _copy_error(exc)
-    if not path:
-        return Response(content='{"error":"Contact sheet not ready"}', status_code=404, media_type="application/json")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-@router.post("/reels/api/copy-motion/jobs/{job_id}/rewrite")
-async def api_copy_motion_rewrite(job_id: str, request: Request):
-    limited = _rate_limited(request, "copy-rewrite", 10)
-    if limited:
-        return limited
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    try:
-        return await asyncio.to_thread(copy_motion.regenerate_rewrite, job_id, body if isinstance(body, dict) else {})
-    except Exception as exc:
-        return _copy_error(exc)
-
-
-@router.post("/reels/api/copy-motion/jobs/{job_id}/create")
-async def api_copy_motion_create_draft(job_id: str, request: Request):
-    limited = _rate_limited(request, "copy-draft", 10)
-    if limited:
-        return limited
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    try:
-        return await asyncio.to_thread(copy_motion.create_draft, job_id, body if isinstance(body, dict) else {})
-    except Exception as exc:
-        return _copy_error(exc)
-
-
-@router.delete("/reels/api/copy-motion/jobs/{job_id}")
-async def api_copy_motion_delete_job(job_id: str):
-    try:
-        copy_motion.delete_job(job_id)
-        return {"status": "deleted", "job_id": job_id}
-    except Exception as exc:
-        return _copy_error(exc)
 
 
 # ---------- Media session ----------
@@ -1798,12 +1855,12 @@ async def api_publish_all(reel_id: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities: smart-hybrid & paper-3d-motion templates, 16 Remotion motionOverlays snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json schema guide.",
+        "description": "Get full server capabilities: smart-hybrid & paper-3d-motion templates, caption_templates, cover_prompt_templates (including tarot-parchment), 16 Remotion snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json guide.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "list_templates",
-        "description": "List available templates (smart-hybrid, paper-3d-motion) and server snippets & fonts.",
+        "description": "List video templates (smart-hybrid, paper-3d-motion), caption_templates, and cover_prompt_templates (tarot-parchment, etc.).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
