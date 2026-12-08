@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -32,15 +33,19 @@ import rate_limit
 import reel_review
 import reels_session
 
-UPLOADS_BASE = os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-REELS_BASE = os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels"))
+UPLOADS_BASE = os.path.abspath(
+    os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+)
+REELS_BASE = os.path.abspath(os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels")))
 DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
 VOICE_DIR = os.path.join(UPLOADS_BASE, "voice")
 VIDEOS_DIR = os.path.join(UPLOADS_BASE, "videos")
 TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
 UI_DIR = os.path.join(TEMPLATE_DIR, "ui")
 
-VIEDIT_PROJECTS_DIR = os.environ.get("VIEDIT_PROJECTS_DIR", os.path.join(UPLOADS_BASE, "viedit_projects"))
+VIEDIT_PROJECTS_DIR = os.path.abspath(
+    os.environ.get("VIEDIT_PROJECTS_DIR", os.path.join(UPLOADS_BASE, "viedit_projects"))
+)
 VIEDIT_CLI = os.environ.get("VIEDIT_CLI", "viedit")
 YOUTUBE_SCRIPT_DIR = os.environ.get("YOUTUBE_SCRIPT_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "credentials"))
 YOUTUBE_PYTHON = os.environ.get("YOUTUBE_PYTHON", os.sys.executable if hasattr(os, "sys") else "python3")
@@ -1565,20 +1570,31 @@ async def api_get_edit_plan(reel_id: str):
         return json.load(f)
 
 
+def _ensure_brolls_symlink(proj_dir: str) -> str:
+    work_dir = os.path.join(proj_dir, "work")
+    brolls_dir = os.path.join(work_dir, "brolls")
+    os.makedirs(brolls_dir, exist_ok=True)
+    top_brolls = os.path.join(proj_dir, "brolls")
+    if os.path.islink(top_brolls) and not os.path.exists(top_brolls):
+        try:
+            os.unlink(top_brolls)
+        except OSError:
+            pass
+    if not os.path.lexists(top_brolls):
+        try:
+            os.symlink("work/brolls", top_brolls)
+        except OSError:
+            pass
+    return brolls_dir
+
+
 @router.post("/reels/api/{reel_id}/edit-plan")
 async def api_upload_edit_plan(reel_id: str, request: Request):
     """Upload or replace work/edit_plan.json for a reel (accepts raw JSON body or multipart file)."""
     slug = _sanitize_reel_id(reel_id)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    brolls_dir = os.path.join(work_dir, "brolls")
-    os.makedirs(brolls_dir, exist_ok=True)
-    top_brolls = os.path.join(proj_dir, "brolls")
-    if not os.path.exists(top_brolls):
-        try:
-            os.symlink(brolls_dir, top_brolls)
-        except OSError:
-            pass
+    _ensure_brolls_symlink(proj_dir)
 
     content_type = (request.headers.get("content-type") or "").lower()
     raw_bytes: bytes = b""
@@ -1635,6 +1651,7 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             status_code=400,
             media_type="application/json",
         )
+    _ensure_brolls_symlink(proj_dir)
 
     review = None
     if review_mode != "skip":
@@ -1671,8 +1688,14 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 
     async def _run_render():
         try:
+            env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
+            }
             proc = await asyncio.create_subprocess_exec(
                 *shlex.split(VIEDIT_CLI), "render", proj_dir,
+                cwd=os.path.dirname(os.path.abspath(__file__)),
+                env=env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -1684,8 +1707,21 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                 cur["status"] = "rendered"
                 cur["render_job"] = {"status": "done", "message": f"Rendered at {_now_iso()}"}
             else:
-                err = stderr.decode("utf-8", errors="replace")[-500:]
-                cur["render_job"] = {"status": "error", "message": err or "Render failed"}
+                stderr_txt = (stderr or b"").decode("utf-8", errors="replace").strip()
+                stdout_lines = [
+                    line.split("\r")[-1].strip()
+                    for line in (stdout or b"").decode("utf-8", errors="replace").splitlines()
+                ]
+                stdout_txt = "\n".join(
+                    line for line in stdout_lines if line and not line.startswith("Rendering:")
+                ).strip()
+                print(
+                    f"[render:{slug}] failed exit={proc.returncode} stderr={stderr_txt[-500:]!r} stdout={stdout_txt[-300:]!r}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                err_detail = stderr_txt[-450:] or stdout_txt[-450:] or "Render failed"
+                cur["render_job"] = {"status": "error", "message": f"exit={proc.returncode}: {err_detail}"}
             _save_meta(slug, cur)
         except Exception as exc:
             cur = _load_meta(slug)
@@ -1970,14 +2006,7 @@ MCP_TOOLS_SPEC = [
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
-    brolls_dir = os.path.join(work_dir, "brolls")
-    os.makedirs(brolls_dir, exist_ok=True)
-    top_brolls = os.path.join(proj_dir, "brolls")
-    if not os.path.exists(top_brolls):
-        try:
-            os.symlink(brolls_dir, top_brolls)
-        except OSError:
-            pass
+    _ensure_brolls_symlink(proj_dir)
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
         shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))

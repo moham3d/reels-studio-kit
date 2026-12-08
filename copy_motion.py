@@ -294,7 +294,9 @@ def _which(name: str, fallbacks: List[str]) -> str:
 
 FFMPEG = _which("ffmpeg", ["/home/linuxbrew/.linuxbrew/bin/ffmpeg", "/usr/bin/ffmpeg"])
 FFPROBE = _which("ffprobe", ["/home/linuxbrew/.linuxbrew/bin/ffprobe", "/usr/bin/ffprobe"])
-WHISPER = _which("whisper", ["/home/linuxbrew/.linuxbrew/bin/whisper", "/usr/local/bin/whisper"])
+WHISPER = (os.environ.get("REELS_WHISPER_BIN") or "").strip() or _which(
+    "whisper", ["/home/linuxbrew/.linuxbrew/bin/whisper", "/usr/local/bin/whisper"]
+)
 YTDLP = os.environ.get("REELS_YTDLP_CMD") or f"{sys.executable} -m yt_dlp"
 
 
@@ -997,9 +999,14 @@ def create_draft(job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     os.makedirs(brolls, exist_ok=True)
     os.makedirs(os.path.join(work, "overlays"), exist_ok=True)
     top_brolls = os.path.join(proj, "brolls")
-    if not os.path.exists(top_brolls):
+    if os.path.islink(top_brolls) and not os.path.exists(top_brolls):
         try:
-            os.symlink(brolls, top_brolls)
+            os.unlink(top_brolls)
+        except OSError:
+            pass
+    if not os.path.lexists(top_brolls):
+        try:
+            os.symlink("work/brolls", top_brolls)
         except OSError:
             pass
 

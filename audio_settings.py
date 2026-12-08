@@ -276,6 +276,30 @@ def _update_plan_audio(proj: str, wav_path: str) -> bool:
         return False
 
 
+def _extract_spoken_text(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    lines = text.splitlines()
+    collecting = False
+    spoken_lines: List[str] = []
+    stop_prefixes = ("---", "العنوان:", "الوصف:", "الهاشتاجات:")
+    for line in lines:
+        stripped = line.strip()
+        if not collecting:
+            if stripped.startswith("---") and "النص المنطوق" in stripped:
+                collecting = True
+            continue
+        if any(stripped.startswith(prefix) for prefix in stop_prefixes):
+            break
+        cleaned = re.sub(r"<[^>]+>", " ", line).strip()
+        if cleaned:
+            spoken_lines.append(cleaned)
+    if spoken_lines:
+        return "\n".join(spoken_lines).strip()
+    return text
+
+
 def generate_reel_voiceover(slug: str, text: str = "", voice_id: str = "", model: str = "",
                             language: str = "", force: bool = False) -> Dict[str, Any]:
     rr = _rr()
@@ -299,7 +323,7 @@ def generate_reel_voiceover(slug: str, text: str = "", voice_id: str = "", model
 
     script = str(text or "").strip()
     if not script:
-        script = rr._read_text_safe(os.path.join(rdir, "script.txt")).strip()
+        script = _extract_spoken_text(rr._read_text_safe(os.path.join(rdir, "script.txt")))
     if not script:
         raise VoiceoverError("The reel has no script to voice. Add script.txt or pass text.")
     if text:
@@ -308,9 +332,8 @@ def generate_reel_voiceover(slug: str, text: str = "", voice_id: str = "", model
 
     proj = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug)
     audio_dir = os.path.join(proj, "audio")
-    brolls_dir = os.path.join(proj, "work", "brolls")
     os.makedirs(audio_dir, mode=0o755, exist_ok=True)
-    os.makedirs(brolls_dir, mode=0o755, exist_ok=True)
+    brolls_dir = rr._ensure_brolls_symlink(proj)
     mp3_path = os.path.join(audio_dir, "voiceover.mp3")
     try:
         if os.path.isfile(mp3_path):
@@ -343,6 +366,8 @@ def generate_reel_voiceover(slug: str, text: str = "", voice_id: str = "", model
         if lang:
             cmd += ["--lang", lang]
         env = os.environ.copy()
+        env.pop("NODE_CHANNEL_FD", None)
+        env.pop("NODE_CHANNEL_SERIALIZATION_MODE", None)
         env["ELEVENLABS_API_KEY"] = key
         env["ELEVENLABS_DEFAULT_VOICE_ID"] = attempt_voice
         env["ELEVENLABS_MODEL"] = model_id

@@ -9,6 +9,13 @@ import logging
 import re
 import secrets
 import sys
+
+# PM2 injects NODE_CHANNEL_FD / NODE_CHANNEL_SERIALIZATION_MODE when spawning
+# Python; child Node processes (e.g. viedit CLI) inherit it with FD closed and
+# abort with SIGABRT (-6) on exit.
+os.environ.pop("NODE_CHANNEL_FD", None)
+os.environ.pop("NODE_CHANNEL_SERIALIZATION_MODE", None)
+
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
