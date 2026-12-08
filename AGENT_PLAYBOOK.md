@@ -211,6 +211,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 - **Video templates (`GET /reels/api/templates`):** `smart-hybrid` (multi-engine) and **`paper-3d-motion`** (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows and continuous ambient motion over warm parchment `#EADBC0`).
 - **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (Amiri + crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
 - **Cover & post prompt templates (`cover_prompt_templates`):** includes **`tarot-parchment`** (9:16 colored ink & watercolor tarot card on `#EADBC0` parchment for `paper-3d-motion`) and **`tarot-post-16x9`**, triggerable from the reel detail page or `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` (Google Flow over CDP `9223`).
+- **Background Queue (`GET /reels/api/queue`):** both `render` and `flow` (`generate-cover`/`generate-post`) run sequentially in independent FIFO lanes (`job_queue.py`). Inspect active tasks or cancel any queued/running job via `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`), or from the global Queue modal on every Studio page.
 
 ## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
 - **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.

@@ -46,6 +46,7 @@ chmod +x install.sh
 
 - **Templates (`GET /reels/api/templates`):** Includes `smart-hybrid` and `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames over parchment `#EADBC0`), 6 **caption templates** (`cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif`, `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`), and 5 **cover/post prompt templates** (including `tarot-parchment` and `tarot-post-16x9`).
 - **Google Flow Cover & Post Buttons:** From the reel detail page (or `POST /reels/api/{reel_id}/generate-cover` and `/generate-post`), generate `thumb.jpg` and `post.jpg` directly via Google Flow over Chrome CDP (`127.0.0.1:9223`).
+- **Dual-Lane Queue & Cancellation:** `job_queue.py` runs separate `render` and `flow` FIFO queues (`GET /reels/api/queue`, `POST /reels/api/queue/{job_id}/cancel`, `POST /reels/api/queue/clear`) with a global live status pill & Queue modal across all pages.
 - **Pre-render review (0 tokens):** `POST /reels/api/{reel_id}/review` (or MCP `review_reel`) runs free deterministic checks (`metadata`, `assets`, `edit_plan`, `captions`, `audio`, `video`, `cover`, `publishing`). Rendering defaults to `review: "require"`; `needs_changes` returns HTTP 409, and `{force: true}` overrides. Qualitative review is handled by your external agent.
 
 ## Security

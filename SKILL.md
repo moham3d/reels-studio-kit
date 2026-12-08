@@ -91,7 +91,7 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 ## 4. Remote MCP & OAuth
 
 - **Endpoint:** `https://app.digitexc.com/reels/mcp` (local `http://127.0.0.1:8000/reels/mcp`). POST-only Streamable HTTP; a client probing the optional GET SSE stream receives `405 Allow: POST`.
-- **Tools:** `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`. `create_reel` writes text/metadata only; upload binary media via `POST /reels/api/{reel_id}/upload`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true`; a `needs_changes` verdict returns a 409-style error.
+- **Tools:** `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`, `get_queue`, `cancel_job`. `create_reel` writes text/metadata only; upload binary media via `POST /reels/api/{reel_id}/upload`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true`; a `needs_changes` verdict returns a 409-style error.
 - **Auth:** send `X-Api-Key: $REELS_API_KEY` (or `Authorization: Bearer $REELS_API_KEY`). OAuth-only clients such as the Gemini app discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, self-register at `POST /oauth/register`, and approve the consent page with `REELS_OAUTH_PASSWORD` (falling back to `REELS_API_KEY`). Refresh tokens are returned unchanged.
 - **Hermes:** registered as the `reels-studio` MCP server with header auth; its tools appear as `mcp__reels-studio__<tool>`.
 - **UI:** the studio UI is English-only; Arabic reel content is rendered RTL via `dir="auto"`. `/reels/docs` is the public UI/API guide.
@@ -103,7 +103,7 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 - **Video templates (`GET /reels/api/templates`):** `smart-hybrid` and `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows over `#EADBC0` parchment).
 - **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (`amiri` + `#DC2626` crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
 - **Cover & post prompt templates (`cover_prompt_templates`):** includes `tarot-parchment` (9:16 colored tarot illustration on parchment `#EADBC0` for `paper-3d-motion`) and `tarot-post-16x9`.
-- **Flow media endpoints:** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) to save `cover_bg.jpg` + `thumb.jpg` and `post.jpg`.
+- **Flow media & queue:** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) via the `flow` queue lane (`"wait": true` blocks until saved). Inspect/cancel any render or Flow task via `GET /reels/api/queue` and `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`).
 
 ---
 
