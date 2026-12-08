@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -96,17 +97,24 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
         page = await _find_or_open_flow_page(browser)
         await _check_auth_gate(page)
 
-        # Snapshot existing large images so we detect the newly generated output
+        # Snapshot existing media images so we detect the newly generated output
         existing_srcs = set(
             await page.evaluate(
                 """() => Array.from(document.querySelectorAll('img'))
-                    .filter(i => i.naturalWidth >= 400 && i.src)
+                    .filter(i => Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
                     .map(i => i.src)"""
             )
         )
 
+        await page.bring_to_front()
+        await asyncio.sleep(0.4)
+
         # Locate visible prompt input (Flow uses contenteditable role=textbox)
-        box = page.locator("[contenteditable='true'][role='textbox']:visible, textarea:visible").first
+        box = page.locator("[contenteditable='true'][role='textbox']").first
+        if not await box.is_visible():
+            # Reload current project view if a filter/drawer hid the floating prompt bar
+            await page.reload(wait_until="domcontentloaded", timeout=30000)
+            await asyncio.sleep(2.5)
         try:
             await box.wait_for(state="visible", timeout=15000)
         except Exception as exc:
@@ -114,32 +122,6 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             raise FlowGenerationError(
                 "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
             ) from exc
-
-        # Switch to Images view/mode if present
-        try:
-            img_tab = page.locator("button:has-text('Images')").first
-            if await img_tab.count() > 0 and await img_tab.is_visible():
-                await img_tab.click()
-                await asyncio.sleep(0.3)
-        except Exception:
-            pass
-
-        # Open Agent settings to set Image mode + aspect ratio (9:16 or 16:9) if present
-        ar_label = "9:16" if aspect_ratio == "9:16" else "16:9"
-        try:
-            settings_btn = page.locator("button[aria-label='Agent settings']").first
-            if await settings_btn.count() > 0 and await settings_btn.is_visible():
-                await settings_btn.click()
-                await asyncio.sleep(0.4)
-                for txt in ("Image", ar_label):
-                    opt = page.locator(f"button:has-text('{txt}'), [role='menuitem']:has-text('{txt}'), [role='option']:has-text('{txt}')").first
-                    if await opt.count() > 0 and await opt.is_visible():
-                        await opt.click()
-                        await asyncio.sleep(0.25)
-                await page.keyboard.press("Escape")
-                await asyncio.sleep(0.2)
-        except Exception:
-            pass
 
         # Clear any leftover prompt and type new prompt
         try:
@@ -165,14 +147,14 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
         else:
             await box.press("Enter")
 
-        # Wait up to 120s for a new high-res image to finish rendering
+        # Wait up to 120s for a new image to finish rendering
         target_src: Optional[str] = None
         for _ in range(60):
             await asyncio.sleep(2.0)
             await _check_auth_gate(page)
             srcs = await page.evaluate(
                 """() => Array.from(document.querySelectorAll('img'))
-                    .filter(i => i.complete && i.naturalWidth >= 512 && i.src)
+                    .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
                     .map(i => i.src)"""
             )
             for s in srcs:
@@ -185,35 +167,35 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
         if not target_src:
             raise FlowGenerationError("Timed out waiting for Google Flow to generate the image.")
 
-        # Extract image bytes via in-page canvas/fetch to avoid cookie/blob issues
-        b64_data = await page.evaluate(
-            """async (src) => {
-                const img = Array.from(document.querySelectorAll('img')).find(i => i.src === src);
-                if (!img) return null;
-                try {
-                    const resp = await fetch(src);
-                    const blob = await resp.blob();
-                    return await new Promise((resolve, reject) => {
-                        const r = new FileReader();
-                        r.onloadend = () => resolve(String(r.result || '').split(',')[1] || null);
-                        r.onerror = reject;
-                        r.readAsDataURL(blob);
-                    });
-                } catch (_) {
+        # Download original bytes using browser context cookies first, fallback to canvas
+        raw_bytes: Optional[bytes] = None
+        try:
+            api_resp = await page.context.request.get(target_src, timeout=30000)
+            ctype = (api_resp.headers.get("content-type") or "").lower()
+            if api_resp.ok and ctype.startswith("image/"):
+                raw_bytes = await api_resp.body()
+        except Exception:
+            raw_bytes = None
+
+        if not raw_bytes:
+            b64_data = await page.evaluate(
+                """(src) => {
+                    const img = Array.from(document.querySelectorAll('img')).find(i => i.src === src);
+                    if (!img) return null;
                     const c = document.createElement('canvas');
                     c.width = img.naturalWidth;
                     c.height = img.naturalHeight;
                     const ctx = c.getContext('2d');
                     ctx.drawImage(img, 0, 0);
                     return c.toDataURL('image/jpeg', 0.94).split(',')[1] || null;
-                }
-            }""",
-            target_src,
-        )
-        if not b64_data:
-            raise FlowGenerationError("Generated image appeared in Flow but could not be downloaded.")
+                }""",
+                target_src,
+            )
+            if b64_data:
+                raw_bytes = base64.b64decode(b64_data)
 
-        raw_bytes = base64.b64decode(b64_data)
+        if not raw_bytes:
+            raise FlowGenerationError("Generated image appeared in Flow but could not be downloaded.")
         tmp_path = f"{out_path}.tmp"
         with open(tmp_path, "wb") as f:
             f.write(raw_bytes)
@@ -236,8 +218,9 @@ async def generate_reel_cover(
 
     l1 = str(hook_line1 or "").strip()
     l2 = str(hook_line2 or "").strip()
+    prompt_has_text = bool(re.search(r"[\u0600-\u06FF]", prompt) or "arabic text" in prompt.lower())
     stamped = False
-    if apply_hooks and (l1 or l2) and aspect_ratio == "9:16" and os.path.isfile(MAKE_THUMB_SCRIPT):
+    if apply_hooks and not prompt_has_text and (l1 or l2) and aspect_ratio == "9:16" and os.path.isfile(MAKE_THUMB_SCRIPT):
         subprocess.run(
             [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path],
             check=True,
