@@ -144,15 +144,90 @@ def _image_dimensions(path: Optional[str]) -> Dict[str, Any]:
 
 
 def _check(checks: List[Dict[str, Any]], check_id: str, status: str, detail: str,
-           evidence: Optional[Dict[str, Any]] = None) -> None:
+           evidence: Optional[Dict[str, Any]] = None, reason_code: str = "") -> None:
     if status not in ("pass", "warn", "fail"):
         status = "warn"
+    code = (reason_code or check_id).upper()
     checks.append({
         "id": check_id,
+        "reason_code": code,
         "status": status,
         "detail": detail,
         "evidence": evidence or {},
     })
+
+
+def _extract_style_override(plan: Optional[Dict[str, Any]]) -> Optional[Any]:
+    if not isinstance(plan, dict):
+        return None
+    raw = plan.get("style_override")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    if isinstance(raw, dict) and str(raw.get("reason") or "").strip():
+        return raw
+    return None
+
+
+def _max_visual_gap(plan: Dict[str, Any], vo_dur: float, *, include_brolls: bool = True,
+                    include_overlays: bool = True) -> Tuple[float, Dict[str, Any]]:
+    """Measure the largest uncovered visual gap (seconds) across the speech span."""
+    captions = plan.get("captions") if isinstance(plan.get("captions"), list) else []
+    starts = [float(c.get("startSec") or 0) for c in captions if isinstance(c, dict) and c.get("endSec") is not None]
+    ends = [float(c.get("endSec") or 0) for c in captions if isinstance(c, dict) and c.get("endSec") is not None]
+    span_start = min(starts) if starts else 0.0
+    span_end = max(ends) if ends else float(vo_dur or 0)
+    if span_end <= span_start:
+        return 0.0, {"span_start": 0.0, "span_end": 0.0, "max_gap_sec": 0.0, "interval_count": 0}
+
+    raw_intervals: List[Tuple[float, float]] = []
+    for item in (plan.get("hyperframes") or []):
+        if isinstance(item, dict):
+            s = max(span_start, float(item.get("startSec") or 0))
+            e = min(span_end, float(item.get("endSec") or 0))
+            if e > s:
+                raw_intervals.append((s, e))
+    if include_brolls:
+        for item in (plan.get("brolls") or []):
+            if isinstance(item, dict):
+                s = max(span_start, float(item.get("startSec") or 0))
+                e = min(span_end, float(item.get("endSec") or 0))
+                if e > s:
+                    raw_intervals.append((s, e))
+    if include_overlays:
+        for item in (plan.get("motionOverlays") or []):
+            if isinstance(item, dict) and str(item.get("template") or "") not in ("grid-bg", "bokeh-bg"):
+                s = max(span_start, float(item.get("startSec") or 0))
+                e = min(span_end, float(item.get("endSec") or 0))
+                if e > s:
+                    raw_intervals.append((s, e))
+
+    if not raw_intervals:
+        gap = round(span_end - span_start, 2)
+        return gap, {
+            "span_start": round(span_start, 2),
+            "span_end": round(span_end, 2),
+            "max_gap_sec": gap,
+            "interval_count": 0,
+        }
+
+    raw_intervals.sort()
+    merged: List[List[float]] = [[raw_intervals[0][0], raw_intervals[0][1]]]
+    for s, e in raw_intervals[1:]:
+        if s <= merged[-1][1] + 0.05:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+
+    max_gap = max(merged[0][0] - span_start, span_end - merged[-1][1])
+    for idx in range(1, len(merged)):
+        max_gap = max(max_gap, merged[idx][0] - merged[idx - 1][1])
+    max_gap = round(max(0.0, max_gap), 2)
+    return max_gap, {
+        "span_start": round(span_start, 2),
+        "span_end": round(span_end, 2),
+        "max_gap_sec": max_gap,
+        "interval_count": len(merged),
+    }
 
 
 # ---------------------------------------------------------------- context
@@ -264,46 +339,55 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         missing_meta.append("category")
     _check(checks, "metadata", "fail" if missing_meta else "pass",
            "Missing metadata: " + ", ".join(missing_meta) if missing_meta else "Core metadata is present.",
-           {"missing": missing_meta})
+           {"missing": missing_meta},
+           reason_code="MISSING_METADATA" if missing_meta else "METADATA_OK")
     if meta.get("caption_style") and meta["caption_style"] not in VALID_CAPTION_STYLES:
-        _check(checks, "metadata_caption_style", "warn", f"Unknown caption_style: {meta['caption_style']}")
+        _check(checks, "metadata_caption_style", "warn", f"Unknown caption_style: {meta['caption_style']}",
+               reason_code="UNKNOWN_CAPTION_STYLE")
     if not str(script).strip():
-        _check(checks, "script", "fail", "script.txt is empty.")
+        _check(checks, "script", "fail", "script.txt is empty.", reason_code="EMPTY_SCRIPT")
     else:
-        _check(checks, "script", "pass", f"Script present ({len(script)} chars).")
+        _check(checks, "script", "pass", f"Script present ({len(script)} chars).", reason_code="SCRIPT_OK")
 
     # Assets / status
     if status in ("ready", "rendered", "scheduled", "published") and not assets.get("vo"):
-        _check(checks, "asset_vo", "fail", "Voiceover is missing for a ready/rendered/published reel.")
+        _check(checks, "asset_vo", "fail", "Voiceover is missing for a ready/rendered/published reel.",
+               reason_code="MISSING_VO")
     elif assets.get("vo"):
-        _check(checks, "asset_vo", "pass", f"Voiceover present ({vo.get('duration', 0)}s).")
+        _check(checks, "asset_vo", "pass", f"Voiceover present ({vo.get('duration', 0)}s).",
+               reason_code="VO_PRESENT")
     else:
-        _check(checks, "asset_vo", "warn", "No voiceover yet (draft).")
+        _check(checks, "asset_vo", "warn", "No voiceover yet (draft).", reason_code="MISSING_VO_DRAFT")
 
     if status in ("rendered", "scheduled", "published") and not assets.get("video"):
-        _check(checks, "asset_video", "fail", "final.mp4 is missing for a rendered/scheduled/published reel.")
+        _check(checks, "asset_video", "fail", "final.mp4 is missing for a rendered/scheduled/published reel.",
+               reason_code="MISSING_FINAL_VIDEO")
     elif assets.get("video"):
-        _check(checks, "asset_video", "pass", f"Final video present ({final.get('duration', 0)}s).")
+        _check(checks, "asset_video", "pass", f"Final video present ({final.get('duration', 0)}s).",
+               reason_code="FINAL_VIDEO_PRESENT")
     else:
-        _check(checks, "asset_video", "warn", "No final video yet.")
+        _check(checks, "asset_video", "warn", "No final video yet.", reason_code="NO_FINAL_VIDEO_YET")
 
     if not assets.get("thumb"):
         _check(checks, "asset_thumb", "fail" if status in ("scheduled", "published") else "warn",
-               "Thumbnail is missing.")
+               "Thumbnail is missing.", reason_code="MISSING_THUMBNAIL")
     else:
-        _check(checks, "asset_thumb", "pass", f"Thumbnail present ({thumb.get('width', 0)}×{thumb.get('height', 0)}).")
+        _check(checks, "asset_thumb", "pass", f"Thumbnail present ({thumb.get('width', 0)}×{thumb.get('height', 0)}).",
+               reason_code="THUMBNAIL_PRESENT")
 
     # Plan existence / shape
     if not plan:
         _check(checks, "edit_plan", "fail" if status in ("rendered", "scheduled", "published") else "warn",
-               "No work/edit_plan.json found.")
+               "No work/edit_plan.json found.", reason_code="MISSING_EDIT_PLAN")
     else:
-        _check(checks, "edit_plan", "pass", "edit_plan.json is valid JSON.")
+        _check(checks, "edit_plan", "pass", "edit_plan.json is valid JSON.", reason_code="EDIT_PLAN_OK")
         sources = [k for k in ("cuts", "brolls", "hyperframes", "motionOverlays") if plan.get(k)]
         if not sources and not plan.get("ctaEndCard"):
-            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, HyperFrames, motionOverlays, or CTA end card.")
+            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, HyperFrames, motionOverlays, or CTA end card.",
+                   reason_code="EMPTY_EDIT_PLAN")
         else:
-            _check(checks, "plan_source", "pass", "Visual sources: " + ", ".join(sources or ["ctaEndCard"]))
+            _check(checks, "plan_source", "pass", "Visual sources: " + ", ".join(sources or ["ctaEndCard"]),
+                   reason_code="PLAN_SOURCES_OK")
 
     # Captions
     captions = plan.get("captions") if isinstance(plan, dict) else None
@@ -334,7 +418,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 issues.append(f"caption {index} ends after the video ({end}s > {duration}s)")
             previous_end = max(previous_end, end)
         _check(checks, "captions_timing", "fail" if issues else "pass",
-               "; ".join(issues[:6]) if issues else f"{len(captions)} captions are ordered and timed.")
+               "; ".join(issues[:6]) if issues else f"{len(captions)} captions are ordered and timed.",
+               reason_code="CAPTION_TIMING_INVALID" if issues else "CAPTIONS_TIMING_OK")
         font = str(caption_style.get("font") or "")
         installed_fonts = set(VALID_FONTS)
         try:
@@ -349,19 +434,30 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         if re.search(r"[؀-ۿ]", script) and caption_style.get("rtl") is False:
             _check(checks, "caption_rtl", "warn", "Arabic script has rtl=false in captionStyle.")
 
-    # Audio sync & EditPlan duration governance
+    # Audio sync, BGM mix & EditPlan duration governance
+    vo_src_mtime = 0.0
     if vo and ctx.get("vo_path") and os.path.isfile(ctx["vo_path"]):
+        vo_src_mtime = os.path.getmtime(ctx["vo_path"])
         brolls_vo = os.path.join(ctx["work_dir"], "brolls", "vo.wav")
-        if os.path.isfile(brolls_vo):
-            src_mtime = os.path.getmtime(ctx["vo_path"])
+        if not os.path.isfile(brolls_vo):
+            _check(
+                checks, "audio_sync", "fail",
+                "work/brolls/vo.wav is missing — sync uploaded vo.* before rendering.",
+                {"vo_path": ctx["vo_path"], "brolls_vo": brolls_vo},
+                reason_code="AUDIO_OUT_OF_SYNC",
+            )
+        else:
             dst_mtime = os.path.getmtime(brolls_vo)
-            if src_mtime > dst_mtime + 2.0:
+            if vo_src_mtime > dst_mtime + 2.0:
                 _check(
                     checks, "audio_sync", "fail",
                     "Uploaded vo.* is newer than work/brolls/vo.wav — re-sync audio before rendering.",
+                    {"vo_mtime": round(vo_src_mtime, 2), "brolls_vo_mtime": round(dst_mtime, 2)},
+                    reason_code="AUDIO_OUT_OF_SYNC",
                 )
             else:
-                _check(checks, "audio_sync", "pass", "work/brolls/vo.wav is in sync with latest vo.*.")
+                _check(checks, "audio_sync", "pass", "work/brolls/vo.wav is in sync with latest vo.*.",
+                       reason_code="AUDIO_IN_SYNC")
 
         vo_dur = float(vo.get("duration") or 0)
         if plan and vo_dur > 0:
@@ -377,24 +473,61 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 _check(
                     checks, "vo_plan_duration", "fail",
                     f"VO duration ({vo_dur:.2f}s) differs from edit_plan timeline ({plan_end:.2f}s) by >1.8s — update captions/scenes to match the new VO.",
+                    {"vo_dur": round(vo_dur, 2), "plan_end": round(plan_end, 2)},
+                    reason_code="VO_PLAN_DURATION_MISMATCH",
                 )
             elif plan_end > 0:
-                _check(checks, "vo_plan_duration", "pass", f"VO ({vo_dur:.2f}s) matches edit_plan ({plan_end:.2f}s).")
+                _check(checks, "vo_plan_duration", "pass", f"VO ({vo_dur:.2f}s) matches edit_plan ({plan_end:.2f}s).",
+                       reason_code="VO_PLAN_DURATION_OK")
+
+    bgm_track = str(meta.get("bgm_track") or "").strip()
+    if bgm_track and plan:
+        audio_asset = str((plan.get("audioTrack") or {}).get("asset") or "").replace("\\", "/")
+        vo_bgm_path = os.path.join(ctx["work_dir"], "brolls", "vo_bgm.wav")
+        if not audio_asset.endswith("vo_bgm.wav"):
+            _check(
+                checks, "bgm_mix_plan", "fail",
+                f"bgm_track '{bgm_track}' is set in metadata, but edit_plan audioTrack.asset is '{audio_asset or 'missing'}' (expected brolls/vo_bgm.wav).",
+                {"bgm_track": bgm_track, "audio_asset": audio_asset},
+                reason_code="BGM_NOT_MIXED",
+            )
+        elif not os.path.isfile(vo_bgm_path) or os.path.getsize(vo_bgm_path) <= 0:
+            _check(
+                checks, "bgm_mix_file", "fail",
+                f"bgm_track '{bgm_track}' is set and referenced, but work/brolls/vo_bgm.wav does not exist on disk.",
+                {"bgm_track": bgm_track, "vo_bgm_path": vo_bgm_path},
+                reason_code="BGM_FILE_MISSING",
+            )
+        elif vo_src_mtime and vo_src_mtime > os.path.getmtime(vo_bgm_path) + 2.0:
+            _check(
+                checks, "bgm_mix_sync", "fail",
+                "work/brolls/vo_bgm.wav is older than uploaded vo.* — re-mix BGM before rendering.",
+                {"vo_mtime": round(vo_src_mtime, 2), "vo_bgm_mtime": round(os.path.getmtime(vo_bgm_path), 2)},
+                reason_code="BGM_OUT_OF_SYNC",
+            )
+        else:
+            _check(checks, "bgm_mix", "pass", f"BGM '{bgm_track}' is mixed into work/brolls/vo_bgm.wav.",
+                   reason_code="BGM_MIXED_OK")
 
     # Audio
     if vo and final:
         vo_dur = float(vo.get("duration") or 0)
         final_dur = float(final.get("duration") or 0)
         if final_dur + 0.75 < vo_dur:
-            _check(checks, "audio_duration", "fail", f"Final video ({final_dur}s) is shorter than the VO ({vo_dur}s).")
+            _check(checks, "audio_duration", "fail", f"Final video ({final_dur}s) is shorter than the VO ({vo_dur}s).",
+                   reason_code="FINAL_SHORTER_THAN_VO")
         elif final_dur > vo_dur + 3:
-            _check(checks, "audio_duration", "warn", f"Final video ({final_dur}s) is much longer than the VO ({vo_dur}s).")
+            _check(checks, "audio_duration", "warn", f"Final video ({final_dur}s) is much longer than the VO ({vo_dur}s).",
+                   reason_code="FINAL_LONGER_THAN_VO")
         else:
-            _check(checks, "audio_duration", "pass", f"Final {final_dur}s matches VO {vo_dur}s.")
+            _check(checks, "audio_duration", "pass", f"Final {final_dur}s matches VO {vo_dur}s.",
+                   reason_code="AUDIO_DURATION_OK")
         if not final.get("has_audio"):
-            _check(checks, "audio_stream", "fail", "Final video has no audio stream.")
+            _check(checks, "audio_stream", "fail", "Final video has no audio stream.",
+                   reason_code="NO_AUDIO_STREAM")
         else:
-            _check(checks, "audio_stream", "pass", "Final video has an audio stream.")
+            _check(checks, "audio_stream", "pass", "Final video has an audio stream.",
+                   reason_code="AUDIO_STREAM_OK")
         silence = ctx.get("vo_silence") or {}
         if silence.get("longest_silence_sec", 0) > 1.2:
             _check(checks, "audio_silence", "warn", f"Longest silence is {silence['longest_silence_sec']}s; tighten the VO.")
@@ -408,9 +541,11 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         height = int(final.get("height") or 0)
         if (width, height) != expected:
             _check(checks, "video_dimensions", "fail",
-                   f"Final is {width}×{height}; expected {expected[0]}×{expected[1]} for {fmt}.")
+                   f"Final is {width}×{height}; expected {expected[0]}×{expected[1]} for {fmt}.",
+                   reason_code="BAD_VIDEO_DIMENSIONS")
         else:
-            _check(checks, "video_dimensions", "pass", f"Final is {width}×{height}.")
+            _check(checks, "video_dimensions", "pass", f"Final is {width}×{height}.",
+                   reason_code="VIDEO_DIMENSIONS_OK")
         fps = float(final.get("fps") or 0)
         if fps and abs(fps - 30) > 1:
             _check(checks, "video_fps", "warn", f"Final fps is {fps}; expected 30.")
@@ -426,9 +561,11 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             ratio = width / height
             if abs(ratio - expected_ratio) > 0.06:
                 _check(checks, "cover_aspect", "fail",
-                       f"Cover is {int(width)}×{int(height)} ({ratio:.2f}); expected {fmt} ({expected_ratio:.2f}).")
+                       f"Cover is {int(width)}×{int(height)} ({ratio:.2f}); expected {fmt} ({expected_ratio:.2f}).",
+                       reason_code="BAD_COVER_ASPECT")
             else:
-                _check(checks, "cover_aspect", "pass", f"Cover aspect matches {fmt}.")
+                _check(checks, "cover_aspect", "pass", f"Cover aspect matches {fmt}.",
+                       reason_code="COVER_ASPECT_OK")
         if thumb.get("size_bytes", 0) < 5000:
             _check(checks, "cover_quality", "warn", "Cover file is very small; verify it is not blank.")
 
@@ -450,7 +587,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             if duration and end > duration + 0.5:
                 issues.append(f"broll {index} ends after the video")
         _check(checks, "broll_refs", "fail" if issues else "pass",
-               "; ".join(issues[:6]) if issues else "Broll references look valid.")
+               "; ".join(issues[:6]) if issues else "Broll references look valid.",
+               reason_code="BROKEN_BROLL_REF" if issues else "BROLL_REFS_OK")
         issues = []
         overlay_names = {item["name"] for item in ctx.get("overlay_files") or []}
         for index, item in enumerate(plan.get("hyperframes") or []):
@@ -473,7 +611,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             if duration and end > duration + 0.5:
                 issues.append(f"hyperframe {index} ends after the video")
         _check(checks, "hyperframe_refs", "fail" if issues else "pass",
-               "; ".join(issues[:6]) if issues else "HyperFrame references look valid.")
+               "; ".join(issues[:6]) if issues else "HyperFrame references look valid.",
+               reason_code="BROKEN_HYPERFRAME_REF" if issues else "HYPERFRAME_REFS_OK")
         issues = []
         for index, item in enumerate(plan.get("motionOverlays") or []):
             if not isinstance(item, dict):
@@ -492,7 +631,68 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             if item.get("placement") and item["placement"] not in VALID_PLACEMENTS:
                 issues.append(f"motionOverlay {index} has invalid placement")
         _check(checks, "motion_overlay_refs", "fail" if issues else "pass",
-               "; ".join(issues[:6]) if issues else "Motion overlay references look valid.")
+               "; ".join(issues[:6]) if issues else "Motion overlay references look valid.",
+               reason_code="INVALID_MOTION_OVERLAY" if issues else "MOTION_OVERLAY_REFS_OK")
+
+        # Strict template identity & speech-span visual gap governance (<= 7.0s)
+        template_id = str(meta.get("template_id") or "").strip()
+        style_override = _extract_style_override(plan)
+        style_fail = "warn" if style_override else "fail"
+        override_note = " (downgraded via style_override)" if style_override else ""
+        hyperframes_list = [x for x in (plan.get("hyperframes") or []) if isinstance(x, dict)]
+        brolls_list = [x for x in (plan.get("brolls") or []) if isinstance(x, dict)]
+        fg_overlays = [
+            x for x in (plan.get("motionOverlays") or [])
+            if isinstance(x, dict) and str(x.get("template") or "") not in ("grid-bg", "bokeh-bg")
+        ]
+        vo_dur_for_gap = float((vo or {}).get("duration") or duration or 0)
+
+        if template_id == "paper-3d-motion":
+            if not hyperframes_list:
+                _check(checks, "template_hyperframes", style_fail,
+                       f"Template 'paper-3d-motion' requires at least 1 HyperFrame cutout scene (hyperframes[] is empty){override_note}.",
+                       {"template_id": template_id, "style_override": style_override},
+                       reason_code="MISSING_HYPERFRAMES")
+            else:
+                _check(checks, "template_hyperframes", "pass",
+                       f"Template 'paper-3d-motion' has {len(hyperframes_list)} HyperFrame scene(s).",
+                       reason_code="TEMPLATE_HYPERFRAMES_OK")
+        elif template_id in ("flow-cinematic", "flow-images-ken-burns", "cinematic-flow"):
+            if not brolls_list:
+                _check(checks, "template_brolls", style_fail,
+                       f"Template '{template_id}' requires at least 1 B-roll scene (brolls[] is empty){override_note}.",
+                       {"template_id": template_id, "style_override": style_override},
+                       reason_code="MISSING_BROLLS")
+            else:
+                _check(checks, "template_brolls", "pass",
+                       f"Template '{template_id}' has {len(brolls_list)} B-roll scene(s).",
+                       reason_code="TEMPLATE_BROLLS_OK")
+        elif template_id == "smart-hybrid":
+            if not hyperframes_list and not brolls_list:
+                _check(checks, "template_hybrid_scenes", style_fail,
+                       f"Template 'smart-hybrid' requires at least 1 HyperFrame or B-roll scene{override_note}.",
+                       {"template_id": template_id, "style_override": style_override},
+                       reason_code="MISSING_HYPERFRAMES")
+            if not fg_overlays:
+                _check(checks, "template_hybrid_overlay", style_fail,
+                       f"Template 'smart-hybrid' requires at least 1 foreground Remotion motionOverlay{override_note}.",
+                       {"template_id": template_id, "style_override": style_override},
+                       reason_code="MISSING_MOTION_OVERLAY")
+
+        if vo_dur_for_gap > 8.0:
+            max_gap, gap_ev = _max_visual_gap(plan, vo_dur_for_gap, include_brolls=True, include_overlays=True)
+            if style_override:
+                gap_ev["style_override"] = style_override
+            if max_gap > 7.0:
+                _check(checks, "visual_continuity", style_fail,
+                       f"Visual gap of {max_gap}s exceeds 7.0s limit across speech span ({gap_ev['span_start']}s..{gap_ev['span_end']}s){override_note}.",
+                       gap_ev,
+                       reason_code="VISUAL_GAP_TOO_LONG")
+            else:
+                _check(checks, "visual_continuity", "pass",
+                       f"Max visual gap across speech span is {max_gap}s (<= 7.0s).",
+                       gap_ev,
+                       reason_code="VISUAL_CONTINUITY_OK")
         for field in ("audioTrack", "voiceover"):
             audio_asset = str((plan.get(field) or {}).get("asset") or "")
             if not audio_asset:
@@ -513,15 +713,18 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     if status == "published":
         urls = [meta.get("youtube_url"), meta.get("facebook_url"), meta.get("instagram_url"), meta.get("tiktok_url")]
         if not any(urls):
-            _check(checks, "publish_urls", "fail", "Status is published but no platform URL is saved.")
+            _check(checks, "publish_urls", "fail", "Status is published but no platform URL is saved.",
+                   reason_code="MISSING_PUBLISH_URLS")
         else:
-            _check(checks, "publish_urls", "pass", "At least one platform URL is saved.")
+            _check(checks, "publish_urls", "pass", "At least one platform URL is saved.",
+                   reason_code="PUBLISH_URLS_OK")
     if meta.get("scheduled_at"):
         try:
             datetime.fromisoformat(str(meta["scheduled_at"]))
-            _check(checks, "schedule", "pass", "scheduled_at parses.")
+            _check(checks, "schedule", "pass", "scheduled_at parses.", reason_code="SCHEDULE_OK")
         except Exception:
-            _check(checks, "schedule", "fail", f"scheduled_at is not valid ISO-8601: {meta['scheduled_at']}")
+            _check(checks, "schedule", "fail", f"scheduled_at is not valid ISO-8601: {meta['scheduled_at']}",
+                   reason_code="INVALID_SCHEDULE")
     if meta.get("publish_platforms"):
         _check(checks, "platforms", "pass", f"Target platforms: {meta['publish_platforms']}")
 
@@ -559,6 +762,8 @@ def run_review(slug: str, strict: bool = False) -> Dict[str, Any]:
 
     errors = [c["detail"] for c in checks if c["status"] == "fail"]
     warnings = [c["detail"] for c in checks if c["status"] == "warn"]
+    reason_codes = [c.get("reason_code") or c["id"].upper() for c in fails]
+    style_override_val = _extract_style_override(ctx.get("plan"))
     result = {
         "reel_id": slug,
         "verdict": verdict,
@@ -568,6 +773,8 @@ def run_review(slug: str, strict: bool = False) -> Dict[str, Any]:
         "checks": checks,
         "errors": errors,
         "warnings": warnings,
+        "reason_codes": reason_codes,
+        "style_override": style_override_val,
         "modifications": [],
         "blocking": blocking,
         "model": "deterministic",
@@ -599,8 +806,13 @@ def is_fresh(slug: str, review: Optional[Dict[str, Any]]) -> bool:
     rr = _rr()
     rdir = rr._reel_dir(slug)
     plan_path = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "edit_plan.json")
+    brolls_vo = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "vo.wav")
+    brolls_bgm = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "vo_bgm.wav")
     latest = 0.0
-    for path in (os.path.join(rdir, "metadata.json"), plan_path):
+    check_paths = [os.path.join(rdir, "metadata.json"), plan_path, brolls_vo, brolls_bgm]
+    for ext in ("wav", "mp3", "m4a"):
+        check_paths.append(os.path.join(rdir, f"vo.{ext}"))
+    for path in check_paths:
         if os.path.isfile(path):
             latest = max(latest, os.path.getmtime(path))
     return float(review.get("generated_at_ts") or 0) >= latest

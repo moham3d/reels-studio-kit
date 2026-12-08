@@ -61,16 +61,9 @@ Before starting any task, read:
    - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `art_style`, `caption_style`, `audience_tone`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `post_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
    - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
-   - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (each includes `visual_source`, `ken_burns`, `overlays`, `caption_style`, `agent_recipe`):
-     - `smart-hybrid` — **Recommended Adaptive Director**: Beat-by-beat mix of Google Flow/AI `brolls[]`, Remotion 16 `motionOverlays[]`, HyperFrames, Stickman, VFX, 8 Arabic fonts (`cairo`, `amiri`, `tajawal`, `ibm-plex`, `changa`, `lalezar`, `playpen`, `markazi`), and `paper-turn`/`paper-rustle` SFX.
-     - `remotion-editorial-motion`, `remotion-data-viz`, `remotion-timeline-flow`, `remotion-editorial-cover` — Native Remotion 16-template suite (`editorial-cover`, `chapter-title`, `stat-counter`, `comparison-chart`, `bar-chart`, `donut-chart`, `progress-steps`, `quote-highlight`, `subscribe-cta`, `timeline-era`, `funnel-chart`, `bullet-chart`, `explainer-flow`, `lower-third`, `grid-bg`, `bokeh-bg`) on real aged parchment/papyrus or dark theme, with `editorial` caption preset (`paintOrder: "stroke fill"`, `strokeWidth: 0`).
-     - `flow-images-ken-burns` — 5 `9:16` images generated in Google Flow (CDP 9223) + `ffmpeg zoompan` (`visuals.mp4`) + `hook_card` + Cairo captions.
-     - `ken-burns-hybrid` — Google Flow `9:16` images + Ken Burns + Stickman + Stat Counters.
-     - `cinematic-flow` — `9:16` Google Flow Veo video B-rolls + Viedit VFX + Cairo captions.
-     - `editorial-paper` — Warm parchment paper, double ink border, flat 2D vector SVG + GSAP motion, colored Arabic typography (no dark boxes).
-     - `stickman-dark` — Fast dark-mode Stickman + Motion-Copy (no AI images needed).
-     - `split-compare` — VS comparison cards with animated counters.
-     - `pop-coral`, `mint-breeze`, `lavender-dream`, `sunset-citrus` — Cheerful colorful HyperFrames palettes.
+   - **Visual Template:** Fetch live governed contracts from `GET /reels/api/templates` (2 strict brand identities: **`paper-3d-motion`** and **`flow-cinematic`**; individual Remotion snippets & 8 Arabic fonts are in `GET /reels/api/capabilities`):
+     - `paper-3d-motion` — Parchment (`#EADBC0`), 2.5D layered HyperFrame cutouts (`hyperframes[] >= 1`), speech-span visual gaps `<= 7.0s`, `tarot-parchment` cover, editorial captions.
+     - `flow-cinematic` — Google Flow Veo or Ken Burns `brolls[]` (`brolls[] >= 1`), speech-span visual gaps `<= 7.0s`, dark glass overlays, `dramatic-period-poster` cover, `cairo_bottom_pop` captions.
 3. **Cover (`thumb.jpg` — STRICTLY GOOGLE FLOW, NEVER LOCAL/REMOTION):**
    - **HARD BAN:** NEVER generate cover backgrounds with Remotion, HyperFrames, local HTML/SVG, or solid colors.
    - Keep existing `thumb.jpg` (`cover_mode: "keep"`) OR regenerate (`cover_mode: "regenerate"`):
@@ -203,12 +196,12 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 ```
 
 - The reviewer reads the reel folder (metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields) and runs **zero-token deterministic checks** (`model: "deterministic"`). Results are stored in `data/reels/{reel_id}/review.json`. Qualitative script/design review is handled directly by the external agent.
-- `POST /reels/api/{reel_id}/render` runs the deterministic review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with `review` (checks).
-- Fix any failing checks, rerun the review, and only then render. `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently.
+- `POST /reels/api/{reel_id}/render` runs the deterministic review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with structured `reason_codes` (e.g., `AUDIO_OUT_OF_SYNC`, `BGM_NOT_MIXED`, `BGM_FILE_MISSING`, `MISSING_HYPERFRAMES`, `MISSING_BROLLS`, `VISUAL_GAP_TOO_LONG` for gaps > 7s across the speech span) and `review`.
+- Fix any failing checks, rerun the review, and only then render. For an intentional minimalist render without cutouts/B-rolls, record `style_override` in `edit_plan.json` (logged in `review.json` and `render_job.style_override`; audio/sync/BGM checks never downgrade). `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently.
 
 ## 7c. Paper-Cut 2.5D, Caption Templates & Tarot Cover Presets
 
-- **Video templates (`GET /reels/api/templates`):** `smart-hybrid` (multi-engine) and **`paper-3d-motion`** (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows and continuous ambient motion over warm parchment `#EADBC0`).
+- **Video templates (`GET /reels/api/templates`):** 2 core brand templates — **`paper-3d-motion`** (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows and continuous ambient motion over warm parchment `#EADBC0`) and **`flow-cinematic`** (Google Flow `brolls[]` + Ken Burns/Veo + dark overlays).
 - **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (Amiri + crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
 - **Cover & post prompt templates (`cover_prompt_templates`):** includes **`tarot-parchment`** (9:16 colored ink & watercolor tarot card on `#EADBC0` parchment for `paper-3d-motion`) and **`tarot-post-16x9`**, triggerable from the reel detail page or `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` (Google Flow over CDP `9223`).
 - **Background Queue (`GET /reels/api/queue`):** both `render` and `flow` (`generate-cover`/`generate-post`) run sequentially in independent FIFO lanes (`job_queue.py`). Inspect active tasks or cancel any queued/running job via `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`), or from the global Queue modal on every Studio page.

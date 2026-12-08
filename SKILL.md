@@ -100,7 +100,7 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 
 ## 5. Templates, Caption Presets & Flow Cover/Post Generation
 
-- **Video templates (`GET /reels/api/templates`):** `smart-hybrid` and `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows over `#EADBC0` parchment).
+- **Video templates (`GET /reels/api/templates`):** `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames with drop shadows over `#EADBC0` parchment + `tarot-parchment` cover + editorial captions) and `flow-cinematic` (Google Flow `brolls[]` + Ken Burns/Veo + `dramatic-period-poster` cover + `cairo_bottom_pop` captions).
 - **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (`amiri` + `#DC2626` crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
 - **Cover & post prompt templates (`cover_prompt_templates`):** includes `tarot-parchment` (9:16 colored tarot illustration on parchment `#EADBC0` for `paper-3d-motion`) and `tarot-post-16x9`.
 - **Flow media & queue:** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) via the `flow` queue lane (`"wait": true` blocks until saved). Inspect/cancel any render or Flow task via `GET /reels/api/queue` and `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`).
@@ -110,7 +110,7 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 ## 6. Deterministic Pre-Render Review Gate (0 Tokens, MANDATORY before render)
 
 - Call `POST /reels/api/{reel_id}/review` or MCP `review_reel` before rendering, or simply call `POST /reels/api/{reel_id}/render`; it runs deterministic checks first by default (`model: "deterministic"`).
-- The reviewer checks metadata, script, VO/final media facts, thumbnail aspect, Brolls/overlays/hyperframes refs, caption timings, and publishing fields. Qualitative review is handled by the external agent.
-- On `needs_changes`, the render returns **HTTP 409** with the review. Fix the failing checks, rerun the review, and only then render. Use `force: true` only with explicit user approval.
+- The reviewer checks metadata, script, VO sync (`AUDIO_OUT_OF_SYNC` if `vo.*` is newer than `work/brolls/vo.wav`), BGM mix (`BGM_NOT_MIXED` / `BGM_FILE_MISSING` when `bgm_track` is set), final media facts, thumbnail aspect, template visual requirements (`MISSING_HYPERFRAMES` / `MISSING_BROLLS`), speech-span visual continuity (`VISUAL_GAP_TOO_LONG` for gaps > 7s), caption timings, and publishing fields.
+- On `needs_changes`, the render returns **HTTP 409** with `reason_codes` and `review`. Fix the failing checks, rerun the review, and only then render. Intentional minimalist renders may set `style_override` in `edit_plan.json` (logged in `review.json` and `render_job.style_override`; audio/sync/BGM checks never downgrade). Use `force: true` only with explicit user approval.
 - `review: "skip"` exists for emergencies; do not use it silently.
 - Results are stored at `data/reels/<slug>/review.json` and shown in the reel detail Review panel.

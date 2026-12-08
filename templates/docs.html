@@ -219,14 +219,14 @@ curl -s -H "X-Api-Key: $REELS_API_KEY" \
 # Create a package
 curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
   -F "reel_id=mars-canyon" -F "title=Why Mars Has a Giant Canyon" \
-  -F "format=reel" -F "template_id=smart-hybrid" \
+  -F "format=reel" -F "template_id=paper-3d-motion" \
   -F "vo_file=@vo.wav" -F "script_file=@script.txt" \
   http://127.0.0.1:8000/reels/api/create
 
 # Update presets
 curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"template_id":"smart-hybrid","bgm_track":"pharaohs.wav","publish_mode":"render_only"}' \
+  -d '{"template_id":"paper-3d-motion","bgm_track":"pharaohs.wav","publish_mode":"render_only"}' \
   http://127.0.0.1:8000/reels/api/mars-canyon
 
 # Render, then poll the reel for render_job.status
@@ -263,7 +263,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="ai" data-doc-section>
         <h2>Flow Cover/Post &amp; review</h2>
-        <p>The pre-render reviewer runs free deterministic checks (0 tokens). Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
+        <p>The pre-render reviewer runs free deterministic checks (0 tokens), returning structured <code>reason_codes</code> (such as <code>AUDIO_OUT_OF_SYNC</code>, <code>BGM_NOT_MIXED</code>, <code>BGM_FILE_MISSING</code>, <code>MISSING_HYPERFRAMES</code>, <code>VISUAL_GAP_TOO_LONG</code> for speech-span gaps &gt; 7s) and honoring an explicit <code>style_override</code> in <code>edit_plan.json</code> for intentional minimalist renders. Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
 
         <div class="endpoint-group">
           <h3>Background queue &amp; cancellation</h3>
@@ -294,7 +294,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
         <div class="endpoint-group">
           <h3>Caption &amp; cover templates</h3>
-          <p><code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code> return video templates (<code>smart-hybrid</code>, <code>paper-3d-motion</code>), <code>caption_templates</code> (<code>cairo_bottom_pop</code>, <code>editorial_inline_no_box</code>, <code>paper_tarot_serif</code>, <code>science_clean_shadow</code>, <code>neon_high_impact</code>, <code>boxed_documentary</code>), and <code>cover_prompt_templates</code> (including <code>tarot-parchment</code> and <code>tarot-post-16x9</code> drawn in color on aged parchment <code>#EADBC0</code>).</p>
+          <p><code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code> return the 2 core brand video templates (<code>paper-3d-motion</code> and <code>flow-cinematic</code>), <code>caption_templates</code> (<code>cairo_bottom_pop</code>, <code>editorial_inline_no_box</code>, <code>paper_tarot_serif</code>, <code>science_clean_shadow</code>, <code>neon_high_impact</code>, <code>boxed_documentary</code>), and <code>cover_prompt_templates</code> (including <code>tarot-parchment</code> and <code>tarot-post-16x9</code> drawn in color on aged parchment <code>#EADBC0</code>).</p>
         </div>
 
         <div class="endpoint-group">

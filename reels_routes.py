@@ -717,164 +717,59 @@ async def api_delete_font(file_name: str):
 
 TEMPLATES_CATALOG = [
     {
-        "id": "smart-hybrid",
-        "name": "المخرج الذكي المدمج (Smart Hybrid Studio)",
-        "desc": "القالب الذكي الوحيد الموصى به: يمزج لكل مشهد أنسب أداة من السيرفر (Google Flow + Remotion 16 motionOverlays + HyperFrames + Stickman + VFX + Paper/Whoosh SFX + 8 خطوط عربية).",
-        "tools": "Google Flow + Remotion motionOverlays + HyperFrames + Stickman + VFX + Paper SFX + 8 Arabic Fonts",
-        "visual_source": "hybrid_multi_engine",
-        "ken_burns": True,
-        "overlays": ["motionOverlays[] (16 Remotion snippets)", "brolls[] (Flow video/images)", "hyperframes[]", "stickman-broll", "vfx-overlay"],
-        "caption_style": "editorial / word-pill / karaoke-pill",
-        "example_reel": "water-body",
-        "font_spec": "8 Arabic Fonts: cairo, amiri, tajawal, ibm-plex, changa, lalezar, playpen, markazi",
-        "caption_spec": "Adaptive (Editorial Parchment Inline or Word-Pill · Solid PaintOrder)",
-        "motion_spec": "Beat-by-beat mix: Flow/AI hooks + Remotion SVG charts + Stickman/HyperFrames + Paper/Whoosh SFX",
-        "best_for": "All Reels & 16:9 Documentaries (mixes every server snippet dynamically)",
-        "agent_recipe": "1) Fetch GET /reels/api/capabilities -> 2) Pick matching Arabic font per scene (amiri for parchment/history, ibm-plex/tajawal for science/data, lalezar/changa for hooks) -> 3) Mix brolls[], motionOverlays[], hyperframes[], sfx[] -> 4) POST /reels/api/{reel_id}/edit-plan -> 5) POST /reels/api/{reel_id}/render.",
-        "preview_url": "/reels/templates-assets/smart-hybrid.png",
-    },
-    {
         "id": "paper-3d-motion",
-        "name": "الورق ثلاثي الأبعاد والرسوم المتحركة (Paper-Cut 2.5D Motion)",
-        "desc": "قالب بصري يجمع بين ورق البردي الدافئ ورسوم توضيحية متحركة مقصوصة متعددة الطبقات (أمواج، قطرات، كريستالات، مجسمات علمية) بظلال ساقطة وعمق 2.5D وحركة مستمرة بدل الكروت المسطحة.",
-        "tools": "HyperFrames (Paper-Cut SVG + GSAP 2.5D) + Remotion Editorial Backdrop & Captions + Paper/Whoosh SFX",
+        "name": "الورق ثلاثي الأبعاد والقصاصات (Paper-Cut 2.5D)",
+        "desc": "الهوية الرئيسية للعلوم والتاريخ والحقائق: ورق بردي دافئ (#EADBC0) + مشاهد HyperFrames مقصوصة 2.5D بظلال ساقطة + إنفوجرافيك Remotion التحريري + غلاف Tarot Parchment وكابشن تحريري بدون صندوق أسود.",
+        "tools": "HyperFrames (Paper-Cut SVG + GSAP 2.5D) + Remotion Editorial Captions & Charts + Paper/Whoosh SFX",
         "visual_source": "paper_cut_25d_hyperframes",
         "ken_burns": False,
         "overlays": [
-            "hyperframes[] (layered paper-cut SVG + drop-shadow depth)",
-            "motionOverlays[] (editorial-cover + grid-bg / charts with shadows)",
+            "hyperframes[] (mandatory >= 1, max speech-span gap <= 7.0s)",
+            "motionOverlays[] (editorial-cover, stat-counter, donut-chart, timeline-era, grid-bg)",
             "visualEffects (vignette, filmGrain)",
         ],
         "caption_style": "editorial_inline_no_box",
-        "example_reel": "",
-        "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink)",
-        "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · crimson/coral keyword highlight)",
-        "motion_spec": "Multi-layer SVG parallax + continuous ambient motion (waves, droplets, floating crystals) + layered soft drop-shadows (2.5D paper-cut depth)",
-        "best_for": "Science, Nature, Geography & Documentary Reels needing rich illustrated motion and tangible depth on parchment paper",
+        "cover_family": "tarot-parchment",
+        "example_reel": "water-body",
+        "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink #1F1812)",
+        "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · #8B3A2B / #DC2626 highlight)",
+        "motion_spec": "Layered 2.5D SVG cutouts + continuous ambient motion + feDropShadow + no gap > 7s across speech",
+        "best_for": "Science, Nature, History & Documentary Reels needing a consistent illustrated paper-cut brand identity",
         "agent_recipe": (
-            "1) Use editorial parchment palette (#EADBC0 / #F4E8CE) via grid-bg or editorial shell -> "
-            "2) Build custom HyperFrames HTML/SVG scenes (transparent background) with 3+ depth layers, SVG feDropShadow / CSS drop-shadow, subtle 3D tilt/parallax, and continuous ambient motion (waves, droplets, rotating crystals, particles) -> "
-            "3) Place HyperFrames in hyperframes[] (layer:'below-captions') paired with editorial captions (captionStyle.preset:'editorial') and paper-turn/shimmer/whoosh SFX."
+            "1) Keep parchment palette (#EADBC0 / #F4E8CE) -> "
+            "2) Build HyperFrames HTML/SVG scenes (3+ depth layers, feDropShadow, ambient GSAP motion) in hyperframes[] -> "
+            "3) Ensure max visual gap across speech span <= 7.0s (no empty paper > 7s) -> "
+            "4) Mix BGM into work/brolls/vo_bgm.wav if bgm_track is set -> "
+            "5) Use tarot-parchment cover + editorial captions."
         ),
         "preview_url": "/reels/templates-assets/paper-3d-motion.png",
     },
     {
-        "id": "snippet-remotion-charts",
-        "name": "Snippet: Remotion Data & Charts",
-        "desc": "حزمة Snippets للرسوم البيانية والأرقام داخل motionOverlays[]: stat-counter, donut-chart, bar-chart, comparison-chart, funnel-chart, bullet-chart.",
-        "tools": "Remotion motionOverlays[] (theme: editorial | dark | custom)",
-        "visual_source": "remotion_motion_overlays",
-        "ken_burns": False,
-        "overlays": ["stat-counter", "donut-chart", "bar-chart", "comparison-chart", "funnel-chart", "bullet-chart"],
-        "caption_style": "editorial / word-pill",
-        "example_reel": "water-body",
-        "font_spec": "Supports all 8 Arabic fonts via overlay.font (recommended: ibm-plex, tajawal, lalezar)",
-        "caption_spec": "Compatible with editorial & word-pill presets",
-        "motion_spec": "SVG strokeDashoffset arcs, easeOutExpo counting, staggered bars",
-        "best_for": "Statistics, Comparisons, Health/Finance metrics & Study breakdowns",
-        "agent_recipe": "Add to motionOverlays[]: {template:'donut-chart'|'bar-chart'|'stat-counter'|'comparison-chart'|'funnel-chart'|'bullet-chart', startSec, endSec, theme:'editorial'|'dark', font:'ibm-plex', items:[...], values:[...], metric:'%'}",
-        "preview_url": "/reels/templates-assets/remotion-data-viz.png",
-    },
-    {
-        "id": "snippet-remotion-editorial",
-        "name": "Snippet: Parchment Covers & Quotes",
-        "desc": "حزمة Snippets للأغلفة والعناوين والاقتباسات على ورق البردي: editorial-cover, chapter-title, quote-highlight, lower-third, subscribe-cta.",
-        "tools": "Remotion motionOverlays[] + paper-turn / paper-rustle SFX",
-        "visual_source": "remotion_motion_overlays",
-        "ken_burns": False,
-        "overlays": ["editorial-cover", "chapter-title", "quote-highlight", "lower-third", "subscribe-cta"],
-        "caption_style": "editorial",
-        "example_reel": "water-body",
-        "font_spec": "Recommended: amiri, markazi, cairo, lalezar",
-        "caption_spec": "Editorial Inline (solid paintOrder, no dark box)",
-        "motion_spec": "Masthead rules, highlighter marker wipe, spring CTA & aged parchment fibers",
-        "best_for": "Hooks, Documentary Chapters, Quotes, Speaker Lower-Thirds & CTAs",
-        "agent_recipe": "Add to motionOverlays[]: {template:'editorial-cover'|'quote-highlight'|'lower-third'|'subscribe-cta', startSec, endSec, theme:'editorial', font:'amiri', kicker, title, subtitle, highlightText}",
-        "preview_url": "/reels/templates-assets/remotion-editorial-cover.png",
-    },
-    {
-        "id": "snippet-remotion-timeline",
-        "name": "Snippet: Timeline, Flow & Steps",
-        "desc": "حزمة Snippets للشرح المتسلسل والتواريخ والخطوات: timeline-era, explainer-flow, progress-steps.",
-        "tools": "Remotion motionOverlays[] + paper-turn SFX",
-        "visual_source": "remotion_motion_overlays",
-        "ken_burns": False,
-        "overlays": ["timeline-era", "explainer-flow", "progress-steps"],
-        "caption_style": "editorial",
-        "example_reel": "",
-        "font_spec": "Recommended: tajawal, ibm-plex, cairo",
-        "caption_spec": "Editorial Inline / Word-Pill",
-        "motion_spec": "Growing timeline track, staggered steps & directional cause-effect arrows",
-        "best_for": "History eras ('Year | Event'), Biological processes & Actionable steps",
-        "agent_recipe": "Add to motionOverlays[]: {template:'timeline-era'|'explainer-flow'|'progress-steps', startSec, endSec, items:[...], theme:'editorial', font:'tajawal'}",
-        "preview_url": "/reels/templates-assets/remotion-timeline-flow.png",
-    },
-    {
-        "id": "snippet-arabic-fonts",
-        "name": "Snippet: 8 Arabic Fonts & Caption Presets",
-        "desc": "الخطوط العربية الـ 8 المدمجة (cairo, amiri, tajawal, ibm-plex, changa, lalezar, playpen, markazi) + 5 أنماط كابشن (editorial, word-pill, boxed, clean-shadow, neon).",
-        "tools": "Viedit Bundled Fonts + Captions.tsx (paintOrder: stroke fill)",
-        "visual_source": "captions_and_fonts",
-        "ken_burns": False,
-        "overlays": ["captionStyle.font", "motionOverlays[].font", "captionStyle.preset", "captionStyle.animation"],
-        "caption_style": "editorial / word-pill / boxed / clean-shadow / neon",
-        "example_reel": "water-body",
-        "font_spec": "amiri (Heritage/Parchment) · ibm-plex/tajawal (Tech/Med) · lalezar/changa (Bold Hooks) · cairo/playpen/markazi",
-        "caption_spec": "7 Animations: pop, slide-up, fade, karaoke-pill, typewriter, bounce, none",
-        "motion_spec": "Per-scene font override supported on every motionOverlay",
-        "best_for": "Matching typography tone to every niche & visual backdrop",
-        "agent_recipe": "Set captionStyle.font ('tajawal'|'amiri'|'ibm-plex'|'cairo'|'lalezar'|'changa'|'playpen'|'markazi') & per-overlay font in motionOverlays[].",
-        "preview_url": "/reels/templates-assets/remotion-editorial-motion.png",
-    },
-    {
-        "id": "snippet-hyperframes-svg",
-        "name": "Snippet: HyperFrames Custom SVG + GSAP",
-        "desc": "مشاهد HTML/CSS/SVG + GSAP مخصصة بالكامل لرسوم متجهة غنية (>8 مسارات) أو خلفيات ملونة (editorial-paper, pop-coral, mint-breeze, lavender-dream, sunset-citrus).",
-        "tools": "Viedit hyperframe CLI (HTML/CSS/SVG + GSAP)",
-        "visual_source": "hyperframes_svg",
-        "ken_burns": False,
-        "overlays": ["hyperframes[] (rendered HTML/SVG+GSAP scenes)"],
-        "caption_style": "editorial_inline_no_box",
-        "example_reel": "",
-        "font_spec": "Cairo / Custom Web Fonts in HTML",
-        "caption_spec": "Editorial Inline or Dark Pill",
-        "motion_spec": "GSAP stroke-dashoffset draw-on, pulsing rings & custom vector diagrams",
-        "best_for": "Bespoke anatomical/scientific illustrations not covered by standard charts",
-        "agent_recipe": "Render custom HTML/SVG+GSAP scene via `viedit hyperframe <proj> <sceneId> --html ...` and reference in hyperframes[].",
-        "preview_url": "/reels/templates-assets/editorial-paper.png",
-    },
-    {
-        "id": "snippet-stickman-vfx",
-        "name": "Snippet: Stickman, Motion-Copy & WebGL VFX",
-        "desc": "حزمة Snippets للشخصيات والحركات الجاهزة والمؤثرات البصرية: stickman-broll, motion-copy (10 وصفات), vfx-overlay (rgb-glitch, holo-pixel, crt-retro).",
-        "tools": "Viedit stickman-broll + motion-copy + vfx-overlay",
-        "visual_source": "viedit_stickman",
-        "ken_burns": False,
-        "overlays": ["stickman-broll", "motion-copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)", "vfx-overlay"],
-        "caption_style": "word-pill / neon",
-        "example_reel": "",
-        "font_spec": "Cairo / Changa / Lalezar",
-        "caption_spec": "Bottom Pop / Neon",
-        "motion_spec": "3-beat Stickman + 10 Motion-Copy recipes + WebGL shader overlays",
-        "best_for": "Fast-paced explainers, tech/glitch hooks & animated character beats",
-        "agent_recipe": "Render via `viedit stickman-broll`, `viedit motion-copy`, or `viedit vfx-overlay` and place in brolls[]/hyperframes[].",
-        "preview_url": "/reels/templates-assets/stickman-dark.png",
-    },
-    {
-        "id": "snippet-flow-kenburns",
-        "name": "Snippet: Google Flow AI Video & Ken Burns",
-        "desc": "توليد لقطات فيديو 9:16/16:9 عبر Google Flow Veo أو 5 صور AI متحركة بـ Ken Burns zoompan ودمجها كـ brolls[] تحت الكروت الشفافة.",
-        "tools": "Google Flow (CDP 9223) + ffmpeg zoompan + Remotion visualEffects",
-        "visual_source": "google_flow",
+        "id": "flow-cinematic",
+        "name": "المشاهد السينمائية بالذكاء الاصطناعي (Flow Cinematic)",
+        "desc": "الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + كروت Remotion داكنة شفافة + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
+        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + Remotion Dark Overlays & VisualEffects",
+        "visual_source": "google_flow_brolls",
         "ken_burns": True,
-        "overlays": ["brolls[] (fullscreen | pip, opacity 0..1)", "visualEffects (vignette, filmGrain, lightLeak, scanlines, particles)"],
-        "caption_style": "word-pill / boxed",
+        "overlays": [
+            "brolls[] (mandatory >= 1, max speech-span gap <= 7.0s)",
+            "motionOverlays[] (dark glass stat-counter, lower-third, quote-highlight)",
+            "visualEffects (vignette, filmGrain, lightLeak)",
+        ],
+        "caption_style": "cairo_bottom_pop",
+        "cover_family": "dramatic-period-poster",
         "example_reel": "egyptian-blue",
-        "font_spec": "Cairo / Tajawal / Lalezar",
-        "caption_spec": "Bottom Pop · Dark Pill",
-        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps)",
-        "best_for": "Photorealistic / dramatic period / nature scenes behind transparent overlays",
-        "agent_recipe": "Generate images/videos in open Flow tab (CDP 9223), place in brolls[], and layer transparent dark motionOverlays[] on top.",
+        "font_spec": "Recommended: cairo, lalezar, ibm-plex (high-contrast white + gold/coral accent)",
+        "caption_spec": "Cairo Bottom Pop / Dark Pill (high readability over cinematic footage)",
+        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + no gap > 7s across speech",
+        "best_for": "Storytelling, Dramatic History, Mysteries & Photorealistic Reels",
+        "agent_recipe": (
+            "1) Generate 9:16 video/image scenes in Google Flow (CDP 9223) -> "
+            "2) Place clips in brolls[] covering speech with max gap <= 7.0s -> "
+            "3) Layer transparent dark motionOverlays[] on top -> "
+            "4) Mix BGM into work/brolls/vo_bgm.wav if bgm_track is set -> "
+            "5) Use dramatic-period-poster cover + cairo_bottom_pop captions."
+        ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
 ]
@@ -1703,13 +1598,7 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             status_code=400,
             media_type="application/json",
         )
-    brolls_dir = _ensure_brolls_symlink(proj_dir)
-    vo_src_name = _find_asset(rdir, "vo", VOICE_EXTS)
-    vo_dst = os.path.join(brolls_dir, "vo.wav")
-    if vo_src_name:
-        vo_src = os.path.join(rdir, vo_src_name)
-        if not os.path.isfile(vo_dst) or os.path.getmtime(vo_src) > os.path.getmtime(vo_dst) + 1.0:
-            await asyncio.to_thread(_sync_vo_to_viedit, slug)
+    _ensure_brolls_symlink(proj_dir)
 
     review = None
     if review_mode != "skip":
@@ -1727,6 +1616,7 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             return Response(
                 content=json.dumps({
                     "error": "Reel review requires changes",
+                    "reason_codes": review.get("reason_codes") or [],
                     "review": review,
                 }, ensure_ascii=False),
                 status_code=409,
@@ -1745,6 +1635,11 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                     "review_verdict": review.get("verdict"),
                     "review_generated_at": review.get("generated_at"),
                     "review_override": bool(force and review.get("verdict") not in (None, "ok")),
+                    **(
+                        {"style_override": review.get("style_override")}
+                        if review.get("style_override")
+                        else {}
+                    ),
                 }
                 if review
                 else {}
