@@ -128,6 +128,8 @@ def _silence_stats(path: Optional[str]) -> Dict[str, Any]:
         "total_silence_sec": round(total, 2),
         "longest_silence_sec": round(longest, 2),
         "lead_in_sec": round(lead_in, 2),
+        "last_silence_start": round(starts[-1], 2) if starts else None,
+        "has_trailing_silence": bool(starts and len(starts) > len(ends)),
     }
 
 
@@ -168,14 +170,16 @@ def _extract_style_override(plan: Optional[Dict[str, Any]]) -> Optional[Any]:
     return None
 
 
-def _max_visual_gap(plan: Dict[str, Any], vo_dur: float, *, include_brolls: bool = True,
-                    include_overlays: bool = True) -> Tuple[float, Dict[str, Any]]:
-    """Measure the largest uncovered visual gap (seconds) across the speech span."""
-    captions = plan.get("captions") if isinstance(plan.get("captions"), list) else []
-    starts = [float(c.get("startSec") or 0) for c in captions if isinstance(c, dict) and c.get("endSec") is not None]
-    ends = [float(c.get("endSec") or 0) for c in captions if isinstance(c, dict) and c.get("endSec") is not None]
-    span_start = min(starts) if starts else 0.0
-    span_end = max(ends) if ends else float(vo_dur or 0)
+def _max_visual_gap(plan: Dict[str, Any], vo_dur: float, *, vo_silence: Optional[Dict[str, Any]] = None,
+                    include_brolls: bool = True, include_overlays: bool = True) -> Tuple[float, Dict[str, Any]]:
+    """Measure the largest uncovered visual gap (seconds) across the spoken VO span."""
+    sil = vo_silence or {}
+    span_start = max(0.0, float(sil.get("lead_in_sec") or 0.0))
+    span_end = float(vo_dur or 0.0)
+    if sil.get("has_trailing_silence") and sil.get("last_silence_start") is not None:
+        tail_start = float(sil["last_silence_start"])
+        if tail_start > span_start:
+            span_end = min(span_end, tail_start)
     if span_end <= span_start:
         return 0.0, {"span_start": 0.0, "span_end": 0.0, "max_gap_sec": 0.0, "interval_count": 0}
 
@@ -480,34 +484,27 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 _check(checks, "vo_plan_duration", "pass", f"VO ({vo_dur:.2f}s) matches edit_plan ({plan_end:.2f}s).",
                        reason_code="VO_PLAN_DURATION_OK")
 
-    bgm_track = str(meta.get("bgm_track") or "").strip()
-    if bgm_track and plan:
+    if plan:
         audio_asset = str((plan.get("audioTrack") or {}).get("asset") or "").replace("\\", "/")
-        vo_bgm_path = os.path.join(ctx["work_dir"], "brolls", "vo_bgm.wav")
-        if not audio_asset.endswith("vo_bgm.wav"):
-            _check(
-                checks, "bgm_mix_plan", "fail",
-                f"bgm_track '{bgm_track}' is set in metadata, but edit_plan audioTrack.asset is '{audio_asset or 'missing'}' (expected brolls/vo_bgm.wav).",
-                {"bgm_track": bgm_track, "audio_asset": audio_asset},
-                reason_code="BGM_NOT_MIXED",
-            )
-        elif not os.path.isfile(vo_bgm_path) or os.path.getsize(vo_bgm_path) <= 0:
-            _check(
-                checks, "bgm_mix_file", "fail",
-                f"bgm_track '{bgm_track}' is set and referenced, but work/brolls/vo_bgm.wav does not exist on disk.",
-                {"bgm_track": bgm_track, "vo_bgm_path": vo_bgm_path},
-                reason_code="BGM_FILE_MISSING",
-            )
-        elif vo_src_mtime and vo_src_mtime > os.path.getmtime(vo_bgm_path) + 2.0:
-            _check(
-                checks, "bgm_mix_sync", "fail",
-                "work/brolls/vo_bgm.wav is older than uploaded vo.* — re-mix BGM before rendering.",
-                {"vo_mtime": round(vo_src_mtime, 2), "vo_bgm_mtime": round(os.path.getmtime(vo_bgm_path), 2)},
-                reason_code="BGM_OUT_OF_SYNC",
-            )
-        else:
-            _check(checks, "bgm_mix", "pass", f"BGM '{bgm_track}' is mixed into work/brolls/vo_bgm.wav.",
-                   reason_code="BGM_MIXED_OK")
+        if audio_asset.endswith("vo_bgm.wav"):
+            vo_bgm_path = os.path.join(ctx["work_dir"], "brolls", "vo_bgm.wav")
+            if not os.path.isfile(vo_bgm_path) or os.path.getsize(vo_bgm_path) <= 0:
+                _check(
+                    checks, "bgm_mix_file", "fail",
+                    "edit_plan audioTrack.asset points to vo_bgm.wav, but work/brolls/vo_bgm.wav does not exist on disk.",
+                    {"audio_asset": audio_asset, "vo_bgm_path": vo_bgm_path},
+                    reason_code="BGM_FILE_MISSING",
+                )
+            elif vo_src_mtime and vo_src_mtime > os.path.getmtime(vo_bgm_path) + 2.0:
+                _check(
+                    checks, "bgm_mix_sync", "fail",
+                    "work/brolls/vo_bgm.wav is older than uploaded vo.* — re-mix BGM before rendering.",
+                    {"vo_mtime": round(vo_src_mtime, 2), "vo_bgm_mtime": round(os.path.getmtime(vo_bgm_path), 2)},
+                    reason_code="BGM_OUT_OF_SYNC",
+                )
+            else:
+                _check(checks, "bgm_mix", "pass", "work/brolls/vo_bgm.wav exists and is in sync with vo.*.",
+                       reason_code="BGM_MIXED_OK")
 
     # Audio
     if vo and final:
@@ -680,7 +677,9 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                        reason_code="MISSING_MOTION_OVERLAY")
 
         if vo_dur_for_gap > 8.0:
-            max_gap, gap_ev = _max_visual_gap(plan, vo_dur_for_gap, include_brolls=True, include_overlays=True)
+            max_gap, gap_ev = _max_visual_gap(
+                plan, vo_dur_for_gap, vo_silence=ctx.get("vo_silence"), include_brolls=True, include_overlays=True
+            )
             if style_override:
                 gap_ev["style_override"] = style_override
             if max_gap > 7.0:

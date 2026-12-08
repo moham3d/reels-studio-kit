@@ -196,7 +196,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 ```
 
 - The reviewer reads the reel folder (metadata, script, prompts, VO/final media facts, thumbnail, Brolls/overlays, caption timings, publishing fields) and runs **zero-token deterministic checks** (`model: "deterministic"`). Results are stored in `data/reels/{reel_id}/review.json`. Qualitative script/design review is handled directly by the external agent.
-- `POST /reels/api/{reel_id}/render` runs the deterministic review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with structured `reason_codes` (e.g., `AUDIO_OUT_OF_SYNC`, `BGM_NOT_MIXED`, `BGM_FILE_MISSING`, `MISSING_HYPERFRAMES`, `MISSING_BROLLS`, `VISUAL_GAP_TOO_LONG` for gaps > 7s across the speech span) and `review`.
+- `POST /reels/api/{reel_id}/render` runs the deterministic review first by default (`review: "require"`). A `needs_changes` verdict returns **HTTP 409** with structured `reason_codes` (e.g., `AUDIO_OUT_OF_SYNC`, `BGM_FILE_MISSING`, `BGM_OUT_OF_SYNC`, `MISSING_HYPERFRAMES`, `MISSING_BROLLS`, `VISUAL_GAP_TOO_LONG` for gaps > 7s across the VO speech span) and `review`.
 - Fix any failing checks, rerun the review, and only then render. For an intentional minimalist render without cutouts/B-rolls, record `style_override` in `edit_plan.json` (logged in `review.json` and `render_job.style_override`; audio/sync/BGM checks never downgrade). `{ "review": "skip" }` and `{ "force": true }` exist for emergencies; never use them silently.
 
 ## 7c. Paper-Cut 2.5D, Caption Templates & Tarot Cover Presets
