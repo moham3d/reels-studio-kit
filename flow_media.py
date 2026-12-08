@@ -105,8 +105,8 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             )
         )
 
-        # Locate prompt input (textarea or contenteditable textbox)
-        box = page.locator("textarea, [contenteditable='true'][role='textbox']").first
+        # Locate visible prompt input (Flow uses contenteditable role=textbox)
+        box = page.locator("[contenteditable='true'][role='textbox']:visible, textarea:visible").first
         try:
             await box.wait_for(state="visible", timeout=15000)
         except Exception as exc:
@@ -115,22 +115,51 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
                 "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
             ) from exc
 
-        # Optional aspect ratio selection if button exists
-        ar_label = "9:16" if aspect_ratio == "9:16" else "16:9"
+        # Switch to Images view/mode if present
         try:
-            ar_btn = page.locator(f"button:has-text('{ar_label}')").first
-            if await ar_btn.count() > 0 and await ar_btn.is_visible():
-                await ar_btn.click()
+            img_tab = page.locator("button:has-text('Images')").first
+            if await img_tab.count() > 0 and await img_tab.is_visible():
+                await img_tab.click()
                 await asyncio.sleep(0.3)
         except Exception:
             pass
 
-        await box.click()
-        await box.fill(prompt)
-        await asyncio.sleep(0.3)
+        # Open Agent settings to set Image mode + aspect ratio (9:16 or 16:9) if present
+        ar_label = "9:16" if aspect_ratio == "9:16" else "16:9"
+        try:
+            settings_btn = page.locator("button[aria-label='Agent settings']").first
+            if await settings_btn.count() > 0 and await settings_btn.is_visible():
+                await settings_btn.click()
+                await asyncio.sleep(0.4)
+                for txt in ("Image", ar_label):
+                    opt = page.locator(f"button:has-text('{txt}'), [role='menuitem']:has-text('{txt}'), [role='option']:has-text('{txt}')").first
+                    if await opt.count() > 0 and await opt.is_visible():
+                        await opt.click()
+                        await asyncio.sleep(0.25)
+                await page.keyboard.press("Escape")
+                await asyncio.sleep(0.2)
+        except Exception:
+            pass
 
-        # Click Generate / Submit button (or press Enter)
-        submit = page.locator("button[type='submit'], button:has-text('Create'), button:has-text('Generate'), button[aria-label*='Generate' i], button[aria-label*='Create' i]").first
+        # Clear any leftover prompt and type new prompt
+        try:
+            clear_btn = page.locator("button[aria-label='Clear prompt']").first
+            if await clear_btn.count() > 0 and await clear_btn.is_visible():
+                await clear_btn.click()
+                await asyncio.sleep(0.2)
+        except Exception:
+            pass
+
+        await box.click()
+        await page.keyboard.press("Control+A")
+        await page.keyboard.press("Backspace")
+        await box.fill(prompt)
+        await asyncio.sleep(0.35)
+
+        # Click Flow's Start generation button (or fallback submit)
+        submit = page.locator(
+            "button[aria-label='Start generation'], button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
+        ).first
         if await submit.count() > 0 and await submit.is_visible():
             await submit.click()
         else:
