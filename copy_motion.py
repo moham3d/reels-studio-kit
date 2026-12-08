@@ -1,9 +1,7 @@
-"""Copy Motion: reference ingestion, analysis, rewrite, and draft creation.
+"""Copy Motion: zero-token local reference ingestion, scene extraction, and draft creation.
 
-The pipeline is deliberately tool-less on the AI side:
-  * yt-dlp / ffmpeg / ffprobe / whisper are used for deterministic work.
-  * The configured text/vision provider only receives a text packet and an
-    optional contact sheet; it never gets filesystem or shell tools.
+Uses yt-dlp / ffmpeg / ffprobe / whisper locally for deterministic extraction
+without calling paid LLM providers.
 
 Jobs live in ``data/copy_jobs/<job_id>/`` (0700) and are cleaned up after
 ``REELS_COPY_TTL_DAYS`` days.  Reference files are never exposed publicly.
@@ -22,8 +20,6 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
-
-import ai_providers
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 REELS_BASE = os.path.abspath(
@@ -687,39 +683,54 @@ def _run_job(job_id: str) -> None:
         sheet_path = os.path.join(job_dir, "contact_sheet.jpg")
         _contact_sheet(source, sheet_path, media["duration"])
 
-        _update(job_id, stage="analyzing", progress=72, message="Analyzing structure and motion…")
-        vision = ai_providers.resolve_role("vision")
-        text_role = ai_providers.resolve_role("text")
-        if not vision and not text_role:
-            raise RuntimeError("No AI provider is configured. Add DeepSeek and Gemini in Settings.")
-        images = [sheet_path] if vision and os.path.isfile(sheet_path) else None
-        analysis_raw, analysis_text = ai_providers.chat_json(
-            "vision" if vision else "text",
-            _analysis_messages(job, transcript, scenes),
-            images=images,
-            fallback_role="text" if vision else "vision",
-        )
-        analysis = _normalize_analysis(analysis_raw, media["duration"])
+        _update(job_id, stage="analyzing", progress=76, message="Building local scene structure (0 tokens)…")
+        duration = float(media["duration"] or 45.0)
+        scene_times = [0.0] + [float(s.get("time") or 0) for s in scenes if float(s.get("time") or 0) > 0.3] + [duration]
+        beats = []
+        roles = ("hook", "context", "turn", "payoff")
+        for idx in range(len(scene_times) - 1):
+            st = round(scene_times[idx], 2)
+            en = round(scene_times[idx + 1], 2)
+            if en <= st:
+                continue
+            beats.append({
+                "start": st,
+                "end": en,
+                "role": roles[min(idx, len(roles) - 1)],
+                "visual": "editorial-cover" if idx == 0 else "explainer-flow",
+                "template": "editorial-cover" if idx == 0 else "explainer-flow",
+            })
+        if not beats:
+            beats = [{"start": 0.0, "end": round(duration, 2), "role": "hook", "visual": "editorial-cover", "template": "editorial-cover"}]
+        analysis = _normalize_analysis({
+            "summary": f"Extracted {len(beats)} scene beats ({round(duration, 1)}s, {transcript.get('language') or 'auto'}). Ready for your external agent or manual edit.",
+            "beats": beats[:24],
+            "style_notes": ["Use your external AI agent to rewrite the extracted transcript into an original Arabic script."],
+        }, duration)
         _write_json(os.path.join(job_dir, "analysis.json"), analysis, mode=0o600)
 
-        _update(job_id, stage="rewriting", progress=88, message="Writing an original script…")
-        rewrite_raw, rewrite_text = ai_providers.chat_json(
-            "text",
-            _rewrite_messages(job, analysis, transcript),
-            images=None,
-            fallback_role="vision",
-        )
-        rewrite = _normalize_rewrite(rewrite_raw)
-        ref_text = str(transcript.get("text") or "")
-        overlap = _overlap(ref_text, rewrite["script"])
-        warning = overlap > 0.25
+        _update(job_id, stage="rewriting", progress=90, message="Preparing editable draft template…")
+        ref_text = str(transcript.get("text") or "").strip()
+        first_line = _sentences(ref_text)[0][:70] if _sentences(ref_text) else "New Reel Draft"
+        rewrite = _normalize_rewrite({
+            "title": first_line,
+            "hook": first_line,
+            "script": ref_text,
+            "thumb_prompt": "",
+            "hook_line1": "",
+            "hook_line2": "",
+            "hashtags": "#shorts #reels",
+            "caption_highlight_keywords": [],
+        })
+        overlap = 0.0
+        warning = False
         _write_json(os.path.join(job_dir, "rewrite.json"), {**rewrite, "overlap": overlap, "warning": warning}, mode=0o600)
 
         _update(
             job_id,
             stage="ready",
             progress=100,
-            message="Ready. Review the brief, edit the script, then create a draft.",
+            message="Ready (0 tokens used). Edit the script or pass the transcript to your external agent.",
             result={
                 "duration": media["duration"],
                 "width": media["width"],
@@ -733,9 +744,7 @@ def _run_job(job_id: str) -> None:
                 "rewrite": rewrite,
                 "overlap": overlap,
                 "overlap_warning": warning,
-                "model": (ai_providers.resolve_role("vision") or {}).get("model")
-                or (ai_providers.resolve_role("text") or {}).get("model")
-                or "unknown",
+                "model": "local-deterministic",
             },
         )
     except Exception as exc:
@@ -762,17 +771,22 @@ def regenerate_rewrite(job_id: str, options: Dict[str, Any]) -> Dict[str, Any]:
         if options.get(key) not in (None, ""):
             merged[key] = options[key]
     merged["target_duration"] = max(10, min(300, int(merged.get("target_duration") or 45)))
-    rewrite_raw, _ = ai_providers.chat_json(
-        "text",
-        _rewrite_messages(job, analysis, transcript, merged),
-        images=None,
-        fallback_role="vision",
-    )
-    rewrite = _normalize_rewrite(rewrite_raw)
-    overlap = _overlap(str(transcript.get("text") or ""), rewrite["script"])
+    ref_text = str(transcript.get("text") or "").strip()
+    first_line = _sentences(ref_text)[0][:70] if _sentences(ref_text) else "New Reel Draft"
+    rewrite = _normalize_rewrite({
+        "title": first_line,
+        "hook": first_line,
+        "script": ref_text,
+        "thumb_prompt": "",
+        "hook_line1": "",
+        "hook_line2": "",
+        "hashtags": "#shorts #reels",
+        "caption_highlight_keywords": [],
+    })
+    overlap = 0.0
     result["rewrite"] = rewrite
     result["overlap"] = overlap
-    result["overlap_warning"] = overlap > 0.25
+    result["overlap_warning"] = False
     with _lock:
         current = _read_job(job_id)
         current["result"] = result

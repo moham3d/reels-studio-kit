@@ -1,0 +1,236 @@
+"""Google Flow image generation helper via existing Chrome CDP (127.0.0.1:9223).
+
+Attaches to the running Chrome session (never launches a new browser or
+bypasses login/CAPTCHA gates).  If Flow is not signed in or presents a
+verification challenge, raises ``FlowAuthRequiredError`` so the caller can
+ask the user to complete sign-in over VNC (port 5900).
+"""
+
+import asyncio
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from typing import Optional
+
+CDP_URL = os.environ.get("REELS_CDP_URL", "http://127.0.0.1:9223").rstrip("/")
+FLOW_URL = os.environ.get("REELS_FLOW_URL", "https://labs.google/fx/tools/flow")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MAKE_THUMB_SCRIPT = os.path.join(BASE_DIR, "make_reel_thumb.py")
+
+
+class FlowAuthRequiredError(RuntimeError):
+    """Raised when Chrome CDP is unavailable or Google Flow requires login/CAPTCHA."""
+
+
+class FlowGenerationError(RuntimeError):
+    """Raised when Google Flow fails to produce an image within timeout."""
+
+
+def _cdp_ws_url() -> str:
+    try:
+        with urllib.request.urlopen(f"{CDP_URL}/json/version", timeout=5) as resp:
+            info = json.loads(resp.read().decode("utf-8"))
+        ws = info.get("webSocketDebuggerUrl")
+        if not ws:
+            raise FlowAuthRequiredError("Chrome CDP did not return a webSocketDebuggerUrl.")
+        return ws
+    except FlowAuthRequiredError:
+        raise
+    except Exception as exc:
+        raise FlowAuthRequiredError(
+            f"Chrome CDP is not reachable on {CDP_URL}. Ensure Chromium is running on :99 ({exc})."
+        ) from exc
+
+
+async def _find_or_open_flow_page(browser):
+    for ctx in browser.contexts:
+        for page in ctx.pages:
+            url = (page.url or "").lower()
+            if "labs.google" in url or "flow.google.com" in url:
+                return page
+    ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+    page = await ctx.new_page()
+    await page.goto(FLOW_URL, wait_until="domcontentloaded", timeout=45000)
+    await asyncio.sleep(2.0)
+    return page
+
+
+async def _check_auth_gate(page) -> None:
+    url = (page.url or "").lower()
+    if "accounts.google.com" in url or "/signin" in url:
+        raise FlowAuthRequiredError(
+            "Google Flow requires login. Open VNC (port 5900) and sign in to Google Flow on Chrome, then try again."
+        )
+    body_text = ""
+    try:
+        body_text = (await page.inner_text("body"))[:3000].lower()
+    except Exception:
+        pass
+    for marker in ("verify you are human", "unusual traffic", "captcha", "turnstile", "sign in to continue"):
+        if marker in body_text:
+            raise FlowAuthRequiredError(
+                "Google Flow presented a sign-in or verification challenge. Complete it manually in Chrome over VNC (port 5900) and retry."
+            )
+
+
+async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9:16") -> str:
+    """Generate a single image in Google Flow via CDP 9223 and save it to ``out_path``."""
+    prompt = str(prompt or "").strip()
+    if not prompt:
+        raise ValueError("Prompt is empty.")
+
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise FlowGenerationError("Playwright is not installed in this environment.") from exc
+
+    ws_url = _cdp_ws_url()
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+
+    async with async_playwright() as p:
+        browser = await p.chromium.connect_over_cdp(ws_url)
+        page = await _find_or_open_flow_page(browser)
+        await _check_auth_gate(page)
+
+        # Snapshot existing large images so we detect the newly generated output
+        existing_srcs = set(
+            await page.evaluate(
+                """() => Array.from(document.querySelectorAll('img'))
+                    .filter(i => i.naturalWidth >= 400 && i.src)
+                    .map(i => i.src)"""
+            )
+        )
+
+        # Locate prompt input (textarea or contenteditable textbox)
+        box = page.locator("textarea, [contenteditable='true'][role='textbox']").first
+        try:
+            await box.wait_for(state="visible", timeout=15000)
+        except Exception as exc:
+            await _check_auth_gate(page)
+            raise FlowGenerationError(
+                "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
+            ) from exc
+
+        # Optional aspect ratio selection if button exists
+        ar_label = "9:16" if aspect_ratio == "9:16" else "16:9"
+        try:
+            ar_btn = page.locator(f"button:has-text('{ar_label}')").first
+            if await ar_btn.count() > 0 and await ar_btn.is_visible():
+                await ar_btn.click()
+                await asyncio.sleep(0.3)
+        except Exception:
+            pass
+
+        await box.click()
+        await box.fill(prompt)
+        await asyncio.sleep(0.3)
+
+        # Click Generate / Submit button (or press Enter)
+        submit = page.locator("button[type='submit'], button:has-text('Create'), button:has-text('Generate'), button[aria-label*='Generate' i], button[aria-label*='Create' i]").first
+        if await submit.count() > 0 and await submit.is_visible():
+            await submit.click()
+        else:
+            await box.press("Enter")
+
+        # Wait up to 120s for a new high-res image to finish rendering
+        target_src: Optional[str] = None
+        for _ in range(60):
+            await asyncio.sleep(2.0)
+            await _check_auth_gate(page)
+            srcs = await page.evaluate(
+                """() => Array.from(document.querySelectorAll('img'))
+                    .filter(i => i.complete && i.naturalWidth >= 512 && i.src)
+                    .map(i => i.src)"""
+            )
+            for s in srcs:
+                if s not in existing_srcs:
+                    target_src = s
+                    break
+            if target_src:
+                break
+
+        if not target_src:
+            raise FlowGenerationError("Timed out waiting for Google Flow to generate the image.")
+
+        # Extract image bytes via in-page canvas/fetch to avoid cookie/blob issues
+        b64_data = await page.evaluate(
+            """async (src) => {
+                const img = Array.from(document.querySelectorAll('img')).find(i => i.src === src);
+                if (!img) return null;
+                try {
+                    const resp = await fetch(src);
+                    const blob = await resp.blob();
+                    return await new Promise((resolve, reject) => {
+                        const r = new FileReader();
+                        r.onloadend = () => resolve(String(r.result || '').split(',')[1] || null);
+                        r.onerror = reject;
+                        r.readAsDataURL(blob);
+                    });
+                } catch (_) {
+                    const c = document.createElement('canvas');
+                    c.width = img.naturalWidth;
+                    c.height = img.naturalHeight;
+                    const ctx = c.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    return c.toDataURL('image/jpeg', 0.94).split(',')[1] || null;
+                }
+            }""",
+            target_src,
+        )
+        if not b64_data:
+            raise FlowGenerationError("Generated image appeared in Flow but could not be downloaded.")
+
+        raw_bytes = base64.b64decode(b64_data)
+        tmp_path = f"{out_path}.tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(raw_bytes)
+        os.replace(tmp_path, out_path)
+        return out_path
+
+
+async def generate_reel_cover(
+    rdir: str,
+    prompt: str,
+    aspect_ratio: str = "9:16",
+    hook_line1: str = "",
+    hook_line2: str = "",
+    apply_hooks: bool = True,
+) -> dict:
+    """Generate cover_bg.jpg in Google Flow and build thumb.jpg (stamping hooks if present)."""
+    bg_path = os.path.join(rdir, "cover_bg.jpg")
+    thumb_path = os.path.join(rdir, "thumb.jpg")
+    await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
+
+    l1 = str(hook_line1 or "").strip()
+    l2 = str(hook_line2 or "").strip()
+    stamped = False
+    if apply_hooks and (l1 or l2) and aspect_ratio == "9:16" and os.path.isfile(MAKE_THUMB_SCRIPT):
+        subprocess.run(
+            [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path],
+            check=True,
+            timeout=60,
+        )
+        stamped = True
+    else:
+        shutil.copy2(bg_path, thumb_path)
+
+    return {
+        "thumb": "thumb.jpg",
+        "cover_bg": "cover_bg.jpg",
+        "hooks_stamped": stamped,
+        "size_bytes": os.path.getsize(thumb_path),
+    }
+
+
+async def generate_reel_post(rdir: str, prompt: str, aspect_ratio: str = "16:9") -> dict:
+    """Generate post.jpg in Google Flow from post_prompt."""
+    post_path = os.path.join(rdir, "post.jpg")
+    await generate_flow_image(prompt, post_path, aspect_ratio=aspect_ratio)
+    return {
+        "post": "post.jpg",
+        "size_bytes": os.path.getsize(post_path),
+    }

@@ -26,9 +26,8 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-import ai_providers
-import audio_settings
 import copy_motion
+import flow_media
 import rate_limit
 import reel_review
 import reels_session
@@ -133,6 +132,7 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
     rdir = _reel_dir(reel_id)
     vo_file = _find_asset(rdir, "vo", VOICE_EXTS)
     thumb_file = _find_asset(rdir, "thumb", IMAGE_EXTS)
+    post_file = _find_asset(rdir, "post", IMAGE_EXTS)
     video_file = _find_asset(rdir, "final", VIDEO_EXTS)
     has_script = os.path.isfile(os.path.join(rdir, "script.txt"))
     has_thumb_prompt = os.path.isfile(os.path.join(rdir, "thumb_prompt.txt"))
@@ -153,6 +153,7 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
     return {
         "vo": _file_info(vo_file),
         "thumb": _file_info(thumb_file),
+        "post": _file_info(post_file),
         "video": _file_info(video_file),
         "script": _file_info("script.txt") if has_script else None,
         "thumb_prompt": _file_info("thumb_prompt.txt") if has_thumb_prompt else None,
@@ -390,9 +391,9 @@ async def reels_docs_page():
     return _render_page("docs.html")
 
 
-@router.get("/reels/settings", response_class=HTMLResponse)
-async def reels_settings_page():
-    return _render_page("settings.html")
+@router.get("/reels/settings")
+async def reels_settings_removed():
+    return Response(content='{"error":"Settings page removed (zero-token mode)"}', status_code=404, media_type="application/json")
 
 
 @router.get("/reels/copy-motion", response_class=HTMLResponse)
@@ -974,13 +975,6 @@ SERVER_CAPABILITIES = {
         "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
         "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool})",
     },
-    "ai_settings": {
-        "page": "/reels/settings",
-        "endpoint": "GET/POST/PUT/DELETE /reels/api/settings/ai...",
-        "roles": ["text", "vision"],
-        "presets": ["deepseek", "gemini", "openai", "openrouter", "subq", "custom"],
-        "key_storage": "data/ai_providers.json (0600, server-side; keys never returned)",
-    },
     "copy_motion": {
         "page": "/reels/copy-motion",
         "create_job": "POST /reels/api/copy-motion/jobs (multipart file or source_url + rights_confirmed)",
@@ -988,25 +982,20 @@ SERVER_CAPABILITIES = {
         "rewrite": "POST /reels/api/copy-motion/jobs/{job_id}/rewrite",
         "create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
         "limits": {"max_duration_sec": 180, "max_mb": 250, "ttl_days": 7},
-        "tools": ["yt-dlp", "ffmpeg/ffprobe", "whisper"],
+        "tools": ["yt-dlp", "ffmpeg/ffprobe", "whisper (0-token local extraction)"],
         "rights_confirmation": "required; no login/cookies/DRM bypass",
     },
     "pre_render_review": {
         "rest": "POST/GET /reels/api/{reel_id}/review",
         "mcp_tool": "review_reel",
+        "mode": "deterministic (0 tokens; external agent handles qualitative review)",
         "render_gate": "POST /reels/api/{reel_id}/render defaults to review=require; needs_changes -> 409 + review; force=true overrides",
         "artifacts": "data/reels/{reel_id}/review.json (0600)",
         "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing", "copy_rights"],
     },
-    "elevenlabs_voiceover": {
-        "settings": "GET/PUT /reels/api/settings/audio (server-side key; env fallback)",
-        "voices": "GET /reels/api/settings/audio/voices",
-        "test": "POST /reels/api/settings/audio/test",
-        "generate": "POST /reels/api/{reel_id}/voiceover (text, voice_id, model, language, force)",
-        "mcp_tool": "generate_voiceover",
-        "env": ["ELEVENLABS_API_KEY", "ELEVENLABS_DEFAULT_VOICE_ID", "ELEVENLABS_MODEL", "ELEVENLABS_LANGUAGE"],
-        "output": "data/reels/{reel_id}/vo.mp3 + data/viedit_projects/{reel_id}/work/brolls/vo.wav",
-        "plan_update": "sets edit_plan.audioTrack to brolls/vo.wav (duckDuringSpeech=false)",
+    "flow_media": {
+        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> cover_bg.jpg + thumb.jpg)",
+        "generate_post": "POST /reels/api/{reel_id}/generate-post (Google Flow over CDP 9223 -> post.jpg)",
     },
 }
 
@@ -1059,9 +1048,8 @@ async def api_system_manifest():
             "render_reel": "POST /reels/api/{reel_id}/render (body: review, force)",
             "review_reel": "POST /reels/api/{reel_id}/review",
             "get_reel_review": "GET /reels/api/{reel_id}/review",
-            "generate_voiceover": "POST /reels/api/{reel_id}/voiceover",
-            "audio_settings": "GET/PUT /reels/api/settings/audio",
-            "ai_settings": "GET/POST/PUT/DELETE /reels/api/settings/ai...",
+            "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
+            "generate_post": "POST /reels/api/{reel_id}/generate-post",
             "copy_motion_jobs": "POST /reels/api/copy-motion/jobs",
             "copy_motion_job": "GET /reels/api/copy-motion/jobs/{job_id}",
             "copy_motion_create_draft": "POST /reels/api/copy-motion/jobs/{job_id}/create",
@@ -1111,86 +1099,7 @@ async def api_system_manifest():
     }
 
 
-# ---------- AI provider settings ----------
-
-@router.get("/reels/api/settings/ai")
-async def api_ai_settings():
-    return ai_providers.public_settings()
-
-
-@router.post("/reels/api/settings/ai/providers")
-async def api_ai_upsert_provider(request: Request):
-    try:
-        body = await request.json()
-    except Exception:
-        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
-    try:
-        provider = ai_providers.upsert_provider(body)
-    except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-    return {"status": "ok", "provider": provider, "settings": ai_providers.public_settings()}
-
-
-@router.delete("/reels/api/settings/ai/providers/{provider_id}")
-async def api_ai_delete_provider(provider_id: str):
-    deleted = ai_providers.delete_provider(provider_id)
-    return {"status": "ok", "deleted": deleted, "settings": ai_providers.public_settings()}
-
-
-@router.post("/reels/api/settings/ai/providers/{provider_id}/test")
-async def api_ai_test_provider(provider_id: str, request: Request):
-    limited = _rate_limited(request, "ai-test", 10)
-    if limited:
-        return limited
-    provider = ai_providers.get_provider(provider_id)
-    if not provider:
-        return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
-    return await asyncio.to_thread(ai_providers.test_provider, provider)
-
-
-@router.get("/reels/api/settings/ai/providers/{provider_id}/models")
-async def api_ai_provider_models(provider_id: str, request: Request):
-    limited = _rate_limited(request, "ai-models", 20)
-    if limited:
-        return limited
-    provider = ai_providers.get_provider(provider_id)
-    if not provider:
-        return Response(content='{"error":"Provider not found"}', status_code=404, media_type="application/json")
-    try:
-        models = await asyncio.to_thread(ai_providers.list_models, provider)
-        return {"models": models}
-    except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=502, media_type="application/json")
-
-
-@router.put("/reels/api/settings/ai/roles")
-async def api_ai_set_roles(request: Request):
-    try:
-        body = await request.json()
-        roles = ai_providers.set_roles(body)
-    except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-    except Exception:
-        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
-    return {"status": "ok", "roles": roles, "settings": ai_providers.public_settings()}
-
-
-@router.post("/reels/api/settings/ai/test-role")
-async def api_ai_test_role(request: Request):
-    limited = _rate_limited(request, "ai-test", 10)
-    if limited:
-        return limited
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    role = str(body.get("role") or "text").strip().lower()
-    if role not in ("text", "vision"):
-        return Response(content='{"error":"role must be text or vision"}', status_code=400, media_type="application/json")
-    return await asyncio.to_thread(ai_providers.test_role, role)
-
-
-# ---------- Copy Motion ----------
+# ---------- Copy Motion (0-token local extraction) ----------
 
 def _copy_error(exc: Exception) -> Response:
     if isinstance(exc, FileNotFoundError):
@@ -1299,56 +1208,6 @@ async def api_copy_motion_delete_job(job_id: str):
         return {"status": "deleted", "job_id": job_id}
     except Exception as exc:
         return _copy_error(exc)
-
-
-# ---------- ElevenLabs audio settings ----------
-
-@router.get("/reels/api/settings/audio")
-async def api_audio_settings():
-    return audio_settings.public_settings()
-
-
-@router.put("/reels/api/settings/audio")
-async def api_audio_settings_update(request: Request):
-    try:
-        body = await request.json()
-    except Exception:
-        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
-    try:
-        return {"status": "ok", "settings": audio_settings.upsert(body)}
-    except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-
-
-@router.get("/reels/api/settings/audio/voices")
-async def api_audio_voices(request: Request):
-    limited = _rate_limited(request, "audio-voices", 20)
-    if limited:
-        return limited
-    try:
-        voices = await asyncio.to_thread(audio_settings.list_voices)
-        return {"voices": voices}
-    except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-
-
-@router.post("/reels/api/settings/audio/test")
-async def api_audio_test(request: Request):
-    limited = _rate_limited(request, "audio-test", 10)
-    if limited:
-        return limited
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    try:
-        return await asyncio.to_thread(
-            audio_settings.test_voice,
-            str(body.get("text") or ""),
-            str(body.get("voice_id") or ""),
-        )
-    except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
 
 
 # ---------- Media session ----------
@@ -1469,6 +1328,10 @@ async def api_upload_reel_asset(
         ext = ext if ext in IMAGE_EXTS else ".jpg"
         _remove_existing_prefix(rdir, "thumb", IMAGE_EXTS)
         dest = os.path.join(rdir, f"thumb{ext}")
+    elif kind == "post":
+        ext = ext if ext in IMAGE_EXTS else ".jpg"
+        _remove_existing_prefix(rdir, "post", IMAGE_EXTS)
+        dest = os.path.join(rdir, f"post{ext}")
     elif kind == "video":
         ext = ext if ext in VIDEO_EXTS else ".mp4"
         _remove_existing_prefix(rdir, "final", VIDEO_EXTS)
@@ -1828,13 +1691,14 @@ async def api_get_review(reel_id: str):
     return review
 
 
-@router.post("/reels/api/{reel_id}/voiceover")
-async def api_generate_voiceover(reel_id: str, request: Request):
-    limited = _rate_limited(request, "voiceover", 5)
+@router.post("/reels/api/{reel_id}/generate-cover")
+async def api_generate_cover(reel_id: str, request: Request):
+    limited = _rate_limited(request, "flow-cover", 10)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
-    if not os.path.isdir(_reel_dir(slug)):
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     try:
         body = await request.json()
@@ -1842,22 +1706,59 @@ async def api_generate_voiceover(reel_id: str, request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
+
+    meta = _load_meta(slug)
+    prompt = str(body.get("prompt") or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
+    if not prompt:
+        return Response(content='{"error":"thumb_prompt.txt is empty. Write a Thumbnail prompt first."}', status_code=400, media_type="application/json")
+
+    aspect = str(body.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16").strip()
+    apply_hooks = bool(body.get("apply_hooks", True))
+    hook1 = str(body.get("hook_line1") if body.get("hook_line1") is not None else meta.get("hook_line1", "")).strip()
+    hook2 = str(body.get("hook_line2") if body.get("hook_line2") is not None else meta.get("hook_line2", "")).strip()
     try:
-        return await asyncio.to_thread(
-            audio_settings.generate_reel_voiceover,
-            slug,
-            str(body.get("text") or ""),
-            str(body.get("voice_id") or ""),
-            str(body.get("model") or ""),
-            str(body.get("language") or ""),
-            bool(body.get("force", False)),
+        res = await flow_media.generate_reel_cover(
+            rdir=rdir,
+            prompt=prompt,
+            aspect_ratio=aspect,
+            hook_line1=hook1,
+            hook_line2=hook2,
+            apply_hooks=apply_hooks,
         )
-    except audio_settings.VoiceoverConflict as exc:
+        return {"status": "ok", **res, "reel": _load_meta(slug)}
+    except flow_media.FlowAuthRequiredError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=409, media_type="application/json")
-    except FileNotFoundError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
-    except audio_settings.VoiceoverError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/generate-post")
+async def api_generate_post(reel_id: str, request: Request):
+    limited = _rate_limited(request, "flow-post", 10)
+    if limited:
+        return limited
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    meta = _load_meta(slug)
+    prompt = str(body.get("prompt") or meta.get("post_prompt") or "").strip()
+    if not prompt:
+        return Response(content='{"error":"post_prompt is empty. Write a Post image prompt first."}', status_code=400, media_type="application/json")
+
+    aspect = str(body.get("aspect_ratio") or ("16:9" if "16:9" in prompt else meta.get("aspect_ratio") or "16:9")).strip()
+    try:
+        res = await flow_media.generate_reel_post(rdir=rdir, prompt=prompt, aspect_ratio=aspect)
+        return {"status": "ok", **res, "reel": _load_meta(slug)}
+    except flow_media.FlowAuthRequiredError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=409, media_type="application/json")
     except Exception as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
@@ -2012,34 +1913,14 @@ MCP_TOOLS_SPEC = [
     {
         "name": "review_reel",
         "description": (
-            "Run the project-internal AI pre-render review on a reel. Returns a structured verdict "
-            "(ok or needs_changes), checks, and a modification plan. Read-only; never modifies the reel."
+            "Run the deterministic pre-render review (0 tokens) on a reel. Returns a structured verdict "
+            "(ok or needs_changes) and checks. Read-only; never modifies the reel."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string"},
-                "strict": {"type": "boolean", "description": "Block when the AI provider is unavailable"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "generate_voiceover",
-        "description": (
-            "Generate or replace a reel voiceover with ElevenLabs using the studio's configured key and voice. "
-            "Runs the existing viedit TTS CLI, saves vo.mp3, creates work/brolls/vo.wav, and updates the edit plan audioTrack. "
-            "Pass force=true to replace an existing voiceover."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "text": {"type": "string", "description": "Optional text; defaults to script.txt"},
-                "voice_id": {"type": "string"},
-                "model": {"type": "string"},
-                "language": {"type": "string"},
-                "force": {"type": "boolean"},
+                "strict": {"type": "boolean"},
             },
             "required": ["reel_id"],
         },
@@ -2117,7 +1998,7 @@ def _mcp_require(args: dict, *keys: str) -> None:
 
 
 async def _dispatch_mcp_tool(name: str, args: dict):
-    if name in ("render_reel", "review_reel", "generate_voiceover"):
+    if name in ("render_reel", "review_reel"):
         if not rate_limit.allow("mcp:" + name, "global", 30, 600):
             return {"error": "Too many requests. Try again later."}
     if name == "get_capabilities":
@@ -2159,17 +2040,6 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             reel_review.run_review,
             _sanitize_reel_id(args["reel_id"]),
             bool(args.get("strict", False)),
-        )
-    if name == "generate_voiceover":
-        _mcp_require(args, "reel_id")
-        return await asyncio.to_thread(
-            audio_settings.generate_reel_voiceover,
-            _sanitize_reel_id(args["reel_id"]),
-            str(args.get("text") or ""),
-            str(args.get("voice_id") or ""),
-            str(args.get("model") or ""),
-            str(args.get("language") or ""),
-            bool(args.get("force", False)),
         )
     raise KeyError(f"Unknown tool: {name}")
 

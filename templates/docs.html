@@ -262,22 +262,17 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
       </section>
 
       <section id="ai" data-doc-section>
-        <h2>Copy Motion, AI &amp; review</h2>
-        <p>AI providers are managed in <code>/reels/settings</code>. Copy Motion is at <code>/reels/copy-motion</code>. The pre-render reviewer reads the reel folder and returns an OK / modification-plan verdict. ElevenLabs voiceovers are configured and generated from the same settings/detail flow.</p>
+        <h2>Copy Motion, Flow &amp; review</h2>
+        <p>Copy Motion at <code>/reels/copy-motion</code> extracts reference scenes and transcripts locally with 0 tokens. The pre-render reviewer runs free deterministic checks, while Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images can be generated via Google Flow (CDP 9223) right from the reel detail page.</p>
 
         <div class="endpoint-group">
-          <h3>AI settings</h3>
+          <h3>Flow cover &amp; post generation</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
               <tbody>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai</code></td><td data-label="Purpose">Masked providers, text/vision roles, presets.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers</code></td><td data-label="Purpose">Create/update a provider. A blank <code>api_key</code> keeps the existing key.</td></tr>
-                <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}</code></td><td data-label="Purpose">Remove a provider and clear its roles.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}/test</code></td><td data-label="Purpose">Test a provider; returns latency and models.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/providers/{id}/models</code></td><td data-label="Purpose">Fetch live models.</td></tr>
-                <tr><td data-label="Method"><span class="method method--put">PUT</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/roles</code></td><td data-label="Purpose">Set the text and vision provider/model.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/ai/test-role</code></td><td data-label="Purpose">Test a role end-to-end.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/generate-cover</code></td><td data-label="Purpose">Generate <code>cover_bg.jpg</code> in Google Flow from <code>thumb_prompt.txt</code> and build <code>thumb.jpg</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/generate-post</code></td><td data-label="Purpose">Generate <code>post.jpg</code> in Google Flow from <code>post_prompt</code>.</td></tr>
               </tbody>
             </table>
           </div>
@@ -301,22 +296,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         </div>
 
         <div class="endpoint-group">
-          <h3>ElevenLabs voiceover</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
-              <tbody>
-                <tr><td data-label="Method"><span class="method method--get">GET</span> <span class="method method--put">PUT</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio</code></td><td data-label="Purpose">Read/update the ElevenLabs key, default voice, model, and language. A blank key preserves the current key.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio/voices</code></td><td data-label="Purpose">List ElevenLabs voices.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/settings/audio/test</code></td><td data-label="Purpose">Generate a short test sample; returns base64 MP3.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/voiceover</code></td><td data-label="Purpose">Generate/replace a reel VO from <code>script.txt</code> or supplied <code>text</code>; saves <code>vo.mp3</code> + <code>work/brolls/vo.wav</code> and sets <code>audioTrack</code>. Body: <code>{"text","voice_id","model","language","force"}</code>.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="endpoint-group">
-          <h3>Pre-render review</h3>
+          <h3>Pre-render review (0 tokens)</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
@@ -333,7 +313,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>generate_voiceover</code>, and <code>render_reel</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, and <code>render_reel</code>.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
 
         <h3>API key clients</h3>

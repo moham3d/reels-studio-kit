@@ -367,22 +367,30 @@
         <div class="field" style="margin-top:12px">
           <div class="copy-row">
             <label for="f_thumb_prompt">Thumbnail prompt (thumb_prompt.txt)</label>
-            <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_thumb_prompt">
-              <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
-              Copy
-            </button>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="btn btn--sm" type="button" data-action="generate-cover">Generate cover (Flow)</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_thumb_prompt">
+                <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
+                Copy
+              </button>
+            </div>
           </div>
           <textarea class="textarea" id="f_thumb_prompt" rows="4" dir="auto"></textarea>
+          <p class="form-note" id="coverGenMsg" role="status"></p>
         </div>
         <div class="field" style="margin-top:12px">
           <div class="copy-row">
             <label for="f_post_prompt">Post image prompt</label>
-            <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_post_prompt">
-              <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
-              Copy
-            </button>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="btn btn--sm" type="button" data-action="generate-post">Generate post (Flow)</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_post_prompt">
+                <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
+                Copy
+              </button>
+            </div>
           </div>
           <textarea class="textarea" id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt for the social post image"></textarea>
+          <p class="form-note" id="postGenMsg" role="status"></p>
         </div>
       </fieldset>
     </form>
@@ -392,6 +400,7 @@
         <div class="panel-head"><h2 class="panel-title">Preview</h2></div>
         <div class="media-box">
           <div id="thumbBox" class="muted">No thumbnail yet.</div>
+          <div id="postBox" class="muted">No post image yet.</div>
           <div id="videoBox" class="muted">No final video yet.</div>
           <div id="voBox" class="muted">No voiceover yet.</div>
         </div>
@@ -419,7 +428,7 @@
         <div id="reviewMods"></div>
         <div class="upload-row" style="margin-top:8px">
           <button class="btn btn--warning btn--sm" type="button" data-action="render-force" id="renderForceBtn" hidden>Render anyway</button>
-          <a class="btn btn--ghost btn--sm" href="/reels/settings">AI settings</a>
+          <span class="form-note">Deterministic 0-token checks.</span>
         </div>
       </section>
 
@@ -440,11 +449,6 @@
             <input class="input" type="file" id="up_vo" accept="audio/*">
             <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="vo" data-input="up_vo">Upload</button>
           </div>
-          <div class="upload-row" style="margin-top:8px">
-            <button class="btn btn--sm" type="button" data-action="generate-voiceover">Generate voiceover</button>
-            <a class="btn btn--ghost btn--sm" href="/reels/settings">ElevenLabs settings</a>
-          </div>
-          <p class="form-note" id="voiceoverMsg" role="status">Uses the script and the default ElevenLabs voice. If the voice needs a higher tier, switch it in <a href="/reels/settings" style="color:var(--saffron)">Settings</a>.</p>
         </div>
         <div class="field" style="margin-top:12px">
           <label for="up_thumb">Thumbnail (thumb.jpg)</label>
@@ -452,6 +456,16 @@
           <div class="upload-row">
             <input class="input" type="file" id="up_thumb" accept="image/*">
             <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="thumb" data-input="up_thumb">Upload</button>
+            <button class="btn btn--ghost btn--sm" type="button" data-action="generate-cover">Generate (Flow)</button>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label for="up_post">Post image (post.jpg)</label>
+          <div id="postAssetInfo" class="asset-line"><span>No file</span></div>
+          <div class="upload-row">
+            <input class="input" type="file" id="up_post" accept="image/*">
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="post" data-input="up_post">Upload</button>
+            <button class="btn btn--ghost btn--sm" type="button" data-action="generate-post">Generate (Flow)</button>
           </div>
         </div>
       </section>
@@ -648,6 +662,21 @@
       thumbBox.className = "muted";
     }
 
+    var postBox = $("postBox");
+    clearDock(postBox);
+    if (assets.post) {
+      var pimg = document.createElement("img");
+      pimg.src = App.mediaUrl(assets.post.url);
+      pimg.alt = "Post image";
+      pimg.loading = "lazy";
+      pimg.decoding = "async";
+      postBox.appendChild(pimg);
+      postBox.appendChild(fileLine(assets.post, true));
+    } else {
+      postBox.textContent = "No post image yet.";
+      postBox.className = "muted";
+    }
+
     var videoBox = $("videoBox");
     clearDock(videoBox);
     if (assets.video) {
@@ -679,8 +708,7 @@
     $("videoAssetInfo").replaceWith(Object.assign(fileLine(assets.video, true), { id: "videoAssetInfo" }));
     $("voAssetInfo").replaceWith(Object.assign(fileLine(assets.vo, true), { id: "voAssetInfo" }));
     $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.thumb, true), { id: "thumbAssetInfo" }));
-    var voButton = document.querySelector('[data-action="generate-voiceover"]');
-    if (voButton) voButton.textContent = assets.vo ? "Regenerate voiceover" : "Generate voiceover";
+    $("postAssetInfo").replaceWith(Object.assign(fileLine(assets.post, true), { id: "postAssetInfo" }));
   }
 
   async function loadPlan() {
@@ -1025,41 +1053,49 @@
     }
   }
 
-  async function generateVoiceover() {
-    var hasVo = !!(state.reel && state.reel.assets && state.reel.assets.vo);
-    if (hasVo) {
-      var ok = await App.confirm("Replace the current voiceover with a new ElevenLabs voiceover?", "Regenerate");
-      if (!ok) return;
+  async function generateFlowAsset(kind) {
+    var isCover = kind === "cover";
+    var endpoint = isCover ? "/generate-cover" : "/generate-post";
+    var msgEl = $(isCover ? "coverGenMsg" : "postGenMsg");
+    var promptVal = $(isCover ? "f_thumb_prompt" : "f_post_prompt").value.trim();
+    if (!promptVal) {
+      var emptyMsg = isCover ? "Write a Thumbnail prompt first." : "Write a Post image prompt first.";
+      if (msgEl) msgEl.textContent = emptyMsg;
+      App.toast(emptyMsg, "error");
+      return;
     }
-    var button = document.querySelector('[data-action="generate-voiceover"]');
-    if (button) button.disabled = true;
-    $("voiceoverMsg").textContent = "Generating voiceover…";
+    var buttons = document.querySelectorAll('[data-action="' + (isCover ? "generate-cover" : "generate-post") + '"]');
+    buttons.forEach(function (b) { b.disabled = true; });
+    if (msgEl) msgEl.textContent = "Generating via Google Flow (CDP 9223)…";
     try {
-      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/voiceover", {
+      var payload = isCover
+        ? { prompt: promptVal, hook_line1: $("f_hook1").value, hook_line2: $("f_hook2").value, apply_hooks: true }
+        : { prompt: promptVal };
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: $("f_script").value, force: hasVo })
+        body: JSON.stringify(payload)
       });
       var data = await res.json();
       if (!res.ok) {
-        $("voiceoverMsg").textContent = data.error || "Voiceover failed.";
-        App.toast(data.error || "Voiceover failed", "error");
+        if (msgEl) msgEl.textContent = data.error || "Generation failed.";
+        App.toast(data.error || "Generation failed", "error");
         return;
       }
-      var note = "Voiceover generated.";
-      if ((data.warnings || []).length) note += " " + data.warnings.join(" ");
-      $("voiceoverMsg").textContent = note;
-      App.toast("Voiceover generated", "ok");
+      var okMsg = isCover
+        ? ("Cover generated" + (data.hooks_stamped ? " with hook text." : "."))
+        : "Post image generated.";
+      if (msgEl) msgEl.textContent = okMsg;
+      App.toast(okMsg, "ok");
       await refreshDock();
-      await loadPlan();
       await loadReview();
     } catch (e) {
       if (e.status !== 401) {
-        $("voiceoverMsg").textContent = "Voiceover failed.";
-        App.toast("Voiceover failed", "error");
+        if (msgEl) msgEl.textContent = "Generation failed.";
+        App.toast("Generation failed", "error");
       }
     } finally {
-      if (button) button.disabled = false;
+      buttons.forEach(function (b) { b.disabled = false; });
     }
   }
 
@@ -1269,7 +1305,8 @@
         if (action === "render") { event.preventDefault(); renderReel(false); return; }
         if (action === "render-force") { event.preventDefault(); renderReel(true); return; }
         if (action === "run-review") { event.preventDefault(); runReview(); return; }
-        if (action === "generate-voiceover") { event.preventDefault(); generateVoiceover(); return; }
+        if (action === "generate-cover") { event.preventDefault(); generateFlowAsset("cover"); return; }
+        if (action === "generate-post") { event.preventDefault(); generateFlowAsset("post"); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
         if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }
         if (action === "upload-asset") {
