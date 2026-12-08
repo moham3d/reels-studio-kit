@@ -266,6 +266,20 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         <p>The pre-render reviewer runs free deterministic checks (0 tokens). Cover (<code>thumb.jpg</code>) and Post (<code>post.jpg</code>) images are generated via Google Flow (CDP 9223) right from the reel detail page using prompt templates (such as <code>tarot-parchment</code> for <code>paper-3d-motion</code>).</p>
 
         <div class="endpoint-group">
+          <h3>Background queue &amp; cancellation</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/queue</code></td><td data-label="Purpose">List running, queued, and recent render &amp; Flow image tasks.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/queue/{job_id}/cancel</code></td><td data-label="Purpose">Cancel a queued or currently running task (<code>DELETE /reels/api/queue/{job_id}</code> also supported).</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/queue/clear</code></td><td data-label="Purpose">Clear completed/cancelled/error history.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="endpoint-group">
           <h3>Flow cover &amp; post generation</h3>
           <div class="table-wrap">
             <table>
@@ -301,7 +315,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, and <code>render_reel</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code>. It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>render_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
 
         <h3>API key clients</h3>

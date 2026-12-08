@@ -308,6 +308,7 @@
   function init() {
     updateAuthUI();
     initNav();
+    initQueue();
 
     var loginDialog = document.getElementById("loginDialog");
     var loginForm = document.getElementById("loginForm");
@@ -371,6 +372,10 @@
         }
         if (action === "confirm-cancel") { finishConfirm(false); return; }
         if (action === "confirm-ok") { finishConfirm(true); return; }
+        if (action === "open-queue") { openQueue(); return; }
+        if (action === "close-queue") { var qd = document.getElementById("queueDialog"); qd && qd.close(); return; }
+        if (action === "clear-queue") { clearQueueHistory(); return; }
+        if (action === "cancel-queue-job") { cancelQueueJob(actionEl.getAttribute("data-job-id"), actionEl); return; }
       }
 
       var copyEl = event.target.closest("[data-copy], [data-copy-target]");
@@ -382,6 +387,176 @@
         App.copy(text, copyEl);
       }
     });
+  }
+
+  var queueTimer = null;
+  var lastQueue = null;
+
+  function renderQueueUI(q) {
+    lastQueue = q || { active_count: 0, running: [], queued: [], recent: [] };
+    var running = lastQueue.running || [];
+    var queued = lastQueue.queued || [];
+    var recent = lastQueue.recent || [];
+    var active = lastQueue.active_count || (running.length + queued.length);
+
+    document.querySelectorAll("[data-queue-dot]").forEach(function (dot) {
+      dot.classList.toggle("is-active", active > 0);
+    });
+    document.querySelectorAll("[data-queue-label]").forEach(function (lbl) {
+      lbl.textContent = active > 0 ? ("Queue (" + active + ")") : "Queue";
+    });
+
+    var pill = document.getElementById("queueLivePill");
+    var pillText = document.getElementById("queueLiveText");
+    if (pill && pillText) {
+      if (active > 0) {
+        var head = running[0] || queued[0];
+        var actionWord = head.type === "render" ? "Rendering" : (head.type === "cover" ? "Flow Cover" : "Flow Post");
+        var extra = active > 1 ? (" (+" + (active - 1) + " queued)") : "";
+        pillText.textContent = actionWord + ": " + head.reel_id + extra;
+        pill.hidden = false;
+      } else {
+        pill.hidden = true;
+      }
+    }
+
+    var summary = document.getElementById("queueSummary");
+    if (summary) {
+      summary.textContent = running.length + " running · " + queued.length + " queued · " + recent.length + " recent";
+    }
+
+    var list = document.getElementById("queueList");
+    if (!list) return;
+    list.replaceChildren();
+
+    function addGroup(title, items, cancellable) {
+      if (!items.length) return;
+      var hdr = document.createElement("div");
+      hdr.className = "queue-section-label";
+      hdr.textContent = title;
+      list.appendChild(hdr);
+      items.forEach(function (job) {
+        var row = document.createElement("div");
+        row.className = "queue-item";
+        var left = document.createElement("div");
+        var tline = document.createElement("div");
+        tline.className = "queue-item__title";
+        var badge = document.createElement("span");
+        badge.className = "queue-badge queue-badge--" + (job.status || "queued");
+        badge.textContent = (job.type || "job").toUpperCase() + (job.position ? (" #" + job.position) : (" · " + job.status));
+        tline.appendChild(badge);
+        var link = document.createElement("a");
+        link.href = "/reels/" + encodeURIComponent(job.reel_id);
+        link.textContent = job.title || job.reel_id;
+        tline.appendChild(link);
+        left.appendChild(tline);
+
+        var meta = document.createElement("div");
+        meta.className = "queue-item__meta";
+        meta.textContent = job.message || job.status;
+        left.appendChild(meta);
+        row.appendChild(left);
+
+        if (cancellable) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn--danger btn--sm";
+          btn.setAttribute("data-action", "cancel-queue-job");
+          btn.setAttribute("data-job-id", job.id);
+          btn.textContent = "Cancel";
+          row.appendChild(btn);
+        }
+        list.appendChild(row);
+      });
+    }
+
+    addGroup("Running now", running, true);
+    addGroup("Queued", queued, true);
+    addGroup("Recent", recent, false);
+    if (!running.length && !queued.length && !recent.length) {
+      var empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "No active or recent jobs.";
+      list.appendChild(empty);
+    }
+  }
+
+  async function refreshQueue() {
+    if (!App.getKey()) return null;
+    try {
+      var res = await App.apiFetch("/reels/api/queue");
+      if (!res.ok) return null;
+      var q = await res.json();
+      renderQueueUI(q);
+      window.dispatchEvent(new CustomEvent("studio:queue-update", { detail: q }));
+      scheduleQueuePoll(q);
+      return q;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function scheduleQueuePoll(q) {
+    if (queueTimer) { clearTimeout(queueTimer); queueTimer = null; }
+    if (!App.getKey()) return;
+    var qd = document.getElementById("queueDialog");
+    var isOpen = !!(qd && qd.open);
+    var active = q ? (q.active_count || 0) : 0;
+    var delay = (active > 0 || isOpen) ? 3000 : 15000;
+    queueTimer = setTimeout(refreshQueue, delay);
+  }
+
+  function openQueue() {
+    if (!App.getKey()) { openLogin(""); return; }
+    var qd = document.getElementById("queueDialog");
+    if (qd) {
+      if (lastQueue) renderQueueUI(lastQueue);
+      qd.showModal();
+      refreshQueue();
+    }
+  }
+
+  async function cancelQueueJob(jobId, btn) {
+    if (!jobId) return;
+    if (btn) btn.disabled = true;
+    try {
+      var res = await App.apiFetch("/reels/api/queue/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
+      var data = await res.json();
+      if (res.ok && data.queue) {
+        renderQueueUI(data.queue);
+        window.dispatchEvent(new CustomEvent("studio:queue-update", { detail: data.queue }));
+        App.toast("Job cancelled", "info");
+      } else {
+        App.toast((data && data.error) || "Could not cancel job", "error");
+      }
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not cancel job", "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function clearQueueHistory() {
+    try {
+      var res = await App.apiFetch("/reels/api/queue/clear", { method: "POST" });
+      var data = await res.json();
+      if (res.ok && data.queue) {
+        renderQueueUI(data.queue);
+        App.toast("Queue history cleared", "ok");
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function initQueue() {
+    App.refreshQueue = refreshQueue;
+    App.onAuthChange(function (key) {
+      if (key) refreshQueue();
+      else {
+        if (queueTimer) { clearTimeout(queueTimer); queueTimer = null; }
+        renderQueueUI({ active_count: 0, running: [], queued: [], recent: [] });
+      }
+    });
+    if (App.getKey()) refreshQueue();
   }
 
   document.addEventListener("DOMContentLoaded", init);

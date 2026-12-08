@@ -599,15 +599,16 @@
   }
 
   function jobLabel(status) {
-    var labels = { idle: "Idle", running: "Running", done: "Done", error: "Error" };
+    var labels = { idle: "Idle", queued: "Queued", running: "Running", done: "Done", error: "Error" };
     return labels[status] || status || "Idle";
   }
 
   function updateJob(job) {
     job = job || { status: "idle", message: "" };
     var status = job.status || "idle";
+    var isActive = status === "running" || status === "queued";
     var pill = $("renderStatus");
-    var cls = status === "running" ? "status--scheduled" : status === "done" ? "status--rendered" : status === "error" ? "status--error" : "status--draft";
+    var cls = isActive ? "status--scheduled" : status === "done" ? "status--rendered" : status === "error" ? "status--error" : "status--draft";
     pill.className = "status " + cls;
     $("renderStatusText").textContent = jobLabel(status);
     $("renderMessage").textContent = job.message || (status === "idle" ? "No render running." : "");
@@ -616,8 +617,8 @@
     dock.appendChild(make("div", "status " + cls, jobLabel(status)));
     if (job.message) dock.appendChild(make("p", "asset-line", job.message));
     var renderBtns = document.querySelectorAll('[data-action="render"]');
-    renderBtns.forEach(function (btn) { btn.disabled = status === "running"; });
-    if (status === "running") startPolling();
+    renderBtns.forEach(function (btn) { btn.disabled = isActive; });
+    if (isActive) startPolling();
     else stopPolling();
   }
 
@@ -1100,6 +1101,8 @@
     App.toast("Prompt template applied — click Save or Generate", "ok");
   }
 
+  state.pendingFlowJobs = state.pendingFlowJobs || {};
+
   async function generateFlowAsset(kind) {
     var isCover = kind === "cover";
     var endpoint = isCover ? "/generate-cover" : "/generate-post";
@@ -1113,7 +1116,7 @@
     }
     var buttons = document.querySelectorAll('[data-action="' + (isCover ? "generate-cover" : "generate-post") + '"]');
     buttons.forEach(function (b) { b.disabled = true; });
-    if (msgEl) msgEl.textContent = "Generating via Google Flow (CDP 9223)…";
+    if (msgEl) msgEl.textContent = "Queuing Google Flow task…";
     try {
       var payload = isCover
         ? { prompt: promptVal, hook_line1: $("f_hook1").value, hook_line2: $("f_hook2").value, apply_hooks: true }
@@ -1125,26 +1128,53 @@
       });
       var data = await res.json();
       if (!res.ok) {
-        if (msgEl) msgEl.textContent = data.error || "Generation failed.";
-        App.toast(data.error || "Generation failed", "error");
+        if (msgEl) msgEl.textContent = data.error || "Could not queue task.";
+        App.toast(data.error || "Could not queue task", "error");
         return;
       }
-      var okMsg = isCover
-        ? ("Cover generated" + (data.hooks_stamped ? " with hook text." : "."))
-        : "Post image generated.";
-      if (msgEl) msgEl.textContent = okMsg;
-      App.toast(okMsg, "ok");
-      await refreshDock();
-      await loadReview();
+      var qjob = data.job || {};
+      if (qjob.id) {
+        state.pendingFlowJobs[qjob.id] = { kind: kind, msgEl: msgEl };
+      }
+      var qText = qjob.position ? ("Queued (#" + qjob.position + ") in Flow queue…") : "Running in Google Flow…";
+      if (msgEl) msgEl.textContent = qText;
+      App.toast(isCover ? "Cover queued in Flow" : "Post queued in Flow", "ok");
+      if (App.refreshQueue) App.refreshQueue();
     } catch (e) {
       if (e.status !== 401) {
-        if (msgEl) msgEl.textContent = "Generation failed.";
-        App.toast("Generation failed", "error");
+        if (msgEl) msgEl.textContent = "Could not queue task.";
+        App.toast("Could not queue task", "error");
       }
     } finally {
       buttons.forEach(function (b) { b.disabled = false; });
     }
   }
+
+  window.addEventListener("studio:queue-update", function (ev) {
+    var q = ev.detail || {};
+    var all = (q.running || []).concat(q.queued || []).concat(q.recent || []);
+    Object.keys(state.pendingFlowJobs || {}).forEach(function (jid) {
+      var entry = state.pendingFlowJobs[jid];
+      var found = all.find(function (j) { return j.id === jid; });
+      if (!found) return;
+      if (found.status === "running") {
+        if (entry.msgEl) entry.msgEl.textContent = "Generating in Google Flow (CDP 9223)…";
+      } else if (found.status === "queued") {
+        if (entry.msgEl) entry.msgEl.textContent = "Queued (#" + (found.position || 1) + ") in Flow queue…";
+      } else {
+        delete state.pendingFlowJobs[jid];
+        if (found.status === "done") {
+          if (entry.msgEl) entry.msgEl.textContent = found.message || "Generated via Google Flow.";
+          App.toast(entry.kind === "cover" ? "Cover generated" : "Post image generated", "ok");
+          refreshDock();
+          loadReview();
+        } else {
+          if (entry.msgEl) entry.msgEl.textContent = found.message || "Flow task stopped.";
+          App.toast(found.message || "Flow task stopped", "error");
+        }
+      }
+    });
+  });
 
   async function renderReel(force) {
     try {
@@ -1167,9 +1197,11 @@
         return;
       }
       if (data.review) renderReview(data.review);
-      App.toast("Render started", "ok");
-      updateJob({ status: "running", message: "Rendering via Viedit…" });
+      var rj = (data.reel && data.reel.render_job) || { status: data.status === "queued" ? "queued" : "running", message: "Queued for render…" };
+      App.toast(rj.status === "queued" ? "Render queued" : "Render started", "ok");
+      updateJob(rj);
       startPolling();
+      if (App.refreshQueue) App.refreshQueue();
     } catch (e) {
       if (e.status !== 401) App.toast("Could not start the render", "error");
     }

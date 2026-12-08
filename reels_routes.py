@@ -27,6 +27,7 @@ from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import flow_media
+import job_queue
 import rate_limit
 import reel_review
 import reels_session
@@ -1286,6 +1287,28 @@ async def api_delete_session():
     return response
 
 
+# ---------- Job Queue (Render + Flow Image) ----------
+
+@router.get("/reels/api/queue")
+async def api_get_queue():
+    return job_queue.queue.snapshot()
+
+
+@router.post("/reels/api/queue/{job_id}/cancel")
+@router.delete("/reels/api/queue/{job_id}")
+async def api_cancel_queue_job(job_id: str):
+    cancelled = job_queue.queue.cancel(job_id)
+    if not cancelled:
+        return Response(content='{"error":"Queue job not found"}', status_code=404, media_type="application/json")
+    return {"status": "ok", "job": cancelled, "queue": job_queue.queue.snapshot()}
+
+
+@router.post("/reels/api/queue/clear")
+async def api_clear_queue_history():
+    cleared = job_queue.queue.clear_history()
+    return {"status": "ok", "cleared": cleared, "queue": job_queue.queue.snapshot()}
+
+
 def _rate_limited(request: Request, bucket: str, limit: int, window: int = 600):
     if rate_limit.allow(bucket, rate_limit.client_ip(request), limit, window):
         return None
@@ -1639,61 +1662,118 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                 media_type="application/json",
             )
 
-    render_job = {
-        "status": "running",
-        "message": f"Rendering via viedit at {_now_iso()}",
-    }
-    if review:
-        render_job["review_verdict"] = review.get("verdict")
-        render_job["review_generated_at"] = review.get("generated_at")
-        render_job["review_override"] = bool(force and review.get("verdict") not in (None, "ok"))
-    meta["render_job"] = render_job
-    _save_meta(slug, meta)
+    async def _run_render_job(job: dict) -> str:
+        jid = job["id"]
+        cur = _load_meta(slug)
+        cur["render_job"] = {
+            "status": "running",
+            "job_id": jid,
+            "message": f"Rendering via viedit at {_now_iso()}",
+            **(
+                {
+                    "review_verdict": review.get("verdict"),
+                    "review_generated_at": review.get("generated_at"),
+                    "review_override": bool(force and review.get("verdict") not in (None, "ok")),
+                }
+                if review
+                else {}
+            ),
+        }
+        _save_meta(slug, cur)
 
-    async def _run_render():
+        env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
+        }
+        proc = await asyncio.create_subprocess_exec(
+            *shlex.split(VIEDIT_CLI), "render", proj_dir,
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        job_queue.queue.attach_process(jid, proc)
         try:
-            env = {
-                k: v for k, v in os.environ.items()
-                if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
-            }
-            proc = await asyncio.create_subprocess_exec(
-                *shlex.split(VIEDIT_CLI), "render", proj_dir,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                env=env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
             stdout, stderr = await proc.communicate()
+        except asyncio.CancelledError:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
             cur = _load_meta(slug)
-            out_mp4 = os.path.join(proj_dir, "output", "final.mp4")
-            if proc.returncode == 0 and os.path.isfile(out_mp4):
-                shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
-                cur["status"] = "rendered"
-                cur["render_job"] = {"status": "done", "message": f"Rendered at {_now_iso()}"}
-            else:
-                stderr_txt = (stderr or b"").decode("utf-8", errors="replace").strip()
-                stdout_lines = [
-                    line.split("\r")[-1].strip()
-                    for line in (stdout or b"").decode("utf-8", errors="replace").splitlines()
-                ]
-                stdout_txt = "\n".join(
-                    line for line in stdout_lines if line and not line.startswith("Rendering:")
-                ).strip()
-                print(
-                    f"[render:{slug}] failed exit={proc.returncode} stderr={stderr_txt[-500:]!r} stdout={stdout_txt[-300:]!r}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                err_detail = stderr_txt[-450:] or stdout_txt[-450:] or "Render failed"
-                cur["render_job"] = {"status": "error", "message": f"exit={proc.returncode}: {err_detail}"}
+            cur["render_job"] = {"status": "error", "job_id": jid, "message": "Cancelled by user"}
             _save_meta(slug, cur)
-        except Exception as exc:
-            cur = _load_meta(slug)
-            cur["render_job"] = {"status": "error", "message": str(exc)}
+            raise
+        finally:
+            job_queue.queue.detach_process(jid)
+
+        cur = _load_meta(slug)
+        out_mp4 = os.path.join(proj_dir, "output", "final.mp4")
+        if proc.returncode == 0 and os.path.isfile(out_mp4):
+            shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
+            cur["status"] = "rendered"
+            msg = f"Rendered at {_now_iso()}"
+            cur["render_job"] = {"status": "done", "job_id": jid, "message": msg}
+            _save_meta(slug, cur)
+            return msg
+
+        stderr_txt = (stderr or b"").decode("utf-8", errors="replace").strip()
+        stdout_lines = [
+            line.split("\r")[-1].strip()
+            for line in (stdout or b"").decode("utf-8", errors="replace").splitlines()
+        ]
+        stdout_txt = "\n".join(
+            line for line in stdout_lines if line and not line.startswith("Rendering:")
+        ).strip()
+        print(
+            f"[render:{slug}] failed exit={proc.returncode} stderr={stderr_txt[-500:]!r} stdout={stdout_txt[-300:]!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+        err_detail = stderr_txt[-450:] or stdout_txt[-450:] or "Render failed"
+        err_msg = f"exit={proc.returncode}: {err_detail}"
+        cur["render_job"] = {"status": "error", "job_id": jid, "message": err_msg}
+        _save_meta(slug, cur)
+        raise RuntimeError(err_msg)
+
+    def _on_cancel_render(job: dict) -> None:
+        cur = _load_meta(slug)
+        if cur.get("render_job", {}).get("status") in ("queued", "running"):
+            cur["render_job"] = {"status": "idle", "message": "Cancelled from queue"}
             _save_meta(slug, cur)
 
-    asyncio.create_task(_run_render())
-    return {"status": "started", "review": review, "reel": _load_meta(slug)}
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="render",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_render_job,
+        on_cancel=_on_cancel_render,
+    )
+    qjob = enq["job"]
+    if not enq["deduplicated"]:
+        meta["render_job"] = {
+            "status": qjob["status"],
+            "job_id": qjob["id"],
+            "message": f"Queued (#{qjob['position']}) at {_now_iso()}" if qjob["position"] else f"Rendering via viedit at {_now_iso()}",
+            **(
+                {
+                    "review_verdict": review.get("verdict"),
+                    "review_generated_at": review.get("generated_at"),
+                    "review_override": bool(force and review.get("verdict") not in (None, "ok")),
+                }
+                if review
+                else {}
+            ),
+        }
+        _save_meta(slug, meta)
+    return {
+        "status": "started" if qjob["status"] == "running" else "queued",
+        "deduplicated": enq["deduplicated"],
+        "job": qjob,
+        "review": review,
+        "reel": _load_meta(slug),
+    }
 
 
 @router.post("/reels/api/{reel_id}/render")
@@ -1773,7 +1853,9 @@ async def api_generate_cover(reel_id: str, request: Request):
     apply_hooks = bool(body.get("apply_hooks", True))
     hook1 = str(body.get("hook_line1") if body.get("hook_line1") is not None else meta.get("hook_line1", "")).strip()
     hook2 = str(body.get("hook_line2") if body.get("hook_line2") is not None else meta.get("hook_line2", "")).strip()
-    try:
+    wait = bool(body.get("wait", False))
+
+    async def _run_cover_job(job: dict) -> str:
         res = await flow_media.generate_reel_cover(
             rdir=rdir,
             prompt=prompt,
@@ -1782,9 +1864,26 @@ async def api_generate_cover(reel_id: str, request: Request):
             hook_line2=hook2,
             apply_hooks=apply_hooks,
         )
-        return {"status": "ok", **res, "reel": _load_meta(slug)}
-    except flow_media.FlowAuthRequiredError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=409, media_type="application/json")
+        return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow",
+        job_type="cover",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_cover_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+
+    try:
+        done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
+        if done_job and done_job.get("status") == "error":
+            msg = done_job.get("message") or "Cover generation failed"
+            code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+            return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
+        return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
     except Exception as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
@@ -1811,11 +1910,30 @@ async def api_generate_post(reel_id: str, request: Request):
         return Response(content='{"error":"post_prompt is empty. Write a Post image prompt first."}', status_code=400, media_type="application/json")
 
     aspect = str(body.get("aspect_ratio") or ("16:9" if "16:9" in prompt else meta.get("aspect_ratio") or "16:9")).strip()
-    try:
+    wait = bool(body.get("wait", False))
+
+    async def _run_post_job(job: dict) -> str:
         res = await flow_media.generate_reel_post(rdir=rdir, prompt=prompt, aspect_ratio=aspect)
-        return {"status": "ok", **res, "reel": _load_meta(slug)}
-    except flow_media.FlowAuthRequiredError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=409, media_type="application/json")
+        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow",
+        job_type="post",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_post_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+
+    try:
+        done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
+        if done_job and done_job.get("status") == "error":
+            msg = done_job.get("message") or "Post generation failed"
+            code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+            return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
+        return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
     except Exception as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
@@ -1982,6 +2100,20 @@ MCP_TOOLS_SPEC = [
             "required": ["reel_id"],
         },
     },
+    {
+        "name": "get_queue",
+        "description": "Inspect the background render and Flow image queue (running, queued, and recent jobs).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "cancel_job",
+        "description": "Cancel a queued or currently running job in the render or Flow image queue.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string"}},
+            "required": ["job_id"],
+        },
+    },
 ]
 
 
@@ -2098,6 +2230,11 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             _sanitize_reel_id(args["reel_id"]),
             bool(args.get("strict", False)),
         )
+    if name == "get_queue":
+        return await api_get_queue()
+    if name == "cancel_job":
+        _mcp_require(args, "job_id")
+        return await api_cancel_queue_job(str(args["job_id"]))
     raise KeyError(f"Unknown tool: {name}")
 
 
