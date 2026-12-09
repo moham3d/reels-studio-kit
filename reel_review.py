@@ -15,6 +15,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import snippet_catalog
+
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "ffprobe"
 
@@ -204,6 +206,12 @@ def _max_visual_gap(plan: Dict[str, Any], vo_dur: float, *, vo_silence: Optional
                 e = min(span_end, float(item.get("endSec") or 0))
                 if e > s:
                     raw_intervals.append((s, e))
+    for item in (plan.get("snippets") or []):
+        if isinstance(item, dict) and str(item.get("layer") or "below-captions") != "background":
+            s = max(span_start, float(item.get("startSec") or 0))
+            e = min(span_end, float(item.get("endSec") or 0))
+            if e > s:
+                raw_intervals.append((s, e))
 
     if not raw_intervals:
         gap = round(span_end - span_start, 2)
@@ -385,9 +393,9 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                "No work/edit_plan.json found.", reason_code="MISSING_EDIT_PLAN")
     else:
         _check(checks, "edit_plan", "pass", "edit_plan.json is valid JSON.", reason_code="EDIT_PLAN_OK")
-        sources = [k for k in ("cuts", "brolls", "hyperframes", "motionOverlays") if plan.get(k)]
+        sources = [k for k in ("cuts", "brolls", "hyperframes", "motionOverlays", "snippets") if plan.get(k)]
         if not sources and not plan.get("ctaEndCard"):
-            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, HyperFrames, motionOverlays, or CTA end card.",
+            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, HyperFrames, snippets, motionOverlays, or CTA end card.",
                    reason_code="EMPTY_EDIT_PLAN")
         else:
             _check(checks, "plan_source", "pass", "Visual sources: " + ", ".join(sources or ["ctaEndCard"]),
@@ -466,7 +474,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         vo_dur = float(vo.get("duration") or 0)
         if plan and vo_dur > 0:
             plan_end = 0.0
-            for grp in ("captions", "motionOverlays", "hyperframes", "brolls"):
+            for grp in ("captions", "motionOverlays", "hyperframes", "brolls", "snippets"):
                 for item in plan.get(grp) or []:
                     if isinstance(item, dict):
                         try:
@@ -639,48 +647,77 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                "; ".join(issues[:6]) if issues else "Motion overlay references look valid.",
                reason_code="INVALID_MOTION_OVERLAY" if issues else "MOTION_OVERLAY_REFS_OK")
 
+        snippets_list = [x for x in (plan.get("snippets") or []) if isinstance(x, dict)]
+        if snippets_list:
+            sn_issues = []
+            unknown_ids = []
+            for index, item in enumerate(snippets_list):
+                sid = str(item.get("snippetId") or "").strip()
+                if not sid or not snippet_catalog.has_snippet(sid):
+                    unknown_ids.append(sid or "?")
+                    sn_issues.append(f"snippet {index} unknown snippetId '{sid}'")
+                start = float(item.get("startSec") or 0)
+                end = float(item.get("endSec") or 0)
+                if end <= start:
+                    sn_issues.append(f"snippet {index} has end <= start")
+                if duration and end > duration + 0.5:
+                    sn_issues.append(f"snippet {index} ends after the video")
+            _check(
+                checks, "snippet_refs", "fail" if sn_issues else "pass",
+                "; ".join(sn_issues[:6]) if sn_issues else f"{len(snippets_list)} modular snippet(s) validated.",
+                {"unknown_ids": unknown_ids} if unknown_ids else {},
+                reason_code="UNKNOWN_SNIPPET_ID" if unknown_ids else ("INVALID_SNIPPET_REF" if sn_issues else "SNIPPET_REFS_OK"),
+            )
+
         # Strict template identity & speech-span visual gap governance (<= 7.0s)
         template_id = str(meta.get("template_id") or "").strip()
         style_override = _extract_style_override(plan)
         style_fail = "warn" if style_override else "fail"
         override_note = " (downgraded via style_override)" if style_override else ""
         hyperframes_list = [x for x in (plan.get("hyperframes") or []) if isinstance(x, dict)]
+        fg_snippets = [x for x in snippets_list if str(x.get("layer") or "below-captions") != "background"]
         brolls_list = [x for x in (plan.get("brolls") or []) if isinstance(x, dict)]
         fg_overlays = [
             x for x in (plan.get("motionOverlays") or [])
             if isinstance(x, dict) and str(x.get("template") or "") not in ("grid-bg", "bokeh-bg")
         ]
         vo_dur_for_gap = float((vo or {}).get("duration") or duration or 0)
+        rich_scenes_count = len(hyperframes_list) + len(fg_snippets) + len(brolls_list)
 
         if template_id == "paper-3d-motion":
-            if not hyperframes_list:
-                _check(checks, "template_hyperframes", style_fail,
-                       f"Template 'paper-3d-motion' requires at least 1 HyperFrame cutout scene (hyperframes[] is empty){override_note}.",
+            if rich_scenes_count == 0:
+                _check(checks, "template_visual_snippets", style_fail,
+                       f"Theme 'paper-3d-motion' requires rich scenes in snippets[], hyperframes[], or Stickman brolls[] (use GET /reels/api/catalog/search){override_note}.",
                        {"template_id": template_id, "style_override": style_override},
-                       reason_code="MISSING_HYPERFRAMES")
+                       reason_code="MISSING_VISUAL_SNIPPETS")
+            elif vo_dur_for_gap > 20.0 and rich_scenes_count < 3:
+                _check(checks, "template_visual_variety", style_fail,
+                       f"Reel > 20s ({vo_dur_for_gap:.1f}s) has only {rich_scenes_count} rich visual scene(s); include >= 3 varied snippets/hyperframes/brolls{override_note}.",
+                       {"rich_scenes": rich_scenes_count, "vo_dur": round(vo_dur_for_gap, 2), "style_override": style_override},
+                       reason_code="LOW_VISUAL_VARIETY")
             else:
-                _check(checks, "template_hyperframes", "pass",
-                       f"Template 'paper-3d-motion' has {len(hyperframes_list)} HyperFrame scene(s).",
-                       reason_code="TEMPLATE_HYPERFRAMES_OK")
+                _check(checks, "template_visual_snippets", "pass",
+                       f"Theme 'paper-3d-motion' has {len(fg_snippets)} modular snippet(s), {len(hyperframes_list)} HyperFrame(s), {len(brolls_list)} B-roll(s).",
+                       reason_code="TEMPLATE_SNIPPETS_OK")
         elif template_id in ("flow-cinematic", "flow-images-ken-burns", "cinematic-flow"):
             if not brolls_list:
                 _check(checks, "template_brolls", style_fail,
-                       f"Template '{template_id}' requires at least 1 B-roll scene (brolls[] is empty){override_note}.",
+                       f"Theme '{template_id}' requires at least 1 B-roll scene (brolls[] is empty){override_note}.",
                        {"template_id": template_id, "style_override": style_override},
                        reason_code="MISSING_BROLLS")
             else:
                 _check(checks, "template_brolls", "pass",
-                       f"Template '{template_id}' has {len(brolls_list)} B-roll scene(s).",
+                       f"Theme '{template_id}' has {len(brolls_list)} B-roll scene(s).",
                        reason_code="TEMPLATE_BROLLS_OK")
         elif template_id == "smart-hybrid":
-            if not hyperframes_list and not brolls_list:
+            if rich_scenes_count == 0:
                 _check(checks, "template_hybrid_scenes", style_fail,
-                       f"Template 'smart-hybrid' requires at least 1 HyperFrame or B-roll scene{override_note}.",
+                       f"Template 'smart-hybrid' requires at least 1 HyperFrame, snippet, or B-roll scene{override_note}.",
                        {"template_id": template_id, "style_override": style_override},
-                       reason_code="MISSING_HYPERFRAMES")
-            if not fg_overlays:
+                       reason_code="MISSING_VISUAL_SNIPPETS")
+            if not fg_overlays and not fg_snippets:
                 _check(checks, "template_hybrid_overlay", style_fail,
-                       f"Template 'smart-hybrid' requires at least 1 foreground Remotion motionOverlay{override_note}.",
+                       f"Template 'smart-hybrid' requires at least 1 foreground motionOverlay or snippet{override_note}.",
                        {"template_id": template_id, "style_override": style_override},
                        reason_code="MISSING_MOTION_OVERLAY")
 

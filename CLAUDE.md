@@ -55,7 +55,7 @@ There are no Python tests and no linter config; Python is verified via the runni
 - Public: `/`, `/health`, `OPTIONS`, all `/.well-known/*` and `/oauth/*` routes, and GET/HEAD requests under `/reels/` or `/videos/` **except** `/reels/api/*` and `/reels/files/*`. This means `/reels/bgm/*`, `/reels/fonts/*`, `/reels/templates-assets/*` are served without a key.
 - Everything else, including `/reels/mcp`, requires a credential. A 401 from `/reels/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"`, which is how OAuth clients discover the authorization server.
 
-`reels_routes.py` mounts all routes on one `APIRouter`. Route order matters: fixed paths (`/reels/api/list`, `/reels/api/create`, `/reels/api/templates`, `/reels/api/{reel_id}/edit-plan`, …) are declared before the catch-all `/reels/api/{reel_id}`, so add new specific routes above the parameterized ones.
+- `reels_routes.py` mounts all routes on one `APIRouter`. Route order matters: fixed paths (`/reels/catalog`, `/reels/api/catalog/*`, `/reels/api/list`, `/reels/api/create`, `/reels/api/templates`, `/reels/api/{reel_id}/edit-plan`, …) are declared before the catch-all `/reels/api/{reel_id}` and `/reels/{reel_id}`, so add new specific routes above parameterized ones.
 
 ### Filesystem-as-database
 
@@ -70,11 +70,12 @@ Each reel is a folder at `REELS_DATA_DIR/<slug>/` (default `./data/reels`) conta
 
 1. `POST /reels/api/{id}/edit-plan` validates that the body is a JSON object and writes `data/viedit_projects/{id}/work/edit_plan.json` (keeping `edit_plan.prev.json`).
 2. `POST /reels/api/{id}/render` sets `render_job.status=running`, spawns `shlex.split(VIEDIT_CLI) render <projectDir>` as a background asyncio task, then copies the output to `data/reels/{id}/final.mp4` and sets `status=rendered`.
-3. `viedit` resolves aspect presets, captions, overlays, SFX, and audio mastering from the edit plan (`viedit/src/types.ts` is the Zod source of truth; `viedit/src/render.ts` does the Remotion render).
+3. `viedit` resolves aspect presets, captions, overlays, **1,081+ modular Remotion snippets (`snippets[]` via `viedit/src/remotion/snippets/` + `SnippetStageAdapter.tsx`)**, SFX, and audio mastering (`amix` with `normalize=0`) from the edit plan (`viedit/src/types.ts` is the Zod source of truth; `viedit/src/render.ts` does the Remotion render).
+4. Procedural Python/WebGL visuals come from `libraries/stickman_studio/` + `stickman_bridge.py` (25 templates, 59 poses, 18 style packs incl. `parchment_ink`), `motion_copy`, and `vfx_webgl` via `POST /reels/api/{id}/scenes/render`. Semantic catalog (`1,135+` entries) lives in `catalog/agent-catalog.json` served by `snippet_catalog.py`.
 
 ### Remote MCP
 
-`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`, `get_queue`, `cancel_job`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true` to render despite a failed review. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
+`GET /reels/mcp` returns server info, or `405 Allow: POST` when a client probes the optional server→client SSE stream; `POST /reels/mcp` is a POST-only Streamable HTTP transport (`initialize`, `ping`, `tools/list`, `tools/call`) with JSON responses, `202` for notifications, JSON-RPC batch support, protocol-version validation, and Origin checking. Tools: `get_capabilities`, `browse_snippet_catalog`, `search_snippets`, `get_snippet_recipe`, `inspect_reel_audio`, `render_procedural_scene`, `generate_reel_cover`, `generate_reel_post`, `list_templates`, `list_fonts`, `list_bgm`, `list_reels`, `create_reel`, `get_reel`, `get_edit_plan`, `upload_edit_plan`, `render_reel`, `review_reel`, `get_queue`, `cancel_job`. `render_reel` accepts `review: "require"|"skip"` (default `require`) and `force: true` to render despite a failed review. Tool schemas live in `MCP_TOOLS_SPEC`; dispatch in `_dispatch_mcp_tool`. The separate viedit MCP server (`node viedit/dist/mcp.js`) is stdio and covers scene/overlay authoring.
 
 ### OAuth (`reels_oauth.py`)
 

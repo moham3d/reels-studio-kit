@@ -20,6 +20,7 @@ const DEFAULT_PLAN: EditPlan = {
   brolls: [],
   hyperframes: [],
   motionOverlays: [],
+  snippets: [],
   captions: [],
   sfx: [],
 };

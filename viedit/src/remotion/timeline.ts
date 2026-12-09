@@ -90,6 +90,7 @@ export function computeCutTimeline(plan: EditPlan): CutTimelineInfo {
     ...plan.brolls.map((b) => b.endSec),
     ...plan.hyperframes.map((h) => h.endSec),
     ...plan.motionOverlays.map((m) => m.endSec),
+    ...(plan.snippets ?? []).map((s) => s.endSec),
     ...plan.captions.map((c) => c.endSec),
     plan.voiceover?.durationSec
       ? plan.voiceover.startSec + plan.voiceover.durationSec

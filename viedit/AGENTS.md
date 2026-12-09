@@ -30,8 +30,8 @@ When `viedit` is invoked on a video project:
 - `src/motionCopy.ts` — Motion-Copy / `system-project` templates & deterministic GSAP/SVG move cookbook
 - `src/render.ts` — Remotion bundler/renderer, local HTTP media server, font/SFX (`@remotion/sfx` + local) resolution
 - `src/ffmpeg.ts` — `ffmpeg-static` / `ffprobe-static` resolution, `extractFrameSheet`, `runBinary`
-- `src/types.ts` — Zod schemas for `EditPlan`, transitions, camera motion, Remotion effects, `CaptionStyle`, finishing kit, `SfxEvent`, `AutoSfx`, `AudioTrack`
-- `src/remotion/` — `Root.tsx`, `Composition.tsx`, `Captions.tsx`, `timeline.ts`, `transitions.tsx`, `effects.tsx`
+- `src/types.ts` — Zod schemas for `EditPlan`, `SnippetSceneSchema` (`snippets[]`), transitions, camera motion, Remotion effects, `CaptionStyle`, finishing kit, `SfxEvent`, `AutoSfx`, `AudioTrack`
+- `src/remotion/` — `Root.tsx`, `Composition.tsx`, `Captions.tsx`, `timeline.ts`, `transitions.tsx`, `effects.tsx`, and `snippets/` (`100` modular family files + `81` RVE files + `SnippetStageAdapter.tsx`)
 - `assets/fonts/` — Bundled `PlaypenSansArabic[wght].ttf`, `cairo-arabic.woff2`, `MarkaziText[wght].ttf`
 - `assets/sfx/` — Bundled `whoosh-in.wav`, `whoosh-out.wav`, `pop.wav`, `shimmer.wav`, `tick.wav`, `thump.wav`, `ding.wav`, `swoosh-soft.wav`
 - `assets/vendor/opuscar/` — MIT-licensed `lib.js` (deterministic math/springs) and `crt.js` (WebGL2 CRT/VHS post pass) from `lemomo-ai/lemo-opuscar`

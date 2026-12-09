@@ -19,6 +19,7 @@ import type {
 } from "../types.js";
 import { Captions, resolveFontFamily } from "./Captions.js";
 import { MotionOverlayRenderer } from "./MotionTemplates.js";
+import { SnippetStageAdapter } from "./snippets/SnippetStageAdapter.js";
 import {
   BrandBadgeOverlay,
   buildVideoEffects,
@@ -201,10 +202,38 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
         );
       });
 
+  const renderSnippetLayer = (
+    layer: "background" | "below-captions" | "above-captions"
+  ) =>
+    (plan.snippets ?? [])
+      .filter((sn) => (sn.layer ?? "below-captions") === layer)
+      .map((sn, idx) => {
+        const from = Math.max(0, Math.round(sn.startSec * fps));
+        const durationInFrames = Math.max(
+          1,
+          Math.round((sn.endSec - sn.startSec) * fps)
+        );
+        return (
+          <Sequence
+            key={`snippet-${layer}-${idx}-${sn.snippetId}`}
+            from={from}
+            durationInFrames={durationInFrames}
+          >
+            <SnippetStageAdapter
+              snippet={sn}
+              fontFamily={resolveFontFamily(
+                sn.font ?? plan.captionStyle?.font ?? "tajawal"
+              )}
+            />
+          </Sequence>
+        );
+      });
+
   return (
     <AbsoluteFill style={{ background: plan.backgroundColor ?? "#000000" }}>
-      {/* Native Remotion motion templates (background layer) */}
+      {/* Native Remotion motion templates & modular snippets (background layer) */}
       {renderMotionLayer("background")}
+      {renderSnippetLayer("background")}
 
       {/* Main talking-head cuts (supports @remotion/transitions & camera motion) */}
       {timeline.scheduledCuts.length > 0 ? (
@@ -365,8 +394,9 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
           );
         })}
 
-      {/* Native Remotion motion templates (below captions) */}
+      {/* Native Remotion motion templates & modular snippets (below captions) */}
       {renderMotionLayer("below-captions")}
+      {renderSnippetLayer("below-captions")}
 
       {/* Captions */}
       <Captions
@@ -375,8 +405,9 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
         fontUrls={fontUrls}
       />
 
-      {/* Native Remotion motion templates (above captions) */}
+      {/* Native Remotion motion templates & modular snippets (above captions) */}
       {renderMotionLayer("above-captions")}
+      {renderSnippetLayer("above-captions")}
 
       {/* HyperFrames overlays (above captions) */}
       {plan.hyperframes

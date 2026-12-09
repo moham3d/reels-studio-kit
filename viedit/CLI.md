@@ -131,7 +131,7 @@ npx viedit apply-plan "./my-video" "./plan.json"
 ```
 
 ### `render <projectDir>`
-Render the final video using Remotion + HyperFrames overlays + captions + SFX.
+Render the final video using Remotion + 1,081+ modular `snippets[]` (`SnippetStageAdapter.tsx`) + HyperFrames overlays + captions + SFX.
 
 - `--out <path>` — Custom output MP4 path (default: `<projectDir>/output/final.mp4`)
 

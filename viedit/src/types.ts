@@ -365,6 +365,40 @@ export const MotionOverlaySchema = z
 
 export type MotionOverlay = z.infer<typeof MotionOverlaySchema>;
 
+export const SnippetSceneSchema = z
+  .object({
+    snippetId: z.string().min(1),
+    startSec: z.number().nonnegative(),
+    endSec: z.number().positive(),
+    layer: z
+      .enum(["background", "below-captions", "above-captions"])
+      .default("below-captions"),
+    placement: z
+      .enum(["top", "center", "bottom", "fullscreen"])
+      .default("center"),
+    stageMode: z
+      .enum([
+        "auto",
+        "parchment-card",
+        "cutout-floating",
+        "dark-card",
+        "fullscreen",
+      ])
+      .default("auto"),
+    palette: z.string().optional(),
+    font: CaptionFontSchema.optional(),
+    stageKicker: z.string().optional(),
+    stageTitle: z.string().optional(),
+    stageSubtitle: z.string().optional(),
+    opacity: z.number().min(0).max(1).default(1),
+    props: z.record(z.unknown()).default({}),
+  })
+  .refine((s) => s.endSec > s.startSec, {
+    message: "SnippetScene endSec must be greater than startSec.",
+  });
+
+export type SnippetScene = z.infer<typeof SnippetSceneSchema>;
+
 const EditPlanBaseSchema = z.object({
   aspectPreset: AspectPresetSchema.optional(),
   width: z.number().int().positive().optional(),
@@ -381,6 +415,7 @@ const EditPlanBaseSchema = z.object({
   brolls: z.array(BrollOverlaySchema).default([]),
   hyperframes: z.array(HyperframeOverlaySchema).default([]),
   motionOverlays: z.array(MotionOverlaySchema).default([]),
+  snippets: z.array(SnippetSceneSchema).default([]),
   captions: z.array(CaptionSegmentSchema).default([]),
   captionStyle: CaptionStyleSchema.optional(),
   sfx: z.array(SfxEventSchema).default([]),
@@ -400,10 +435,11 @@ export const EditPlanSchema = EditPlanBaseSchema.refine(
     p.brolls.length > 0 ||
     p.hyperframes.length > 0 ||
     p.motionOverlays.length > 0 ||
+    p.snippets.length > 0 ||
     Boolean(p.ctaEndCard),
   {
     message:
-      "EditPlan must include at least one cut, broll, hyperframe scene, motionOverlay, or ctaEndCard.",
+      "EditPlan must include at least one cut, broll, hyperframe scene, motionOverlay, snippet, or ctaEndCard.",
   }
 ).transform((p) => {
   const presetDims = p.aspectPreset

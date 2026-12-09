@@ -32,6 +32,8 @@ import job_queue
 import rate_limit
 import reel_review
 import reels_session
+import snippet_catalog
+import stickman_bridge
 
 UPLOADS_BASE = os.path.abspath(
     os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
@@ -392,6 +394,11 @@ async def reels_docs_page():
     return _render_page("docs.html")
 
 
+@router.get("/reels/catalog", response_class=HTMLResponse)
+async def reels_catalog_page():
+    return _render_page("catalog.html")
+
+
 @router.get("/reels/settings")
 async def reels_settings_removed():
     return Response(content='{"error":"Settings page removed (zero-token mode)"}', status_code=404, media_type="application/json")
@@ -719,14 +726,14 @@ async def api_delete_font(file_name: str):
 TEMPLATES_CATALOG = [
     {
         "id": "paper-3d-motion",
-        "name": "الورق ثلاثي الأبعاد والقصاصات (Paper-Cut 2.5D)",
-        "desc": "الهوية الرئيسية للعلوم والتاريخ والحقائق: ورق بردي دافئ (#EADBC0) + مشاهد HyperFrames مقصوصة 2.5D بظلال ساقطة + إنفوجرافيك Remotion التحريري + غلاف Tarot Parchment وكابشن تحريري بدون صندوق أسود.",
-        "tools": "HyperFrames (Paper-Cut SVG + GSAP 2.5D) + Remotion Editorial Captions & Charts + Paper/Whoosh SFX",
-        "visual_source": "paper_cut_25d_hyperframes",
+        "name": "الورق ثلاثي الأبعاد والقصاصات (Paper-Cut 2.5D Theme)",
+        "desc": "ثيم الهوية الرئيسية للعلوم والتاريخ والحقائق: ورق بردي دافئ (#EADBC0) + أي مزيج يختاره الوكيل من مكتبة القصاصات المعيارية (1,135+ قصاصة في snippets[] وStickman-Studio وHyperFrames بظلال 2.5D) + غلاف Tarot Parchment وكابشن تحريري بدون صندوق أسود.",
+        "tools": "1,135+ Modular Snippets (snippets[]) + Stickman-Studio (parchment_ink) + HyperFrames + Paper/Whoosh SFX",
+        "visual_source": "modular_snippets_and_hyperframes",
         "ken_burns": False,
         "overlays": [
-            "hyperframes[] (mandatory >= 1, max speech-span gap <= 7.0s)",
-            "motionOverlays[] (editorial-cover, stat-counter, donut-chart, timeline-era, grid-bg)",
+            "snippets[] (any from 1,081+ Remotion families & RVE modular components with stageMode:'parchment-card'|'cutout-floating')",
+            "hyperframes[] / brolls[] (Stickman-Studio parchment_ink & Motion-Copy scenes)",
             "visualEffects (vignette, filmGrain)",
         ],
         "caption_style": "editorial_inline_no_box",
@@ -734,27 +741,27 @@ TEMPLATES_CATALOG = [
         "example_reel": "water-body",
         "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink #1F1812)",
         "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · #8B3A2B / #DC2626 highlight)",
-        "motion_spec": "Layered 2.5D SVG cutouts + continuous ambient motion + feDropShadow + no gap > 7s across speech",
-        "best_for": "Science, Nature, History & Documentary Reels needing a consistent illustrated paper-cut brand identity",
+        "motion_spec": "Scenario-matched modular snippets + 2.5D drop-shadows + >= 3 visual scenes + no gap > 7s across VO",
+        "best_for": "Science, Nature, History & Documentary Reels needing rich non-repetitive illustrations on parchment",
         "agent_recipe": (
-            "1) Keep parchment palette (#EADBC0 / #F4E8CE) -> "
-            "2) Build HyperFrames HTML/SVG scenes (3+ depth layers, feDropShadow, ambient GSAP motion) in hyperframes[] -> "
-            "3) Ensure max visual gap across speech span <= 7.0s (no empty paper > 7s) -> "
-            "4) Mix BGM into work/brolls/vo_bgm.wav if bgm_track is set -> "
-            "5) Use tarot-parchment cover + editorial captions."
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing for exact phrase windows -> "
+            "2) Search GET /reels/api/catalog/search?q=<concept> across 1,135+ snippets -> "
+            "3) Fetch GET /reels/api/catalog/snippets/{ids}?theme=paper-3d-motion for ready props & palette='parchment' -> "
+            "4) Optionally render Stickman-Studio/Motion-Copy via POST /reels/api/{reel_id}/scenes/render -> "
+            "5) Compose edit_plan.json with rich snippets[] + captions[] + core-grid-bg -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/paper-3d-motion.png",
     },
     {
         "id": "flow-cinematic",
-        "name": "المشاهد السينمائية بالذكاء الاصطناعي (Flow Cinematic)",
-        "desc": "الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + كروت Remotion داكنة شفافة + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
-        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + Remotion Dark Overlays & VisualEffects",
-        "visual_source": "google_flow_brolls",
+        "name": "المشاهد السينمائية بالذكاء الاصطناعي (Flow Cinematic Theme)",
+        "desc": "ثيم الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + قصاصات زجاجية داكنة من الكتالوج (snippets[] بـ stageMode:'dark-card') + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
+        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + 1,135+ Modular Snippets (dark-card) & VisualEffects",
+        "visual_source": "google_flow_brolls_and_snippets",
         "ken_burns": True,
         "overlays": [
             "brolls[] (mandatory >= 1, max speech-span gap <= 7.0s)",
-            "motionOverlays[] (dark glass stat-counter, lower-third, quote-highlight)",
+            "snippets[] / motionOverlays[] (dark-cinema glass cards layered above footage)",
             "visualEffects (vignette, filmGrain, lightLeak)",
         ],
         "caption_style": "cairo_bottom_pop",
@@ -762,14 +769,13 @@ TEMPLATES_CATALOG = [
         "example_reel": "egyptian-blue",
         "font_spec": "Recommended: cairo, lalezar, ibm-plex (high-contrast white + gold/coral accent)",
         "caption_spec": "Cairo Bottom Pop / Dark Pill (high readability over cinematic footage)",
-        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + no gap > 7s across speech",
+        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + dark-card modular snippets",
         "best_for": "Storytelling, Dramatic History, Mysteries & Photorealistic Reels",
         "agent_recipe": (
             "1) Generate 9:16 video/image scenes in Google Flow (CDP 9223) -> "
             "2) Place clips in brolls[] covering speech with max gap <= 7.0s -> "
-            "3) Layer transparent dark motionOverlays[] on top -> "
-            "4) Mix BGM into work/brolls/vo_bgm.wav if bgm_track is set -> "
-            "5) Use dramatic-period-poster cover + cairo_bottom_pop captions."
+            "3) Search GET /reels/api/catalog/search & layer snippets[] with theme=flow-cinematic (dark-card) -> "
+            "4) Use dramatic-period-poster cover + cairo_bottom_pop captions -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
@@ -777,8 +783,19 @@ TEMPLATES_CATALOG = [
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
-    "version": "2.1",
-    "smart_template": "smart-hybrid",
+    "version": "3.0",
+    "smart_template": "paper-3d-motion",
+    "brand_themes": ["paper-3d-motion", "flow-cinematic"],
+    "snippet_catalog_endpoints": {
+        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 1135),
+        "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
+        "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
+        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&library=&category= (MCP: search_snippets)",
+        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion|flow-cinematic (MCP: get_snippet_recipe)",
+        "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
+        "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
+        "ui_catalog": "/reels/catalog",
+    },
     "paper_3d_motion_spec": {
         "template_id": "paper-3d-motion",
         "style": "Paper-cut 2.5D layered SVG/HTML illustrations with soft cast shadows over warm parchment paper",
@@ -1072,6 +1089,38 @@ ART_STYLES = {
 }
 
 
+@router.get("/reels/api/catalog/categories")
+async def api_catalog_categories(library: Optional[str] = None):
+    return snippet_catalog.get_categories_summary(library=library)
+
+
+@router.get("/reels/api/catalog/search")
+async def api_catalog_search(
+    q: str = "",
+    category: str = "",
+    library: str = "",
+    tags: str = "",
+    limit: int = 24,
+):
+    tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
+    return snippet_catalog.search_snippets(
+        q=q, category=category, library=library, tags=tag_list, limit=limit
+    )
+
+
+@router.get("/reels/api/catalog/snippets/{snippet_ids}")
+async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-motion"):
+    ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
+    res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme)
+    if res["count"] == 0 and res["not_found"]:
+        return Response(
+            content=json.dumps({"error": "Snippet(s) not found", "not_found": res["not_found"]}),
+            status_code=404,
+            media_type="application/json",
+        )
+    return res
+
+
 @router.get("/reels/api/templates")
 async def api_list_templates():
     return {
@@ -1120,6 +1169,11 @@ async def api_system_manifest():
             "generate_post": "POST /reels/api/{reel_id}/generate-post",
             "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
             "list_templates": "GET /reels/api/templates",
+            "catalog_categories": "GET /reels/api/catalog/categories",
+            "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=",
+            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion",
+            "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
+            "render_scene": "POST /reels/api/{reel_id}/scenes/render",
             "capabilities": "GET /reels/api/capabilities",
             "list_bgm": "GET /reels/api/bgm",
             "upload_bgm": "POST /reels/api/bgm/upload",
@@ -1349,7 +1403,7 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
                 ffmpeg, "-y",
                 "-i", vo_dst,
                 "-ss", str(offset), "-stream_loop", "-1", "-i", bgm_path,
-                "-filter_complex", "[1:a]volume=0.22[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[out]",
+                "-filter_complex", "[1:a]volume=0.22[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[out]",
                 "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", vo_bgm_dst,
             ],
             capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
@@ -1918,6 +1972,298 @@ async def api_get_review(reel_id: str):
     return review
 
 
+async def _enqueue_cover_generation(
+    slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None,
+    apply_hooks: bool = True, hook_line1: Optional[str] = None, hook_line2: Optional[str] = None,
+    wait: bool = False,
+) -> dict:
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    final_prompt = str(prompt or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
+    if not final_prompt:
+        raise ValueError("thumb_prompt.txt is empty. Write a Thumbnail prompt first.")
+    aspect = str(aspect_ratio or meta.get("aspect_ratio") or "9:16").strip()
+    hook1 = str(hook_line1 if hook_line1 is not None else meta.get("hook_line1", "")).strip()
+    hook2 = str(hook_line2 if hook_line2 is not None else meta.get("hook_line2", "")).strip()
+
+    async def _run_cover_job(job: dict) -> str:
+        res = await flow_media.generate_reel_cover(
+            rdir=rdir, prompt=final_prompt, aspect_ratio=aspect,
+            hook_line1=hook1, hook_line2=hook2, apply_hooks=apply_hooks,
+        )
+        return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow", job_type="cover", reel_id=slug,
+        title=meta.get("title") or slug, runner=_run_cover_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
+    if done_job and done_job.get("status") == "error":
+        raise RuntimeError(done_job.get("message") or "Cover generation failed")
+    return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+
+
+async def _enqueue_post_generation(
+    slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None, wait: bool = False,
+) -> dict:
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    final_prompt = str(prompt or meta.get("post_prompt") or "").strip()
+    if not final_prompt:
+        raise ValueError("post_prompt is empty. Write a Post image prompt first.")
+    aspect = str(aspect_ratio or ("16:9" if "16:9" in final_prompt else meta.get("aspect_ratio") or "16:9")).strip()
+
+    async def _run_post_job(job: dict) -> str:
+        res = await flow_media.generate_reel_post(rdir=rdir, prompt=final_prompt, aspect_ratio=aspect)
+        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow", job_type="post", reel_id=slug,
+        title=meta.get("title") or slug, runner=_run_post_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
+    if done_job and done_job.get("status") == "error":
+        raise RuntimeError(done_job.get("message") or "Post generation failed")
+    return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+
+
+def _inspect_audio_timing_sync(slug: str) -> dict:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    brolls_vo = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "vo.wav")
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    audio_path = brolls_vo if os.path.isfile(brolls_vo) else (os.path.join(rdir, vo_name) if vo_name else "")
+    if not audio_path or not os.path.isfile(audio_path):
+        raise FileNotFoundError(f"No voiceover found for reel '{slug}'.")
+
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    pr = subprocess.run(
+        [ffprobe, "-v", "quiet", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", audio_path],
+        capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+    )
+    duration = round(float((pr.stdout or "0").strip() or 0), 2)
+    sil = subprocess.run(
+        [ffmpeg, "-i", audio_path, "-af", "silencedetect=noise=-35dB:d=0.28", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+    )
+    stderr = sil.stderr or ""
+    starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", stderr)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", stderr)]
+
+    # Build spoken phrases (non-silent intervals)
+    phrases = []
+    cursor = 0.0
+    for idx, s_start in enumerate(starts):
+        if s_start > cursor + 0.15:
+            phrases.append({"startSec": round(cursor, 2), "endSec": round(s_start, 2)})
+        if idx < len(ends):
+            cursor = max(cursor, ends[idx])
+        else:
+            cursor = duration
+            break
+    if cursor < duration - 0.15:
+        phrases.append({"startSec": round(cursor, 2), "endSec": round(duration, 2)})
+
+    # Build contiguous recommended scene windows (4.0s .. 6.2s) snapped to silence pauses when possible
+    pauses = sorted({round((s + e) / 2.0, 2) for s, e in zip(starts, ends) if e > s})
+    windows = []
+    win_start = 0.0
+    beat_idx = 1
+    while win_start < duration - 0.8:
+        ideal_end = win_start + 5.2
+        if duration - win_start <= 6.5:
+            win_end = round(duration, 2)
+        else:
+            cands = [p for p in pauses if win_start + 3.8 <= p <= min(duration - 0.8, win_start + 6.4)]
+            win_end = min(cands, key=lambda p: abs(p - ideal_end)) if cands else round(min(duration, ideal_end), 2)
+        if win_end <= win_start:
+            win_end = round(duration, 2)
+        windows.append({
+            "beat": beat_idx,
+            "startSec": round(win_start, 2),
+            "endSec": round(win_end, 2),
+            "durationSec": round(win_end - win_start, 2),
+        })
+        win_start = win_end
+        beat_idx += 1
+
+    speech_start = phrases[0]["startSec"] if phrases else 0.0
+    speech_end = phrases[-1]["endSec"] if phrases else duration
+    return {
+        "reel_id": slug,
+        "audio_file": os.path.relpath(audio_path, os.path.dirname(os.path.abspath(__file__))),
+        "duration_sec": duration,
+        "speech_start_sec": speech_start,
+        "speech_end_sec": speech_end,
+        "pause_count": len(pauses),
+        "speech_phrases": phrases,
+        "recommended_scene_windows": windows,
+    }
+
+
+async def _render_procedural_scene_impl(
+    slug: str, scene_id: str, engine: str, preset_or_template: str = "",
+    duration_sec: float = 5.0, params: Optional[Dict[str, Any]] = None,
+    start_sec: Optional[float] = None, end_sec: Optional[float] = None, update_plan: bool = False,
+) -> dict:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    meta = _load_meta(slug)
+    fmt = meta.get("format") or "reel"
+    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    _ensure_brolls_symlink(proj_dir)
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]", "_", str(scene_id or "scene")).strip("_") or "scene"
+    params = dict(params or {})
+    eng = str(engine or "").strip().lower()
+    dur = max(1.0, float(duration_sec or 5.0))
+
+    if eng == "stickman_studio":
+        style_pack = str(
+            params.get("style_pack")
+            or ("s12_cinematic_noir" if meta.get("template_id") == "flow-cinematic" else "parchment_ink")
+        )
+        res = await asyncio.to_thread(
+            stickman_bridge.render_stickman_studio_scene,
+            slug, safe_scene, preset_or_template or "HOOK_QUESTION", dur,
+            style_pack=style_pack, width=width, height=height,
+            fps=30, transparent=bool(params.get("transparent", False)), params=params,
+        )
+        plan_entry = {
+            "target_array": "hyperframes" if params.get("transparent") else "brolls",
+            "entry": (
+                {"sceneId": safe_scene, "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "layer": "below-captions"}
+                if params.get("transparent")
+                else {"asset": res["asset"].replace("work/", ""), "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "mode": "fullscreen", "opacity": 1}
+            ),
+        }
+    else:
+        env = {k: v for k, v in os.environ.items() if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")}
+        cli_parts = shlex.split(VIEDIT_CLI)
+        if eng == "motion_copy":
+            raw_preset = str(preset_or_template or "whip-blur").strip()
+            preset = raw_preset[3:] if raw_preset.startswith("mc-") else raw_preset
+            cmd = [*cli_parts, "motion-copy", proj_dir, safe_scene, "--preset", preset, "--title", str(params.get("title") or safe_scene), "--duration", str(dur)]
+            if params.get("subtitle"):
+                cmd += ["--subtitle", str(params["subtitle"])]
+            if params.get("kicker"):
+                cmd += ["--kicker", str(params["kicker"])]
+            if params.get("items"):
+                cmd += ["--items", ",".join(params["items"]) if isinstance(params["items"], list) else str(params["items"])]
+            if params.get("accentColor"):
+                cmd += ["--accent", str(params["accentColor"])]
+            if params.get("bgColor"):
+                cmd += ["--bg", str(params["bgColor"])]
+            if params.get("transparent") is False:
+                cmd += ["--solid"]
+            if params.get("placement"):
+                cmd += ["--placement", str(params["placement"])]
+        elif eng == "vfx_webgl":
+            eff = str(preset_or_template or "rgb-glitch")
+            if eff.startswith("vfx-"):
+                eff = eff[4:]
+            cmd = [*cli_parts, "vfx-overlay", proj_dir, safe_scene, "--effect", eff, "--title", str(params.get("title") or safe_scene), "--duration", str(dur)]
+            if params.get("kicker"):
+                cmd += ["--kicker", str(params["kicker"])]
+            if params.get("subtitle"):
+                cmd += ["--subtitle", str(params["subtitle"])]
+            if params.get("style"):
+                cmd += ["--style", str(params["style"])]
+            if params.get("placement"):
+                cmd += ["--placement", str(params["placement"])]
+        elif eng == "hyperframe_html":
+            html_str = str(params.get("html") or "")
+            if not html_str.strip():
+                raise ValueError("params.html is required for engine='hyperframe_html'")
+            hf_dir = os.path.join(proj_dir, "work", "hyperframes", safe_scene)
+            os.makedirs(hf_dir, exist_ok=True)
+            rel_html = os.path.join("work", "hyperframes", safe_scene, "index.html")
+            with open(os.path.join(proj_dir, rel_html), "w", encoding="utf-8") as f:
+                f.write(html_str)
+            cmd = [*cli_parts, "hyperframe", proj_dir, safe_scene, "--html", rel_html]
+        else:
+            raise ValueError(f"Unsupported procedural engine: {engine}")
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
+        )
+        stdout_b, stderr_b = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"{eng} failed: {(stderr_b or stdout_b or b'').decode('utf-8', 'replace')[-400:]}")
+        webm_rel = f"work/overlays/{safe_scene}.webm"
+        res = {"status": "ok", "engine": eng, "scene_id": safe_scene, "asset": webm_rel, "duration_sec": dur}
+        plan_entry = {
+            "target_array": "hyperframes",
+            "entry": {"sceneId": safe_scene, "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "layer": str(params.get("layer") or "below-captions")},
+        }
+
+    if update_plan and start_sec is not None and end_sec is not None:
+        plan_path = os.path.join(proj_dir, "work", "edit_plan.json")
+        if os.path.isfile(plan_path):
+            with open(plan_path, "r", encoding="utf-8") as f:
+                plan_obj = json.load(f)
+            arr_key = plan_entry["target_array"]
+            lst = [x for x in (plan_obj.get(arr_key) or []) if isinstance(x, dict)]
+            if arr_key == "hyperframes":
+                lst = [x for x in lst if x.get("sceneId") != safe_scene]
+            else:
+                lst = [x for x in lst if x.get("asset") != plan_entry["entry"]["asset"]]
+            lst.append(plan_entry["entry"])
+            plan_obj[arr_key] = lst
+            _save_edit_plan_obj(slug, plan_obj)
+
+    return {**res, "plan_entry": plan_entry}
+
+
+@router.get("/reels/api/{reel_id}/audio-timing")
+async def api_reel_audio_timing(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        return await asyncio.to_thread(_inspect_audio_timing_sync, slug)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/scenes/render")
+async def api_render_procedural_scene(reel_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        return await _render_procedural_scene_impl(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or "scene"),
+            engine=str(body.get("engine") or "stickman_studio"),
+            preset_or_template=str(body.get("preset_or_template") or ""),
+            duration_sec=float(body.get("duration_sec") or 5.0),
+            params=body.get("params") if isinstance(body.get("params"), dict) else {},
+            start_sec=body.get("start_sec"),
+            end_sec=body.get("end_sec"),
+            update_plan=bool(body.get("update_plan", False)),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/generate-cover")
 async def api_generate_cover(reel_id: str, request: Request):
     limited = _rate_limited(request, "flow-cover", 10)
@@ -1934,48 +2280,22 @@ async def api_generate_cover(reel_id: str, request: Request):
     if not isinstance(body, dict):
         body = {}
 
-    meta = _load_meta(slug)
-    prompt = str(body.get("prompt") or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
-    if not prompt:
-        return Response(content='{"error":"thumb_prompt.txt is empty. Write a Thumbnail prompt first."}', status_code=400, media_type="application/json")
-
-    aspect = str(body.get("aspect_ratio") or meta.get("aspect_ratio") or "9:16").strip()
-    apply_hooks = bool(body.get("apply_hooks", True))
-    hook1 = str(body.get("hook_line1") if body.get("hook_line1") is not None else meta.get("hook_line1", "")).strip()
-    hook2 = str(body.get("hook_line2") if body.get("hook_line2") is not None else meta.get("hook_line2", "")).strip()
-    wait = bool(body.get("wait", False))
-
-    async def _run_cover_job(job: dict) -> str:
-        res = await flow_media.generate_reel_cover(
-            rdir=rdir,
-            prompt=prompt,
-            aspect_ratio=aspect,
-            hook_line1=hook1,
-            hook_line2=hook2,
-            apply_hooks=apply_hooks,
-        )
-        return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
-
-    enq = job_queue.queue.enqueue(
-        lane="flow",
-        job_type="cover",
-        reel_id=slug,
-        title=meta.get("title") or slug,
-        runner=_run_cover_job,
-    )
-    qjob = enq["job"]
-    if not wait:
-        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
-
     try:
-        done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
-        if done_job and done_job.get("status") == "error":
-            msg = done_job.get("message") or "Cover generation failed"
-            code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
-            return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
-        return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+        return await _enqueue_cover_generation(
+            slug=slug,
+            prompt=body.get("prompt"),
+            aspect_ratio=body.get("aspect_ratio"),
+            apply_hooks=bool(body.get("apply_hooks", True)),
+            hook_line1=body.get("hook_line1"),
+            hook_line2=body.get("hook_line2"),
+            wait=bool(body.get("wait", False)),
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+        msg = str(exc)
+        code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+        return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
 
 
 @router.post("/reels/api/{reel_id}/generate-post")
@@ -1994,38 +2314,19 @@ async def api_generate_post(reel_id: str, request: Request):
     if not isinstance(body, dict):
         body = {}
 
-    meta = _load_meta(slug)
-    prompt = str(body.get("prompt") or meta.get("post_prompt") or "").strip()
-    if not prompt:
-        return Response(content='{"error":"post_prompt is empty. Write a Post image prompt first."}', status_code=400, media_type="application/json")
-
-    aspect = str(body.get("aspect_ratio") or ("16:9" if "16:9" in prompt else meta.get("aspect_ratio") or "16:9")).strip()
-    wait = bool(body.get("wait", False))
-
-    async def _run_post_job(job: dict) -> str:
-        res = await flow_media.generate_reel_post(rdir=rdir, prompt=prompt, aspect_ratio=aspect)
-        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
-
-    enq = job_queue.queue.enqueue(
-        lane="flow",
-        job_type="post",
-        reel_id=slug,
-        title=meta.get("title") or slug,
-        runner=_run_post_job,
-    )
-    qjob = enq["job"]
-    if not wait:
-        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
-
     try:
-        done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
-        if done_job and done_job.get("status") == "error":
-            msg = done_job.get("message") or "Post generation failed"
-            code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
-            return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
-        return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+        return await _enqueue_post_generation(
+            slug=slug,
+            prompt=body.get("prompt"),
+            aspect_ratio=body.get("aspect_ratio"),
+            wait=bool(body.get("wait", False)),
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+        msg = str(exc)
+        code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+        return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
 
 
 @router.post("/reels/api/{reel_id}/publish/all")
@@ -2063,8 +2364,99 @@ async def api_publish_all(reel_id: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities: smart-hybrid & paper-3d-motion templates, caption_templates, cover_prompt_templates (including tarot-parchment), 16 Remotion snippets, 8+ Arabic fonts, SFX, VFX, and edit_plan.json guide.",
+        "description": "Get full server capabilities, brand themes (paper-3d-motion, flow-cinematic), caption/cover presets, and 1,135+ Snippet Catalog discovery workflow.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "browse_snippet_catalog",
+        "description": "Browse all libraries (remotion_families 1,000, rve_templates 81, stickman_studio 25 + 59 poses + 18 styles, motion_copy 10, vfx_webgl 3, viedit_core 16) and categories with visual role descriptions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "library": {"type": "string", "description": "Optional library filter: remotion_families, rve_templates, stickman_studio, motion_copy, vfx_webgl, viedit_core"}
+            },
+        },
+    },
+    {
+        "name": "search_snippets",
+        "description": "Semantic search (Arabic or English) across all 1,135+ modular visual snippets by script concept, category, library, or tags. Returns matching snippet IDs, roles, descriptions, and modifiable props.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Arabic or English concept query (e.g. 'تثاؤب مخ خلايا', 'timeline history', 'area chart', 'confused stickman')"},
+                "category": {"type": "string", "description": "Optional category slug filter"},
+                "library": {"type": "string", "description": "Optional library filter"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "get_snippet_recipe",
+        "description": "Get complete defaultProps, modifiable fields, agent guidance, and theme-configured edit_plan.json / scenes/render snippets for one or more snippet_ids.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "snippet_ids": {"type": "array", "items": {"type": "string"}, "description": "List of snippet IDs from search_snippets"},
+                "theme": {"type": "string", "enum": ["paper-3d-motion", "flow-cinematic"], "description": "Brand identity theme (default paper-3d-motion)"},
+            },
+            "required": ["snippet_ids"],
+        },
+    },
+    {
+        "name": "inspect_reel_audio",
+        "description": "Analyze actual vo.wav duration, silence pauses, spoken phrases, and recommended 4-6s scene windows for a reel so captions and snippets sync with speech.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"reel_id": {"type": "string"}},
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "render_procedural_scene",
+        "description": "Render a procedural visual scene (Stickman-Studio 25 templates/59 poses/18 styles, Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "engine": {"type": "string", "enum": ["stickman_studio", "motion_copy", "vfx_webgl", "hyperframe_html"]},
+                "preset_or_template": {"type": "string", "description": "Template/preset ID (e.g. 'HOOK_QUESTION', 'MIRROR_REFLECTION', 'whip-blur', 'rgb-glitch')"},
+                "duration_sec": {"type": "number"},
+                "params": {"type": "object", "description": "Optional engine params (narration, style_pack, title, subtitle, html, transparent, etc.)"},
+                "start_sec": {"type": "number"},
+                "end_sec": {"type": "number"},
+                "update_plan": {"type": "boolean"},
+            },
+            "required": ["reel_id", "scene_id", "engine"],
+        },
+    },
+    {
+        "name": "generate_reel_cover",
+        "description": "Generate thumb.jpg via Google Flow (Chrome CDP 9223) using thumb_prompt.txt or custom prompt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "prompt": {"type": "string"},
+                "wait": {"type": "boolean"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "generate_reel_post",
+        "description": "Generate social post image post.jpg via Google Flow (Chrome CDP 9223) using post_prompt or custom prompt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "prompt": {"type": "string"},
+                "wait": {"type": "boolean"},
+            },
+            "required": ["reel_id"],
+        },
     },
     {
         "name": "list_templates",
@@ -2290,6 +2682,57 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             return {"error": "Too many requests. Try again later."}
     if name == "get_capabilities":
         return await api_server_capabilities()
+    if name == "browse_snippet_catalog":
+        return snippet_catalog.get_categories_summary(library=args.get("library"))
+    if name == "search_snippets":
+        _mcp_require(args, "query")
+        return snippet_catalog.search_snippets(
+            q=str(args.get("query") or ""),
+            category=str(args.get("category") or ""),
+            library=str(args.get("library") or ""),
+            tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
+            limit=int(args.get("limit") or 20),
+        )
+    if name == "get_snippet_recipe":
+        sids = args.get("snippet_ids")
+        if isinstance(sids, str):
+            sids = [s.strip() for s in sids.split(",") if s.strip()]
+        if not isinstance(sids, list) or not sids:
+            raise ValueError("snippet_ids must be a non-empty list of snippet IDs")
+        return snippet_catalog.get_snippet_recipes(
+            [str(x) for x in sids],
+            brand_theme=str(args.get("theme") or "paper-3d-motion"),
+        )
+    if name == "inspect_reel_audio":
+        _mcp_require(args, "reel_id")
+        return await asyncio.to_thread(_inspect_audio_timing_sync, _sanitize_reel_id(args["reel_id"]))
+    if name == "render_procedural_scene":
+        _mcp_require(args, "reel_id", "scene_id", "engine")
+        return await _render_procedural_scene_impl(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            engine=str(args["engine"]),
+            preset_or_template=str(args.get("preset_or_template") or ""),
+            duration_sec=float(args.get("duration_sec") or 5.0),
+            params=args.get("params") if isinstance(args.get("params"), dict) else {},
+            start_sec=args.get("start_sec"),
+            end_sec=args.get("end_sec"),
+            update_plan=bool(args.get("update_plan", False)),
+        )
+    if name == "generate_reel_cover":
+        _mcp_require(args, "reel_id")
+        return await _enqueue_cover_generation(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            prompt=args.get("prompt"),
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "generate_reel_post":
+        _mcp_require(args, "reel_id")
+        return await _enqueue_post_generation(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            prompt=args.get("prompt"),
+            wait=bool(args.get("wait", False)),
+        )
     if name == "list_templates":
         return await api_list_templates()
     if name == "list_fonts":

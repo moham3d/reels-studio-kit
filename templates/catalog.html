@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>Snippet Catalog (1,135+ Modular Visuals) — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
+  <script src="/reels/ui/app.js?v=2026-12-07"></script>
+  <style>
+    .cat-head {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      gap: var(--space-4); flex-wrap: wrap;
+      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
+      margin-bottom: var(--space-5);
+    }
+    .cat-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
+    .cat-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); }
+    .cat-controls {
+      display: grid; grid-template-columns: minmax(220px, 1fr) 220px 140px;
+      gap: 10px; margin-bottom: var(--space-4);
+    }
+    @media (max-width: 780px) { .cat-controls { grid-template-columns: 1fr; } }
+    .lib-pills {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--space-4);
+    }
+    .lib-pill {
+      padding: 6px 12px; border-radius: var(--radius-full);
+      border: 1px solid var(--line); background: var(--ink-850);
+      color: var(--paper-dim); font-size: var(--fs-xs); cursor: pointer;
+    }
+    .lib-pill.is-active {
+      border-color: var(--saffron); color: var(--paper); background: rgba(245,158,11,0.14);
+    }
+    .cat-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 14px;
+    }
+    .snip-card {
+      background: var(--ink-850); border: 1px solid var(--line);
+      border-radius: var(--radius-md); padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .snip-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .snip-title { font-weight: 600; font-size: var(--fs-md); color: var(--paper); }
+    .snip-id { font-family: var(--font-mono); font-size: 11px; color: var(--saffron); word-break: break-all; }
+    .snip-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); }
+    .snip-badge {
+      padding: 2px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); border: 1px solid var(--line);
+      color: var(--paper-dim);
+    }
+    .snip-desc { font-size: var(--fs-sm); color: var(--paper-dim); line-height: 1.5; flex: 1; }
+    .snip-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+    pre.recipe-box {
+      max-height: 55vh; overflow: auto; padding: 12px; border-radius: var(--radius-sm);
+      background: #0a0c10; border: 1px solid var(--line);
+      font-family: var(--font-mono); font-size: 12px; color: #e2e8f0; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body class="shell" data-page="catalog">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="cat-head">
+    <div>
+      <h1>Modular Snippet Catalog <span id="catTotal" class="muted" style="font-weight:400;font-size:0.8em;"></span></h1>
+      <p>Search 1,135+ Remotion families, ReactVideoEditor components, Stickman-Studio scenes, Motion-Copy moves &amp; WebGL shaders in English or Arabic.</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <select class="input" id="themeSelect" aria-label="Brand theme" style="width:auto;">
+        <option value="paper-3d-motion">Theme: paper-3d-motion</option>
+        <option value="flow-cinematic">Theme: flow-cinematic</option>
+      </select>
+      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
+    </div>
+  </header>
+
+  <div class="lib-pills" id="libPills"></div>
+
+  <div class="cat-controls">
+    <input class="input" id="searchInput" type="search" dir="auto" placeholder="Search concepts in Arabic or English (e.g. تثاؤب مخ, network, chart, stickman)...">
+    <select class="input" id="categorySelect"><option value="">All categories</option></select>
+    <button class="btn btn--primary" id="searchBtn" type="button">Search</button>
+  </div>
+
+  <div class="muted" id="matchStats" style="margin-bottom:12px;font-size:var(--fs-xs);"></div>
+  <section class="cat-grid" id="resultsGrid">
+    <div class="muted">Connect with your Studio API key to browse the live catalog.</div>
+  </section>
+</main>
+
+<dialog class="dialog" id="recipeDialog" aria-labelledby="recipeTitle">
+  <div class="dialog-card" style="width:min(760px, calc(100vw - 24px))">
+    <div class="dialog-head">
+      <div>
+        <h2 id="recipeTitle">Snippet Recipe</h2>
+        <p class="dialog-sub" id="recipeSub"></p>
+      </div>
+      <button type="button" class="icon-btn" id="closeRecipeBtn" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <pre class="recipe-box" id="recipeJson"></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn--primary" id="copyRecipeBtn">Copy JSON</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="closeRecipeBtn2">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const qs = (s) => document.querySelector(s);
+  let activeLib = "";
+  let currentCategories = [];
+  let timer = null;
+
+  const LIB_LABELS = {
+    "": "All",
+    "remotion_families": "Remotion Families (1,000)",
+    "rve_templates": "ReactVideoEditor (81)",
+    "stickman_studio": "Stickman-Studio (25)",
+    "motion_copy": "Motion-Copy (10)",
+    "vfx_webgl": "VFX WebGL (3)",
+    "viedit_core": "Core Overlays (16)",
+  };
+
+  async function init() {
+    if (!App.getKey()) return;
+    try {
+      const data = await App.apiFetch("/reels/api/catalog/categories");
+      qs("#catTotal").textContent = `· ${data.total_snippets} snippets across ${data.categories.length} categories`;
+      currentCategories = data.categories || [];
+      renderLibPills(data.libraries || {});
+      populateCategories();
+      await runSearch();
+    } catch (err) {
+      qs("#resultsGrid").innerHTML = `<div class="muted">${App.escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderLibPills(libs) {
+    const host = qs("#libPills");
+    host.innerHTML = "";
+    for (const [k, label] of Object.entries(LIB_LABELS)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lib-pill" + (activeLib === k ? " is-active" : "");
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        activeLib = k;
+        renderLibPills(libs);
+        populateCategories();
+        runSearch();
+      });
+      host.appendChild(btn);
+    }
+  }
+
+  function populateCategories() {
+    const sel = qs("#categorySelect");
+    const prev = sel.value;
+    const filtered = activeLib ? currentCategories.filter(c => c.library === activeLib) : currentCategories;
+    sel.innerHTML = `<option value="">All categories (${filtered.length})</option>` +
+      filtered.map(c => `<option value="${App.escapeHtml(c.category)}">${App.escapeHtml(c.category)} (${c.count})</option>`).join("");
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  }
+
+  async function runSearch() {
+    const q = qs("#searchInput").value.trim();
+    const cat = qs("#categorySelect").value;
+    const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&library=${encodeURIComponent(activeLib)}&limit=60`;
+    try {
+      const res = await App.apiFetch(url);
+      qs("#matchStats").textContent = `Showing ${res.returned} of ${res.total_matches} matching snippets` +
+        (res.expanded_terms?.length ? ` · terms: ${res.expanded_terms.slice(0, 8).join(", ")}` : "");
+      const grid = qs("#resultsGrid");
+      if (!res.results.length) {
+        grid.innerHTML = `<div class="muted">No snippets matched this query.</div>`;
+        return;
+      }
+      grid.innerHTML = res.results.map(item => `
+        <article class="snip-card">
+          <div class="snip-top">
+            <div>
+              <div class="snip-title">${App.escapeHtml(item.title)}</div>
+              <div class="snip-id">${App.escapeHtml(item.id)}</div>
+            </div>
+          </div>
+          <div class="snip-meta">
+            <span class="snip-badge">${App.escapeHtml(item.library)}</span>
+            <span class="snip-badge">${App.escapeHtml(item.category)}</span>
+            <span class="snip-badge">${App.escapeHtml(item.render_mode)}</span>
+          </div>
+          <p class="snip-desc">${App.escapeHtml(item.description || item.visual_role || "")}</p>
+          <div class="snip-meta">Props: ${App.escapeHtml((item.modifiable_props || []).slice(0, 5).join(", ") || "defaults")}</div>
+          <div class="snip-foot">
+            <button type="button" class="btn btn--sm" data-recipe="${App.escapeHtml(item.id)}">View JSON Recipe</button>
+          </div>
+        </article>
+      `).join("");
+      grid.querySelectorAll("[data-recipe]").forEach(btn => {
+        btn.addEventListener("click", () => openRecipe(btn.dataset.recipe));
+      });
+    } catch (err) {
+      App.toast(err.message, "error");
+    }
+  }
+
+  async function openRecipe(id) {
+    const theme = qs("#themeSelect").value;
+    try {
+      const res = await App.apiFetch(`/reels/api/catalog/snippets/${encodeURIComponent(id)}?theme=${encodeURIComponent(theme)}`);
+      const rec = res.recipes?.[0];
+      if (!rec) return;
+      qs("#recipeTitle").textContent = rec.title;
+      qs("#recipeSub").textContent = `${rec.id} · ${rec.library} · ${rec.render_mode}`;
+      qs("#recipeJson").textContent = JSON.stringify(rec.plan_usage?.example || rec.plan_usage?.render_call || rec, null, 2);
+      qs("#recipeDialog").showModal();
+    } catch (err) {
+      App.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    qs("#searchBtn").addEventListener("click", runSearch);
+    qs("#categorySelect").addEventListener("change", runSearch);
+    qs("#searchInput").addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(runSearch, 250);
+    });
+    qs("#closeRecipeBtn").addEventListener("click", () => qs("#recipeDialog").close());
+    qs("#closeRecipeBtn2").addEventListener("click", () => qs("#recipeDialog").close());
+    qs("#copyRecipeBtn").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(qs("#recipeJson").textContent);
+      App.toast("Recipe copied");
+    });
+    window.addEventListener("app:auth-changed", init);
+    if (App.getKey()) init();
+  });
+})();
+</script>
+</body>
+</html>

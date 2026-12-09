@@ -1,8 +1,8 @@
 # Reels & Shorts Studio Kit (`reels-studio-kit`)
 
 Complete, self-contained, headless-ready Shorts/Reels production & publishing stack:
-- **Reels Studio Server (`server.py` + `reels_routes.py`)**: `/reels` dashboard, `/reels/{reel_id}` manager, `/reels/docs` UI+API guide, and `/reels/api/system` machine manifest with API-key protection.
-- **9 Visual Templates + BGM Library**: Visual template previews (`static/templates/`, `/reels/api/templates`), background music library (`static/bgm/`, `/reels/api/bgm`), and Production Presets (`template_id`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `publish_mode`) for one-command agent execution.
+- **Reels Studio Server (`server.py` + `reels_routes.py`)**: `/reels` dashboard, `/reels/{reel_id}` manager, `/reels/catalog` visual snippet explorer, `/reels/docs` UI+API guide, and `/reels/api/system` machine manifest with API-key protection.
+- **1,135+ Modular Visual Snippets Catalog (`catalog/agent-catalog.json` + `snippet_catalog.py`)**: Combines 100 modular Remotion families (`1,000` snippets), 81 ReactVideoEditor components, 25 Stickman-Studio storytelling scenes (`libraries/stickman_studio/` + `stickman_bridge.py`, 59 poses, 18 style packs), 10 Motion-Copy recipes, 3 WebGL VFX shaders, and 16 core overlays. Agents discover & compose via semantic search (`GET /reels/api/catalog/search`, MCP `search_snippets`), audio beat analysis (`GET /reels/api/{reel_id}/audio-timing`), and procedural scene rendering (`POST /reels/api/{reel_id}/scenes/render`).
 - **Agent Playbook (`AGENT_PLAYBOOK.md` & `SKILL.md`)**: Authoritative instructions so any new agent reproduces the exact pipeline, audio sync, and Chrome CDP `9223` workflow.
 
 ## Headless Machine Prerequisites (Ubuntu / Debian)
@@ -44,7 +44,7 @@ chmod +x install.sh
 
 ## Templates, Flow Cover/Post & Deterministic Review
 
-- **Templates (`GET /reels/api/templates`):** Focuses on 2 strict brand templates — `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames over parchment `#EADBC0`) and `flow-cinematic` (Google Flow `brolls[]` + Ken Burns/Veo) — plus 6 **caption templates** (`cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif`, `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`) and 5 **cover/post prompt templates** (including `tarot-parchment` and `tarot-post-16x9`).
+- **Brand Themes (`GET /reels/api/templates`):** `paper-3d-motion` (Parchment `#EADBC0` 2.5D cutout/card stage + `1,135+` modular snippets + `tarot-parchment` cover) and `flow-cinematic` (Google Flow `brolls[]` + Ken Burns/Veo + `dark-card` modular snippets), plus 6 **caption templates** and 5 **cover/post prompt templates**.
 - **Google Flow Cover & Post Buttons:** From the reel detail page (or `POST /reels/api/{reel_id}/generate-cover` and `/generate-post`), generate `thumb.jpg` and `post.jpg` directly via Google Flow over Chrome CDP (`127.0.0.1:9223`).
 - **Dual-Lane Queue & Cancellation:** `job_queue.py` runs separate `render` and `flow` FIFO queues (`GET /reels/api/queue`, `POST /reels/api/queue/{job_id}/cancel`, `POST /reels/api/queue/clear`) with a global live status pill & Queue modal across all pages.
 - **Pre-render review (0 tokens):** `POST /reels/api/{reel_id}/review` (or MCP `review_reel`) runs free deterministic checks returning structured `reason_codes` (`AUDIO_OUT_OF_SYNC`, `BGM_NOT_IN_PLAN`, `BGM_FILE_MISSING`, `BGM_OUT_OF_SYNC`, `MISSING_HYPERFRAMES`, `MISSING_BROLLS`, `VISUAL_GAP_TOO_LONG` for VO speech-span gaps > 7s, plus `metadata`, `assets`, `captions`, `video`, `cover`, `publishing`). Rendering defaults to `review: "require"`; `needs_changes` returns HTTP 409 with `reason_codes`. An explicit `style_override` in `edit_plan.json` logs intentional visual overrides without bypassing audio/BGM checks.
