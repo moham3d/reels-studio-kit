@@ -35,6 +35,7 @@ import {
   verifyProjectCuts,
 } from "./project.js";
 import { REMOTION_SFX_PRESETS, renderProject } from "./render.js";
+import { supportedSnippetIds } from "./skia/snippets.js";
 import {
   AspectPresetSchema,
   CameraMotionTypeSchema,
@@ -67,6 +68,13 @@ program
     "High-quality video editing & rendering pipeline from raw takes (Node.js + Remotion + HyperFrames)"
   )
   .version("0.1.0");
+
+program
+  .command("supported-snippets")
+  .description("Print the snippet ids the skia engine can draw (JSON array)")
+  .action(() => {
+    console.log(JSON.stringify(supportedSnippetIds()));
+  });
 
 program
   .command("prepare <projectDir>")

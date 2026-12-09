@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FontLibrary, type CanvasRenderingContext2D, type Image } from "skia-canvas";
-import type { CaptionSegment } from "../types.js";
+import type { CaptionSegment, CaptionStyle } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +32,24 @@ export function registerBundledSkiaFonts(): void {
     }
   }
   fontsRegistered = true;
+}
+
+const SKIA_FONT_FAMILIES: Record<string, string> = {
+  playpen: "Playpen",
+  cairo: "Cairo",
+  markazi: "MarkaziText",
+  amiri: "Amiri",
+  tajawal: "Tajawal",
+  "ibm-plex": "IBMPlex",
+  changa: "Changa",
+  lalezar: "Lalezar",
+  system: "sans-serif",
+};
+
+/** Maps plan caption font ids to the families registered by registerBundledSkiaFonts. */
+export function resolveSkiaFontFamily(font: string | undefined, fallback = "MarkaziText"): string {
+  if (!font) return fallback;
+  return SKIA_FONT_FAMILIES[font.toLowerCase()] ?? font;
 }
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -123,13 +141,21 @@ export function drawBackground(
   h: number,
   t: number,
   brand: BrandKit,
-  bgImage?: { img: Image; localT: number; durationSec: number }
+  bgImage?: { img: Image; localT: number; durationSec: number },
+  backgroundColor?: string
 ): void {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, brand.colors.bgTop);
-  g.addColorStop(1, brand.colors.bgBottom);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
+  if (backgroundColor) {
+    // The plan's backgroundColor is the canvas fill; the brand gradient is
+    // only a default when the plan does not specify one.
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, w, h);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, brand.colors.bgTop);
+    g.addColorStop(1, brand.colors.bgBottom);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
 
   if (bgImage) {
     const { img, localT, durationSec } = bgImage;
@@ -219,30 +245,61 @@ export function drawWrappedBlock(
   return startY + lines.length * step;
 }
 
+/**
+ * Draws the progress bar only when the plan requests it. The brand kit is a
+ * style source here, never an enabler: a plan without progressBar must render
+ * no bar at all.
+ */
 export function drawProgressBar(
   ctx: CanvasRenderingContext2D,
   progress: number,
   w: number,
-  brand: BrandKit
-): void {
-  if (!brand.progressBar.enabled) return;
-  const h = brand.progressBar.heightPx;
-  ctx.fillStyle = brand.colors.progressTrack;
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = brand.colors.progressBar;
-  ctx.fillRect(0, 0, w * clamp01(progress), h);
+  h: number,
+  brand: BrandKit,
+  config?: { enabled: boolean; position: "top" | "bottom"; color: string; trackColor: string; heightPx: number }
+): boolean {
+  if (!config || !config.enabled) return false;
+  const barH = config.heightPx;
+  const y = config.position === "bottom" ? h - barH : 0;
+  ctx.fillStyle = config.trackColor;
+  ctx.fillRect(0, y, w, barH);
+  ctx.fillStyle = config.color || brand.colors.progressBar;
+  ctx.fillRect(0, y, w * clamp01(progress), barH);
+  return true;
 }
 
+export interface CaptionDrawOptions {
+  style?: CaptionStyle;
+  fontFamily?: string;
+}
+
+/**
+ * Draws the active caption for time t. The plan's captionStyle wins over the
+ * brand kit defaults for font, size, colors, stroke, position and keyword
+ * highlighting. Returns true when a caption was painted.
+ */
 export function drawCaptions(
   ctx: CanvasRenderingContext2D,
   t: number,
   captions: CaptionSegment[],
   w: number,
   h: number,
-  brand: BrandKit
-): void {
+  brand: BrandKit,
+  options?: CaptionDrawOptions
+): boolean {
   const active = captions.find((c) => t >= c.startSec && t <= c.endSec);
-  if (!active) return;
+  if (!active) return false;
+
+  const style = options?.style;
+  const fontSize = style?.fontSize ?? brand.caption.fontSize;
+  const fontFamily = options?.fontFamily ?? brand.fonts.caption;
+  const textColor = style?.textColor ?? brand.colors.textPrimary;
+  const strokeColor = style?.strokeColor ?? brand.caption.strokeColor;
+  const strokeWidth = style?.strokeWidth ?? brand.caption.strokeWidth;
+  const highlightColor = style?.highlightColor ?? brand.caption.highlightColor;
+  const keywordColor = style?.keywordColor ?? highlightColor;
+  const keywords = (style?.highlightKeywords ?? []).map((k) => k.trim()).filter(Boolean);
+  const displayText = style?.uppercase ? active.text.toUpperCase() : active.text;
 
   const enterP = easeOutCubic((t - active.startSec) / 0.18);
   const exitP = easeOutCubic((active.endSec - t) / 0.15);
@@ -251,32 +308,63 @@ export function drawCaptions(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.font = `700 ${brand.caption.fontSize}px ${brand.fonts.caption}, sans-serif`;
+  ctx.font = `700 ${fontSize}px ${fontFamily}, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.direction = active.rtl ?? isRtlText(active.text) ? "rtl" : "ltr";
+  ctx.direction = active.rtl ?? isRtlText(displayText) ? "rtl" : "ltr";
 
-  const lines = wrapText(ctx, active.text, brand.caption.maxWidth);
-  const lineH = brand.caption.fontSize * 1.18;
-  const baseY = h - brand.caption.bottomOffset - ((lines.length - 1) * lineH) / 2 + slideY;
+  const maxWidth = Math.min(brand.caption.maxWidth, w - brand.safeZone.side * 2);
+  const lines = wrapText(ctx, displayText, maxWidth);
+  const lineH = fontSize * 1.18;
 
-  const rawKw = (active as CaptionSegment & { highlightKeywords?: string[] }).highlightKeywords ?? [];
-  const keywords = rawKw.map((k: string) => k.trim()).filter(Boolean);
-  const hasKeyword = keywords.some((k: string) => active.text.includes(k));
+  const position = style?.position ?? "bottom";
+  const blockH = lines.length * lineH;
+  let baseY: number;
+  if (position === "top") {
+    baseY = brand.safeZone.top + lineH / 2;
+  } else if (position === "center") {
+    baseY = h / 2 - blockH / 2 + lineH / 2;
+  } else {
+    baseY = h - brand.caption.bottomOffset - ((lines.length - 1) * lineH) / 2;
+  }
+  baseY += slideY;
 
   lines.forEach((line, i) => {
     const y = baseY + i * lineH;
     ctx.lineJoin = "round";
-    ctx.lineWidth = brand.caption.strokeWidth * 2;
-    ctx.strokeStyle = brand.caption.strokeColor;
-    ctx.strokeText(line, w / 2, y);
-
-    ctx.fillStyle = hasKeyword ? brand.colors.textPrimary : brand.colors.textPrimary;
-    // Highlight lines containing keywords subtly if single-line or highlight color
-    if (keywords.some((k: string) => line.includes(k)) && lines.length > 1 && i === 0) {
-      ctx.fillStyle = brand.caption.highlightColor;
+    if (strokeWidth > 0) {
+      ctx.lineWidth = strokeWidth * 2;
+      ctx.strokeStyle = strokeColor;
+      ctx.strokeText(line, w / 2, y);
     }
-    ctx.fillText(line, w / 2, y);
+
+    // Keyword highlighting: split the line around each keyword and paint the
+    // keyword spans in the keyword color while keeping the base text color.
+    const hits = keywords.filter((k) => line.includes(k));
+    if (hits.length === 0) {
+      ctx.fillStyle = textColor;
+      ctx.fillText(line, w / 2, y);
+      return;
+    }
+    const pattern = new RegExp(`(${hits.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
+    const parts = line.split(pattern);
+    const widths = parts.map((part) => ctx.measureText(part).width);
+    const total = widths.reduce((a, b) => a + b, 0);
+    const rtl = ctx.direction === "rtl";
+    let x = w / 2 - total / 2;
+    parts.forEach((part, idx) => {
+      if (!part) return;
+      ctx.fillStyle = hits.includes(part) ? keywordColor : textColor;
+      ctx.textAlign = "left";
+      if (rtl) {
+        // RTL runs are laid out right-to-left, so consume widths from the right.
+        x = w / 2 + total / 2 - widths.slice(0, idx + 1).reduce((a, b) => a + b, 0);
+      }
+      ctx.fillText(part, x, y);
+      if (!rtl) x += widths[idx];
+    });
+    ctx.textAlign = "center";
   });
   ctx.restore();
+  return true;
 }

@@ -1,4 +1,5 @@
 import type { CanvasRenderingContext2D } from "skia-canvas";
+import type { MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 import {
   clamp01,
@@ -9,454 +10,240 @@ import {
   easeOutCubic,
   easeOutExpo,
   isRtlText,
+  resolveSkiaFontFamily,
 } from "./layout.js";
+import {
+  resolveSnippetPalette,
+  resolveSnippetRenderer,
+  type SnippetDrawContext,
+} from "./snippets.js";
 
-export type SkiaSceneKind =
-  | "hero"
-  | "stat-counter"
-  | "split-compare"
-  | "quote-highlight"
-  | "recap-list"
-  | "steps"
-  | "image-beat"
-  | "cta-end";
-
-export interface SkiaSceneSpec {
+/** A visual layer derived from the plan, drawn by a registry renderer. */
+export interface SkiaLayerSpec {
   id: string;
-  kind: SkiaSceneKind;
+  source: "snippet" | "motion" | "hyperframe" | "cta";
+  kind: string;
   startSec: number;
   endSec: number;
-  kicker?: string;
-  title?: string;
-  subtitle?: string;
-  value?: number;
-  prefix?: string;
-  suffix?: string;
-  leftLabel?: string;
-  leftValue?: string;
-  leftSub?: string;
-  rightLabel?: string;
-  rightValue?: string;
-  rightSub?: string;
-  quote?: string;
-  highlightText?: string;
-  items?: string[];
-  badge?: string;
+  layer: "background" | "below-captions" | "above-captions";
+  props: Record<string, unknown>;
+  fontFamily: string;
+  paletteName?: string;
 }
 
-function sceneEnvelope(localT: number, durationSec: number, brand: BrandKit): number {
-  const enter = easeOutCubic(localT / Math.max(0.05, brand.motion.enterSec));
-  const exit = easeOutCubic((durationSec - localT) / Math.max(0.05, brand.motion.exitSec));
-  return Math.min(enter, exit);
+function motionKind(template: string): string {
+  switch (template) {
+    case "stat-counter":
+    case "bar-chart":
+    case "bullet-chart":
+      return "core-stat-counter";
+    case "donut-chart":
+      return "core-donut-chart";
+    case "comparison-chart":
+      return "rve-comparison-chart";
+    case "quote-highlight":
+      return "rve-quote-card";
+    case "progress-steps":
+    case "explainer-flow":
+    case "funnel-chart":
+      return "core-progress-steps";
+    case "timeline-era":
+      return "core-timeline-era";
+    case "subscribe-cta":
+      return "rve-end-card";
+    case "chapter-title":
+    case "editorial-cover":
+    case "lower-third":
+      return "rve-chapter-title";
+    case "grid-bg":
+      return "rve-grid-pulse";
+    case "bokeh-bg":
+      return "rve-bokeh-circles";
+    default:
+      return "rve-animated-text";
+  }
 }
 
-export function drawSkiaScene(
-  ctx: CanvasRenderingContext2D,
-  scene: SkiaSceneSpec,
-  localT: number,
-  durationSec: number,
-  brand: BrandKit,
-  hasBgImage: boolean
-): void {
-  const w = brand.width;
-  const cx = w / 2;
-  const env = sceneEnvelope(localT, durationSec, brand);
-  const enter = easeOutCubic(localT / Math.max(0.05, brand.motion.enterSec));
-  const slideY = (1 - enter) * 32;
+function motionProps(m: MotionOverlay, kind: string): Record<string, unknown> {
+  const p: Record<string, unknown> = {};
+  const title = m.title ?? m.metric;
+  if (title) p.title = title;
+  if (m.subtitle) p.subtitle = m.subtitle;
+  if (m.kicker) p.kicker = m.kicker;
+  if (m.items) p.items = m.items;
+  if (m.values) p.values = m.values;
+  if (m.highlightText) p.quote = m.highlightText;
+  if (kind === "rve-comparison-chart") {
+    p.beforeLabel = m.items?.[0] ?? "before";
+    p.afterLabel = m.items?.[1] ?? "after";
+    p.beforeValue = m.values?.[0] ?? 100;
+    p.afterValue = m.values?.[1] ?? 70;
+  }
+  if (kind === "core-stat-counter" && m.metric) {
+    const num = Number(String(m.metric).replace(/[^\d.-]/g, ""));
+    if (Number.isFinite(num)) p.value = num;
+    const suffix = String(m.metric).replace(/[\d.,\s-]/g, "");
+    if (suffix) p.suffix = suffix;
+  }
+  return p;
+}
 
-  ctx.save();
-  ctx.globalAlpha = env;
-  ctx.translate(0, slideY);
+/**
+ * Builds every visual layer the plan asks for. Layers are ordered by the plan's
+ * own layer field at draw time, so a background overlay, a fullscreen snippet
+ * and a top overlay in the same window all draw.
+ */
+export function inferSkiaLayersFromPlan(
+  plan: {
+    snippets?: SnippetScene[];
+    motionOverlays?: MotionOverlay[];
+    hyperframes?: Array<{ sceneId: string; startSec: number; endSec: number; layer?: string }>;
+    ctaEndCard?: { title: string; subtitle?: string; handle?: string; durationSec: number };
+  }
+): SkiaLayerSpec[] {
+  const layers: SkiaLayerSpec[] = [];
 
-  switch (scene.kind) {
-    case "hero": {
-      const topY = hasBgImage ? 150 : 280;
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      if (hasBgImage) {
-        drawGlassCard(ctx, cardX, topY, cardW, 330, brand, {
-          glowColor: brand.colors.glowPrimary,
-        });
-        if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY + 52, brand);
-        let nextY = topY + (scene.kicker ? 92 : 54);
-        if (scene.title) {
-          nextY = drawWrappedBlock(
-            ctx,
-            scene.title,
-            cx,
-            nextY,
-            cardW - 80,
-            56,
-            brand.fonts.headline,
-            brand.colors.textPrimary,
-            1.22
-          );
-        }
-        if (scene.subtitle) {
-          drawWrappedBlock(
-            ctx,
-            scene.subtitle,
-            cx,
-            nextY + 12,
-            cardW - 80,
-            34,
-            brand.fonts.body,
-            brand.colors.accentLight,
-            1.25
-          );
-        }
-      } else {
-        if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY, brand);
-        let nextY = topY + 60;
-        if (scene.title) {
-          nextY = drawWrappedBlock(
-            ctx,
-            scene.title,
-            cx,
-            nextY,
-            cardW,
-            78,
-            brand.fonts.headline,
-            brand.colors.textPrimary,
-            1.22
-          );
-        }
-        if (scene.subtitle) {
-          drawWrappedBlock(
-            ctx,
-            scene.subtitle,
-            cx,
-            nextY + 20,
-            cardW,
-            44,
-            brand.fonts.body,
-            brand.colors.accentLight,
-            1.3
-          );
-        }
-        // Glowing Octopus-style emblem ring
-        const orbY = 1040;
-        const pulse = 1 + 0.04 * Math.sin(localT * 3);
-        ctx.save();
-        ctx.shadowColor = brand.colors.accent;
-        ctx.shadowBlur = 45;
-        ctx.beginPath();
-        ctx.arc(cx, orbY, 175 * pulse, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(14, 165, 233, 0.16)";
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = brand.colors.accent;
-        ctx.stroke();
-        ctx.restore();
+  (plan.motionOverlays ?? []).forEach((m, i) => {
+    const kind = motionKind(m.template);
+    layers.push({
+      id: `motion_${i}_${m.template}`,
+      source: "motion",
+      kind,
+      startSec: m.startSec,
+      endSec: m.endSec,
+      layer: m.layer,
+      props: motionProps(m, kind),
+      fontFamily: resolveSkiaFontFamily(m.font ?? undefined),
+      paletteName: m.theme === "dark" ? "dark" : "editorial",
+    });
+  });
 
-        if (scene.badge) {
-          ctx.font = `700 32px ${brand.fonts.kicker}, sans-serif`;
-          ctx.fillStyle = brand.colors.accentLight;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(scene.badge, cx, orbY);
-        }
-      }
-      break;
-    }
+  (plan.snippets ?? []).forEach((s, i) => {
+    layers.push({
+      id: `snippet_${i}_${s.snippetId}`,
+      source: "snippet",
+      kind: s.snippetId,
+      startSec: s.startSec,
+      endSec: s.endSec,
+      layer: s.layer,
+      props: {
+        ...(s.props ?? {}),
+        ...(s.stageTitle ? { title: s.props?.title ?? s.stageTitle } : {}),
+        ...(s.stageSubtitle ? { subtitle: s.props?.subtitle ?? s.stageSubtitle } : {}),
+        ...(s.stageKicker ? { kicker: s.props?.kicker ?? s.stageKicker } : {}),
+      },
+      fontFamily: resolveSkiaFontFamily(s.font ?? undefined),
+      paletteName: s.palette,
+    });
+  });
 
-    case "stat-counter": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const topY = hasBgImage ? 150 : 480;
-      const cardH = hasBgImage ? 340 : 420;
-      drawGlassCard(ctx, cardX, topY, cardW, cardH, brand, {
-        glowColor: brand.colors.glowPrimary,
-      });
+  (plan.hyperframes ?? []).forEach((hf, i) => {
+    const id = hf.sceneId.toLowerCase();
+    let kind = "rve-animated-text";
+    if (id.includes("stat") || id.includes("math") || id.includes("heat") || id.includes("pressure")) kind = "core-stat-counter";
+    else if (id.includes("split") || id.includes("compare") || id.includes("vs")) kind = "rve-comparison-chart";
+    else if (id.includes("cta") || id.includes("end") || id.includes("outro")) kind = "rve-end-card";
+    else if (id.includes("recap") || id.includes("list")) kind = "core-progress-steps";
+    else if (id.includes("quote")) kind = "rve-quote-card";
+    else if (id.includes("donut") || id.includes("chart")) kind = "core-donut-chart";
+    layers.push({
+      id: `hyperframe_${i}_${hf.sceneId}`,
+      source: "hyperframe",
+      kind,
+      startSec: hf.startSec,
+      endSec: hf.endSec,
+      layer: hf.layer === "above" ? "above-captions" : "below-captions",
+      props: { title: hf.sceneId.replace(/[_-]+/g, " ") },
+      fontFamily: resolveSkiaFontFamily(undefined),
+    });
+  });
 
-      if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY + 52, brand);
-
-      const countProg = easeOutExpo(localT / Math.min(1.6, durationSec * 0.55));
-      const targetVal = scene.value ?? 0;
-      const curVal = Math.round(targetVal * countProg);
-      const formatted = curVal.toLocaleString("en-US");
-      const display = `${scene.prefix ?? ""}${formatted}${scene.suffix ?? ""}`;
-
-      ctx.save();
-      ctx.font = `700 ${hasBgImage ? 92 : 108}px ${brand.fonts.headline}, sans-serif`;
-      ctx.fillStyle = brand.colors.accentLight;
-      ctx.shadowColor = brand.colors.glowPrimary;
-      ctx.shadowBlur = 24;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.direction = isRtlText(display) ? "rtl" : "ltr";
-      ctx.fillText(display, cx, topY + cardH * 0.45);
-      ctx.restore();
-
-      if (scene.title) {
-        drawWrappedBlock(
-          ctx,
-          scene.title,
-          cx,
-          topY + cardH * 0.64,
-          cardW - 80,
-          hasBgImage ? 38 : 44,
-          brand.fonts.body,
-          brand.colors.textPrimary,
-          1.25
-        );
-      }
-
-      if (!hasBgImage && scene.items && scene.items.length >= 2) {
-        const pillY = topY + cardH + 56;
-        const gap = 24;
-        const pillW = (cardW - gap) / 2;
-        scene.items.slice(0, 2).forEach((item, idx) => {
-          const px = cardX + idx * (pillW + gap);
-          drawGlassCard(ctx, px, pillY, pillW, 130, brand, { radius: 22 });
-          drawWrappedBlock(
-            ctx,
-            item,
-            px + pillW / 2,
-            pillY + 38,
-            pillW - 40,
-            34,
-            brand.fonts.body,
-            brand.colors.textPrimary,
-            1.25
-          );
-        });
-      }
-      break;
-    }
-
-    case "split-compare": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const topY = hasBgImage ? 145 : 440;
-      if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY, brand);
-      let headBottom = topY + (scene.kicker ? 42 : 0);
-      if (scene.title) {
-        headBottom = drawWrappedBlock(
-          ctx,
-          scene.title,
-          cx,
-          headBottom,
-          cardW,
-          hasBgImage ? 46 : 56,
-          brand.fonts.headline,
-          brand.colors.textPrimary,
-          1.2
-        );
-      }
-
-      const panelY = headBottom + 26;
-      const panelH = hasBgImage ? 210 : 340;
-      const gap = 28;
-      const colW = (cardW - gap) / 2;
-
-      // Left panel (warm contrast like Fe)
-      drawGlassCard(ctx, cardX, panelY, colW, panelH, brand, {
-        borderColor: "rgba(248, 113, 113, 0.45)",
-        glowColor: "rgba(248, 113, 113, 0.20)",
-      });
-      // Right panel (cyan accent like Cu)
-      drawGlassCard(ctx, cardX + colW + gap, panelY, colW, panelH, brand, {
-        borderColor: brand.colors.cardBorder,
-        glowColor: brand.colors.glowPrimary,
-      });
-
-      const drawCol = (x: number, label: string, val: string, color: string) => {
-        drawWrappedBlock(
-          ctx,
-          label,
-          x + colW / 2,
-          panelY + 34,
-          colW - 36,
-          30,
-          brand.fonts.body,
-          brand.colors.textMuted,
-          1.2
-        );
-        drawWrappedBlock(
-          ctx,
-          val,
-          x + colW / 2,
-          panelY + (hasBgImage ? 96 : 145),
-          colW - 36,
-          hasBgImage ? 48 : 60,
-          brand.fonts.headline,
-          color,
-          1.15
-        );
-      };
-
-      drawCol(cardX, scene.leftLabel ?? "", scene.leftValue ?? "", brand.colors.accentWarm);
-      drawCol(
-        cardX + colW + gap,
-        scene.rightLabel ?? "",
-        scene.rightValue ?? "",
-        brand.colors.accentLight
-      );
-
-      // Center VS pill
-      ctx.save();
-      drawRoundedRect(ctx, cx - 32, panelY + panelH / 2 - 22, 64, 44, 22);
-      ctx.fillStyle = "#081626";
-      ctx.fill();
-      ctx.strokeStyle = brand.colors.cardBorder;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.font = `700 22px ${brand.fonts.body}, sans-serif`;
-      ctx.fillStyle = brand.colors.textMuted;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("ضد", cx, panelY + panelH / 2);
-      ctx.restore();
-
-      if (!hasBgImage && scene.subtitle) {
-        drawWrappedBlock(
-          ctx,
-          scene.subtitle,
-          cx,
-          panelY + panelH + 48,
-          cardW,
-          40,
-          brand.fonts.body,
-          brand.colors.accentLight,
-          1.3
-        );
-      }
-      break;
-    }
-
-    case "quote-highlight": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const topY = hasBgImage ? 150 : 540;
-      const cardH = hasBgImage ? 300 : 380;
-      drawGlassCard(ctx, cardX, topY, cardW, cardH, brand, {
-        glowColor: brand.colors.glowPrimary,
-      });
-      if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY + 52, brand);
-      const quoteText = scene.quote ?? scene.title ?? "";
-      drawWrappedBlock(
-        ctx,
-        quoteText,
-        cx,
-        topY + (scene.kicker ? 105 : 65),
-        cardW - 84,
-        hasBgImage ? 42 : 48,
-        brand.fonts.headline,
-        brand.colors.textPrimary,
-        1.35
-      );
-      break;
-    }
-
-    case "recap-list":
-    case "steps": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const items = scene.items ?? [];
-      const topY = hasBgImage ? 150 : 420;
-      if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY, brand);
-      let curY = topY + (scene.kicker ? 56 : 0);
-      if (scene.title) {
-        curY =
-          drawWrappedBlock(
-            ctx,
-            scene.title,
-            cx,
-            curY,
-            cardW,
-            48,
-            brand.fonts.headline,
-            brand.colors.textPrimary,
-            1.2
-          ) + 28;
-      }
-
-      const rowH = hasBgImage ? 86 : 112;
-      const gap = 20;
-      items.slice(0, 4).forEach((item, idx) => {
-        const delay = idx * 0.25;
-        const p = easeOutCubic((localT - delay) / 0.35);
-        if (p <= 0) return;
-        ctx.save();
-        ctx.globalAlpha *= p;
-        ctx.translate(0, (1 - p) * 20);
-        const ry = curY + idx * (rowH + gap);
-        drawGlassCard(ctx, cardX, ry, cardW, rowH, brand, { radius: 22 });
-
-        // Cyan bullet dot on right (RTL)
-        ctx.beginPath();
-        ctx.arc(cardX + cardW - 44, ry + rowH / 2, 8, 0, Math.PI * 2);
-        ctx.fillStyle = brand.colors.accent;
-        ctx.fill();
-
-        ctx.font = `700 ${hasBgImage ? 34 : 40}px ${brand.fonts.headline}, sans-serif`;
-        ctx.fillStyle = brand.colors.textPrimary;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.direction = isRtlText(item) ? "rtl" : "ltr";
-        ctx.fillText(item, cx, ry + rowH / 2);
-        ctx.restore();
-      });
-      break;
-    }
-
-    case "image-beat": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const topY = 150;
-      if (scene.kicker) drawKicker(ctx, scene.kicker, cx, topY, brand);
-      if (scene.title) {
-        drawWrappedBlock(
-          ctx,
-          scene.title,
-          cx,
-          topY + (scene.kicker ? 42 : 0),
-          cardW,
-          48,
-          brand.fonts.headline,
-          brand.colors.textPrimary,
-          1.22
-        );
-      }
-      break;
-    }
-
-    case "cta-end": {
-      const cardW = w - brand.safeZone.side * 2;
-      const cardX = brand.safeZone.side;
-      const topY = hasBgImage ? 170 : 580;
-      drawGlassCard(ctx, cardX, topY, cardW, 300, brand, {
-        glowColor: brand.colors.glowPrimary,
-      });
-      drawKicker(ctx, brand.channelHandle, cx, topY + 54, brand);
-      const nextY = drawWrappedBlock(
-        ctx,
-        scene.title ?? "عايز الحلقة الجاية عن إيه؟",
-        cx,
-        topY + 96,
-        cardW - 80,
-        46,
-        brand.fonts.headline,
-        brand.colors.textPrimary,
-        1.25
-      );
-      if (scene.subtitle) {
-        drawWrappedBlock(
-          ctx,
-          scene.subtitle,
-          cx,
-          nextY + 14,
-          cardW - 80,
-          34,
-          brand.fonts.body,
-          brand.colors.accentLight,
-          1.25
-        );
-      }
-      break;
-    }
+  if (plan.ctaEndCard) {
+    const cta = plan.ctaEndCard;
+    const maxEnd = Math.max(
+      0,
+      ...layers.map((l) => l.endSec)
+    );
+    const start = Math.max(0, maxEnd - cta.durationSec);
+    layers.push({
+      id: "cta_end_card",
+      source: "cta",
+      kind: "rve-end-card",
+      startSec: start,
+      endSec: Math.max(start + 0.1, maxEnd),
+      layer: "above-captions",
+      props: { title: cta.title, subtitle: cta.subtitle },
+      fontFamily: resolveSkiaFontFamily(undefined),
+    });
   }
 
-  ctx.restore();
+  return layers;
 }
+
+const LAYER_ORDER: Record<SkiaLayerSpec["layer"], number> = {
+  background: 0,
+  "below-captions": 1,
+  "above-captions": 3,
+};
+
+function paletteFor(layer: SkiaLayerSpec, brand: BrandKit): SnippetDrawContext["palette"] {
+  if (layer.source === "motion" || layer.source === "snippet") {
+    return resolveSnippetPalette(layer.paletteName, brand);
+  }
+  return {
+    ink: brand.colors.textPrimary,
+    paper: "#0B1220",
+    accent: brand.colors.accent,
+    accent2: brand.colors.accentWarm,
+    muted: brand.colors.textMuted,
+  };
+}
+
+/**
+ * Draws every layer active at time t, ordered background → below captions →
+ * above captions. Returns the ids of the layers that drew.
+ */
+export function drawSkiaLayers(
+  ctx: CanvasRenderingContext2D,
+  layers: SkiaLayerSpec[],
+  t: number,
+  brand: BrandKit
+): string[] {
+  const active = layers
+    .filter((l) => t >= l.startSec && t < l.endSec)
+    .sort((a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer]);
+
+  const drawn: string[] = [];
+  for (const layer of active) {
+    const localT = t - layer.startSec;
+    const durationSec = layer.endSec - layer.startSec;
+    const env = Math.min(
+      easeOutCubic(localT / Math.max(0.05, brand.motion.enterSec)),
+      easeOutCubic((durationSec - localT) / Math.max(0.05, brand.motion.exitSec))
+    );
+    if (env <= 0) continue;
+
+    const renderer = resolveSnippetRenderer(layer.kind);
+    ctx.save();
+    ctx.globalAlpha = clamp01(env);
+    renderer({
+      ctx,
+      props: layer.props,
+      localT,
+      durationSec,
+      brand,
+      fontFamily: layer.fontFamily,
+      palette: paletteFor(layer, brand),
+    });
+    ctx.restore();
+    drawn.push(layer.id);
+  }
+  return drawn;
+}
+
+// Kept for backwards compatibility with existing imports/tests.
+export const drawSkiaScene = drawSkiaLayers;
+export type SkiaSceneSpec = SkiaLayerSpec;
+
+// Re-exported so scenes consumers keep working.
+export { drawGlassCard, drawKicker, drawRoundedRect, drawWrappedBlock, easeOutExpo, isRtlText };

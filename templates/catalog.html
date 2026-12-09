@@ -144,7 +144,8 @@
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "Failed to load catalog categories");
       const cats = data.categories || [];
-      qs("#catTotal").textContent = `· ${data.total_snippets || 0} snippets across ${cats.length} categories`;
+      qs("#catTotal").textContent = `· ${data.total_snippets || 0} renderable snippets across ${cats.length} categories` +
+        (data.excluded_unsupported ? ` · ${data.excluded_unsupported} not supported by this engine` : "");
       currentCategories = cats;
       renderLibPills(data.libraries || {});
       populateCategories();

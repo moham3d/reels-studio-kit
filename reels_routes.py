@@ -205,6 +205,31 @@ def _plan_aspect_target(plan_obj: Dict[str, Any], fmt: str) -> str:
     return "wide" if _normalize_format(fmt) == "long" else "vertical"
 
 
+def _plan_unsupported_snippets_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return a structured rejection when snippets[] cannot be drawn by the engine.
+
+    The catalog is the search index; the engine's SNIPPET_REGISTRY is the
+    contract. A snippet id that the catalog advertises but the engine lacks
+    must be rejected at upload, not silently rendered as something else.
+    """
+    if not isinstance(plan_obj, dict):
+        return None
+    unsupported = snippet_catalog.find_unsupported_snippets(plan_obj.get("snippets") or [])
+    if not unsupported:
+        return None
+    return {
+        "error": (
+            f"edit_plan.json uses {len(unsupported)} snippet(s) the skia engine cannot draw. "
+            "Fix snippets[] before saving."
+        ),
+        "reason_code": "UNSUPPORTED_SNIPPET",
+        "unsupported": unsupported,
+        "supported_snippets": sorted(snippet_catalog.supported_snippet_ids()),
+        "guidance": snippet_catalog.engine_guidance(),
+        "catalog_search": "GET /reels/api/catalog/search?q=<concept>&aspect=9:16",
+    }
+
+
 def _plan_aspect_error(plan_obj: Dict[str, Any], fmt: str) -> Optional[Dict[str, Any]]:
     """Return a structured rejection when snippets[] don't match the format."""
     if not isinstance(plan_obj, dict):
@@ -1900,6 +1925,13 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     if aspect_error:
         return Response(
             content=json.dumps(aspect_error, ensure_ascii=False),
+            status_code=409,
+            media_type="application/json",
+        )
+    unsupported_error = _plan_unsupported_snippets_error(plan_obj)
+    if unsupported_error:
+        return Response(
+            content=json.dumps(unsupported_error, ensure_ascii=False),
             status_code=409,
             media_type="application/json",
         )

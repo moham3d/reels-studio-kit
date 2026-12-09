@@ -1,0 +1,23 @@
+{
+  "comment": "Additive catalog entries for snippets the skia engine supports but the generated agent-catalog.json does not list. Merged by snippet_catalog._ensure_loaded(); keep entries shaped like agent-catalog.json records.",
+  "snippets": [
+    {
+      "id": "rve-timeline-era",
+      "library": "rve_templates",
+      "render_mode": "native_snippet",
+      "title": "RVE: Timeline Era",
+      "category": "Data Viz",
+      "tags": ["timeline", "era", "history", "milestones", "sequence", "rve"],
+      "description": "Vertical milestone timeline with a growing connector line and staggered event markers; supports `items[]` and `title`.",
+      "visual_role": "timeline sequence",
+      "best_uses": ["history", "milestones", "step-by-step"],
+      "sequence": "foreground",
+      "composability": ["remotion_families", "rve_templates"],
+      "constraints": [],
+      "defaultProps": { "title": "خط الزمن", "items": ["البداية", "المنتصف", "النهاية"] },
+      "modifiable_props": ["title", "items", "transparent", "bgColor"],
+      "native_resolution": "1080x1920 / responsive",
+      "recommended_stage_modes": ["fullscreen", "parchment-card"]
+    }
+  ]
+}
