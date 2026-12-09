@@ -425,6 +425,7 @@ const EditPlanBaseSchema = z.object({
   progressBar: ProgressBarSchema.optional(),
   brandBadge: BrandBadgeSchema.optional(),
   ctaEndCard: CtaEndCardSchema.optional(),
+  skiaScenes: z.array(z.any()).optional(),
   qrUrl: z.string().url().optional(),
   cutsVerified: z.boolean().optional(),
 });
@@ -436,6 +437,7 @@ export const EditPlanSchema = EditPlanBaseSchema.refine(
     p.hyperframes.length > 0 ||
     p.motionOverlays.length > 0 ||
     p.snippets.length > 0 ||
+    Boolean(p.skiaScenes?.length) ||
     Boolean(p.ctaEndCard),
   {
     message:

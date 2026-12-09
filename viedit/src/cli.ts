@@ -452,16 +452,18 @@ program
   .command("render <projectDir>")
   .description("Render the final video using Remotion + HyperFrames overlays")
   .option("--out <path>", "Custom output MP4 path")
+  .option("--engine <engine>", "Render engine: remotion (default) or skia")
   .option("--json-progress", "Emit newline-delimited VIEDIT_PROGRESS JSON lines", false)
   .action(
     async (
       projectDir: string,
-      opts: { out?: string; jsonProgress: boolean }
+      opts: { out?: string; engine?: "remotion" | "skia"; jsonProgress: boolean }
     ) => {
       let lastEmittedPct = -1;
       let lastEmittedStage = "";
       const res = await renderProject(projectDir, {
         outputPath: opts.out,
+        engine: opts.engine,
         onProgress: opts.jsonProgress
           ? undefined
           : (p) => {

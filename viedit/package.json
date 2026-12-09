@@ -8,14 +8,10 @@
     "viedit-mcp": "./dist/mcp.js"
   },
   "scripts": {
-    "gen:snippet-aspect": "node scripts/generate-snippet-aspect-map.mjs",
-    "prebuild": "node scripts/generate-snippet-aspect-map.mjs",
     "build": "tsc",
-    "prepare": "node scripts/generate-snippet-aspect-map.mjs && tsc",
-    "postinstall": "remotion browser ensure",
+    "prepare": "tsc",
     "dev": "tsx src/cli.ts",
     "mcp": "tsx src/mcp.ts",
-    "studio": "remotion studio src/remotion/index.ts",
     "test": "vitest run"
   },
   "engines": {
@@ -24,19 +20,6 @@
   "dependencies": {
     "@elevenlabs/elevenlabs-js": "^2.81.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@remotion/bundler": "^4.0.547",
-    "@remotion/cli": "^4.0.547",
-    "@remotion/effects": "4.0.547",
-    "@remotion/light-leaks": "4.0.547",
-    "@remotion/media": "4.0.547",
-    "@remotion/media-utils": "^4.0.547",
-    "@remotion/motion-blur": "4.0.547",
-    "@remotion/noise": "4.0.547",
-    "@remotion/paths": "4.0.547",
-    "@remotion/renderer": "^4.0.547",
-    "@remotion/sfx": "4.0.547",
-    "@remotion/shapes": "4.0.547",
-    "@remotion/transitions": "4.0.547",
     "@types/qrcode": "^1.5.6",
     "@vfx-js/core": "^1.7.0",
     "commander": "^13.1.0",
@@ -44,15 +27,11 @@
     "ffprobe-static": "^3.1.0",
     "hyperframes": "^0.9.106",
     "qrcode": "^1.5.4",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "remotion": "^4.0.547",
+    "skia-canvas": "^4.0.2",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
-    "@types/react": "^19.0.10",
-    "@types/react-dom": "^19.0.4",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "vitest": "^3.0.8"

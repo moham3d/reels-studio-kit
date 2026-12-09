@@ -32,13 +32,10 @@ import {
   resolveProjectPaths,
   saveEditPlan,
 } from "../src/project.js";
-import { computeTotalFrames } from "../src/remotion/Root.js";
-import { computeCutTimeline } from "../src/remotion/timeline.js";
-import {
-  isSnippetAspectCompatible,
-  resolveOutputAspect,
-  validateSnippetAspects,
-} from "../src/snippetAspect.js";
+import { computeTotalFrames } from "../src/timeline.js";
+import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
+import { inferSkiaScenesFromPlan } from "../src/skia/renderer.js";
+import { computeCutTimeline } from "../src/timeline.js";
 import { EditPlanSchema } from "../src/types.js";
 
 describe("Viedit core pipeline", () => {
@@ -437,55 +434,3 @@ describe("Viedit core pipeline", () => {
   });
 });
 
-describe("Snippet aspect enforcement", () => {
-  it("resolves the output aspect from dimensions first, then the preset", () => {
-    expect(resolveOutputAspect({ width: 1080, height: 1920 })).toBe("vertical");
-    expect(resolveOutputAspect({ width: 1920, height: 1080 })).toBe("wide");
-    expect(resolveOutputAspect({ aspectPreset: "16:9" })).toBe("wide");
-    expect(resolveOutputAspect({ aspectPreset: "9:16" })).toBe("vertical");
-    expect(resolveOutputAspect({})).toBe("vertical");
-  });
-
-  it("classifies wide, vertical and responsive snippets for each output aspect", () => {
-    // 1920x1080-native Remotion family
-    expect(isSnippetAspectCompatible("stats-percentage-ring-trio", "vertical")).toBe(false);
-    expect(isSnippetAspectCompatible("stats-percentage-ring-trio", "wide")).toBe(true);
-    // 1080x1920-native vertical family
-    expect(isSnippetAspectCompatible("social-reels-fast-facts", "vertical")).toBe(true);
-    expect(isSnippetAspectCompatible("social-reels-fast-facts", "wide")).toBe(false);
-    // Responsive (1080x1920 / responsive) RVE template
-    expect(isSnippetAspectCompatible("rve-stat-counter", "vertical")).toBe(true);
-    expect(isSnippetAspectCompatible("rve-stat-counter", "wide")).toBe(true);
-  });
-
-  it("rejects wide-native snippets in a 9:16 plan and vertical-only snippets in a 16:9 plan", () => {
-    const verticalProblems = validateSnippetAspects({
-      width: 1080,
-      height: 1920,
-      snippets: [
-        { snippetId: "stats-percentage-ring-trio" } as any,
-        { snippetId: "rve-stat-counter" } as any,
-        { snippetId: "social-reels-fast-facts" } as any,
-      ],
-    });
-    expect(verticalProblems.map((p) => p.snippetId)).toEqual([
-      "stats-percentage-ring-trio",
-    ]);
-    expect(verticalProblems[0].outputAspect).toBe("vertical");
-    expect(verticalProblems[0].message).toContain("9:16");
-
-    const wideProblems = validateSnippetAspects({
-      width: 1920,
-      height: 1080,
-      snippets: [
-        { snippetId: "stats-percentage-ring-trio" } as any,
-        { snippetId: "social-reels-fast-facts" } as any,
-      ],
-    });
-    expect(wideProblems.map((p) => p.snippetId)).toEqual([
-      "social-reels-fast-facts",
-    ]);
-    expect(wideProblems[0].outputAspect).toBe("wide");
-    expect(wideProblems[0].message).toContain("16:9");
-  });
-});
