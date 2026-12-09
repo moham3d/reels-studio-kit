@@ -12,6 +12,7 @@ Manages per-reel folders under /media/data/uploads/reels/{reel_id}/:
 import asyncio
 import base64
 import binascii
+import copy
 import json
 import mimetypes
 import os
@@ -29,6 +30,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+import auto_plan
 import flow_media
 import job_queue
 import publish_all
@@ -944,8 +946,8 @@ SERVER_CAPABILITIES = {
     "recommended_workflow": [
         "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
-        "3. Build edit_plan.json combining aspect-matched snippets[], brolls[], motionOverlays[], hyperframes[], captions[], visualEffects, and sfx[] beat-by-beat. Search recipes with aspect=9:16 for reels or aspect=16:9 for long videos.",
-        "4. Upload plan via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
+        "3. Build a plan automatically with POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) from script + VO + presets — or compose/edit_plan.json manually for custom art direction. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
+        "4. Optional: refine the plan and upload it via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
         "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
         "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}.",
     ],
@@ -1132,6 +1134,71 @@ CAPTION_TEMPLATES = [
     },
 ]
 
+# Same word-pill/pop style as cairo_bottom_pop, with alternate Arabic/Latin fonts.
+POP_CAPTION_STYLE = {
+    "preset": "word-pill",
+    "animation": "pop",
+    "position": "bottom",
+    "fontSize": 52,
+    "textColor": "#FFFFFF",
+    "highlightColor": "#FACC15",
+    "strokeColor": "#EADBC0",
+    "strokeWidth": 0,
+    "backgroundColor": "rgba(10, 12, 18, 0.78)",
+}
+
+CAPTION_FONT_VARIANTS = [
+    {
+        "id": "tajawal_pop",
+        "name": "Tajawal · Pop",
+        "desc": "نفس ستايل الـ pop مع خط طجوال النظيف.",
+        "best_for": "Science, explainers, clean editorial",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "tajawal"},
+    },
+    {
+        "id": "amiri_pop",
+        "name": "Amiri · Pop",
+        "desc": "نفس ستايل الـ pop مع خط أميري الكلاسيكي.",
+        "best_for": "History, parchment, tarot editorial",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "amiri"},
+    },
+    {
+        "id": "lalezar_pop",
+        "name": "Lalezar · Pop",
+        "desc": "نفس ستايل الـ pop مع خط لاله زار العريض.",
+        "best_for": "Hooks, high-impact facts, social",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "lalezar"},
+    },
+    {
+        "id": "changa_pop",
+        "name": "Changa · Pop",
+        "desc": "نفس ستايل الـ pop مع خط تشانجا العصري.",
+        "best_for": "Bold modern stories, tech",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "changa"},
+    },
+    {
+        "id": "ibm_plex_pop",
+        "name": "IBM Plex · Pop",
+        "desc": "نفس ستايل الـ pop مع خط IBM Plex التقني.",
+        "best_for": "Science, data, medical explainers",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "ibm-plex"},
+    },
+    {
+        "id": "markazi_pop",
+        "name": "Markazi · Pop",
+        "desc": "نفس ستايل الـ pop مع خط مركزي الوثائقي.",
+        "best_for": "Documentary, history, long-form",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "markazi"},
+    },
+    {
+        "id": "playpen_pop",
+        "name": "Playpen · Pop",
+        "desc": "نفس ستايل الـ pop مع خط بلاي بن الودود.",
+        "best_for": "Friendly educational, kids, casual",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "playpen"},
+    },
+]
+
 COVER_PROMPT_TEMPLATES = [
     {
         "id": "tarot-parchment",
@@ -1271,6 +1338,7 @@ async def api_list_templates():
     return {
         "templates": TEMPLATES_CATALOG,
         "caption_templates": CAPTION_TEMPLATES,
+        "caption_font_variants": CAPTION_FONT_VARIANTS,
         "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
     }
 
@@ -1285,6 +1353,7 @@ async def api_server_capabilities():
         "bgm_tracks": bgm,
         "installed_fonts": _list_fonts_catalog(),
         "caption_templates": CAPTION_TEMPLATES,
+        "caption_font_variants": CAPTION_FONT_VARIANTS,
         "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
         "templates_and_snippets": TEMPLATES_CATALOG,
     }
@@ -1308,6 +1377,7 @@ async def api_system_manifest():
             "upload_asset": "POST /reels/api/{reel_id}/upload",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
+            "auto_plan": "POST /reels/api/{reel_id}/auto-plan (script + VO + presets -> complete plan)",
             "delete_reel": "DELETE /reels/api/{reel_id}",
             "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
             "review_reel": "POST /reels/api/{reel_id}/review",
@@ -1585,6 +1655,71 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
     return out
 
 
+def _resolve_caption_style(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    preset_id = str(meta.get("caption_style") or "cairo_bottom_pop").strip()
+    for tpl in CAPTION_TEMPLATES:
+        if str(tpl.get("id") or "") == preset_id:
+            style = tpl.get("captionStyle")
+            return copy.deepcopy(style) if isinstance(style, dict) else None
+    for tpl in CAPTION_FONT_VARIANTS:
+        if str(tpl.get("id") or "") == preset_id:
+            style = tpl.get("captionStyle")
+            return copy.deepcopy(style) if isinstance(style, dict) else None
+    for tpl in CAPTION_TEMPLATES:
+        if str(tpl.get("id") or "") == "cairo_bottom_pop":
+            style = tpl.get("captionStyle")
+            return copy.deepcopy(style) if isinstance(style, dict) else None
+    return None
+
+
+def _auto_build_plan_sync(slug: str, scene_count: Optional[int] = None,
+                          force: bool = False) -> Dict[str, Any]:
+    """Build a complete edit plan from script + VO + presets using procedural scenes."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    script_text = _read_text_safe(os.path.join(rdir, "script.txt")).strip()
+    if not script_text:
+        raise ValueError("script.txt is empty; add the narration script first.")
+    if not _find_asset(rdir, "vo", VOICE_EXTS):
+        raise ValueError("No voiceover found; upload vo.wav before building the plan.")
+
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    plan_path = os.path.join(proj_dir, "work", "edit_plan.json")
+    if os.path.isfile(plan_path) and not force:
+        raise FileExistsError(
+            "edit_plan.json already exists; pass force=true to rebuild it from script/VO."
+        )
+
+    sync = _sync_vo_to_viedit(slug)
+    timing = _inspect_audio_timing_sync(slug)
+    meta = _load_meta(slug)
+    fmt = meta.get("format") or "reel"
+    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
+    caption_style = _resolve_caption_style(meta)
+    audio_asset = str(sync.get("audio_track_asset") or "brolls/vo.wav")
+
+    built = auto_plan.build_plan(
+        slug=slug,
+        script_text=script_text,
+        meta=meta,
+        audio_timing=timing,
+        caption_style=caption_style,
+        audio_asset=audio_asset,
+        width=width,
+        height=height,
+        scene_count=scene_count,
+    )
+    _save_edit_plan_obj(slug, built["plan"])
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "path": plan_path,
+        "plan": built["plan"],
+        "summary": built["summary"],
+    }
+
+
 @router.post("/reels/api/{reel_id}/upload")
 async def api_upload_reel_asset(
     reel_id: str,
@@ -1789,17 +1924,38 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     }
 
 
-async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False):
+async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False,
+                            auto_plan: bool = True):
     slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
 
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     edit_plan = os.path.join(proj_dir, "work", "edit_plan.json")
+    if not os.path.isfile(edit_plan) and auto_plan:
+        try:
+            await asyncio.to_thread(_auto_build_plan_sync, slug)
+        except FileExistsError:
+            pass
+        except FileNotFoundError as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+        except ValueError as exc:
+            return Response(
+                content=json.dumps({"error": f"Auto-plan failed: {exc}"}),
+                status_code=400,
+                media_type="application/json",
+            )
+        except Exception as exc:
+            return Response(
+                content=json.dumps({"error": f"Auto-plan failed: {exc}"}),
+                status_code=500,
+                media_type="application/json",
+            )
     if not os.path.isfile(edit_plan):
         return Response(
             content=json.dumps({
-                "error": f"No Viedit edit_plan.json found at {edit_plan}. Generate scenes & edit plan with Viedit first."
+                "error": f"No Viedit edit_plan.json found at {edit_plan}. "
+                         "POST /reels/api/{reel_id}/auto-plan or upload a plan first."
             }),
             status_code=400,
             media_type="application/json",
@@ -2021,6 +2177,46 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
     }
 
 
+@router.post("/reels/api/{reel_id}/auto-plan")
+async def api_auto_plan(reel_id: str, request: Request):
+    """Build a complete edit plan from script + VO + presets using procedural scenes.
+
+    Optional JSON: {"scene_count": 5, "force": false}. If a plan already exists,
+    pass force=true to rebuild it. The plan uses Stickman-Studio scenes matched
+    to the script text, synced captions, and the reel's caption/template presets.
+    """
+    limited = _rate_limited(request, "auto-plan", 5)
+    if limited:
+        return limited
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    raw_count = body.get("scene_count")
+    try:
+        scene_count = int(raw_count) if raw_count not in (None, "") else None
+    except Exception:
+        scene_count = None
+    force = bool(body.get("force", False))
+    try:
+        return await asyncio.to_thread(_auto_build_plan_sync, slug, scene_count, force)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except FileExistsError as exc:
+        return Response(
+            content=json.dumps({"error": str(exc), "hint": "POST again with {\"force\": true}"}),
+            status_code=409,
+            media_type="application/json",
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/render")
 async def api_render_reel(reel_id: str, request: Request):
     """Run the pre-render review (default) and then start a background Viedit render.
@@ -2033,6 +2229,7 @@ async def api_render_reel(reel_id: str, request: Request):
         return limited
     review_mode = "require"
     force = False
+    auto_plan = True
     try:
         body = await request.json()
         if isinstance(body, dict):
@@ -2040,9 +2237,10 @@ async def api_render_reel(reel_id: str, request: Request):
             if requested in ("require", "skip"):
                 review_mode = requested
             force = bool(body.get("force", False))
+            auto_plan = bool(body.get("auto_plan", True))
     except Exception:
         pass
-    return await _render_reel_impl(reel_id, review_mode, force)
+    return await _render_reel_impl(reel_id, review_mode, force, auto_plan=auto_plan)
 
 
 @router.post("/reels/api/{reel_id}/render-all")
@@ -2971,6 +3169,19 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "build_reel_plan",
+        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets. Uses content-matched procedural Stickman scenes (parchment_ink for paper-3d-motion, cinematic noir for flow-cinematic) and captions timed to the voiceover, so agents do not need to hand-author snippets or drawings. Pass force=true to overwrite an existing plan.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
+                "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "render_reel",
         "description": (
             "Run the pre-render review (default) and trigger a background Viedit render. "
@@ -2983,6 +3194,7 @@ MCP_TOOLS_SPEC = [
                 "reel_id": {"type": "string"},
                 "review": {"type": "string", "enum": ["require", "skip"], "description": "Review mode (default require)"},
                 "force": {"type": "boolean", "description": "Render even when the review needs changes"},
+                "auto_plan": {"type": "boolean", "description": "Build edit_plan.json automatically when missing (default true)"},
             },
             "required": ["reel_id"],
         },
@@ -3283,12 +3495,31 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             kind,
             str(args["image_base64"]),
         )
+    if name == "build_reel_plan":
+        _mcp_require(args, "reel_id")
+        raw_count = args.get("scene_count")
+        try:
+            scene_count = int(raw_count) if raw_count not in (None, "") else None
+        except Exception:
+            scene_count = None
+        try:
+            return await asyncio.to_thread(
+                _auto_build_plan_sync,
+                _sanitize_reel_id(args["reel_id"]),
+                scene_count,
+                bool(args.get("force", False)),
+            )
+        except FileExistsError as exc:
+            return {"error": str(exc), "hint": "pass force=true to rebuild"}
     if name == "render_reel":
         _mcp_require(args, "reel_id")
         review_mode = str(args.get("review") or "require").strip().lower()
         if review_mode not in ("require", "skip"):
             raise ValueError("review must be 'require' or 'skip'")
-        return await _render_reel_impl(args["reel_id"], review_mode, bool(args.get("force", False)))
+        return await _render_reel_impl(
+            args["reel_id"], review_mode, bool(args.get("force", False)),
+            auto_plan=bool(args.get("auto_plan", True)),
+        )
     if name == "publish_reel":
         _mcp_require(args, "reel_id")
         raw_p = args.get("platforms")

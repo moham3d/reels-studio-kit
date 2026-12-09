@@ -1015,10 +1015,22 @@
       ]);
       var templates = (results[0] && results[0].templates) || [];
       var coverPresets = (results[0] && results[0].cover_prompt_templates) || [];
+      var captionPresets = (results[0] && results[0].caption_templates) || [];
+      var captionFontVariants = (results[0] && results[0].caption_font_variants) || [];
       var tracks = (results[1] && results[1].tracks) || [];
       state.coverPresets = coverPresets;
       var cSel = $("f_cover_preset");
       var pSel = $("f_post_preset");
+      var capSel = $("f_caption_style");
+      if (capSel) {
+        var currentCap = capSel.value;
+        capSel.replaceChildren();
+        captionPresets.forEach(function (p) { capSel.appendChild(new Option(p.name || p.id, p.id)); });
+        captionFontVariants.forEach(function (p) { capSel.appendChild(new Option(p.name || p.id, p.id)); });
+        capSel.appendChild(new Option("No burned-in captions", "none"));
+        ensureOption(capSel, currentCap || "cairo_bottom_pop");
+        capSel.value = currentCap || "cairo_bottom_pop";
+      }
       if (cSel && coverPresets.length) {
         cSel.replaceChildren();
         coverPresets.filter(function (p) { return p.kind !== "post"; }).forEach(function (p) {
