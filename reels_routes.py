@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -170,6 +170,57 @@ def _normalize_format(val: Any) -> str:
 
 def _derived_aspect(fmt: str) -> str:
     return "16:9" if fmt == "long" else "9:16"
+
+
+def _align_prompt_aspect(prompt: str, aspect: str) -> Tuple[str, bool]:
+    """Rewrite orientation words so a Flow prompt matches the format aspect.
+
+    Users/agents often paste a landscape post prompt into a reel (or vice
+    versa). The format is the single source of truth, so the prompt text is
+    aligned before it reaches Google Flow.
+    """
+    text = str(prompt or "")
+    if aspect == "9:16":
+        aligned = re.sub(r"(?i)\blandscape\b", "vertical", text)
+        aligned = re.sub(r"(?i)\bhorizontal\b", "vertical", aligned)
+        aligned = re.sub(r"(?i)\b16\s*[:x]\s*9\b", "9:16", aligned)
+    else:
+        aligned = re.sub(r"(?i)\bvertical\b", "landscape", text)
+        aligned = re.sub(r"(?i)\bportrait\b", "landscape", aligned)
+        aligned = re.sub(r"(?i)\b9\s*[:x]\s*16\b", "16:9", aligned)
+    return aligned, aligned != text
+
+
+def _plan_aspect_target(plan_obj: Dict[str, Any], fmt: str) -> str:
+    pw = int(plan_obj.get("width") or 0) if isinstance(plan_obj, dict) else 0
+    ph = int(plan_obj.get("height") or 0) if isinstance(plan_obj, dict) else 0
+    if pw and ph:
+        return "vertical" if ph > pw else "wide"
+    return "wide" if _normalize_format(fmt) == "long" else "vertical"
+
+
+def _plan_aspect_error(plan_obj: Dict[str, Any], fmt: str) -> Optional[Dict[str, Any]]:
+    """Return a structured rejection when snippets[] don't match the format."""
+    if not isinstance(plan_obj, dict):
+        return None
+    target = _plan_aspect_target(plan_obj, fmt)
+    mismatches = snippet_catalog.find_aspect_mismatches(plan_obj.get("snippets") or [], target)
+    if not mismatches:
+        return None
+    return {
+        "error": (
+            f"edit_plan.json uses {len(mismatches)} snippet(s) authored for the opposite "
+            f"aspect. This reel is {_derived_aspect(fmt)}; fix snippets[] before saving."
+        ),
+        "reason_code": "WIDE_SNIPPET_IN_VERTICAL" if target == "vertical" else "VERTICAL_SNIPPET_IN_WIDE",
+        "target_aspect": _derived_aspect(fmt),
+        "mismatches": mismatches,
+        "guidance": snippet_catalog.aspect_guidance(target),
+        "catalog_search": (
+            "GET /reels/api/catalog/search?q=<concept>&aspect="
+            + ("9:16" if target == "vertical" else "16:9")
+        ),
+    }
 
 
 def _overlay_live_job(stored_job: Any) -> Dict[str, Any]:
@@ -764,7 +815,7 @@ TEMPLATES_CATALOG = [
         "visual_source": "modular_snippets_and_hyperframes",
         "ken_burns": False,
         "overlays": [
-            "snippets[] (any from 1,081+ Remotion families & RVE modular components with stageMode:'parchment-card'|'cutout-floating')",
+            "snippets[] (aspect-matched: 9:16 reels use 1080x1920-native or responsive snippets, rendered fullscreen — never a 16:9 card)",
             "hyperframes[] / brolls[] (Stickman-Studio parchment_ink & Motion-Copy scenes)",
             "visualEffects (vignette, filmGrain)",
         ],
@@ -773,27 +824,28 @@ TEMPLATES_CATALOG = [
         "example_reel": "water-body",
         "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink #1F1812)",
         "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · #8B3A2B / #DC2626 highlight)",
-        "motion_spec": "Scenario-matched modular snippets + 2.5D drop-shadows + >= 3 visual scenes + no gap > 7s across VO",
+        "motion_spec": "Aspect-matched modular snippets fullscreen + 2.5D drop-shadows + >= 3 visual scenes + no gap > 7s across VO",
         "best_for": "Science, Nature, History & Documentary Reels needing rich non-repetitive illustrations on parchment",
         "agent_recipe": (
             "1) Inspect GET /reels/api/{reel_id}/audio-timing for exact phrase windows -> "
-            "2) Search GET /reels/api/catalog/search?q=<concept> across 1,135+ snippets -> "
-            "3) Fetch GET /reels/api/catalog/snippets/{ids}?theme=paper-3d-motion for ready props & palette='parchment' -> "
+            "2) Search GET /reels/api/catalog/search?q=<concept>&aspect=9:16 across the 1,135+ snippets -> "
+            "3) Fetch GET /reels/api/catalog/snippets/{ids}?theme=paper-3d-motion&aspect=9:16 for ready props, palette='parchment', and fullscreen staging -> "
             "4) Optionally render Stickman-Studio/Motion-Copy via POST /reels/api/{reel_id}/scenes/render -> "
-            "5) Compose edit_plan.json with rich snippets[] + captions[] + core-grid-bg -> review -> render."
+            "5) Compose edit_plan.json with aspect-matched snippets[] + captions[] + core-grid-bg -> review -> render. "
+            "16:9-native snippets are rejected in reels; use vertical families or Stickman/Motion-Copy instead."
         ),
         "preview_url": "/reels/templates-assets/paper-3d-motion.png",
     },
     {
         "id": "flow-cinematic",
         "name": "المشاهد السينمائية بالذكاء الاصطناعي (Flow Cinematic Theme)",
-        "desc": "ثيم الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + قصاصات زجاجية داكنة من الكتالوج (snippets[] بـ stageMode:'dark-card') + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
-        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + 1,135+ Modular Snippets (dark-card) & VisualEffects",
+        "desc": "ثيم الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + قصاصات داكنة aspect-matched من الكتالوج (snippets[] fullscreen) + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
+        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + 1,135+ Modular Snippets (aspect-matched fullscreen) & VisualEffects",
         "visual_source": "google_flow_brolls_and_snippets",
         "ken_burns": True,
         "overlays": [
             "brolls[] (mandatory >= 1, max speech-span gap <= 7.0s)",
-            "snippets[] / motionOverlays[] (dark-cinema glass cards layered above footage)",
+            "snippets[] / motionOverlays[] (aspect-matched dark-cinema snippets rendered fullscreen above footage)",
             "visualEffects (vignette, filmGrain, lightLeak)",
         ],
         "caption_style": "cairo_bottom_pop",
@@ -801,13 +853,13 @@ TEMPLATES_CATALOG = [
         "example_reel": "egyptian-blue",
         "font_spec": "Recommended: cairo, lalezar, ibm-plex (high-contrast white + gold/coral accent)",
         "caption_spec": "Cairo Bottom Pop / Dark Pill (high readability over cinematic footage)",
-        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + dark-card modular snippets",
+        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + aspect-matched fullscreen dark snippets",
         "best_for": "Storytelling, Dramatic History, Mysteries & Photorealistic Reels",
         "agent_recipe": (
-            "1) Generate 9:16 video/image scenes in Google Flow (CDP 9223) -> "
+            "1) Generate scenes in Google Flow (CDP 9223) at the format aspect (9:16 reels, 16:9 long videos) -> "
             "2) Place clips in brolls[] covering speech with max gap <= 7.0s -> "
-            "3) Search GET /reels/api/catalog/search & layer snippets[] with theme=flow-cinematic (dark-card) -> "
-            "4) Use dramatic-period-poster cover + cairo_bottom_pop captions -> review -> render."
+            "3) Search GET /reels/api/catalog/search?aspect=9:16|16:9 & layer aspect-matched snippets[] with theme=flow-cinematic -> "
+            "4) Use the format-matched cover + cairo_bottom_pop captions -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
@@ -818,12 +870,42 @@ SERVER_CAPABILITIES = {
     "version": "3.0",
     "smart_template": "paper-3d-motion",
     "brand_themes": ["paper-3d-motion", "flow-cinematic"],
+    "visual_aspect_policy": {
+        "default_format": "reel",
+        "catalog_default_aspect": "9:16",
+        "reel": {
+            "format": "reel",
+            "aspect": "9:16",
+            "width": 1080,
+            "height": 1920,
+            "allowed_snippet_aspects": ["vertical", "responsive"],
+            "rejected_snippet_reason_code": "WIDE_SNIPPET_IN_VERTICAL",
+            "stage_mode": "fullscreen",
+        },
+        "long": {
+            "format": "long",
+            "aspect": "16:9",
+            "width": 1920,
+            "height": 1080,
+            "allowed_snippet_aspects": ["wide", "responsive"],
+            "rejected_snippet_reason_code": "VERTICAL_SNIPPET_IN_WIDE",
+            "stage_mode": "fullscreen",
+        },
+        "enforcement": [
+            "POST /reels/api/{reel_id}/edit-plan and MCP upload_edit_plan reject opposite-aspect snippets (409).",
+            "POST /reels/api/{reel_id}/render runs review first; snippet_aspect / hyperframe_aspect fail with WIDE_SNIPPET_IN_VERTICAL, VERTICAL_SNIPPET_IN_WIDE, WIDE_HYPERFRAME_IN_VERTICAL or VERTICAL_HYPERFRAME_IN_WIDE.",
+            "viedit render hard-fails opposite-aspect snippets even with review:'skip' or force:true.",
+            "render_procedural_scene derives output dimensions from the reel format (Stickman / Motion-Copy / VFX); hyperframe_html must declare matching data-width/data-height.",
+            "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
+        ],
+    },
     "snippet_catalog_endpoints": {
         "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 1135),
         "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
         "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
-        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&library=&category= (MCP: search_snippets)",
-        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion|flow-cinematic (MCP: get_snippet_recipe)",
+        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
+        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion|flow-cinematic&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
+        "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
         "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
         "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
         "ui_catalog": "/reels/catalog",
@@ -850,7 +932,7 @@ SERVER_CAPABILITIES = {
     "recommended_workflow": [
         "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
-        "3. Build edit_plan.json combining brolls[], motionOverlays[], hyperframes[], captions[], visualEffects, and sfx[] beat-by-beat.",
+        "3. Build edit_plan.json combining aspect-matched snippets[], brolls[], motionOverlays[], hyperframes[], captions[], visualEffects, and sfx[] beat-by-beat. Search recipes with aspect=9:16 for reels or aspect=16:9 for long videos.",
         "4. Upload plan via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
         "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
         "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}.",
@@ -1055,6 +1137,20 @@ COVER_PROMPT_TEMPLATES = [
         ),
     },
     {
+        "id": "tarot-post-9x16",
+        "name": "Tarot Parchment Post (9:16 · Reel Teaser)",
+        "kind": "post",
+        "aspect_ratio": "9:16",
+        "recommended_template": "paper-3d-motion",
+        "desc": "بوست تشويقي رأسي 9:16 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0) للريلز والشورتس.",
+        "prompt_template": (
+            "Vertical 9:16 editorial tarot-card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
+            "with a classic double-line tarot frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Bold Arabic headline in the upper third: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
+            "High contrast, archival paper grain, no watermark, no clutter."
+        ),
+    },
+    {
         "id": "tarot-post-16x9",
         "name": "Tarot Parchment Post (16:9 · Teaser)",
         "kind": "post",
@@ -1133,17 +1229,20 @@ async def api_catalog_search(
     library: str = "",
     tags: str = "",
     limit: int = 24,
+    aspect: str = "9:16",
+    include_incompatible: bool = False,
 ):
     tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
     return snippet_catalog.search_snippets(
-        q=q, category=category, library=library, tags=tag_list, limit=limit
+        q=q, category=category, library=library, tags=tag_list, limit=limit,
+        aspect=aspect, include_incompatible=include_incompatible,
     )
 
 
 @router.get("/reels/api/catalog/snippets/{snippet_ids}")
-async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-motion"):
+async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-motion", aspect: str = "9:16"):
     ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
-    res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme)
+    res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme, aspect=aspect)
     if res["count"] == 0 and res["not_found"]:
         return Response(
             content=json.dumps({"error": "Snippet(s) not found", "not_found": res["not_found"]}),
@@ -1637,6 +1736,18 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
             media_type="application/json",
         )
 
+    try:
+        fmt = _load_meta(slug).get("format") or "reel"
+    except Exception:
+        fmt = "reel"
+    aspect_error = _plan_aspect_error(plan_obj, fmt)
+    if aspect_error:
+        return Response(
+            content=json.dumps(aspect_error, ensure_ascii=False),
+            status_code=409,
+            media_type="application/json",
+        )
+
     vo_bgm_file = os.path.join(work_dir, "brolls", "vo_bgm.wav")
     if os.path.isfile(vo_bgm_file) and os.path.getsize(vo_bgm_file) > 0:
         if not isinstance(plan_obj.get("audioTrack"), dict):
@@ -1938,7 +2049,8 @@ async def api_render_all(reel_id: str, request: Request):
 
     thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
     if thumb_prompt:
-        aspect = str(meta.get("aspect_ratio") or "9:16").strip()
+        aspect = _derived_aspect(meta.get("format") or "reel")
+        thumb_prompt, thumb_prompt_aligned = _align_prompt_aspect(thumb_prompt, aspect)
         h1 = str(meta.get("hook_line1") or "").strip()
         h2 = str(meta.get("hook_line2") or "").strip()
 
@@ -1947,7 +2059,8 @@ async def api_render_all(reel_id: str, request: Request):
                 rdir=rdir, prompt=thumb_prompt, aspect_ratio=aspect,
                 hook_line1=h1, hook_line2=h2, apply_hooks=True,
             )
-            return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
+            note = f" (prompt aligned to {aspect})" if thumb_prompt_aligned else ""
+            return f"Cover saved ({res.get('size_bytes', 0)} bytes){note}"
 
         queued_media["cover"] = job_queue.queue.enqueue(
             lane="flow", job_type="cover", reel_id=slug,
@@ -1956,11 +2069,13 @@ async def api_render_all(reel_id: str, request: Request):
 
     post_prompt = str(meta.get("post_prompt") or "").strip()
     if post_prompt:
-        p_aspect = "16:9" if "16:9" in post_prompt else (meta.get("aspect_ratio") or "16:9")
+        p_aspect = _derived_aspect(meta.get("format") or "reel")
+        post_prompt, post_prompt_aligned = _align_prompt_aspect(post_prompt, p_aspect)
 
         async def _run_pst(job: dict) -> str:
             res = await flow_media.generate_reel_post(rdir=rdir, prompt=post_prompt, aspect_ratio=p_aspect)
-            return f"Post saved ({res.get('size_bytes', 0)} bytes)"
+            note = f" (prompt aligned to {p_aspect})" if post_prompt_aligned else ""
+            return f"Post saved ({res.get('size_bytes', 0)} bytes){note}"
 
         queued_media["post"] = job_queue.queue.enqueue(
             lane="flow", job_type="post", reel_id=slug,
@@ -2016,7 +2131,8 @@ async def _enqueue_cover_generation(
     final_prompt = str(prompt or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
     if not final_prompt:
         raise ValueError("thumb_prompt.txt is empty. Write a Thumbnail prompt first.")
-    aspect = str(aspect_ratio or meta.get("aspect_ratio") or "9:16").strip()
+    aspect = _derived_aspect(meta.get("format") or "reel")
+    final_prompt, prompt_rewritten = _align_prompt_aspect(final_prompt, aspect)
     hook1 = str(hook_line1 if hook_line1 is not None else meta.get("hook_line1", "")).strip()
     hook2 = str(hook_line2 if hook_line2 is not None else meta.get("hook_line2", "")).strip()
 
@@ -2025,7 +2141,8 @@ async def _enqueue_cover_generation(
             rdir=rdir, prompt=final_prompt, aspect_ratio=aspect,
             hook_line1=hook1, hook_line2=hook2, apply_hooks=apply_hooks,
         )
-        return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
+        note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
+        return f"Cover saved ({res.get('size_bytes', 0)} bytes){note}"
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="cover", reel_id=slug,
@@ -2033,11 +2150,17 @@ async def _enqueue_cover_generation(
     )
     qjob = enq["job"]
     if not wait:
-        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+        return {
+            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
+            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": prompt_rewritten,
+        }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Cover generation failed")
-    return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+    return {
+        "status": "ok", "job": done_job, "reel": _load_meta(slug),
+        "aspect": aspect, "prompt_aligned": prompt_rewritten,
+    }
 
 
 async def _enqueue_post_generation(
@@ -2048,11 +2171,15 @@ async def _enqueue_post_generation(
     final_prompt = str(prompt or meta.get("post_prompt") or "").strip()
     if not final_prompt:
         raise ValueError("post_prompt is empty. Write a Post image prompt first.")
-    aspect = str(aspect_ratio or ("16:9" if "16:9" in final_prompt else meta.get("aspect_ratio") or "16:9")).strip()
+    # Format is the single source of truth: reel posts are 9:16, long-video
+    # posts are 16:9. Never let a "16:9" string in the prompt override it.
+    aspect = _derived_aspect(meta.get("format") or "reel")
+    final_prompt, prompt_rewritten = _align_prompt_aspect(final_prompt, aspect)
 
     async def _run_post_job(job: dict) -> str:
         res = await flow_media.generate_reel_post(rdir=rdir, prompt=final_prompt, aspect_ratio=aspect)
-        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
+        note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
+        return f"Post image saved ({res.get('size_bytes', 0)} bytes){note}"
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="post", reel_id=slug,
@@ -2060,11 +2187,17 @@ async def _enqueue_post_generation(
     )
     qjob = enq["job"]
     if not wait:
-        return {"status": "queued", "deduplicated": enq["deduplicated"], "job": qjob, "reel": _load_meta(slug)}
+        return {
+            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
+            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": prompt_rewritten,
+        }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Post generation failed")
-    return {"status": "ok", "job": done_job, "reel": _load_meta(slug)}
+    return {
+        "status": "ok", "job": done_job, "reel": _load_meta(slug),
+        "aspect": aspect, "prompt_aligned": prompt_rewritten,
+    }
 
 
 def _inspect_audio_timing_sync(slug: str) -> dict:
@@ -2186,7 +2319,7 @@ async def _render_procedural_scene_impl(
         if eng == "motion_copy":
             raw_preset = str(preset_or_template or "whip-blur").strip()
             preset = raw_preset[3:] if raw_preset.startswith("mc-") else raw_preset
-            cmd = [*cli_parts, "motion-copy", proj_dir, safe_scene, "--preset", preset, "--title", str(params.get("title") or safe_scene), "--duration", str(dur)]
+            cmd = [*cli_parts, "motion-copy", proj_dir, safe_scene, "--preset", preset, "--title", str(params.get("title") or safe_scene), "--duration", str(dur), "--width", str(width), "--height", str(height)]
             if params.get("subtitle"):
                 cmd += ["--subtitle", str(params["subtitle"])]
             if params.get("kicker"):
@@ -2197,6 +2330,8 @@ async def _render_procedural_scene_impl(
                 cmd += ["--accent", str(params["accentColor"])]
             if params.get("bgColor"):
                 cmd += ["--bg", str(params["bgColor"])]
+            if params.get("inkColor"):
+                cmd += ["--ink", str(params["inkColor"])]
             if params.get("transparent") is False:
                 cmd += ["--solid"]
             if params.get("placement"):
@@ -2205,7 +2340,7 @@ async def _render_procedural_scene_impl(
             eff = str(preset_or_template or "rgb-glitch")
             if eff.startswith("vfx-"):
                 eff = eff[4:]
-            cmd = [*cli_parts, "vfx-overlay", proj_dir, safe_scene, "--effect", eff, "--title", str(params.get("title") or safe_scene), "--duration", str(dur)]
+            cmd = [*cli_parts, "vfx-overlay", proj_dir, safe_scene, "--effect", eff, "--title", str(params.get("title") or safe_scene), "--duration", str(dur), "--width", str(width), "--height", str(height)]
             if params.get("kicker"):
                 cmd += ["--kicker", str(params["kicker"])]
             if params.get("subtitle"):
@@ -2218,6 +2353,22 @@ async def _render_procedural_scene_impl(
             html_str = str(params.get("html") or "")
             if not html_str.strip():
                 raise ValueError("params.html is required for engine='hyperframe_html'")
+            # The canvas is part of the HTML; refuse an overlay authored for the
+            # opposite format instead of compositing a wide scene into a reel.
+            m_w = re.search(r'data-width\s*=\s*["\'](\d+)["\']', html_str)
+            m_h = re.search(r'data-height\s*=\s*["\'](\d+)["\']', html_str)
+            if not (m_w and m_h):
+                raise ValueError(
+                    f"hyperframe_html must declare data-width='{width}' and "
+                    f"data-height='{height}' on its composition element for a "
+                    f"{fmt} render."
+                )
+            hf_w, hf_h = int(m_w.group(1)), int(m_h.group(1))
+            if hf_w != width or hf_h != height:
+                raise ValueError(
+                    f"hyperframe_html is {hf_w}x{hf_h} but this {fmt} render requires "
+                    f"{width}x{height}. Author the scene at the reel's format aspect."
+                )
             hf_dir = os.path.join(proj_dir, "work", "hyperframes", safe_scene)
             os.makedirs(hf_dir, exist_ok=True)
             rel_html = os.path.join("work", "hyperframes", safe_scene, "index.html")
@@ -2590,7 +2741,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "search_snippets",
-        "description": "Semantic search (Arabic or English) across all 1,135+ modular visual snippets by script concept, category, library, or tags. Returns matching snippet IDs, roles, descriptions, and modifiable props.",
+        "description": "Semantic search (Arabic or English) across all 1,135+ modular visual snippets by script concept, category, library, or tags. Returns matching snippet IDs, roles, descriptions, native aspect, and modifiable props. Defaults to aspect='9:16' for reels; pass aspect='16:9' only for long videos. Incompatible snippets are excluded.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2598,6 +2749,7 @@ MCP_TOOLS_SPEC = [
                 "category": {"type": "string", "description": "Optional category slug filter"},
                 "library": {"type": "string", "description": "Optional library filter"},
                 "tags": {"type": "array", "items": {"type": "string"}},
+                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
                 "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
             },
             "required": ["query"],
@@ -2605,12 +2757,13 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "get_snippet_recipe",
-        "description": "Get complete defaultProps, modifiable fields, agent guidance, and theme-configured edit_plan.json / scenes/render snippets for one or more snippet_ids.",
+        "description": "Get complete defaultProps, modifiable fields, agent guidance, native aspect, and theme-configured edit_plan.json / scenes/render snippets for one or more snippet_ids. Defaults to aspect='9:16' for reels; pass aspect='16:9' only for long videos so the recipe is staged fullscreen and aspect-correct.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "snippet_ids": {"type": "array", "items": {"type": "string"}, "description": "List of snippet IDs from search_snippets"},
                 "theme": {"type": "string", "enum": ["paper-3d-motion", "flow-cinematic"], "description": "Brand identity theme (default paper-3d-motion)"},
+                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos. Recipes mark incompatible snippets and switch compatible ones to stageMode='fullscreen'."},
             },
             "required": ["snippet_ids"],
         },
@@ -2626,7 +2779,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "render_procedural_scene",
-        "description": "Render a procedural visual scene (Stickman-Studio 25 templates/59 poses/18 styles, Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json.",
+        "description": "Render a procedural visual scene (Stickman-Studio 25 templates/59 poses/18 styles, Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json. Output dimensions are derived from the reel's format (reel 1080x1920, long 1920x1080); hyperframe_html must declare matching data-width/data-height.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2658,7 +2811,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "generate_reel_post",
-        "description": "Generate social post image post.jpg via Google Flow (Chrome CDP 9223) using post_prompt or custom prompt.",
+        "description": "Generate social post image post.jpg via Google Flow (Chrome CDP 9223) using post_prompt or a custom prompt. Aspect is derived from the reel format (9:16 reels, 16:9 long videos) and orientation words in the prompt are aligned automatically.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2671,7 +2824,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "list_templates",
-        "description": "List video templates (smart-hybrid, paper-3d-motion), caption_templates, and cover_prompt_templates (tarot-parchment, etc.).",
+        "description": "List video templates (smart-hybrid, paper-3d-motion), caption_templates, and cover_prompt_templates (tarot-parchment, tarot-post-9x16, tarot-post-16x9, etc.).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -2751,7 +2904,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "upload_edit_plan",
-        "description": "Save or replace work/edit_plan.json for a reel_id.",
+        "description": "Save or replace work/edit_plan.json for a reel_id. Rejects (409-style) any snippets[] whose native aspect does not match the reel's format: 9:16 reels may only use 1080x1920-native or responsive snippets; 16:9 long videos may only use 1920x1080-native or responsive snippets.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2920,6 +3073,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             category=str(args.get("category") or ""),
             library=str(args.get("library") or ""),
             tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
+            aspect=str(args.get("aspect") or "9:16"),
             limit=int(args.get("limit") or 20),
         )
     if name == "get_snippet_recipe":
@@ -2931,6 +3085,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return snippet_catalog.get_snippet_recipes(
             [str(x) for x in sids],
             brand_theme=str(args.get("theme") or "paper-3d-motion"),
+            aspect=str(args.get("aspect") or "9:16"),
         )
     if name == "inspect_reel_audio":
         _mcp_require(args, "reel_id")
@@ -2986,7 +3141,15 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         plan = args.get("plan")
         if not isinstance(plan, dict):
             raise ValueError("plan must be a JSON object")
-        return _save_edit_plan_obj(_sanitize_reel_id(args["reel_id"]), plan)
+        slug = _sanitize_reel_id(args["reel_id"])
+        try:
+            fmt = _load_meta(slug).get("format") or "reel"
+        except Exception:
+            fmt = "reel"
+        aspect_error = _plan_aspect_error(plan, fmt)
+        if aspect_error:
+            return aspect_error
+        return _save_edit_plan_obj(slug, plan)
     if name == "render_reel":
         _mcp_require(args, "reel_id")
         review_mode = str(args.get("review") or "require").strip().lower()

@@ -116,6 +116,109 @@ def get_categories_summary(library: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
+ASPECT_ALIASES: Dict[str, str] = {
+    "9:16": "vertical",
+    "9x16": "vertical",
+    "vertical": "vertical",
+    "portrait": "vertical",
+    "reel": "vertical",
+    "reels": "vertical",
+    "shorts": "vertical",
+    "short": "vertical",
+    "16:9": "wide",
+    "16x9": "wide",
+    "horizontal": "wide",
+    "landscape": "wide",
+    "wide": "wide",
+    "long": "wide",
+    "video": "wide",
+}
+
+
+def normalize_aspect(aspect: str) -> str:
+    """Map 9:16/reel/shorts -> 'vertical' and 16:9/long/landscape -> 'wide'."""
+    return ASPECT_ALIASES.get(str(aspect or "").strip().lower(), "")
+
+
+def snippet_aspect_class(item: Any) -> str:
+    """Classify a catalog item by the aspect it was authored for.
+
+    Mirrors viedit/scripts/generate-snippet-aspect-map.mjs:
+    responsive and unknown snippets are usable in either render.
+    """
+    if isinstance(item, str):
+        _ensure_loaded()
+        item = _BY_ID.get(item.strip())
+    if not isinstance(item, dict):
+        return "unknown"
+    raw = str(item.get("native_resolution") or "").strip().lower()
+    if not raw:
+        return "unknown"
+    if "responsive" in raw or " or " in raw:
+        return "responsive"
+    if raw.startswith("1080x1920"):
+        return "vertical"
+    if raw.startswith("1920x1080"):
+        return "wide"
+    return "unknown"
+
+
+def aspect_compatible_class(aspect_class: str, aspect: str) -> bool:
+    target = normalize_aspect(aspect)
+    if not target:
+        return True
+    if aspect_class in ("responsive", "unknown"):
+        return True
+    return aspect_class == target
+
+
+def is_aspect_compatible(item: Any, aspect: str) -> bool:
+    return aspect_compatible_class(snippet_aspect_class(item), aspect)
+
+
+def aspect_guidance(aspect: str) -> str:
+    target = normalize_aspect(aspect)
+    if target == "vertical":
+        return (
+            "9:16 reels may only use snippets authored at 1080x1920 or responsive "
+            "templates. Use a vertical-native family (e.g. social-reels-*, ad-vertical-*, "
+            "stories-interactive-*) or a responsive rve-* template, or render a "
+            "Stickman-Studio / Motion-Copy scene as a brolls[]/hyperframes[] entry."
+        )
+    if target == "wide":
+        return (
+            "16:9 long videos may only use snippets authored at 1920x1080 or responsive "
+            "templates. Use a wide-native Remotion family or a responsive rve-* template."
+        )
+    return "Aspect is not constrained; prefer snippets whose native_resolution matches the edit plan."
+
+
+def find_aspect_mismatches(snippets: Any, aspect: str) -> List[Dict[str, Any]]:
+    """Return snippets whose native aspect does not match the target aspect."""
+    target = normalize_aspect(aspect)
+    if not target or not isinstance(snippets, list):
+        return []
+    mismatches: List[Dict[str, Any]] = []
+    for snippet in snippets:
+        if not isinstance(snippet, dict):
+            continue
+        sid = str(snippet.get("snippetId") or "").strip()
+        if not sid:
+            continue
+        item = get_snippet(sid)
+        if not item:
+            continue
+        aspect_class = snippet_aspect_class(item)
+        if aspect_compatible_class(aspect_class, target):
+            continue
+        mismatches.append({
+            "snippetId": sid,
+            "native_resolution": item.get("native_resolution"),
+            "aspect_class": aspect_class,
+        })
+    return mismatches
+
+
 def _expand_query_terms(q: str) -> List[str]:
     raw_tokens = [t for t in re.split(r"[\s,،+._/-]+", (q or "").strip().lower()) if len(t) >= 2]
     expanded: List[str] = []
@@ -144,6 +247,8 @@ def search_snippets(
     library: str = "",
     tags: Optional[List[str]] = None,
     limit: int = 24,
+    aspect: str = "",
+    include_incompatible: bool = False,
 ) -> Dict[str, Any]:
     data = _ensure_loaded()
     items = data.get("snippets") or []
@@ -152,6 +257,8 @@ def search_snippets(
     tag_f = [str(t).strip().lower() for t in (tags or []) if str(t).strip()]
     terms = _expand_query_terms(q)
     lim = max(1, min(100, int(limit or 24)))
+    target = normalize_aspect(aspect)
+    excluded_incompatible = 0
 
     scored = []
     for item in items:
@@ -161,6 +268,12 @@ def search_snippets(
             continue
         item_tags = [str(t).lower() for t in (item.get("tags") or [])]
         if tag_f and not all(any(tf in it for it in item_tags) for tf in tag_f):
+            continue
+
+        item_aspect = snippet_aspect_class(item)
+        item_compatible = aspect_compatible_class(item_aspect, target)
+        if target and not include_incompatible and not item_compatible:
+            excluded_incompatible += 1
             continue
 
         if not terms:
@@ -194,11 +307,11 @@ def search_snippets(
             if item.get("library") in ("rve_templates", "stickman_studio"):
                 score += 0.35
 
-        scored.append((score, item))
+        scored.append((score, item, item_aspect, item_compatible))
 
     scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
     results = []
-    for sc, it in scored[:lim]:
+    for sc, it, item_aspect, item_compatible in scored[:lim]:
         results.append({
             "id": it["id"],
             "library": it["library"],
@@ -210,13 +323,25 @@ def search_snippets(
             "visual_role": it.get("visual_role", ""),
             "best_uses": it.get("best_uses", []),
             "modifiable_props": it.get("modifiable_props", []),
+            "native_resolution": it.get("native_resolution"),
+            "aspect_class": item_aspect,
+            "aspect_compatible": item_compatible,
             "score": round(sc, 2),
         })
 
     return {
         "query": q,
         "expanded_terms": terms,
-        "filters": {"category": category, "library": library, "tags": tag_f},
+        "aspect": target or "any",
+        "filters": {
+            "category": category,
+            "library": library,
+            "tags": tag_f,
+            "aspect": aspect or "",
+            "include_incompatible": include_incompatible,
+        },
+        "excluded_incompatible": excluded_incompatible,
+        "guidance": aspect_guidance(target) if target else "",
         "total_matches": len(scored),
         "returned": len(results),
         "results": results,
@@ -241,11 +366,14 @@ def _theme_defaults(brand_theme: str) -> Dict[str, Any]:
     }
 
 
-def get_snippet_recipes(snippet_ids: List[str], brand_theme: str = "paper-3d-motion") -> Dict[str, Any]:
+def get_snippet_recipes(snippet_ids: List[str], brand_theme: str = "paper-3d-motion",
+                        aspect: str = "") -> Dict[str, Any]:
     _ensure_loaded()
     th = _theme_defaults(brand_theme)
+    target = normalize_aspect(aspect)
     recipes = []
     not_found = []
+    incompatible = []
 
     for raw_id in snippet_ids:
         sid = str(raw_id or "").strip()
@@ -258,29 +386,49 @@ def get_snippet_recipes(snippet_ids: List[str], brand_theme: str = "paper-3d-mot
 
         dprops = copy.deepcopy(item.get("defaultProps") or {})
         rmode = item["render_mode"]
+        aspect_class = snippet_aspect_class(item)
+        compatible = aspect_compatible_class(aspect_class, target)
+        if target and not compatible:
+            incompatible.append(sid)
 
         if rmode == "native_snippet":
-            if item["library"] == "remotion_families":
-                dprops["paletteName"] = th["palette"]
+            if target and compatible:
+                # Aspect-matched snippets fill the frame; no 16:9 card in a reel.
+                st_mode = "fullscreen"
+            elif item["library"] == "remotion_families":
                 st_mode = "parchment-card" if brand_theme == "paper-3d-motion" else "dark-card"
             else:
-                dprops["transparent"] = True
                 st_mode = "cutout-floating" if brand_theme == "paper-3d-motion" else "fullscreen"
+
+            if item["library"] == "remotion_families":
+                dprops["paletteName"] = th["palette"]
+            elif st_mode == "fullscreen":
+                # Responsive templates sit on the parchment instead of a dark plate.
+                dprops.setdefault("transparent", brand_theme == "paper-3d-motion")
+
+            example: Dict[str, Any] = {
+                "snippetId": sid,
+                "startSec": 0.0,
+                "endSec": 5.0,
+                "layer": "below-captions",
+                "placement": "center",
+                "stageMode": st_mode,
+                "palette": th["palette"],
+                "font": th["font"],
+                "props": dprops,
+            }
+            if st_mode == "fullscreen":
+                example["content_note"] = (
+                    "Fullscreen snippets take copy through props "
+                    "(headline/subline/title). stageKicker/stageTitle are card-only."
+                )
+            else:
+                example["stageKicker"] = "عنوان فرعي اختياري"
+                example["stageTitle"] = "عنوان عربي اختياري فوق القصاصة"
+
             plan_fragment = {
                 "target_array": "snippets[]",
-                "example": {
-                    "snippetId": sid,
-                    "startSec": 0.0,
-                    "endSec": 5.0,
-                    "layer": "below-captions",
-                    "placement": "center",
-                    "stageMode": st_mode,
-                    "palette": th["palette"],
-                    "font": th["font"],
-                    "stageKicker": "عنوان فرعي اختياري",
-                    "stageTitle": "عنوان عربي اختياري فوق القصاصة",
-                    "props": dprops,
-                },
+                "example": example,
             }
         elif rmode == "procedural_scene":
             eng = item.get("engine") or item["library"]
@@ -323,15 +471,28 @@ def get_snippet_recipes(snippet_ids: List[str], brand_theme: str = "paper-3d-mot
                 },
             }
 
-        recipes.append({
+        recipe = {
             **item,
             "brand_theme": brand_theme,
+            "aspect": target or "any",
+            "aspect_class": aspect_class,
+            "aspect_compatible": compatible,
             "plan_usage": plan_fragment,
-        })
+        }
+        if target and not compatible:
+            recipe["aspect_warning"] = (
+                f"{sid} is {item.get('native_resolution')} and cannot be rendered in a "
+                f"{'9:16' if target == 'vertical' else '16:9'} output. "
+                + aspect_guidance(target)
+            )
+        recipes.append(recipe)
 
     return {
         "brand_theme": brand_theme,
+        "aspect": target or "any",
         "count": len(recipes),
         "not_found": not_found,
+        "incompatible": incompatible,
+        "guidance": aspect_guidance(target) if target else "",
         "recipes": recipes,
     }

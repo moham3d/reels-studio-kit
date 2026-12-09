@@ -177,6 +177,8 @@ program
   .option("--style <framing>", "boxed or unboxed", "unboxed")
   .option("--placement <pos>", "top or bottom-above-captions", "top")
   .option("--duration <sec>", "Duration in seconds", "3.5")
+  .option("--width <px>", "Output width in pixels", "1080")
+  .option("--height <px>", "Output height in pixels", "1920")
   .action(
     async (
       projectDir: string,
@@ -190,6 +192,8 @@ program
         style: "boxed" | "unboxed";
         placement: "top" | "bottom-above-captions";
         duration: string;
+        width: string;
+        height: string;
       }
     ) => {
       const durationSec = Number(opts.duration) || 3.5;
@@ -202,6 +206,8 @@ program
         style: opts.style,
         placement: opts.placement,
         durationSec,
+        width: Number(opts.width) || 1080,
+        height: Number(opts.height) || 1920,
       });
       await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }
@@ -283,8 +289,11 @@ program
   .option("--solid", "Use solid background instead of transparent overlay", false)
   .option("--placement <pos>", "top, center, or bottom-above-captions", "center")
   .option("--duration <sec>", "Duration in seconds", "4.0")
+  .option("--width <px>", "Output width in pixels", "1080")
+  .option("--height <px>", "Output height in pixels", "1920")
   .option("--accent <hex>", "Accent color hex")
   .option("--bg <hex>", "Background color hex (when --solid)")
+  .option("--ink <hex>", "Ink/text color hex")
   .action(
     async (
       projectDir: string,
@@ -301,8 +310,11 @@ program
         solid: boolean;
         placement: "top" | "center" | "bottom-above-captions";
         duration: string;
+        width: string;
+        height: string;
         accent?: string;
         bg?: string;
+        ink?: string;
       }
     ) => {
       const durationSec = Number(opts.duration) || 4.0;
@@ -321,8 +333,11 @@ program
         transparent: opts.solid ? false : undefined,
         placement: opts.placement,
         durationSec,
+        width: Number(opts.width) || 1080,
+        height: Number(opts.height) || 1920,
         accentColor: opts.accent,
         bgColor: opts.bg,
+        inkColor: opts.ink,
       });
       await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }

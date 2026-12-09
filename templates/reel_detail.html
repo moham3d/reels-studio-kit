@@ -406,6 +406,7 @@
             <label for="f_post_prompt">Post image prompt</label>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <select class="select" id="f_post_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Post prompt template">
+                <option value="tarot-post-9x16">Tarot Parchment Post (9:16)</option>
                 <option value="tarot-post-16x9">Tarot Parchment Post (16:9)</option>
               </select>
               <button class="btn btn--ghost btn--sm" type="button" data-action="apply-post-preset">Apply template</button>
@@ -1029,6 +1030,12 @@
         coverPresets.filter(function (p) { return p.kind === "post" || p.kind === "both"; }).forEach(function (p) {
           pSel.appendChild(new Option(p.name || p.id, p.id));
         });
+        // Preselect the post preset matching the reel format (reel = 9:16, long = 16:9).
+        var wantPostAspect = ((state.reel && state.reel.format) === "long") ? "16:9" : "9:16";
+        var match = coverPresets.find(function (p) {
+          return (p.kind === "post" || p.kind === "both") && p.aspect_ratio === wantPostAspect;
+        });
+        if (match) pSel.value = match.id;
       }
       var tSel = $("f_template");
       var currentTemplate = tSel.value;

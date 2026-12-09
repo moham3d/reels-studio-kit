@@ -86,6 +86,11 @@
   <div class="cat-controls">
     <input class="input" id="searchInput" type="search" dir="auto" placeholder="Search concepts in Arabic or English (e.g. تثاؤب مخ, network, chart, stickman)...">
     <select class="input" id="categorySelect"><option value="">All categories</option></select>
+    <select class="input" id="aspectSelect" aria-label="Target aspect">
+      <option value="">Any aspect</option>
+      <option value="9:16">9:16 (reels)</option>
+      <option value="16:9">16:9 (videos)</option>
+    </select>
     <button class="btn btn--primary" id="searchBtn" type="button">Search</button>
   </div>
 
@@ -179,13 +184,16 @@
   async function runSearch() {
     const q = qs("#searchInput").value.trim();
     const cat = qs("#categorySelect").value;
-    const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&library=${encodeURIComponent(activeLib)}&limit=60`;
+    const aspect = qs("#aspectSelect") ? qs("#aspectSelect").value : "";
+    const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&library=${encodeURIComponent(activeLib)}&aspect=${encodeURIComponent(aspect)}&limit=60`;
     try {
       const resp = await App.apiFetch(url);
       const res = await resp.json();
       if (!resp.ok) throw new Error(res.error || "Search failed");
       const items = res.results || [];
       qs("#matchStats").textContent = `Showing ${res.returned ?? items.length} of ${res.total_matches ?? items.length} matching snippets` +
+        (res.aspect && res.aspect !== "any" ? ` · aspect: ${res.aspect}` : "") +
+        (res.excluded_incompatible ? ` · ${res.excluded_incompatible} incompatible excluded` : "") +
         (res.expanded_terms?.length ? ` · terms: ${res.expanded_terms.slice(0, 8).join(", ")}` : "");
       const grid = qs("#resultsGrid");
       if (!items.length) {
@@ -204,6 +212,7 @@
             <span class="snip-badge">${App.esc(item.library)}</span>
             <span class="snip-badge">${App.esc(item.category)}</span>
             <span class="snip-badge">${App.esc(item.render_mode)}</span>
+            ${item.aspect_class ? `<span class="snip-badge">${App.esc(item.aspect_class)}${item.native_resolution ? " · " + App.esc(item.native_resolution) : ""}</span>` : ""}
           </div>
           <p class="snip-desc">${App.esc(item.description || item.visual_role || "")}</p>
           <div class="snip-meta">Props: ${App.esc((item.modifiable_props || []).slice(0, 5).join(", ") || "defaults")}</div>
@@ -222,8 +231,9 @@
 
   async function openRecipe(id) {
     const theme = qs("#themeSelect").value;
+    const aspect = qs("#aspectSelect") ? qs("#aspectSelect").value : "";
     try {
-      const resp = await App.apiFetch(`/reels/api/catalog/snippets/${encodeURIComponent(id)}?theme=${encodeURIComponent(theme)}`);
+      const resp = await App.apiFetch(`/reels/api/catalog/snippets/${encodeURIComponent(id)}?theme=${encodeURIComponent(theme)}&aspect=${encodeURIComponent(aspect)}`);
       const res = await resp.json();
       if (!resp.ok) throw new Error(res.error || "Failed to load recipe");
       const rec = res.recipes?.[0];
@@ -240,6 +250,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     qs("#searchBtn").addEventListener("click", runSearch);
     qs("#categorySelect").addEventListener("change", runSearch);
+    if (qs("#aspectSelect")) qs("#aspectSelect").addEventListener("change", runSearch);
     qs("#searchInput").addEventListener("input", () => {
       clearTimeout(timer);
       timer = setTimeout(runSearch, 250);

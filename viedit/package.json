@@ -8,8 +8,10 @@
     "viedit-mcp": "./dist/mcp.js"
   },
   "scripts": {
+    "gen:snippet-aspect": "node scripts/generate-snippet-aspect-map.mjs",
+    "prebuild": "node scripts/generate-snippet-aspect-map.mjs",
     "build": "tsc",
-    "prepare": "tsc",
+    "prepare": "node scripts/generate-snippet-aspect-map.mjs && tsc",
     "postinstall": "remotion browser ensure",
     "dev": "tsx src/cli.ts",
     "mcp": "tsx src/mcp.ts",

@@ -5,10 +5,15 @@ import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import * as remotionSfx from "@remotion/sfx";
-import { detectGpuRenderSupport, normalizeClipAudio } from "./ffmpeg.js";
+import { detectGpuRenderSupport, normalizeClipAudio, probeMedia } from "./ffmpeg.js";
 import { renderHyperframeScene } from "./hyperframes.js";
 import { loadEditPlan, resolveProjectPaths } from "./project.js";
 import { computeCutTimeline } from "./remotion/timeline.js";
+import {
+  formatSnippetAspectError,
+  resolveOutputAspect,
+  validateSnippetAspects,
+} from "./snippetAspect.js";
 import type { EditPlan } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -275,6 +280,14 @@ export async function renderProject(
 ): Promise<{ outputPath: string; plan: EditPlan }> {
   const paths = resolveProjectPaths(projectDir);
   const plan = await loadEditPlan(projectDir);
+
+  // Aspect guard: a 9:16 reel must not use 16:9-native snippets (and vice
+  // versa). This is the last line of defence before frames are rendered.
+  const aspectProblems = validateSnippetAspects(plan);
+  if (aspectProblems.length > 0) {
+    throw new Error(formatSnippetAspectError(aspectProblems));
+  }
+
   await fs.promises.mkdir(paths.outputDir, { recursive: true });
 
   let maxProgress = 0;
@@ -356,6 +369,31 @@ export async function renderProject(
       htmlPath: hf.htmlPath,
     });
     resolvedHyperframes[hf.sceneId] = rendered.outputPath;
+  }
+
+  // 3a. HyperFrame aspect guard: transparent overlays cannot be cover-cropped
+  // safely, so their probed dimensions must match the output orientation.
+  const outputAspect = resolveOutputAspect(plan);
+  const hyperframeProblems: string[] = [];
+  for (const [sceneId, src] of Object.entries(resolvedHyperframes)) {
+    try {
+      const probe = await probeMedia(src);
+      if (!probe.width || !probe.height || probe.width === probe.height) continue;
+      const assetVertical = probe.height > probe.width;
+      if (assetVertical !== (outputAspect === "vertical")) {
+        hyperframeProblems.push(
+          `"${sceneId}" is ${probe.width}x${probe.height} but this render is ${outputAspect === "vertical" ? "9:16" : "16:9"}.`
+        );
+      }
+    } catch {
+      // Let the renderer surface a real probe failure later.
+    }
+  }
+  if (hyperframeProblems.length > 0) {
+    throw new Error(
+      "Aspect-ratio mismatch in HyperFrame overlays:\n- " +
+        hyperframeProblems.join("\n- ")
+    );
   }
 
   // 3b. Collect SFX events (manual + autoSfx on hooks, B-rolls, and transitions)

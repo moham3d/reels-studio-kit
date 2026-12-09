@@ -9,6 +9,7 @@ import {
 import type { SnippetScene } from "../../types.js";
 import { FAMILIES_COMPONENT_MAP } from "./familiesMap.js";
 import { FAMILIES_DEFAULT_PROPS } from "./familiesRegistryData.js";
+import { getSnippetAspect } from "./snippetAspectMap.js";
 import { RVE_COMPONENT_MAP } from "./rveMap.js";
 
 export const ALL_SNIPPETS_MAP: Record<string, React.ComponentType<any>> = {
@@ -35,6 +36,7 @@ export const SnippetStageAdapter: React.FC<SnippetStageAdapterProps> = ({
 
   const isRve = snippet.snippetId.startsWith("rve-");
   const isVertical = height > width;
+  const snippetAspect = getSnippetAspect(snippet.snippetId);
 
   // Resolve automatic stage mode from snippet library + aspect + palette
   const paletteName =
@@ -64,6 +66,19 @@ export const SnippetStageAdapter: React.FC<SnippetStageAdapterProps> = ({
     }
   }
 
+  // Aspect lock: a snippet that natively matches the frame must fill it,
+  // never sit inside a scaled 16:9 card. Callers that hand us a card mode for
+  // a 9:16-native (or responsive) snippet get a full-bleed vertical stage.
+  // Wide-native snippets in a 9:16 render are rejected by the renderer; the
+  // card fallback here is only for previews of legacy plans.
+  if (isVertical) {
+    if (snippetAspect === "vertical" || snippetAspect === "responsive") {
+      mode = "fullscreen";
+    }
+  } else if (snippetAspect === "wide" || snippetAspect === "responsive") {
+    mode = "fullscreen";
+  }
+
   const defaultProps = FAMILIES_DEFAULT_PROPS[snippet.snippetId] ?? {};
   const mergedProps: Record<string, any> = {
     ...defaultProps,
@@ -73,7 +88,9 @@ export const SnippetStageAdapter: React.FC<SnippetStageAdapterProps> = ({
     rtl: snippet.props?.rtl ?? true,
     transparent:
       snippet.props?.transparent ??
-      (mode === "cutout-floating" || paletteName === "parchment-cutout"),
+      (mode === "cutout-floating" ||
+        paletteName === "parchment-cutout" ||
+        paletteName === "parchment"),
   };
 
   // Smooth entrance & exit motion
