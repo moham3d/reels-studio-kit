@@ -2,25 +2,73 @@
 
 Publishes a rendered reel/long video across:
   - YouTube (youtube_upload.py)
-  - Facebook Page (meta_upload.py)
-  - Instagram Business Reels (meta_upload.py, 9:16 reels only)
-  - TikTok (Content Posting API when tiktok_token.json exists, or optional CDP fallback)
+  - Facebook Page (meta_upload.py Graph API with automatic Chrome CDP :9223 fallback)
+  - Instagram Business Reels (meta_upload.py Graph API with automatic Chrome CDP :9223 fallback)
+  - TikTok (Chrome CDP 127.0.0.1:9223 Studio Upload)
 
 Skips platforms that already have a URL in metadata.json unless --force is set.
 """
 
 import argparse
+import asyncio
 import json
 import os
 import subprocess
 import tempfile
-from typing import Dict, List, Optional
+import urllib.request
+from typing import Any, Callable, Dict, List, Optional
 
+import job_queue
 import meta_upload
 import youtube_upload
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REELS_DIR = os.path.join(SCRIPT_DIR, "data", "reels")
+CDP_URL = os.environ.get("REELS_CDP_URL", "http://127.0.0.1:9223").rstrip("/")
+
+ALL_REEL_PLATFORMS = ["youtube", "facebook", "instagram", "tiktok"]
+ALL_LONG_PLATFORMS = ["youtube", "facebook"]
+PLATFORM_ALIASES = {
+    "yt": "youtube",
+    "youtube": "youtube",
+    "fb": "facebook",
+    "facebook": "facebook",
+    "ig": "instagram",
+    "instagram": "instagram",
+    "tt": "tiktok",
+    "tiktok": "tiktok",
+}
+PLATFORM_LABELS = {
+    "youtube": "YouTube",
+    "facebook": "Facebook",
+    "instagram": "Instagram",
+    "tiktok": "TikTok",
+}
+PLATFORM_URL_FIELD = {
+    "youtube": "youtube_url",
+    "facebook": "facebook_url",
+    "instagram": "instagram_url",
+    "tiktok": "tiktok_url",
+}
+
+
+def normalize_platforms(
+    platforms: Optional[List[str]], fmt: str = "reel"
+) -> List[str]:
+    if not platforms:
+        return list(ALL_LONG_PLATFORMS if fmt == "long" else ALL_REEL_PLATFORMS)
+    out: List[str] = []
+    seen = set()
+    for raw in platforms:
+        key = PLATFORM_ALIASES.get(str(raw or "").strip().lower())
+        if key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    if not out:
+        raise ValueError(
+            "No valid target platforms specified. Use youtube, facebook, instagram, or tiktok."
+        )
+    return out
 
 
 def _find_thumb(rdir: str) -> Optional[str]:
@@ -47,64 +95,362 @@ def _prepare_yt_thumb(thumb_path: Optional[str]) -> Optional[str]:
     return tmp_jpg
 
 
+def _cdp_ws_url() -> str:
+    try:
+        raw = urllib.request.urlopen(f"{CDP_URL}/json/version", timeout=10).read().decode()
+        ws_url = json.loads(raw).get("webSocketDebuggerUrl")
+        if not ws_url:
+            raise RuntimeError("Chrome CDP did not return a webSocketDebuggerUrl.")
+        return ws_url
+    except Exception as exc:
+        raise RuntimeError(
+            f"Chrome CDP is not reachable on {CDP_URL} for browser publishing ({exc})."
+        ) from exc
+
+
+async def _check_cdp_auth(pg: Any, platform_name: str) -> None:
+    url = (pg.url or "").lower()
+    if any(marker in url for marker in ("/login", "/accounts/login", "checkpoint", "challenge")):
+        raise RuntimeError(
+            f"{platform_name} requires login or verification in Chrome CDP (:9223). Complete it manually via VNC (:5900) and retry."
+        )
+    body_text = ""
+    try:
+        body_text = (await pg.inner_text("body"))[:3000].lower()
+    except Exception:
+        pass
+    for marker in (
+        "captcha",
+        "verify you are human",
+        "turnstile",
+        "two-factor",
+        "enter security code",
+    ):
+        if marker in body_text:
+            raise RuntimeError(
+                f"{platform_name} requires login or verification in Chrome CDP (:9223). Complete it manually via VNC (:5900) and retry."
+            )
+
+
+def _should_meta_cdp_fallback(err: Exception) -> bool:
+    msg = str(err or "").lower()
+    if "missing final.mp4" in msg:
+        return False
+    return any(
+        token in msg
+        for token in ("graph api", "appsecret_proof", "oauthexception", "missing ")
+    )
+
+
+def _normalize_reel_href(base_origin: str, href: str) -> str:
+    clean = str(href or "").split("?")[0].strip()
+    if not clean:
+        return ""
+    if clean.startswith("/"):
+        return f"{base_origin.rstrip('/')}{clean}"
+    return clean
+
+
 def _publish_tiktok(mp4_path: str, caption: str) -> dict:
     """Publish a Reel to TikTok via Chrome CDP (127.0.0.1:9223) Studio Upload."""
-    import asyncio
-    import urllib.request
     from playwright.async_api import async_playwright
 
     async def _run() -> dict:
-        ws_url = json.loads(urllib.request.urlopen("http://127.0.0.1:9223/json/version", timeout=10).read().decode())["webSocketDebuggerUrl"]
+        ws_url = _cdp_ws_url()
         async with async_playwright() as p:
             b = await p.chromium.connect_over_cdp(ws_url, timeout=60000)
-            pg = next((x for x in b.contexts[0].pages if "tiktok.com" in x.url), None)
-            if not pg:
-                pg = await b.contexts[0].new_page()
-            await pg.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60000)
-            await pg.wait_for_timeout(4000)
-            await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
-            await pg.locator("div[contenteditable=true]").first.wait_for(state="visible", timeout=60000)
-            await pg.wait_for_timeout(4000)
+            ctx = b.contexts[0]
+            pg = await ctx.new_page()
+            try:
+                await pg.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60000)
+                await pg.wait_for_timeout(4000)
+                await _check_cdp_auth(pg, "TikTok")
+                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await pg.locator("div[contenteditable=true]").first.wait_for(state="visible", timeout=60000)
+                await pg.wait_for_timeout(4000)
 
-            await pg.evaluate("() => document.querySelectorAll('#react-joyride-portal, .TUXModal-overlay').forEach(el => el.remove())")
-            cbox = pg.locator("div[contenteditable=true]").first
-            await cbox.click(force=True)
-            await pg.keyboard.press("Control+A")
-            await pg.keyboard.press("Backspace")
-            await pg.keyboard.insert_text(caption[:2200])
-            await pg.wait_for_timeout(800)
+                await pg.evaluate("() => document.querySelectorAll('#react-joyride-portal, .TUXModal-overlay').forEach(el => el.remove())")
+                cbox = pg.locator("div[contenteditable=true]").first
+                await cbox.click(force=True)
+                await pg.keyboard.press("Control+A")
+                await pg.keyboard.press("Backspace")
+                await pg.keyboard.insert_text(caption[:2200])
+                await pg.wait_for_timeout(800)
 
-            btn = pg.locator("[data-e2e='post_video_button']").first
-            for _ in range(60):
-                ad = await btn.get_attribute("aria-disabled")
-                txt = (await btn.inner_text()).strip()
-                if ad == "false" and txt:
-                    break
-                await pg.wait_for_timeout(2000)
-            await btn.scroll_into_view_if_needed()
-            await btn.click()
-
-            for _ in range(15):
-                await pg.wait_for_timeout(1000)
-                if "/tiktokstudio/content" in pg.url:
-                    break
-                for txt in ["Post now", "Continue", "Confirm", "Post"]:
-                    mb = pg.locator(f"[role=dialog] button:has-text('{txt}'), .TUXModal button:has-text('{txt}')").first
-                    if await mb.count() > 0 and await mb.is_visible():
-                        await mb.click()
-                        await pg.wait_for_timeout(3000)
+                btn = pg.locator("[data-e2e='post_video_button']").first
+                for _ in range(60):
+                    ad = await btn.get_attribute("aria-disabled")
+                    txt = (await btn.inner_text()).strip()
+                    if ad == "false" and txt:
                         break
-                if "/tiktokstudio/content" in pg.url:
-                    break
-            for _ in range(10):
-                if "/tiktokstudio/content" in pg.url:
-                    break
-                await pg.wait_for_timeout(1000)
-            if "/tiktokstudio/content" in pg.url:
-                return {"url": "https://www.tiktok.com/@taaraf.eg", "status": "published"}
-            raise RuntimeError(f"TikTok upload did not redirect to content (url={pg.url})")
+                    await pg.wait_for_timeout(2000)
+                await btn.scroll_into_view_if_needed()
+                await btn.click()
 
-    return asyncio.run(_run())
+                for _ in range(15):
+                    await pg.wait_for_timeout(1000)
+                    if "/tiktokstudio/content" in pg.url:
+                        break
+                    for txt in ["Post now", "Continue", "Confirm", "Post"]:
+                        mb = pg.locator(f"[role=dialog] button:has-text('{txt}'), .TUXModal button:has-text('{txt}')").first
+                        if await mb.count() > 0 and await mb.is_visible():
+                            await mb.click()
+                            await pg.wait_for_timeout(3000)
+                            break
+                    if "/tiktokstudio/content" in pg.url:
+                        break
+                for _ in range(10):
+                    if "/tiktokstudio/content" in pg.url:
+                        break
+                    await pg.wait_for_timeout(1000)
+                if "/tiktokstudio/content" in pg.url:
+                    await pg.wait_for_timeout(2500)
+                    vid_href = await pg.evaluate(
+                        "() => { const a = document.querySelector('a[href*=\"/video/\"]'); return a ? a.getAttribute('href') : ''; }"
+                    )
+                    final_url = _normalize_reel_href("https://www.tiktok.com", vid_href) or "https://www.tiktok.com/@taaraf.eg"
+                    return {"url": final_url, "status": "published", "via": "cdp"}
+                raise RuntimeError(f"TikTok upload did not redirect to content (url={pg.url})")
+            finally:
+                await pg.close()
+
+    with job_queue.cdp_lock:
+        return asyncio.run(_run())
+
+
+def _publish_facebook_cdp(mp4_path: str, caption: str) -> dict:
+    """Publish a 9:16 Reel to Facebook Page via Chrome CDP (127.0.0.1:9223)."""
+    from playwright.async_api import async_playwright
+
+    async def _run() -> dict:
+        ws_url = _cdp_ws_url()
+        async with async_playwright() as p:
+            b = await p.chromium.connect_over_cdp(ws_url, timeout=60000)
+            ctx = b.contexts[0]
+            pg = await ctx.new_page()
+            try:
+                await pg.goto("https://www.facebook.com/taaraf.eg/reels/", wait_until="domcontentloaded", timeout=45000)
+                await pg.wait_for_timeout(3000)
+                await _check_cdp_auth(pg, "Facebook")
+                existing_hrefs = set(
+                    await pg.evaluate(
+                        """() => Array.from(document.querySelectorAll('a[href*="/reel/"]'))
+                            .map(a => (a.getAttribute('href') || '').split('?')[0].replace(/\\/+$/, ''))
+                            .filter(Boolean)"""
+                    )
+                )
+
+                await pg.goto("https://www.facebook.com/reels/create/", wait_until="domcontentloaded", timeout=60000)
+                await pg.wait_for_timeout(3500)
+                await _check_cdp_auth(pg, "Facebook")
+
+                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await pg.wait_for_timeout(4000)
+
+                for _ in range(3):
+                    post_btn = pg.locator("[role=button][aria-label='Post'], [role=button][aria-label='Publish']").first
+                    if await post_btn.count() > 0 and await post_btn.is_visible():
+                        break
+                    nxt = pg.locator("[role=button][aria-label='Next'], [role=button]:has-text('Next')").last
+                    if await nxt.count() > 0 and await nxt.is_visible():
+                        await nxt.click()
+                        await pg.wait_for_timeout(2500)
+
+                cbox = pg.locator(
+                    "[role=textbox][aria-label*='Describe'], [role=textbox][contenteditable='true'], div[contenteditable='true'][role='textbox']"
+                ).first
+                await cbox.wait_for(state="visible", timeout=30000)
+                await cbox.click()
+                await pg.keyboard.press("Control+A")
+                await pg.keyboard.press("Backspace")
+                await pg.keyboard.insert_text(caption[:2200])
+                await pg.wait_for_timeout(1000)
+
+                post_btn = pg.locator("[role=button][aria-label='Post'], [role=button][aria-label='Publish']").first
+                for _ in range(30):
+                    ad = await post_btn.get_attribute("aria-disabled")
+                    if ad != "true":
+                        break
+                    await pg.wait_for_timeout(2000)
+                await post_btn.scroll_into_view_if_needed()
+                await post_btn.click()
+
+                for _ in range(30):
+                    await pg.wait_for_timeout(2000)
+                    if "/reels/create" not in pg.url:
+                        break
+                    body_low = (await pg.inner_text("body"))[:2000].lower()
+                    if "your reel is" in body_low or "reel has been" in body_low:
+                        break
+
+                fb_url = "https://www.facebook.com/taaraf.eg/reels/"
+                for attempt in range(2):
+                    await pg.goto("https://www.facebook.com/taaraf.eg/reels/", wait_until="domcontentloaded", timeout=45000)
+                    await pg.wait_for_timeout(5000 if attempt == 0 else 3000)
+                    new_hrefs = await pg.evaluate(
+                        """() => Array.from(document.querySelectorAll('a[href*="/reel/"]'))
+                            .map(a => (a.getAttribute('href') || '').split('?')[0].replace(/\\/+$/, ''))
+                            .filter(Boolean)"""
+                    )
+                    diff = [h for h in new_hrefs if h not in existing_hrefs]
+                    if diff:
+                        fb_url = _normalize_reel_href("https://www.facebook.com", diff[0])
+                        break
+
+                return {"url": fb_url, "status": "published", "via": "cdp"}
+            finally:
+                await pg.close()
+
+    with job_queue.cdp_lock:
+        return asyncio.run(_run())
+
+
+def _publish_instagram_cdp(mp4_path: str, caption: str, fmt: str = "reel") -> dict:
+    """Publish a Reel/Video to Instagram Business via Chrome CDP (127.0.0.1:9223)."""
+    from playwright.async_api import async_playwright
+
+    async def _run() -> dict:
+        ws_url = _cdp_ws_url()
+        async with async_playwright() as p:
+            b = await p.chromium.connect_over_cdp(ws_url, timeout=60000)
+            ctx = b.contexts[0]
+            pg = await ctx.new_page()
+            try:
+                await pg.goto("https://www.instagram.com/taaraf.eg/reels/", wait_until="domcontentloaded", timeout=45000)
+                await pg.wait_for_timeout(3000)
+                await _check_cdp_auth(pg, "Instagram")
+                existing_hrefs = set(
+                    await pg.evaluate(
+                        """() => Array.from(document.querySelectorAll('a[href*="/reel/"]'))
+                            .map(a => (a.getAttribute('href') || '').split('?')[0].replace(/\\/+$/, ''))
+                            .filter(Boolean)"""
+                    )
+                )
+
+                await pg.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=45000)
+                await pg.wait_for_timeout(3500)
+                await _check_cdp_auth(pg, "Instagram")
+
+                clicked_create = await pg.evaluate(
+                    """() => {
+                        const svg = document.querySelector("svg[aria-label='New post']");
+                        const target = svg ? (svg.closest('a,[role=button],button,[role=link]') || svg.parentElement) : null;
+                        if (target) { target.click(); return true; }
+                        return false;
+                    }"""
+                )
+                if not clicked_create:
+                    raise RuntimeError("Could not find Instagram 'New post' button in CDP session.")
+                await pg.wait_for_timeout(1500)
+
+                if await pg.locator("input[type=file]").count() == 0:
+                    await pg.evaluate(
+                        """() => {
+                            const postSvg = document.querySelector("svg[aria-label='Post']");
+                            if (postSvg) {
+                                (postSvg.closest('a,[role=button],button,[role=link]') || postSvg.parentElement).click();
+                                return;
+                            }
+                            const spans = Array.from(document.querySelectorAll('span'))
+                                .filter(s => s.textContent.trim() === 'Post' && s.offsetParent !== null);
+                            if (spans[0]) (spans[0].closest('a,[role=button],button,[role=link]') || spans[0]).click();
+                        }"""
+                    )
+                    await pg.wait_for_timeout(2000)
+
+                await pg.locator("input[type=file]").first.wait_for(state="attached", timeout=15000)
+                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await pg.wait_for_timeout(4000)
+
+                ok_btn = pg.locator("button:text-is('OK')").first
+                if await ok_btn.count() > 0 and await ok_btn.is_visible():
+                    await ok_btn.click()
+                    await pg.wait_for_timeout(800)
+
+                if await pg.locator("svg[aria-label='Select crop']").count() > 0:
+                    await pg.evaluate(
+                        """() => {
+                            const s = document.querySelector("svg[aria-label='Select crop']");
+                            if (s) (s.closest('button,[role=button]') || s.parentElement).click();
+                        }"""
+                    )
+                    await pg.wait_for_timeout(700)
+                    crop_choice = "Original" if fmt == "long" else "9:16"
+                    await pg.evaluate(
+                        """(choice) => {
+                            const opts = Array.from(document.querySelectorAll('[role=dialog] span'))
+                                .filter(s => s.textContent.trim() === choice && s.offsetParent !== null);
+                            const fallback = Array.from(document.querySelectorAll('[role=dialog] span'))
+                                .filter(s => /^(Original|9:16)$/.test(s.textContent.trim()) && s.offsetParent !== null);
+                            const pick = opts[0] || fallback[0];
+                            if (pick) (pick.closest('button,[role=button]') || pick).click();
+                        }""",
+                        crop_choice,
+                    )
+                    await pg.wait_for_timeout(600)
+
+                for _ in range(2):
+                    nb = pg.locator("[role=dialog] [role=button]:text-is('Next'), [role=dialog] button:text-is('Next')").first
+                    if await nb.count() > 0 and await nb.is_visible():
+                        await nb.click()
+                        await pg.wait_for_timeout(1800)
+
+                cap_box = pg.locator(
+                    "[role=dialog] [role=textbox][aria-label='Add a caption...'], [role=dialog] [role=textbox]"
+                ).first
+                await cap_box.wait_for(state="visible", timeout=20000)
+                await cap_box.click()
+                await pg.keyboard.insert_text(caption[:2200])
+                await pg.wait_for_timeout(800)
+
+                share_btn = pg.locator("[role=dialog] [role=button]:text-is('Share'), [role=dialog] button:text-is('Share')").first
+                await share_btn.wait_for(state="visible", timeout=15000)
+                await share_btn.click()
+
+                shared = False
+                for _ in range(60):
+                    await pg.wait_for_timeout(2000)
+                    state_info = await pg.evaluate(
+                        """() => {
+                            const dlg = document.querySelector('[role=dialog]');
+                            if (!dlg) return { closed: true, text: '', check: false };
+                            return {
+                                closed: false,
+                                text: (dlg.innerText || '').toLowerCase(),
+                                check: !!dlg.querySelector("img[alt*='checkmark' i]"),
+                            };
+                        }"""
+                    )
+                    if (
+                        state_info["closed"]
+                        or state_info["check"]
+                        or "has been shared" in state_info["text"]
+                        or "reel shared" in state_info["text"]
+                    ):
+                        shared = True
+                        break
+                if not shared:
+                    raise RuntimeError("Instagram Share confirmation did not appear within 120s.")
+
+                await pg.goto("https://www.instagram.com/taaraf.eg/reels/", wait_until="domcontentloaded", timeout=45000)
+                await pg.wait_for_timeout(4000)
+                new_hrefs = await pg.evaluate(
+                    """() => Array.from(document.querySelectorAll('a[href*="/reel/"]'))
+                        .map(a => (a.getAttribute('href') || '').split('?')[0].replace(/\\/+$/, ''))
+                        .filter(Boolean)"""
+                )
+                diff = [h for h in new_hrefs if h not in existing_hrefs]
+                ig_url = (
+                    _normalize_reel_href("https://www.instagram.com", diff[0])
+                    if diff
+                    else "https://www.instagram.com/taaraf.eg/reels/"
+                )
+                return {"url": ig_url, "status": "published", "via": "cdp"}
+            finally:
+                await pg.close()
+
+    with job_queue.cdp_lock:
+        return asyncio.run(_run())
 
 
 def publish_unified(
@@ -112,6 +458,7 @@ def publish_unified(
     platforms: Optional[List[str]] = None,
     privacy: str = "public",
     force: bool = False,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, dict]:
     rdir = os.path.join(REELS_DIR, reel_id)
     mpath = os.path.join(rdir, "metadata.json")
@@ -128,85 +475,122 @@ def publish_unified(
     hashtags = meta.get("hashtags") or "#shorts #reels"
     full_caption = f"{title}\n\n{desc}\n\n{hashtags}".strip()
 
-    if not platforms:
-        platforms = ["youtube", "facebook"] if fmt == "long" else ["youtube", "facebook", "instagram", "tiktok"]
-
+    target_platforms = normalize_platforms(platforms, fmt)
     results: Dict[str, dict] = {}
+    total = max(1, len(target_platforms))
 
-    # 1. YouTube
-    if "youtube" in platforms:
-        if meta.get("youtube_url") and not force:
-            results["youtube"] = {"skipped": True, "url": meta["youtube_url"]}
-        elif not youtube_upload.has_credentials():
-            results["youtube"] = {"error": "Missing YouTube credentials"}
-        else:
-            raw_thumb = _find_thumb(rdir)
-            yt_thumb = _prepare_yt_thumb(raw_thumb)
+    def _emit(pct: int, current_p: str, message: str) -> None:
+        if on_progress:
             try:
-                tags = [t.lstrip("#") for t in hashtags.split() if t.strip()][:15]
-                yt_meta = {
-                    "title": title[:95],
-                    "description": f"{desc}\n\n{hashtags}".strip(),
-                    "tags": tags or ["shorts", "facts"],
-                    "privacy": privacy,
-                }
-                res = youtube_upload.upload_video(mp4, yt_meta, thumbnail=yt_thumb)
-                if res.get("url"):
-                    meta["youtube_url"] = res["url"]
-                results["youtube"] = res
-            except Exception as e:
-                results["youtube"] = {"error": str(e)}
-            finally:
-                if yt_thumb and yt_thumb != raw_thumb and os.path.exists(yt_thumb):
-                    os.remove(yt_thumb)
+                on_progress({
+                    "percent": max(0, min(100, int(pct))),
+                    "current_platform": current_p,
+                    "message": message,
+                    "platforms": list(target_platforms),
+                    "results": dict(results),
+                })
+            except Exception:
+                pass
 
-    # 2. Facebook
-    if "facebook" in platforms:
-        if meta.get("facebook_url") and not force:
-            results["facebook"] = {"skipped": True, "url": meta["facebook_url"]}
-        else:
+    def _persist_platform_url(field_name: str, url_val: str) -> None:
+        if not url_val:
+            return
+        cur_meta = json.load(open(mpath, "r", encoding="utf-8"))
+        cur_meta[field_name] = url_val
+        cur_meta["status"] = "published"
+        tmp_path = f"{mpath}.tmp-{os.getpid()}"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(cur_meta, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, mpath)
+
+    for idx, plat in enumerate(target_platforms):
+        label = PLATFORM_LABELS.get(plat, plat)
+        url_field = PLATFORM_URL_FIELD[plat]
+        cur_meta = json.load(open(mpath, "r", encoding="utf-8"))
+        _emit(int((idx / total) * 100), plat, f"Publishing {idx + 1}/{total}: {label}…")
+
+        if cur_meta.get(url_field) and not force:
+            results[plat] = {"skipped": True, "url": cur_meta[url_field]}
+            _emit(int(((idx + 1) / total) * 100), plat, f"{label} already published (skipped)")
+            continue
+
+        if plat == "youtube":
+            if not youtube_upload.has_credentials():
+                results["youtube"] = {"error": "Missing YouTube credentials"}
+            else:
+                raw_thumb = _find_thumb(rdir)
+                yt_thumb = _prepare_yt_thumb(raw_thumb)
+                try:
+                    tags = [t.lstrip("#") for t in hashtags.split() if t.strip()][:15]
+                    yt_title = title[:95]
+                    if fmt != "long" and "#shorts" not in yt_title.lower():
+                        yt_title = f"{yt_title[:87]} #Shorts"
+                    yt_meta = {
+                        "title": yt_title,
+                        "description": f"{desc}\n\n{hashtags}".strip(),
+                        "tags": tags or ["shorts", "facts"],
+                        "privacy": privacy,
+                    }
+                    res = youtube_upload.upload_video(mp4, yt_meta, thumbnail=yt_thumb)
+                    if res.get("url"):
+                        _persist_platform_url("youtube_url", res["url"])
+                    results["youtube"] = res
+                except Exception as e:
+                    results["youtube"] = {"error": str(e)}
+                finally:
+                    if yt_thumb and yt_thumb != raw_thumb and os.path.exists(yt_thumb):
+                        os.remove(yt_thumb)
+
+        elif plat == "facebook":
             try:
                 if fmt == "long":
                     res = meta_upload.upload_facebook_video(mp4, title, full_caption)
                 else:
                     res = meta_upload.upload_facebook_reel(mp4, full_caption)
                 if res.get("url"):
-                    meta["facebook_url"] = res["url"]
+                    _persist_platform_url("facebook_url", res["url"])
                 results["facebook"] = res
             except Exception as e:
-                results["facebook"] = {"error": str(e)}
+                if fmt != "long" and _should_meta_cdp_fallback(e):
+                    try:
+                        res = _publish_facebook_cdp(mp4, full_caption)
+                        if res.get("url"):
+                            _persist_platform_url("facebook_url", res["url"])
+                        results["facebook"] = res
+                    except Exception as cdp_e:
+                        results["facebook"] = {"error": f"{e} | CDP fallback failed: {cdp_e}"}
+                else:
+                    results["facebook"] = {"error": str(e)}
 
-    # 3. Instagram (9:16 Reels only)
-    if "instagram" in platforms and fmt != "long":
-        if meta.get("instagram_url") and not force:
-            results["instagram"] = {"skipped": True, "url": meta["instagram_url"]}
-        else:
+        elif plat == "instagram":
             try:
                 res = meta_upload.upload_instagram_reel(mp4, full_caption)
                 if res.get("url"):
-                    meta["instagram_url"] = res["url"]
+                    _persist_platform_url("instagram_url", res["url"])
                 results["instagram"] = res
             except Exception as e:
-                results["instagram"] = {"error": str(e)}
+                if _should_meta_cdp_fallback(e):
+                    try:
+                        res = _publish_instagram_cdp(mp4, full_caption, fmt=fmt)
+                        if res.get("url"):
+                            _persist_platform_url("instagram_url", res["url"])
+                        results["instagram"] = res
+                    except Exception as cdp_e:
+                        results["instagram"] = {"error": f"{e} | CDP fallback failed: {cdp_e}"}
+                else:
+                    results["instagram"] = {"error": str(e)}
 
-    # 4. TikTok (9:16 Reels only — Content Posting API if token exists, else Chrome CDP)
-    if "tiktok" in platforms and fmt != "long":
-        if meta.get("tiktok_url") and not force:
-            results["tiktok"] = {"skipped": True, "url": meta["tiktok_url"]}
-        else:
+        elif plat == "tiktok":
             try:
                 res = _publish_tiktok(mp4, full_caption)
                 if res.get("url"):
-                    meta["tiktok_url"] = res["url"]
+                    _persist_platform_url("tiktok_url", res["url"])
                 results["tiktok"] = res
             except Exception as e:
                 results["tiktok"] = {"error": str(e)}
 
-    if any(meta.get(k) for k in ("youtube_url", "facebook_url", "instagram_url", "tiktok_url")):
-        meta["status"] = "published"
-
-    with open(mpath, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
+        state_word = "done" if not results[plat].get("error") else "error"
+        _emit(int(((idx + 1) / total) * 100), plat, f"{label} {state_word}")
 
     return results
 
@@ -214,7 +598,7 @@ def publish_unified(
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--reel-id", required=True)
-    ap.add_argument("--platforms", default="", help="Comma-separated: youtube,facebook,instagram")
+    ap.add_argument("--platforms", default="", help="Comma-separated: youtube,facebook,instagram,tiktok")
     ap.add_argument("--privacy", default="public")
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()

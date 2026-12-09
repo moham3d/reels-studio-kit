@@ -12,10 +12,13 @@ Supports:
 """
 
 import argparse
+import hashlib
+import hmac
 import json
 import os
 import shutil
 import time
+from typing import Optional
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,9 +39,42 @@ def load_creds() -> dict:
         return json.load(f)
 
 
-def _graph_req(url: str, data: dict = None, method: str = None) -> dict:
-    encoded = urllib.parse.urlencode(data).encode("utf-8") if data is not None else None
-    req = urllib.request.Request(url, data=encoded, method=method)
+def _app_secret(creds: Optional[dict] = None) -> str:
+    sec = (creds or {}).get("app_secret") or os.environ.get("META_APP_SECRET") or ""
+    return str(sec).strip()
+
+
+def _appsecret_proof(token: str, secret: str) -> str:
+    if not token or not secret:
+        return ""
+    return hmac.new(secret.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _graph_req(url: str, data: dict = None, method: str = None, app_secret: Optional[str] = None) -> dict:
+    secret = (app_secret if app_secret is not None else "").strip()
+    if not secret:
+        try:
+            secret = _app_secret(load_creds())
+        except Exception:
+            secret = _app_secret(None)
+
+    req_url = url
+    req_data = dict(data) if data is not None else None
+    if secret:
+        token = ""
+        if req_data and req_data.get("access_token"):
+            token = str(req_data["access_token"])
+            if "appsecret_proof" not in req_data:
+                req_data["appsecret_proof"] = _appsecret_proof(token, secret)
+        else:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req_url).query)
+            if qs.get("access_token") and "appsecret_proof" not in qs:
+                token = str(qs["access_token"][0])
+                sep = "&" if "?" in req_url else "?"
+                req_url = f"{req_url}{sep}appsecret_proof={_appsecret_proof(token, secret)}"
+
+    encoded = urllib.parse.urlencode(req_data).encode("utf-8") if req_data is not None else None
+    req = urllib.request.Request(req_url, data=encoded, method=method)
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -122,6 +158,9 @@ def upload_facebook_video(mp4_path: str, title: str, description: str, scheduled
         "title": title[:255],
         "description": description[:5000],
     }
+    secret = _app_secret(c)
+    if secret:
+        fields["appsecret_proof"] = _appsecret_proof(ptok, secret)
     if scheduled_ts:
         fields["published"] = "false"
         fields["scheduled_publish_time"] = str(int(scheduled_ts))

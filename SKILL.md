@@ -73,12 +73,13 @@ Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default 
 
 ## 3. Public Publishing Workflow
 
-1. **YouTube Shorts (Headless, `privacy: public`):**
+1. **Individual platform publish (`youtube`, `facebook`, `instagram`, `tiktok`):**
    ```bash
-   curl -s -X POST http://127.0.0.1:8000/reels/api/<reel_id>/publish/youtube \
-     -H "X-Api-Key: $REELS_API_KEY"
+   curl -s -X POST http://127.0.0.1:8000/reels/api/<reel_id>/publish/<platform> \
+     -H "X-Api-Key: $REELS_API_KEY" \
+     -H "Content-Type: application/json" -d '{"force":false,"async":true}'
    ```
-   (Uses `youtube_upload.py` + `credentials/yt_token.json`; automatically saves `youtube_url` and sets `status: "published"`.)
+   Or trigger all platforms at once with `POST /reels/api/<reel_id>/publish/all` (YouTube + Facebook + Instagram + TikTok on 9:16 reels; YouTube + Facebook on 16:9 long videos) or MCP `publish_reel`. Meta uploads use `meta_upload.py` (`appsecret_proof` supported) and automatically fall back to Chrome CDP `9223` if Graph API fails.
 
 2. **Facebook Page Reels & Instagram Reels (via `/browser`):**
    - **Facebook:** Navigate to the target Page (e.g., `https://www.facebook.com/Taaraf.ar/`), switch to acting as the Page, open `https://www.facebook.com/reels/create/`, upload `final.mp4`, paste `Title + Description + Hashtags`, verify audience is **Public**, and click **Post**.

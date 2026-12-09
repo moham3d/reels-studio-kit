@@ -17,6 +17,8 @@ import sys
 import urllib.request
 from typing import Optional
 
+import job_queue
+
 CDP_URL = os.environ.get("REELS_CDP_URL", "http://127.0.0.1:9223").rstrip("/")
 FLOW_URL = os.environ.get("REELS_FLOW_URL", "https://labs.google/fx/tools/flow")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -92,115 +94,116 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
     ws_url = _cdp_ws_url()
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(ws_url)
-        page = await _find_or_open_flow_page(browser)
-        await _check_auth_gate(page)
-
-        # Snapshot existing media images so we detect the newly generated output
-        existing_srcs = set(
-            await page.evaluate(
-                """() => Array.from(document.querySelectorAll('img'))
-                    .filter(i => Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
-                    .map(i => i.src)"""
-            )
-        )
-
-        await page.bring_to_front()
-        await asyncio.sleep(0.4)
-
-        # Locate visible prompt input (Flow uses contenteditable role=textbox)
-        box = page.locator("[contenteditable='true'][role='textbox']").first
-        if not await box.is_visible():
-            # Reload current project view if a filter/drawer hid the floating prompt bar
-            await page.reload(wait_until="domcontentloaded", timeout=30000)
-            await asyncio.sleep(2.5)
-        try:
-            await box.wait_for(state="visible", timeout=15000)
-        except Exception as exc:
+    async with job_queue.acquire_cdp_lock():
+        async with async_playwright() as p:
+            browser = await p.chromium.connect_over_cdp(ws_url)
+            page = await _find_or_open_flow_page(browser)
             await _check_auth_gate(page)
-            raise FlowGenerationError(
-                "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
-            ) from exc
 
-        # Clear any leftover prompt and type new prompt
-        try:
-            clear_btn = page.locator("button[aria-label='Clear prompt']").first
-            if await clear_btn.count() > 0 and await clear_btn.is_visible():
-                await clear_btn.click()
-                await asyncio.sleep(0.2)
-        except Exception:
-            pass
-
-        await box.click()
-        await page.keyboard.press("Control+A")
-        await page.keyboard.press("Backspace")
-        await box.fill(prompt)
-        await asyncio.sleep(0.35)
-
-        # Click Flow's Start generation button (or fallback submit)
-        submit = page.locator(
-            "button[aria-label='Start generation'], button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
-        ).first
-        if await submit.count() > 0 and await submit.is_visible():
-            await submit.click()
-        else:
-            await box.press("Enter")
-
-        # Wait up to 120s for a new image to finish rendering
-        target_src: Optional[str] = None
-        for _ in range(60):
-            await asyncio.sleep(2.0)
-            await _check_auth_gate(page)
-            srcs = await page.evaluate(
-                """() => Array.from(document.querySelectorAll('img'))
-                    .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
-                    .map(i => i.src)"""
+            # Snapshot existing media images so we detect the newly generated output
+            existing_srcs = set(
+                await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('img'))
+                        .filter(i => Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
+                        .map(i => i.src)"""
+                )
             )
-            for s in srcs:
-                if s not in existing_srcs:
-                    target_src = s
+
+            await page.bring_to_front()
+            await asyncio.sleep(0.4)
+
+            # Locate visible prompt input (Flow uses contenteditable role=textbox)
+            box = page.locator("[contenteditable='true'][role='textbox']").first
+            if not await box.is_visible():
+                # Reload current project view if a filter/drawer hid the floating prompt bar
+                await page.reload(wait_until="domcontentloaded", timeout=30000)
+                await asyncio.sleep(2.5)
+            try:
+                await box.wait_for(state="visible", timeout=15000)
+            except Exception as exc:
+                await _check_auth_gate(page)
+                raise FlowGenerationError(
+                    "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
+                ) from exc
+
+            # Clear any leftover prompt and type new prompt
+            try:
+                clear_btn = page.locator("button[aria-label='Clear prompt']").first
+                if await clear_btn.count() > 0 and await clear_btn.is_visible():
+                    await clear_btn.click()
+                    await asyncio.sleep(0.2)
+            except Exception:
+                pass
+
+            await box.click()
+            await page.keyboard.press("Control+A")
+            await page.keyboard.press("Backspace")
+            await box.fill(prompt)
+            await asyncio.sleep(0.35)
+
+            # Click Flow's Start generation button (or fallback submit)
+            submit = page.locator(
+                "button[aria-label='Start generation'], button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
+            ).first
+            if await submit.count() > 0 and await submit.is_visible():
+                await submit.click()
+            else:
+                await box.press("Enter")
+
+            # Wait up to 120s for a new image to finish rendering
+            target_src: Optional[str] = None
+            for _ in range(60):
+                await asyncio.sleep(2.0)
+                await _check_auth_gate(page)
+                srcs = await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('img'))
+                        .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
+                        .map(i => i.src)"""
+                )
+                for s in srcs:
+                    if s not in existing_srcs:
+                        target_src = s
+                        break
+                if target_src:
                     break
-            if target_src:
-                break
 
-        if not target_src:
-            raise FlowGenerationError("Timed out waiting for Google Flow to generate the image.")
+            if not target_src:
+                raise FlowGenerationError("Timed out waiting for Google Flow to generate the image.")
 
-        # Download original bytes using browser context cookies first, fallback to canvas
-        raw_bytes: Optional[bytes] = None
-        try:
-            api_resp = await page.context.request.get(target_src, timeout=30000)
-            ctype = (api_resp.headers.get("content-type") or "").lower()
-            if api_resp.ok and ctype.startswith("image/"):
-                raw_bytes = await api_resp.body()
-        except Exception:
-            raw_bytes = None
+            # Download original bytes using browser context cookies first, fallback to canvas
+            raw_bytes: Optional[bytes] = None
+            try:
+                api_resp = await page.context.request.get(target_src, timeout=30000)
+                ctype = (api_resp.headers.get("content-type") or "").lower()
+                if api_resp.ok and ctype.startswith("image/"):
+                    raw_bytes = await api_resp.body()
+            except Exception:
+                raw_bytes = None
 
-        if not raw_bytes:
-            b64_data = await page.evaluate(
-                """(src) => {
-                    const img = Array.from(document.querySelectorAll('img')).find(i => i.src === src);
-                    if (!img) return null;
-                    const c = document.createElement('canvas');
-                    c.width = img.naturalWidth;
-                    c.height = img.naturalHeight;
-                    const ctx = c.getContext('2d');
-                    ctx.drawImage(img, 0, 0);
-                    return c.toDataURL('image/jpeg', 0.94).split(',')[1] || null;
-                }""",
-                target_src,
-            )
-            if b64_data:
-                raw_bytes = base64.b64decode(b64_data)
+            if not raw_bytes:
+                b64_data = await page.evaluate(
+                    """(src) => {
+                        const img = Array.from(document.querySelectorAll('img')).find(i => i.src === src);
+                        if (!img) return null;
+                        const c = document.createElement('canvas');
+                        c.width = img.naturalWidth;
+                        c.height = img.naturalHeight;
+                        const ctx = c.getContext('2d');
+                        ctx.drawImage(img, 0, 0);
+                        return c.toDataURL('image/jpeg', 0.94).split(',')[1] || null;
+                    }""",
+                    target_src,
+                )
+                if b64_data:
+                    raw_bytes = base64.b64decode(b64_data)
 
-        if not raw_bytes:
-            raise FlowGenerationError("Generated image appeared in Flow but could not be downloaded.")
-        tmp_path = f"{out_path}.tmp"
-        with open(tmp_path, "wb") as f:
-            f.write(raw_bytes)
-        os.replace(tmp_path, out_path)
-        return out_path
+            if not raw_bytes:
+                raise FlowGenerationError("Generated image appeared in Flow but could not be downloaded.")
+            tmp_path = f"{out_path}.tmp"
+            with open(tmp_path, "wb") as f:
+                f.write(raw_bytes)
+            os.replace(tmp_path, out_path)
+            return out_path
 
 
 async def generate_reel_cover(

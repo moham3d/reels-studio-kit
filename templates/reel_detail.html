@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
-  <script src="/reels/ui/app.js?v=2026-12-07"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
   <style>
     .breadcrumb {
       display: flex; align-items: center; gap: 8px;
@@ -163,18 +163,24 @@
       </button>
       <button class="btn" type="button" id="renderBtn" data-action="render">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg>
-        Render
+        <span id="renderBtnLabel">Render</span>
       </button>
       <details class="menu" id="publishMenu">
-        <summary class="btn btn--primary">
+        <summary class="btn btn--primary" id="publishMenuBtn">
           <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
-          Publish
+          <span id="publishMenuLabel">Publish</span>
           <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-chevron"></use></svg>
         </summary>
         <div class="menu-list">
-          <button type="button" data-action="publish-youtube">Publish YouTube (public)</button>
-          <button type="button" data-action="publish-all">Publish all platforms</button>
-          <button type="button" data-action="post-facebook">Copy caption + open Facebook</button>
+          <button type="button" data-action="publish-platform" data-platform="all" id="menuPubAll">Publish all platforms (YT + FB + IG + TT)</button>
+          <hr class="menu-sep">
+          <button type="button" data-action="publish-platform" data-platform="youtube" data-plat-label="YouTube">Publish YouTube</button>
+          <button type="button" data-action="publish-platform" data-platform="facebook" data-plat-label="Facebook">Publish Facebook</button>
+          <button type="button" data-action="publish-platform" data-platform="instagram" data-plat-label="Instagram">Publish Instagram</button>
+          <button type="button" data-action="publish-platform" data-platform="tiktok" data-plat-label="TikTok">Publish TikTok</button>
+          <hr class="menu-sep">
+          <button type="button" data-action="publish-selected">Publish selected preset targets</button>
+          <button type="button" data-action="copy-caption">Copy caption + hashtags</button>
         </div>
       </details>
       <details class="menu" id="moreMenu">
@@ -192,12 +198,18 @@
   </header>
 
   <div class="job-strip" id="jobStrip">
+    <span class="spin" id="renderSpin" hidden aria-hidden="true"></span>
     <span class="status status--draft" id="renderStatus"><span class="status__dot"></span><span id="renderStatusText">Idle</span></span>
+    <span class="render-pct render-pct--sm" id="renderPctText" hidden></span>
     <p class="form-note" id="renderMessage">No render running.</p>
+    <button class="btn btn--danger btn--sm" type="button" data-action="cancel-render" id="cancelRenderStripBtn" hidden>Cancel</button>
     <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">
       <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-refresh"></use></svg>
       Check now
     </button>
+    <div class="job-strip-bar" id="renderStripBar" hidden>
+      <div class="progress-track"><div class="progress-fill" id="renderStripFill"></div></div>
+    </div>
   </div>
 
   <section class="empty lock-panel" id="authLock" hidden>
@@ -352,10 +364,13 @@
           <div class="field">
             <label for="f_pub_platforms">Target platforms</label>
             <select class="select" id="f_pub_platforms">
+              <option value="youtube,facebook,instagram,tiktok">All platforms (YouTube + Facebook + Instagram + TikTok)</option>
+              <option value="youtube,facebook,instagram">YouTube + Facebook + Instagram</option>
               <option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option>
               <option value="youtube,facebook">YouTube + Facebook</option>
               <option value="youtube">YouTube only</option>
               <option value="facebook">Facebook only</option>
+              <option value="instagram">Instagram only</option>
               <option value="tiktok">TikTok only</option>
             </select>
           </div>
@@ -494,9 +509,29 @@
         </div>
       </section>
 
-      <section class="panel">
-        <div class="panel-head"><h2 class="panel-title">Publish results</h2></div>
-        <div id="publishResults" class="muted">No publish attempt in this session.</div>
+      <section class="panel" id="publishPanel">
+        <div class="panel-head">
+          <h2 class="panel-title">Publishing</h2>
+          <button class="btn btn--primary btn--sm" type="button" data-action="publish-platform" data-platform="all" id="publishAllDockBtn">Publish all</button>
+        </div>
+        <div class="pub-job-box" id="publishJobBox" hidden>
+          <div class="pub-job-box__top">
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              <span class="spin" id="publishJobSpin" aria-hidden="true"></span>
+              <span id="publishJobText">Publishing…</span>
+            </span>
+            <span class="render-pct render-pct--sm" id="publishJobPct">0%</span>
+          </div>
+          <div class="progress-track progress-track--thin">
+            <div class="progress-fill is-active" id="publishJobFill"></div>
+          </div>
+        </div>
+        <div class="pub-list" id="publishPlatformsList"></div>
+        <label class="pub-force-toggle">
+          <input type="checkbox" id="pubForceCheck">
+          <span>Force re-publish platforms that already have URLs</span>
+        </label>
+        <div id="publishResults" class="muted" style="margin-top:8px;font-size:var(--fs-2xs)"></div>
       </section>
 
       <section class="panel panel--danger">
@@ -599,33 +634,203 @@
     updateStatus(d.status);
   }
 
-  function jobLabel(status) {
-    var labels = { idle: "Idle", queued: "Queued", running: "Running", done: "Done", error: "Error" };
+  function jobLabel(status, stage) {
+    var stages = {
+      queued: "Queued",
+      preparing: "Preparing",
+      hyperframes: "Overlays",
+      bundling: "Bundling",
+      composing: "Composing",
+      rendering: "Rendering",
+      muxing: "Muxing",
+      done: "Done",
+      error: "Error",
+      idle: "Idle"
+    };
+    if (status === "running" && stage && stages[stage]) return stages[stage];
+    var labels = { idle: "Idle", queued: "Queued", running: "Rendering", done: "Done", error: "Error" };
     return labels[status] || status || "Idle";
+  }
+
+  function isJobActive(job) {
+    return !!(job && (job.status === "running" || job.status === "queued"));
+  }
+
+  function applyBarFill(fillEl, status, pct) {
+    if (!fillEl) return;
+    var hasPct = typeof pct === "number" && !isNaN(pct);
+    var safePct = hasPct ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
+    var active = status === "running" || status === "queued";
+    fillEl.className = "progress-fill" +
+      (status === "running" ? (hasPct ? " is-active" : " is-indeterminate") : "") +
+      (status === "queued" ? " is-indeterminate" : "") +
+      (status === "done" ? " is-done" : "") +
+      (status === "error" ? " is-error" : "");
+    fillEl.style.width = active && !hasPct ? "" : (safePct + "%");
+  }
+
+  function syncVideoRenderOverlay(job) {
+    var box = $("videoBox");
+    if (!box) return;
+    var existing = box.querySelector("#videoRenderOverlay");
+    if (!isJobActive(job)) {
+      if (existing) existing.remove();
+      return;
+    }
+    var hasPct = typeof job.progress === "number" && !isNaN(job.progress);
+    var pct = hasPct ? Math.max(0, Math.min(100, Math.round(job.progress))) : 0;
+    if (!existing) {
+      existing = make("div", "video-render-overlay");
+      existing.id = "videoRenderOverlay";
+      box.prepend(existing);
+    }
+    existing.replaceChildren();
+    var top = make("div", "video-render-overlay__top");
+    var title = make("span", "video-render-overlay__title");
+    var sp = make("span", "spin");
+    sp.setAttribute("aria-hidden", "true");
+    title.appendChild(sp);
+    title.appendChild(make("span", "", job.status === "queued" ? "Queued for render" : (jobLabel(job.status, job.stage) + " video…")));
+    top.appendChild(title);
+    var pctEl = make("span", "render-pct render-pct--sm", hasPct ? (pct + "%") : (job.position ? ("#" + job.position) : "…"));
+    top.appendChild(pctEl);
+    existing.appendChild(top);
+
+    var track = make("div", "progress-track");
+    var fill = make("div", "progress-fill");
+    applyBarFill(fill, job.status, hasPct ? pct : null);
+    track.appendChild(fill);
+    existing.appendChild(track);
+
+    var bits = [];
+    if (job.total_frames && job.rendered_frames != null) {
+      bits.push(App.fmtInt(job.rendered_frames) + " / " + App.fmtInt(job.total_frames) + " frames");
+    }
+    if (typeof job.eta_sec === "number" && job.eta_sec > 0) {
+      bits.push("~" + job.eta_sec + "s left");
+    }
+    if (!bits.length && job.message) bits.push(job.message);
+    if (bits.length) existing.appendChild(make("div", "video-render-overlay__sub", bits.join(" · ")));
   }
 
   function updateJob(job) {
     job = job || { status: "idle", message: "" };
+    state.currentRenderJob = job;
     var status = job.status || "idle";
-    var isActive = status === "running" || status === "queued";
+    var isActive = isJobActive(job);
+    var hasPct = typeof job.progress === "number" && !isNaN(job.progress);
+    var pct = hasPct ? Math.max(0, Math.min(100, Math.round(job.progress))) : null;
+    if (status === "done" && pct == null) pct = 100;
+
     var pill = $("renderStatus");
     var cls = isActive ? "status--scheduled" : status === "done" ? "status--rendered" : status === "error" ? "status--error" : "status--draft";
     pill.className = "status " + cls;
-    $("renderStatusText").textContent = jobLabel(status);
-    $("renderMessage").textContent = job.message || (status === "idle" ? "No render running." : "");
+    $("renderStatusText").textContent = jobLabel(status, job.stage);
+
+    if ($("renderSpin")) $("renderSpin").hidden = !isActive;
+    if ($("renderPctText")) {
+      $("renderPctText").hidden = !isActive && pct == null;
+      $("renderPctText").textContent = pct != null ? (pct + "%") : (status === "queued" ? (job.position ? ("#" + job.position) : "Queue") : "");
+      $("renderPctText").className = "render-pct render-pct--sm" + (status === "done" ? " is-done" : (status === "error" ? " is-error" : ""));
+    }
+    if ($("cancelRenderStripBtn")) {
+      $("cancelRenderStripBtn").hidden = !(isActive && job.job_id);
+    }
+    if ($("renderStripBar")) {
+      $("renderStripBar").hidden = !isActive;
+      applyBarFill($("renderStripFill"), status, pct);
+    }
+
+    var detailBits = [];
+    if (job.rendered_frames != null && job.total_frames) {
+      detailBits.push(App.fmtInt(job.rendered_frames) + "/" + App.fmtInt(job.total_frames) + " frames");
+    }
+    if (typeof job.eta_sec === "number" && job.eta_sec > 0 && isActive) {
+      detailBits.push("~" + job.eta_sec + "s remaining");
+    }
+    $("renderMessage").textContent = (detailBits.length && isActive)
+      ? ((job.message || "") + " (" + detailBits.join(" · ") + ")")
+      : (job.message || (status === "idle" ? "No render running." : ""));
+
     var dock = $("renderDock");
+    dock.className = isActive || status === "done" || status === "error" ? "render-card" : "muted";
     dock.replaceChildren();
-    dock.appendChild(make("div", "status " + cls, jobLabel(status)));
+
+    var head = make("div", "render-head");
+    var headLeft = make("div", "render-head__left");
+    if (isActive) {
+      var sp = make("span", "spin");
+      sp.setAttribute("aria-hidden", "true");
+      headLeft.appendChild(sp);
+    }
+    headLeft.appendChild(make("span", "status " + cls, jobLabel(status, job.stage)));
+    head.appendChild(headLeft);
+    if (pct != null || isActive) {
+      var pctNode = make("span", "render-pct" + (status === "done" ? " is-done" : (status === "error" ? " is-error" : "")), pct != null ? (pct + "%") : "…");
+      head.appendChild(pctNode);
+    }
+    dock.appendChild(head);
+
+    if (isActive || status === "done" || status === "error") {
+      var track = make("div", "progress-track");
+      var fill = make("div", "progress-fill");
+      applyBarFill(fill, status, pct);
+      track.appendChild(fill);
+      dock.appendChild(track);
+    }
+
+    if (isActive || status === "done") {
+      var order = ["preparing", "bundling", "rendering", "muxing", "done"];
+      var curStage = status === "done" ? "done" : (job.stage === "hyperframes" ? "preparing" : (job.stage === "composing" ? "bundling" : (job.stage || "preparing")));
+      var curIdx = order.indexOf(curStage);
+      if (curIdx < 0) curIdx = 0;
+      var steps = make("div", "render-stage-steps");
+      [
+        ["preparing", "Prep"],
+        ["bundling", "Bundle"],
+        ["rendering", "Render"],
+        ["muxing", "Mux"]
+      ].forEach(function (st, idx) {
+        var pillStep = make("span", "render-step", st[1]);
+        if (status === "done" || idx < curIdx) pillStep.classList.add("is-done");
+        else if (idx === curIdx && isActive) pillStep.classList.add("is-now");
+        steps.appendChild(pillStep);
+      });
+      dock.appendChild(steps);
+    }
+
+    if (detailBits.length && isActive) {
+      dock.appendChild(make("p", "asset-line", detailBits.join(" · ")));
+    }
     if (job.message) dock.appendChild(make("p", "asset-line", job.message));
-    var renderBtns = document.querySelectorAll('[data-action="render"]');
+    if (isActive && job.job_id) {
+      var cancelBtn = make("button", "btn btn--danger btn--sm", "Cancel render");
+      cancelBtn.type = "button";
+      cancelBtn.setAttribute("data-action", "cancel-render");
+      dock.appendChild(cancelBtn);
+    }
+
+    if ($("renderBtnLabel")) {
+      $("renderBtnLabel").textContent = isActive
+        ? ("Rendering " + (pct != null ? (pct + "%") : "…"))
+        : "Render";
+    }
+    var renderBtns = document.querySelectorAll('[data-action="render"], [data-action="render-all"], [data-action="render-force"]');
     renderBtns.forEach(function (btn) { btn.disabled = isActive; });
-    if (isActive) startPolling();
+    syncVideoRenderOverlay(job);
+    ensurePollingForJobs(state.reel);
+  }
+
+  function ensurePollingForJobs(reel) {
+    var rj = reel && reel.render_job;
+    var pj = reel && reel.publish_job;
+    if (isJobActive(rj) || isJobActive(pj)) startPolling();
     else stopPolling();
   }
 
   function startPolling() {
     if (state.poll) return;
-    state.poll = setInterval(refreshJob, 4000);
+    state.poll = setInterval(refreshJob, 1500);
   }
 
   function stopPolling() {
@@ -704,6 +909,7 @@
     } else {
       videoBox.textContent = "No final video yet.";
     }
+    syncVideoRenderOverlay(state.reel && state.reel.render_job);
 
     var voBox = $("voBox");
     clearDock(voBox);
@@ -781,7 +987,9 @@
     setVal("f_hook1", d.hook_line1);
     setVal("f_hook2", d.hook_line2);
     setVal("f_pub_mode", d.publish_mode || "render_only");
-    setVal("f_pub_platforms", d.publish_platforms || "youtube,facebook");
+    var defaultPub = (d.format === "long") ? "youtube,facebook" : "youtube,facebook,instagram,tiktok";
+    ensureOption($("f_pub_platforms"), d.publish_platforms || defaultPub);
+    setVal("f_pub_platforms", d.publish_platforms || defaultPub);
     setVal("f_script", d.script_text);
     setVal("f_thumb_prompt", d.thumb_prompt_text);
     setVal("f_post_prompt", d.post_prompt);
@@ -852,9 +1060,11 @@
       renderHeader(d);
       renderAssets(d.assets);
       updateJob(d.render_job);
+      updatePublishPanel(d, d.publish_job);
+      publishResults(d.publish_job && d.publish_job.results ? d.publish_job : null);
       await loadPlan();
       await loadReview();
-      if (d.render_job && d.render_job.status === "running") startPolling();
+      ensurePollingForJobs(d);
     } catch (e) {
       if (e.status === 401) {
         showLock(true);
@@ -867,11 +1077,14 @@
   async function refreshJob() {
     if (document.hidden) return;
     try {
-      var wasRunning = !!(state.reel && state.reel.render_job && state.reel.render_job.status === "running");
+      var wasRenderActive = isJobActive(state.reel && state.reel.render_job);
+      var wasPublishActive = isJobActive(state.reel && state.reel.publish_job);
+      var prevVideoSize = state.reel && state.reel.assets && state.reel.assets.video && state.reel.assets.video.size_bytes;
       var d = await fetchReel();
       state.reel = Object.assign({}, state.reel, {
         assets: d.assets,
         render_job: d.render_job,
+        publish_job: d.publish_job,
         status: d.status,
         format: d.format,
         youtube_url: d.youtube_url,
@@ -879,13 +1092,31 @@
         instagram_url: d.instagram_url,
         tiktok_url: d.tiktok_url
       });
-      renderAssets(d.assets);
-      updateJob(d.render_job);
-      updateStatus(d.status);
-      if (!d.render_job || d.render_job.status !== "running") {
-        stopPolling();
-        if (wasRunning) App.toast("Render " + jobLabel(d.render_job && d.render_job.status).toLowerCase(), "ok");
+      var newVideoSize = d.assets && d.assets.video && d.assets.video.size_bytes;
+      if (!isJobActive(d.render_job) || newVideoSize !== prevVideoSize) {
+        renderAssets(d.assets);
       }
+      updateJob(d.render_job);
+      updatePublishPanel(d, d.publish_job);
+      updateStatus(d.status);
+      if (!state.dirty) {
+        setVal("f_yt", d.youtube_url);
+        setVal("f_fb", d.facebook_url);
+        setVal("f_ig", d.instagram_url);
+        setVal("f_tt", d.tiktok_url);
+      }
+
+      if (wasRenderActive && !isJobActive(d.render_job)) {
+        var rSt = d.render_job && d.render_job.status;
+        App.toast("Render " + jobLabel(rSt).toLowerCase(), rSt === "error" ? "error" : "ok");
+        await loadPlan();
+      }
+      if (wasPublishActive && !isJobActive(d.publish_job)) {
+        publishResults(d.publish_job);
+        var pSt = d.publish_job && d.publish_job.status;
+        App.toast((d.publish_job && d.publish_job.message) || (pSt === "error" ? "Publish failed" : "Published"), pSt === "error" ? "error" : "ok");
+      }
+      ensurePollingForJobs(d);
     } catch (e) {
       if (e.status !== 401) stopPolling();
     }
@@ -897,6 +1128,7 @@
       state.reel = Object.assign({}, state.reel, {
         assets: d.assets,
         render_job: d.render_job,
+        publish_job: d.publish_job,
         status: d.status,
         format: d.format,
         youtube_url: d.youtube_url,
@@ -906,7 +1138,14 @@
       });
       renderAssets(d.assets);
       updateJob(d.render_job);
+      updatePublishPanel(d, d.publish_job);
       updateStatus(d.status);
+      if (!state.dirty) {
+        setVal("f_yt", d.youtube_url);
+        setVal("f_fb", d.facebook_url);
+        setVal("f_ig", d.instagram_url);
+        setVal("f_tt", d.tiktok_url);
+      }
       await loadPlan();
     } catch (e) {
       if (e.status !== 401) App.toast("Could not refresh the reel", "error");
@@ -1175,7 +1414,59 @@
         }
       }
     });
+    var wasPublishActive = isJobActive(state.reel && state.reel.publish_job);
+    var activeRender = (q.running || []).concat(q.queued || []).find(function (j) {
+      return j.reel_id === reelId && j.type === "render";
+    });
+    if (activeRender && state.reel) {
+      state.reel.render_job = Object.assign({}, state.reel.render_job || {}, {
+        status: activeRender.status,
+        job_id: activeRender.id,
+        progress: activeRender.progress,
+        stage: activeRender.stage,
+        rendered_frames: activeRender.rendered_frames,
+        total_frames: activeRender.total_frames,
+        eta_sec: activeRender.eta_sec,
+        message: activeRender.message,
+        position: activeRender.position
+      });
+      updateJob(state.reel.render_job);
+    }
+    var activePub = (q.running || []).concat(q.queued || []).find(function (j) {
+      return j.reel_id === reelId && String(j.type || "").indexOf("publish:") === 0;
+    });
+    if (activePub && state.reel) {
+      state.reel.publish_job = Object.assign({}, state.reel.publish_job || {}, {
+        status: activePub.status,
+        job_id: activePub.id,
+        progress: activePub.progress,
+        stage: activePub.stage,
+        message: activePub.message,
+        position: activePub.position,
+        extra: activePub.extra || {}
+      });
+      updatePublishPanel(state.reel, state.reel.publish_job);
+    } else if (wasPublishActive && state.reel) {
+      refreshJob();
+    }
   });
+
+  async function cancelRenderJob() {
+    var jid = state.reel && state.reel.render_job && state.reel.render_job.job_id;
+    if (!jid) return;
+    try {
+      var res = await App.apiFetch("/reels/api/queue/" + encodeURIComponent(jid) + "/cancel", { method: "POST" });
+      if (res.ok) {
+        App.toast("Render cancelled", "info");
+        await refreshDock();
+        if (App.refreshQueue) App.refreshQueue();
+      } else {
+        App.toast("Could not cancel render", "error");
+      }
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not cancel render", "error");
+    }
+  }
 
   async function renderReel(force, withMedia) {
     try {
@@ -1207,7 +1498,8 @@
       if (data.post_job && data.post_job.id) {
         state.pendingFlowJobs[data.post_job.id] = { kind: "post", msgEl: $("postGenMsg") };
       }
-      var rj = (data.reel && data.reel.render_job) || { status: data.status === "queued" ? "queued" : "running", message: "Queued for render…" };
+      var rj = (data.reel && data.reel.render_job) || { status: data.status === "queued" ? "queued" : "running", progress: 0, stage: "preparing", message: "Queued for render…" };
+      if (state.reel) state.reel.render_job = rj;
       App.toast(withMedia ? "Render + Cover + Post queued" : (rj.status === "queued" ? "Render queued" : "Render started"), "ok");
       updateJob(rj);
       startPolling();
@@ -1271,14 +1563,115 @@
     $("planDialog").showModal();
   }
 
+  var PLATFORM_DEFS = [
+    { key: "youtube", badge: "YT", name: "YouTube", field: "youtube_url" },
+    { key: "facebook", badge: "FB", name: "Facebook", field: "facebook_url" },
+    { key: "instagram", badge: "IG", name: "Instagram", field: "instagram_url" },
+    { key: "tiktok", badge: "TT", name: "TikTok", field: "tiktok_url" }
+  ];
+
+  function updatePublishPanel(reel, pubJob) {
+    reel = reel || state.reel || {};
+    pubJob = pubJob || reel.publish_job || { status: "idle", message: "" };
+    var fmt = reel.format || "reel";
+    var pubActive = isJobActive(pubJob);
+    var extra = pubJob.extra || {};
+    var currentPlat = extra.current_platform || pubJob.stage || "";
+    var liveResults = pubJob.results || extra.results || {};
+
+    if ($("menuPubAll")) {
+      $("menuPubAll").textContent = fmt === "long"
+        ? "Publish all (YT + FB)"
+        : "Publish all platforms (YT + FB + IG + TT)";
+    }
+    document.querySelectorAll('#publishMenu [data-plat-label]').forEach(function (btn) {
+      var pkey = btn.getAttribute("data-platform");
+      var baseLbl = btn.getAttribute("data-plat-label");
+      var def = PLATFORM_DEFS.find(function (x) { return x.key === pkey; });
+      var url = def ? reel[def.field] : "";
+      btn.textContent = "Publish " + baseLbl + (url ? " ✓" : "");
+      btn.disabled = pubActive;
+    });
+    if ($("menuPubAll")) $("menuPubAll").disabled = pubActive;
+    if ($("publishAllDockBtn")) $("publishAllDockBtn").disabled = pubActive;
+
+    var jobBox = $("publishJobBox");
+    if (jobBox) {
+      var showBox = pubActive || (pubJob.status === "error" && pubJob.message);
+      jobBox.hidden = !showBox;
+      if (showBox) {
+        if ($("publishJobSpin")) $("publishJobSpin").hidden = !pubActive;
+        var hasPct = typeof pubJob.progress === "number" && !isNaN(pubJob.progress);
+        var pct = hasPct ? Math.max(0, Math.min(100, Math.round(pubJob.progress))) : 0;
+        if ($("publishJobText")) $("publishJobText").textContent = pubJob.message || "Publishing…";
+        if ($("publishJobPct")) $("publishJobPct").textContent = pubJob.status === "error" ? "ERR" : (pct + "%");
+        applyBarFill($("publishJobFill"), pubJob.status, hasPct ? pct : null);
+      }
+    }
+
+    var listEl = $("publishPlatformsList");
+    if (!listEl) return;
+    listEl.replaceChildren();
+    PLATFORM_DEFS.forEach(function (def) {
+      var url = reel[def.field] || (liveResults[def.key] && liveResults[def.key].url) || "";
+      var platRes = liveResults[def.key] || null;
+      var isNow = pubActive && currentPlat === def.key;
+
+      var row = make("div", "pub-row" + (isNow ? " is-active" : ""));
+      var info = make("div", "pub-row__info");
+      var top = make("div", "pub-row__top");
+      top.appendChild(make("span", "pub-row__badge", def.badge));
+      top.appendChild(make("span", "pub-row__name", def.name));
+      info.appendChild(top);
+
+      var stateEl = make("div", "pub-row__state" + (url ? " is-ok" : (platRes && platRes.error ? " is-error" : "")));
+      if (isNow) {
+        var sp = make("span", "spin");
+        sp.setAttribute("aria-hidden", "true");
+        stateEl.appendChild(sp);
+        stateEl.appendChild(make("span", "", "Uploading…"));
+      } else if (platRes && platRes.error) {
+        stateEl.appendChild(make("span", "", String(platRes.error).slice(0, 72)));
+      } else if (url) {
+        stateEl.appendChild(make("span", "", "Published ·"));
+        var link = make("a", "", "Open ↗");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        stateEl.appendChild(link);
+      } else {
+        var idleTxt = (fmt === "long" && (def.key === "instagram" || def.key === "tiktok"))
+          ? "Optional for 16:9"
+          : "Not published";
+        stateEl.appendChild(make("span", "", idleTxt));
+      }
+      info.appendChild(stateEl);
+      row.appendChild(info);
+
+      var actions = make("div", "pub-row__actions");
+      var btn = make("button", "btn btn--sm" + (url ? " btn--ghost" : ""), url ? "Re-publish" : "Publish");
+      btn.type = "button";
+      btn.setAttribute("data-action", "publish-platform");
+      btn.setAttribute("data-platform", def.key);
+      btn.disabled = pubActive;
+      actions.appendChild(btn);
+      row.appendChild(actions);
+      listEl.appendChild(row);
+    });
+  }
+
   function publishResults(data) {
     var box = $("publishResults");
+    if (!box) return;
     box.replaceChildren();
+    if (!data) {
+      box.textContent = "No publish attempt in this session.";
+      return;
+    }
     var results = data.results || {};
     var entries = Object.entries(results);
-    if (data.youtube_url) entries.push(["youtube", { url: data.youtube_url }]);
     if (!entries.length) {
-      box.textContent = "Published. No platform URLs were returned.";
+      box.textContent = data.message || "Ready to publish.";
       return;
     }
     entries.forEach(function (entry) {
@@ -1299,45 +1692,92 @@
     });
   }
 
-  async function publish(kind) {
-    var isAll = kind === "all";
-    var ok = await App.confirm(
-      isAll ? "Publish this reel across the configured platforms?" : "Upload and publish this video publicly to YouTube?",
-      "Publish"
-    );
+  async function publishPlatform(target) {
+    closeMenus(null);
+    var reel = state.reel || {};
+    var fmt = reel.format || "reel";
+    var targets = [];
+    if (target === "all") {
+      targets = fmt === "long" ? ["youtube", "facebook"] : ["youtube", "facebook", "instagram", "tiktok"];
+    } else if (target === "selected") {
+      targets = ($("f_pub_platforms").value || "").split(",").map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    } else {
+      targets = [target];
+    }
+    if (!targets.length) {
+      App.toast("No target platforms selected", "error");
+      return;
+    }
+
+    var force = !!($("pubForceCheck") && $("pubForceCheck").checked);
+    var already = targets.filter(function (k) {
+      var def = PLATFORM_DEFS.find(function (x) { return x.key === k; });
+      return def && !!reel[def.field];
+    });
+    var missing = targets.filter(function (k) { return already.indexOf(k) < 0; });
+    var nameOf = function (k) {
+      var d = PLATFORM_DEFS.find(function (x) { return x.key === k; });
+      return d ? d.name : k;
+    };
+
+    var promptMsg = "";
+    if (targets.length === 1) {
+      var nm = nameOf(targets[0]);
+      if (already.length) {
+        force = true;
+        promptMsg = "This reel is already published on " + nm + ". Re-publish a new upload to " + nm + "?";
+      } else {
+        promptMsg = "Publish this reel publicly to " + nm + "?";
+      }
+    } else if (!missing.length && !force) {
+      force = true;
+      promptMsg = "All target platforms (" + targets.map(nameOf).join(", ") + ") already have URLs. Force re-publish to all of them?";
+    } else if (already.length && !force) {
+      promptMsg = "Publish to remaining platforms (" + missing.map(nameOf).join(", ") + ")? (" + already.map(nameOf).join(", ") + " already published — check 'Force re-publish' to overwrite.)";
+    } else {
+      promptMsg = "Publish this reel publicly to " + targets.map(nameOf).join(", ") + "?";
+    }
+
+    var ok = await App.confirm(promptMsg, "Publish");
     if (!ok) return;
-    var buttons = document.querySelectorAll('[data-action="publish-all"], [data-action="publish-youtube"]');
-    buttons.forEach(function (b) { b.disabled = true; });
-    $("publishResults").textContent = "Publishing…";
+
+    var url = "/reels/api/" + encodeURIComponent(reelId) + (targets.length === 1 ? ("/publish/" + encodeURIComponent(targets[0])) : "/publish/all");
+    var payload = targets.length === 1
+      ? { force: force, async: true }
+      : { platforms: targets, force: force, async: true };
+
+    if ($("publishResults")) $("publishResults").textContent = "Queuing publish job…";
     try {
-      var res = await App.apiFetch(
-        "/reels/api/" + encodeURIComponent(reelId) + (isAll ? "/publish/all" : "/publish/youtube"),
-        { method: "POST" }
-      );
+      var res = await App.apiFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
       var data = await res.json();
       if (!res.ok) {
-        $("publishResults").textContent = data.error || "Publish failed.";
+        if ($("publishResults")) $("publishResults").textContent = data.error || "Publish failed.";
         App.toast(data.error || "Publish failed", "error");
         return;
       }
-      publishResults(data);
-      App.toast("Published", "ok");
-      await refreshDock();
+      if (data.reel) {
+        state.reel = data.reel;
+        updatePublishPanel(data.reel, data.reel.publish_job);
+      }
+      App.toast("Publishing started (" + targets.map(nameOf).join(", ") + ")", "ok");
+      ensurePollingForJobs(state.reel);
+      if (App.refreshQueue) App.refreshQueue();
     } catch (e) {
       if (e.status !== 401) {
-        $("publishResults").textContent = "Publish failed.";
+        if ($("publishResults")) $("publishResults").textContent = "Publish failed.";
         App.toast("Publish failed", "error");
       }
-    } finally {
-      buttons.forEach(function (b) { b.disabled = false; });
     }
   }
 
-  function postFacebook() {
-    var text = [$("f_desc").value.trim(), $("f_hashtags").value.trim()].filter(Boolean).join("\n\n");
+  function copyCaption() {
+    var text = [$("f_title").value.trim(), $("f_desc").value.trim(), $("f_hashtags").value.trim()].filter(Boolean).join("\n\n");
     App.copy(text);
-    App.toast("Caption copied. Opening Facebook Reels…", "info");
-    window.open("https://www.facebook.com/reels/create/", "_blank", "noopener");
+    closeMenus(null);
   }
 
   async function deleteReel() {
@@ -1400,6 +1840,7 @@
         if (action === "generate-cover") { event.preventDefault(); generateFlowAsset("cover"); return; }
         if (action === "generate-post") { event.preventDefault(); generateFlowAsset("post"); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
+        if (action === "cancel-render") { event.preventDefault(); cancelRenderJob(); return; }
         if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }
         if (action === "upload-asset") {
           event.preventDefault();
@@ -1413,9 +1854,9 @@
           App.copy($("planPre").textContent || "");
           return;
         }
-        if (action === "publish-all") { event.preventDefault(); publish("all"); return; }
-        if (action === "publish-youtube") { event.preventDefault(); publish("youtube"); return; }
-        if (action === "post-facebook") { event.preventDefault(); postFacebook(); return; }
+        if (action === "publish-platform") { event.preventDefault(); publishPlatform(actionEl.getAttribute("data-platform") || "all"); return; }
+        if (action === "publish-selected") { event.preventDefault(); publishPlatform("selected"); return; }
+        if (action === "copy-caption") { event.preventDefault(); copyCaption(); return; }
         if (action === "delete-reel") { event.preventDefault(); deleteReel(); return; }
         if (action === "retry") { event.preventDefault(); loadReel(); return; }
       }

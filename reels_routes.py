@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import flow_media
 import job_queue
+import publish_all
 import rate_limit
 import reel_review
 import reels_session
@@ -171,6 +172,33 @@ def _derived_aspect(fmt: str) -> str:
     return "16:9" if fmt == "long" else "9:16"
 
 
+def _overlay_live_job(stored_job: Any) -> Dict[str, Any]:
+    base = dict(stored_job) if isinstance(stored_job, dict) else {"status": "idle", "message": ""}
+    st = base.get("status") or "idle"
+    jid = base.get("job_id")
+    if st in ("queued", "running") and jid:
+        qjob = job_queue.queue.get_job(str(jid))
+        if qjob:
+            qst = qjob.get("status") or st
+            if qst == "cancelled":
+                qst = "idle"
+            merged = {
+                **base,
+                "status": qst,
+                "message": qjob.get("message") or base.get("message") or "",
+                "position": qjob.get("position", 0),
+                "started_ts": qjob.get("started_ts") or base.get("started_ts") or 0.0,
+            }
+            for key in ("progress", "stage", "rendered_frames", "total_frames", "eta_sec"):
+                if qjob.get(key) is not None:
+                    merged[key] = qjob[key]
+            if qjob.get("extra"):
+                merged["extra"] = qjob["extra"]
+            return merged
+        return {"status": "idle", "message": ""}
+    return base
+
+
 def _load_meta(reel_id: str) -> Dict[str, Any]:
     rdir = _reel_dir(reel_id)
     mpath = _meta_path(reel_id)
@@ -206,6 +234,9 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         except Exception:
             pass
 
+    fmt_norm = _normalize_format(meta.get("format"))
+    default_pub_platforms = "youtube,facebook" if fmt_norm == "long" else "youtube,facebook,instagram,tiktok"
+
     return {
         "reel_id": reel_id,
         "title": meta.get("title") or parsed["title"],
@@ -227,16 +258,17 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "hook_line1": meta.get("hook_line1", ""),
         "hook_line2": meta.get("hook_line2", ""),
         "publish_mode": meta.get("publish_mode", "render_only"),
-        "publish_platforms": meta.get("publish_platforms", "youtube,facebook"),
+        "publish_platforms": meta.get("publish_platforms") or default_pub_platforms,
         "post_prompt": meta.get("post_prompt", ""),
         "art_style": meta.get("art_style", ""),
         "caption_style": meta.get("caption_style", "cairo_bottom_pop"),
         "audience_tone": meta.get("audience_tone", "curious-documentary"),
-        "format": _normalize_format(meta.get("format")),
-        "aspect_ratio": _derived_aspect(_normalize_format(meta.get("format"))),
+        "format": fmt_norm,
+        "aspect_ratio": _derived_aspect(fmt_norm),
         "created_at": meta.get("created_at") or _now_iso(),
         "updated_at": meta.get("updated_at") or _now_iso(),
-        "render_job": meta.get("render_job") or {"status": "idle", "message": ""},
+        "render_job": _overlay_live_job(meta.get("render_job")),
+        "publish_job": _overlay_live_job(meta.get("publish_job")),
         "assets": assets,
     }
 
@@ -495,7 +527,7 @@ async def api_create_reel(
     hook_line1: str = Form(""),
     hook_line2: str = Form(""),
     publish_mode: str = Form("render_only"),
-    publish_platforms: str = Form("youtube,facebook"),
+    publish_platforms: str = Form(""),
     scheduled_at: str = Form(""),
     force: bool = Form(False),
     vo_file: Optional[UploadFile] = File(None),
@@ -1167,7 +1199,8 @@ async def api_system_manifest():
             "get_reel_review": "GET /reels/api/{reel_id}/review",
             "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
             "generate_post": "POST /reels/api/{reel_id}/generate-post",
-            "publish_youtube": "POST /reels/api/{reel_id}/publish/youtube",
+            "publish_all": "POST /reels/api/{reel_id}/publish/all",
+            "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
             "list_templates": "GET /reels/api/templates",
             "catalog_categories": "GET /reels/api/catalog/categories",
             "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=",
@@ -1200,6 +1233,7 @@ async def api_system_manifest():
         "platforms": {
             "youtube": "@taaraf_eg",
             "facebook": "https://www.facebook.com/taaraf.eg/",
+            "instagram": "https://www.instagram.com/taaraf.eg/",
             "tiktok": "https://www.tiktok.com/@taaraf.eg",
         },
         "audio_protocol": {
@@ -1532,81 +1566,8 @@ async def api_serve_reel_file(reel_id: str, file_name: str):
     return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
 
 
-@router.post("/reels/api/{reel_id}/publish/youtube")
-async def api_publish_youtube(reel_id: str, request: Request):
-    limited = _rate_limited(request, "publish", 5)
-    if limited:
-        return limited
-    slug = _sanitize_reel_id(reel_id)
-    rdir = _reel_dir(slug)
-    meta = _load_meta(slug)
-    video_info = meta["assets"].get("video")
-    if not video_info:
-        return Response(content='{"error":"No final video (final.mp4) found for this reel"}', status_code=400, media_type="application/json")
-
-    mp4_path = os.path.join(rdir, video_info["name"])
-    thumb_info = meta["assets"].get("thumb")
-    thumb_path = os.path.join(rdir, thumb_info["name"]) if thumb_info else ""
-
-    title = (meta.get("title") or slug)[:95]
-    if "#shorts" not in title.lower():
-        title = f"{title[:87]} #Shorts"
-    desc = f"{meta.get('description', '')}\n\n{meta.get('hashtags', '#shorts #reels')}".strip()
-    tags = [t.lstrip("#") for t in (meta.get("hashtags") or "").split() if t.strip()] or ["shorts", "reels"]
-
-    payload = json.dumps({
-        "mp4": mp4_path,
-        "thumb": thumb_path,
-        "meta": {
-            "title": title,
-            "description": desc,
-            "tags": tags,
-            "privacy": "public",
-        },
-    })
-
-    cmd = [
-        YOUTUBE_PYTHON,
-        "-c",
-        (
-            "import sys, json; sys.path.insert(0, %r); sys.path.insert(0, %r); "
-            "import youtube_upload as youtube; "
-            "d = json.loads(sys.argv[1]); "
-            "res = youtube.upload_video(d['mp4'], d['meta'], d['thumb'] or None); "
-            "print(json.dumps(res))"
-        ) % (os.path.dirname(os.path.abspath(__file__)), YOUTUBE_SCRIPT_DIR),
-        payload,
-    ]
-
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await proc.communicate()
-        out_txt = stdout.decode("utf-8", errors="replace").strip()
-        err_txt = stderr.decode("utf-8", errors="replace").strip()
-        if proc.returncode != 0:
-            return Response(
-                content=json.dumps({"error": err_txt or out_txt or "YouTube upload failed"}),
-                status_code=500,
-                media_type="application/json",
-            )
-        last_line = out_txt.splitlines()[-1] if out_txt else "{}"
-        res = json.loads(last_line)
-        yt_url = res.get("url") or ""
-        if yt_url:
-            meta["youtube_url"] = yt_url
-            meta["status"] = "published"
-            meta = _save_meta(slug, meta)
-        return {"status": "ok", "youtube_url": yt_url, "reel": meta}
-    except Exception as e:
-        return Response(
-            content=json.dumps({"error": str(e)}),
-            status_code=500,
-            media_type="application/json",
-        )
+# Individual & unified publishing are served by /reels/api/{reel_id}/publish/all
+# and /reels/api/{reel_id}/publish/{platform} below.
 
 
 @router.get("/reels/api/{reel_id}/edit-plan")
@@ -1742,7 +1703,10 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
         cur["render_job"] = {
             "status": "running",
             "job_id": jid,
-            "message": f"Rendering via viedit at {_now_iso()}",
+            "progress": 0,
+            "stage": "preparing",
+            "started_ts": time.time(),
+            "message": f"Starting render at {_now_iso()}",
             **(
                 {
                     "review_verdict": review.get("verdict"),
@@ -1765,22 +1729,88 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
         }
         proc = await asyncio.create_subprocess_exec(
-            *shlex.split(VIEDIT_CLI), "render", proj_dir,
+            *shlex.split(VIEDIT_CLI), "render", proj_dir, "--json-progress",
             cwd=os.path.dirname(os.path.abspath(__file__)),
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=1024 * 1024,
         )
         job_queue.queue.attach_process(jid, proc)
+        stderr_task = asyncio.create_task(proc.stderr.read())
+        captured_stdout: List[str] = []
+        last_saved_stage = ""
+        last_saved_pct = -10
+        last_saved_ts = 0.0
+
         try:
-            stdout, stderr = await proc.communicate()
+            while True:
+                raw_line = await proc.stdout.readline()
+                if not raw_line:
+                    break
+                text = raw_line.decode("utf-8", errors="replace").strip()
+                if text.startswith("VIEDIT_PROGRESS:"):
+                    payload_str = text[len("VIEDIT_PROGRESS:"):].strip()
+                    try:
+                        detail = json.loads(payload_str)
+                        pct = max(0, min(100, int(detail.get("percent", 0))))
+                        stage = str(detail.get("stage") or "rendering")
+                        label = str(detail.get("label") or f"Rendering {pct}%…")
+                        rf = detail.get("renderedFrames")
+                        tf = detail.get("totalFrames")
+                        eta_ms = detail.get("etaMs")
+                        eta_sec = (
+                            round(eta_ms / 1000)
+                            if isinstance(eta_ms, (int, float)) and eta_ms >= 0
+                            else None
+                        )
+                        job_queue.queue.update_progress(
+                            jid,
+                            pct,
+                            message=label,
+                            stage=stage,
+                            rendered_frames=rf,
+                            total_frames=tf,
+                            eta_sec=eta_sec,
+                        )
+                        now_t = time.time()
+                        if (
+                            stage != last_saved_stage
+                            or pct == 100
+                            or (pct - last_saved_pct >= 5 and now_t - last_saved_ts >= 2.0)
+                        ):
+                            last_saved_stage = stage
+                            last_saved_pct = pct
+                            last_saved_ts = now_t
+                            cur = _load_meta(slug)
+                            rj = dict(cur.get("render_job") or {})
+                            rj.update({
+                                "status": "running",
+                                "job_id": jid,
+                                "progress": pct,
+                                "stage": stage,
+                                "message": label,
+                                "rendered_frames": rf,
+                                "total_frames": tf,
+                                "eta_sec": eta_sec,
+                            })
+                            cur["render_job"] = rj
+                            _save_meta(slug, cur)
+                    except Exception:
+                        pass
+                elif text:
+                    captured_stdout.append(text)
+
+            await proc.wait()
+            stderr = await stderr_task
         except asyncio.CancelledError:
             try:
                 proc.terminate()
             except Exception:
                 pass
+            stderr_task.cancel()
             cur = _load_meta(slug)
-            cur["render_job"] = {"status": "error", "job_id": jid, "message": "Cancelled by user"}
+            cur["render_job"] = {"status": "idle", "job_id": jid, "message": "Cancelled by user"}
             _save_meta(slug, cur)
             raise
         finally:
@@ -1792,17 +1822,19 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
             msg = f"Rendered at {_now_iso()}"
-            cur["render_job"] = {"status": "done", "job_id": jid, "message": msg}
+            cur["render_job"] = {
+                "status": "done",
+                "job_id": jid,
+                "progress": 100,
+                "stage": "done",
+                "message": msg,
+            }
             _save_meta(slug, cur)
             return msg
 
         stderr_txt = (stderr or b"").decode("utf-8", errors="replace").strip()
-        stdout_lines = [
-            line.split("\r")[-1].strip()
-            for line in (stdout or b"").decode("utf-8", errors="replace").splitlines()
-        ]
         stdout_txt = "\n".join(
-            line for line in stdout_lines if line and not line.startswith("Rendering:")
+            line for line in captured_stdout[-30:] if line and not line.startswith("Rendering:")
         ).strip()
         print(
             f"[render:{slug}] failed exit={proc.returncode} stderr={stderr_txt[-500:]!r} stdout={stdout_txt[-300:]!r}",
@@ -1834,7 +1866,9 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
         meta["render_job"] = {
             "status": qjob["status"],
             "job_id": qjob["id"],
-            "message": f"Queued (#{qjob['position']}) at {_now_iso()}" if qjob["position"] else f"Rendering via viedit at {_now_iso()}",
+            "progress": 0,
+            "stage": "queued" if qjob["position"] else "preparing",
+            "message": f"Queued (#{qjob['position']}) at {_now_iso()}" if qjob["position"] else f"Starting render at {_now_iso()}",
             **(
                 {
                     "review_verdict": review.get("verdict"),
@@ -2329,34 +2363,211 @@ async def api_generate_post(reel_id: str, request: Request):
         return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
 
 
-@router.post("/reels/api/{reel_id}/publish/all")
-async def api_publish_all(reel_id: str, request: Request):
-    """Unified multi-platform publish (YouTube + Facebook + Instagram) via publish_all.py."""
-    limited = _rate_limited(request, "publish", 5)
-    if limited:
-        return limited
+async def _publish_reel_impl(
+    reel_id: str,
+    platforms_arg: Optional[List[str]],
+    force: bool = False,
+    privacy: str = "public",
+    async_mode: bool = False,
+):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     if not os.path.isfile(os.path.join(rdir, "final.mp4")):
         return Response(
             content=json.dumps({"error": "No final.mp4 found. Render the video first."}),
             status_code=400,
             media_type="application/json",
         )
+    meta = _load_meta(slug)
+    try:
+        target_platforms = publish_all.normalize_platforms(platforms_arg, meta.get("format", "reel"))
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+    async def _run_publish_job(job: dict) -> str:
+        jid = job["id"]
+        job_queue.queue.update_progress(
+            jid,
+            0,
+            message=f"Publishing to {', '.join(target_platforms)}…",
+            stage=target_platforms[0],
+            extra={"platforms": target_platforms, "current_platform": target_platforms[0], "results": {}},
+        )
+
+        def _on_pub_progress(info: Dict[str, Any]) -> None:
+            job_queue.queue.update_progress(
+                jid,
+                int(info.get("percent", 0)),
+                message=str(info.get("message") or ""),
+                stage=str(info.get("current_platform") or ""),
+                extra={
+                    "platforms": info.get("platforms") or target_platforms,
+                    "current_platform": str(info.get("current_platform") or ""),
+                    "results": info.get("results") or {},
+                },
+            )
+
+        results = await asyncio.to_thread(
+            publish_all.publish_unified,
+            slug,
+            target_platforms,
+            privacy,
+            force,
+            _on_pub_progress,
+        )
+        ok_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("url") and not v.get("skipped"))
+        skip_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("skipped"))
+        err_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("error"))
+        parts = []
+        if ok_count:
+            parts.append(f"{ok_count} published")
+        if skip_count:
+            parts.append(f"{skip_count} skipped")
+        if err_count:
+            parts.append(f"{err_count} failed")
+        summary_msg = ", ".join(parts) or "Publish complete"
+        all_failed = bool(err_count and ok_count == 0 and skip_count == 0)
+
+        cur = _load_meta(slug)
+        cur["publish_job"] = {
+            "status": "error" if all_failed else "done",
+            "job_id": jid,
+            "progress": 100,
+            "platforms": target_platforms,
+            "results": results,
+            "message": summary_msg,
+        }
+        _save_meta(slug, cur)
+        if all_failed:
+            first_err = next(
+                (str(v.get("error")) for v in results.values() if isinstance(v, dict) and v.get("error")),
+                summary_msg,
+            )
+            raise RuntimeError(first_err)
+        return summary_msg
+
+    def _on_cancel_publish(job: dict) -> None:
+        cur = _load_meta(slug)
+        if cur.get("publish_job", {}).get("status") in ("queued", "running"):
+            cur["publish_job"] = {"status": "idle", "message": "Publish cancelled"}
+            _save_meta(slug, cur)
+
+    enq = job_queue.queue.enqueue(
+        lane="publish",
+        job_type=f"publish:{','.join(target_platforms)}",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_publish_job,
+        on_cancel=_on_cancel_publish,
+    )
+    qjob = enq["job"]
+    if not enq["deduplicated"]:
+        meta["publish_job"] = {
+            "status": qjob["status"],
+            "job_id": qjob["id"],
+            "progress": 0,
+            "platforms": target_platforms,
+            "message": (
+                f"Queued (#{qjob['position']}) for {', '.join(target_platforms)}"
+                if qjob["position"]
+                else f"Publishing to {', '.join(target_platforms)}…"
+            ),
+        }
+        _save_meta(slug, meta)
+
+    if async_mode:
+        return {
+            "status": "started" if qjob["status"] == "running" else "queued",
+            "deduplicated": enq["deduplicated"],
+            "job": qjob,
+            "platforms": target_platforms,
+            "reel": _load_meta(slug),
+        }
+
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=600.0)
+    updated_meta = _load_meta(slug)
+    results = (updated_meta.get("publish_job") or {}).get("results") or {}
+    if not results and isinstance(done_job, dict):
+        results = (done_job.get("extra") or {}).get("results") or {}
+
+    has_errors = any(isinstance(v, dict) and v.get("error") for v in results.values())
+    any_ok = any(isinstance(v, dict) and (v.get("url") or v.get("skipped")) for v in results.values())
+    resp_payload = {
+        "status": "ok" if not has_errors else ("partial" if any_ok else "error"),
+        "platforms": target_platforms,
+        "results": results,
+        "youtube_url": updated_meta.get("youtube_url", ""),
+        "facebook_url": updated_meta.get("facebook_url", ""),
+        "instagram_url": updated_meta.get("instagram_url", ""),
+        "tiktok_url": updated_meta.get("tiktok_url", ""),
+        "reel": updated_meta,
+    }
+    if has_errors and not any_ok:
+        err_text = (
+            next((str(v.get("error")) for v in results.values() if isinstance(v, dict) and v.get("error")), "")
+            or (done_job.get("message") if isinstance(done_job, dict) else "")
+            or "Publish failed"
+        )
+        return Response(
+            content=json.dumps({**resp_payload, "error": err_text}, ensure_ascii=False),
+            status_code=502,
+            media_type="application/json",
+        )
+    return resp_payload
+
+
+@router.post("/reels/api/{reel_id}/publish/all")
+async def api_publish_all(reel_id: str, request: Request):
+    """Unified multi-platform publish (YouTube + Facebook + Instagram + TikTok) via publish_all.py."""
+    limited = _rate_limited(request, "publish", 20)
+    if limited:
+        return limited
     platforms = None
     force = False
+    privacy = "public"
+    async_mode = False
     try:
         body = await request.json()
         if isinstance(body, dict):
             if isinstance(body.get("platforms"), list) and body["platforms"]:
                 platforms = [str(x).strip().lower() for x in body["platforms"] if str(x).strip()]
+            elif isinstance(body.get("platforms"), str) and body["platforms"].strip():
+                platforms = [x.strip().lower() for x in body["platforms"].split(",") if x.strip()]
             force = bool(body.get("force", False))
+            privacy = str(body.get("privacy") or "public").strip() or "public"
+            async_mode = bool(body.get("async", False))
     except Exception:
         pass
+    return await _publish_reel_impl(reel_id, platforms, force=force, privacy=privacy, async_mode=async_mode)
 
-    import publish_all
-    results = await asyncio.to_thread(publish_all.publish_unified, slug, platforms, "public", force)
-    return {"status": "ok", "results": results, "reel": _load_meta(slug)}
+
+@router.post("/reels/api/{reel_id}/publish/{platform}")
+async def api_publish_platform(reel_id: str, platform: str, request: Request):
+    """Publish a reel to a single platform: youtube, facebook, instagram, or tiktok."""
+    limited = _rate_limited(request, "publish", 20)
+    if limited:
+        return limited
+    plat = str(platform or "").strip().lower()
+    if plat not in ("youtube", "facebook", "instagram", "tiktok", "yt", "fb", "ig", "tt"):
+        return Response(
+            content=json.dumps({"error": "Unsupported platform. Use all, youtube, facebook, instagram, or tiktok."}),
+            status_code=400,
+            media_type="application/json",
+        )
+    force = False
+    privacy = "public"
+    async_mode = False
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            force = bool(body.get("force", False))
+            privacy = str(body.get("privacy") or "public").strip() or "public"
+            async_mode = bool(body.get("async", False))
+    except Exception:
+        pass
+    return await _publish_reel_impl(reel_id, [plat], force=force, privacy=privacy, async_mode=async_mode)
 
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------
@@ -2568,6 +2779,24 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "publish_reel",
+        "description": "Publish rendered final.mp4 to all platforms (YouTube, Facebook, Instagram, TikTok) or selected platforms.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "platforms": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["youtube", "facebook", "instagram", "tiktok"]},
+                    "description": "Optional list of platforms (default: all 4 for reel, youtube+facebook for long)",
+                },
+                "force": {"type": "boolean", "description": "Re-publish even if a URL already exists"},
+                "async": {"type": "boolean", "description": "Run asynchronously via queue (default true)"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "review_reel",
         "description": (
             "Run the deterministic pre-render review (0 tokens) on a reel. Returns a structured verdict "
@@ -2764,6 +2993,20 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         if review_mode not in ("require", "skip"):
             raise ValueError("review must be 'require' or 'skip'")
         return await _render_reel_impl(args["reel_id"], review_mode, bool(args.get("force", False)))
+    if name == "publish_reel":
+        _mcp_require(args, "reel_id")
+        raw_p = args.get("platforms")
+        plist = None
+        if isinstance(raw_p, list) and raw_p:
+            plist = [str(x).strip().lower() for x in raw_p if str(x).strip()]
+        elif isinstance(raw_p, str) and raw_p.strip() and raw_p.strip().lower() != "all":
+            plist = [x.strip().lower() for x in raw_p.split(",") if x.strip()]
+        return await _publish_reel_impl(
+            args["reel_id"],
+            plist,
+            force=bool(args.get("force", False)),
+            async_mode=bool(args.get("async", True)),
+        )
     if name == "review_reel":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(

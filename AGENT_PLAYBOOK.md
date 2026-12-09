@@ -204,13 +204,13 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 - **Modular Snippet Catalog (`1,135+` scenes across 89 categories):** Always call `GET /reels/api/{reel_id}/audio-timing` to align beats to real speech windows, search snippets semantically in Arabic or English via `GET /reels/api/catalog/search` (MCP `search_snippets`), pull full prop schemas via `GET /reels/api/catalog/snippets/{ids}?theme=paper-3d-motion` (MCP `get_snippet_recipe`), place Remotion snippets directly in `snippets[]`, and render Stickman-Studio / Motion-Copy / WebGL VFX via `POST /reels/api/{reel_id}/scenes/render` (MCP `render_procedural_scene`).
 - **Caption templates (`caption_templates`):** `cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif` (Amiri + crimson highlight), `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`, and `none`.
 - **Cover & post prompt templates (`cover_prompt_templates`):** includes **`tarot-parchment`** (9:16 colored ink & watercolor tarot card on `#EADBC0` parchment for `paper-3d-motion`) and **`tarot-post-16x9`**, triggerable from the reel detail page or `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` (Google Flow over CDP `9223`).
-- **Background Queue (`GET /reels/api/queue`):** both `render` and `flow` (`generate-cover`/`generate-post`) run sequentially in independent FIFO lanes (`job_queue.py`). Inspect active tasks or cancel any queued/running job via `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`), or from the global Queue modal on every Studio page.
+- **Background Queue (`GET /reels/api/queue`):** `render`, `flow` (`generate-cover`/`generate-post`), and `publish` run sequentially in independent FIFO lanes (`job_queue.py`) with real-time `progress` (`0–100`), `stage`, and shared Chrome CDP `:9223` locking. Inspect active tasks or cancel any queued/running job via `POST /reels/api/queue/{job_id}/cancel` (or MCP `get_queue` / `cancel_job`), or from the global Queue modal on every Studio page.
 
 ## 8. Publishing & Scheduling Rules (NO BULK UPLOAD)
-- **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time.
+- **Single-video only:** Never use bulk upload. Upload/publish/schedule one video at a time via `POST /reels/api/{reel_id}/publish/all`, individual routes `POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}`, or MCP `publish_reel`.
 - **Metadata completeness:** Always include Arabic title, full description, hashtags, and `thumb.jpg` (where supported).
-- **YouTube (`@taaraf_eg`):** Use `youtube_upload.py` (`credentials/yt_token.json`) or the open YouTube Studio tab via CDP `9223`.
-- **Facebook (`https://www.facebook.com/taaraf.eg/`):** Use the open Facebook tab via CDP `9223` (`facebook.com/reels/create/`).
-- **TikTok (`https://www.tiktok.com/@taaraf.eg`):** Use the open TikTok tab via CDP `9223` (`tiktok.com/tiktokstudio/upload`), single-video upload/schedule only (for `format == "reel"`).
+- **YouTube (`@taaraf_eg`):** Use `youtube_upload.py` (`credentials/yt_token.json`).
+- **Facebook & Instagram (`https://www.facebook.com/taaraf.eg/`, `instagram.com/taaraf.eg`):** `meta_upload.py` Graph API (with automatic `appsecret_proof` when configured) and automatic Chrome CDP `9223` fallback (`facebook.com/reels/create/` and `instagram.com` New post).
+- **TikTok (`https://www.tiktok.com/@taaraf.eg`):** Chrome CDP `9223` (`tiktok.com/tiktokstudio/upload`), single-video upload/schedule only (for `format == "reel"`).
 - **Sync Reels Studio immediately after:**
-  `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`, `tiktok_url`.
+  `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`, `instagram_url`, `tiktok_url`.

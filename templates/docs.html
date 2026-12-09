@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
-  <script src="/reels/ui/app.js?v=2026-12-07"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
   <style>
     .docs-head {
       display: flex; justify-content: space-between; align-items: flex-end;
@@ -154,7 +154,7 @@
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/scenes/render</code></td><td data-label="Purpose">Render Stickman-Studio, Motion-Copy, WebGL VFX, or HTML HyperFrame scenes into the project.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Read <code>work/edit_plan.json</code> from the Viedit project.</td></tr>
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Upload or replace the plan (JSON body or multipart <code>file</code>).</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Start a background Viedit render. Poll the reel to watch <code>render_job</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Start a background Viedit render. Poll the reel (<code>render_job.progress</code>, <code>render_job.stage</code>) or <code>/reels/api/queue</code>.</td></tr>
               </tbody>
             </table>
           </div>
@@ -166,8 +166,8 @@
             <table>
               <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
               <tbody>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/youtube</code></td><td data-label="Purpose">Upload to YouTube and save <code>youtube_url</code>.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/all</code></td><td data-label="Purpose">Unified publish across the configured platforms. Optional JSON <code>{"platforms":[...],"force":true}</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/all</code></td><td data-label="Purpose">Unified publish across all platforms (YouTube + Facebook + Instagram + TikTok on 9:16; YouTube + Facebook on 16:9). Optional JSON <code>{"platforms":[...],"force":true,"async":true}</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/publish/{platform}</code></td><td data-label="Purpose">Publish to a single platform: <code>youtube</code>, <code>facebook</code>, <code>instagram</code>, or <code>tiktok</code> (aliases <code>yt|fb|ig|tt</code>). Optional JSON <code>{"force":true,"async":true}</code>.</td></tr>
               </tbody>
             </table>
           </div>
@@ -259,8 +259,8 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
           <li><strong>Single video at a time.</strong> Do not use bulk upload.</li>
           <li><strong>Metadata completeness:</strong> include an Arabic title, full description, hashtags, and the cover where the platform supports it.</li>
           <li><strong>YouTube:</strong> <code>youtube_upload.py</code> with the OAuth token in <code>credentials/yt_token.json</code>.</li>
-          <li><strong>Facebook and Instagram:</strong> Meta Graph API via <code>meta_upload.py</code>; Instagram stages the MP4 under <code>/var/www/html/uploads</code>.</li>
-          <li><strong>TikTok:</strong> API when configured, otherwise the Chrome CDP <code>9223</code> Studio upload.</li>
+          <li><strong>Facebook and Instagram:</strong> Meta Graph API via <code>meta_upload.py</code> (with automatic HMAC-SHA256 <code>appsecret_proof</code> when <code>app_secret</code> / <code>META_APP_SECRET</code> is set), with automatic Chrome CDP <code>9223</code> fallback when Graph API rejects or lacks tokens.</li>
+          <li><strong>TikTok:</strong> Chrome CDP <code>9223</code> TikTok Studio upload.</li>
           <li><strong>Audience:</strong> verify the post is public before submitting. Never bypass login, 2FA, or CAPTCHA challenges.</li>
           <li><strong>Sync back:</strong> write the returned URLs and status to the reel with <code>PUT /reels/api/{reel_id}</code>.</li>
         </ul>
@@ -320,7 +320,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>inspect_reel_audio</code>, <code>render_procedural_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_post</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>render_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>inspect_reel_audio</code>, <code>render_procedural_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_post</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>render_reel</code>, <code>publish_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
 
         <h3>API key clients</h3>

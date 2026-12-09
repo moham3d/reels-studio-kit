@@ -49,9 +49,30 @@ function resolveBrollPath(
   throw new Error(`B-roll asset not found: ${assetRef}`);
 }
 
+export type RenderStage =
+  | "preparing"
+  | "hyperframes"
+  | "bundling"
+  | "composing"
+  | "rendering"
+  | "muxing"
+  | "done";
+
+export interface RenderProgressDetail {
+  overallProgress: number;
+  percent: number;
+  stage: RenderStage;
+  label: string;
+  renderedFrames?: number;
+  encodedFrames?: number;
+  totalFrames?: number;
+  etaMs?: number | null;
+}
+
 export interface RenderProjectOptions {
   outputPath?: string;
   onProgress?: (progress: number) => void;
+  onDetailedProgress?: (detail: RenderProgressDetail) => void;
 }
 
 async function startLocalMediaServer(
@@ -256,6 +277,27 @@ export async function renderProject(
   const plan = await loadEditPlan(projectDir);
   await fs.promises.mkdir(paths.outputDir, { recursive: true });
 
+  let maxProgress = 0;
+  const emitProgress = (
+    stage: RenderStage,
+    rawOverall: number,
+    label: string,
+    extra?: Partial<RenderProgressDetail>
+  ) => {
+    const clamped = Math.min(1, Math.max(maxProgress, rawOverall));
+    maxProgress = clamped;
+    const percent = Math.round(clamped * 100);
+    options?.onDetailedProgress?.({
+      overallProgress: clamped,
+      percent,
+      stage,
+      label,
+      ...extra,
+    });
+  };
+
+  emitProgress("preparing", 0.02, "Preparing clips, audio & SFX…");
+
   // 1. Resolve and optionally normalize raw takes
   const resolvedClips: Record<string, string> = {};
   for (const cut of plan.cuts) {
@@ -284,6 +326,13 @@ export async function renderProject(
   }
 
   // 3. Render any HyperFrames scenes that haven't been rendered yet
+  const unrenderedHyperframes = plan.hyperframes.filter((hf) => {
+    if (hf.renderedPath && fs.existsSync(hf.renderedPath)) return false;
+    const defaultWebm = path.join(paths.overlaysDir, `${hf.sceneId}.webm`);
+    if (fs.existsSync(defaultWebm)) return false;
+    return true;
+  });
+  let unrenderedIdx = 0;
   const resolvedHyperframes: Record<string, string> = {};
   for (const hf of plan.hyperframes) {
     if (hf.renderedPath && fs.existsSync(hf.renderedPath)) {
@@ -295,6 +344,14 @@ export async function renderProject(
       resolvedHyperframes[hf.sceneId] = defaultWebm;
       continue;
     }
+    const totalUnrendered = Math.max(1, unrenderedHyperframes.length);
+    const frac = unrenderedIdx / totalUnrendered;
+    emitProgress(
+      "hyperframes",
+      0.03 + frac * 0.07,
+      `Rendering overlay scene ${unrenderedIdx + 1}/${totalUnrendered} (${hf.sceneId})…`
+    );
+    unrenderedIdx += 1;
     const rendered = await renderHyperframeScene(projectDir, hf.sceneId, {
       htmlPath: hf.htmlPath,
     });
@@ -411,8 +468,22 @@ export async function renderProject(
   }
 
   // 4. Bundle & render with Remotion
+  emitProgress("bundling", 0.1, "Bundling Remotion composition…");
   const entryPoint = resolveRemotionEntry();
-  const serveUrl = await bundle({ entryPoint });
+  const serveUrl = await bundle({
+    entryPoint,
+    onProgress: (bundlePct) => {
+      const frac = Math.min(
+        1,
+        Math.max(0, bundlePct > 1 ? bundlePct / 100 : bundlePct)
+      );
+      emitProgress(
+        "bundling",
+        0.1 + frac * 0.12,
+        `Bundling Remotion studio (${Math.round(frac * 100)}%)…`
+      );
+    },
+  });
 
   const clipServer = await startLocalMediaServer(resolvedClips);
   const brollServer = await startLocalMediaServer(resolvedBrolls);
@@ -458,12 +529,20 @@ export async function renderProject(
   const chromiumOptions = gpu.hasGpu ? { gl: "angle" as const } : undefined;
 
   try {
+    emitProgress("composing", 0.24, "Loading composition & fonts…");
     const composition = await selectComposition({
       serveUrl,
       id: "VieditMain",
       inputProps,
       browserExecutable,
       ...(chromiumOptions ? { chromiumOptions } : {}),
+    });
+    const totalFrames = composition.durationInFrames;
+    emitProgress("rendering", 0.25, `Starting render (${totalFrames} frames)…`, {
+      renderedFrames: 0,
+      encodedFrames: 0,
+      totalFrames,
+      etaMs: null,
     });
 
     const outputPath = options?.outputPath
@@ -483,9 +562,40 @@ export async function renderProject(
       ...(gpu.hasNvenc
         ? { hardwareAcceleration: "if-possible" as const }
         : {}),
-      onProgress: ({ progress }) => {
+      onProgress: ({
+        progress,
+        renderedFrames,
+        encodedFrames,
+        stitchStage,
+        renderEstimatedTime,
+      }) => {
         options?.onProgress?.(progress);
+        const p = Math.min(1, Math.max(0, progress || 0));
+        const overall = 0.25 + p * 0.74;
+        const stage: RenderStage =
+          stitchStage === "muxing" ? "muxing" : "rendering";
+        const label =
+          stage === "muxing"
+            ? `Muxing final MP4 (${encodedFrames}/${totalFrames} frames)…`
+            : `Rendering frame ${renderedFrames}/${totalFrames}…`;
+        emitProgress(stage, overall, label, {
+          renderedFrames,
+          encodedFrames,
+          totalFrames,
+          etaMs:
+            typeof renderEstimatedTime === "number" &&
+            Number.isFinite(renderEstimatedTime)
+              ? Math.max(0, Math.round(renderEstimatedTime))
+              : null,
+        });
       },
+    });
+
+    emitProgress("done", 1, "Render complete (100%)", {
+      renderedFrames: totalFrames,
+      encodedFrames: totalFrames,
+      totalFrames,
+      etaMs: 0,
     });
 
     return { outputPath, plan };

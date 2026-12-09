@@ -10,6 +10,7 @@ terminating active render subprocesses).
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import threading
@@ -24,6 +25,19 @@ QUEUE_PATH = os.path.abspath(
 )
 MAX_RECENT = 25
 
+cdp_lock = threading.Lock()
+
+
+@asynccontextmanager
+async def acquire_cdp_lock():
+    """Acquire shared Chrome CDP (:9223) lock without blocking the event loop."""
+    while not cdp_lock.acquire(blocking=False):
+        await asyncio.sleep(0.4)
+    try:
+        yield
+    finally:
+        cdp_lock.release()
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -35,13 +49,14 @@ class DualLaneQueue:
         self._lock = threading.RLock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._order: List[str] = []  # chronological job IDs
-        self._lanes: Dict[str, List[str]] = {"render": [], "flow": []}
-        self._workers: Dict[str, Optional[asyncio.Task]] = {"render": None, "flow": None}
+        self._lanes: Dict[str, List[str]] = {"render": [], "flow": [], "publish": []}
+        self._workers: Dict[str, Optional[asyncio.Task]] = {"render": None, "flow": None, "publish": None}
         self._runners: Dict[str, Callable[[Dict[str, Any]], Awaitable[Optional[str]]]] = {}
         self._on_cancels: Dict[str, Callable[[Dict[str, Any]], None]] = {}
         self._procs: Dict[str, Any] = {}  # job_id -> asyncio.subprocess.Process
         self._active_tasks: Dict[str, asyncio.Task] = {}  # job_id -> running coroutine task
         self._events: Dict[str, asyncio.Event] = {}
+        self._last_persist_ts: float = 0.0
         self._load_recovered()
 
     def _load_recovered(self) -> None:
@@ -94,6 +109,12 @@ class DualLaneQueue:
             "title": job.get("title", ""),
             "status": job.get("status", "queued"),
             "message": job.get("message", ""),
+            "progress": job.get("progress"),
+            "stage": job.get("stage", ""),
+            "rendered_frames": job.get("rendered_frames"),
+            "total_frames": job.get("total_frames"),
+            "eta_sec": job.get("eta_sec"),
+            "extra": dict(job.get("extra") or {}),
             "position": pos,
             "created_at": job.get("created_at", ""),
             "started_at": job.get("started_at", ""),
@@ -121,6 +142,45 @@ class DualLaneQueue:
             if job and job.get("status") in ("queued", "running"):
                 job["message"] = message
                 self._persist()
+
+    def update_progress(
+        self,
+        job_id: str,
+        progress: Optional[int],
+        message: str = "",
+        stage: str = "",
+        rendered_frames: Optional[int] = None,
+        total_frames: Optional[int] = None,
+        eta_sec: Optional[int] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or job.get("status") not in ("queued", "running"):
+                return
+            prev_stage = job.get("stage", "")
+            if progress is not None:
+                job["progress"] = max(0, min(100, int(progress)))
+            if stage:
+                job["stage"] = stage
+            if message:
+                job["message"] = message
+            if rendered_frames is not None:
+                job["rendered_frames"] = rendered_frames
+            if total_frames is not None:
+                job["total_frames"] = total_frames
+            if eta_sec is not None:
+                job["eta_sec"] = eta_sec
+            if isinstance(extra, dict) and extra:
+                cur_extra = dict(job.get("extra") or {})
+                cur_extra.update(extra)
+                job["extra"] = cur_extra
+
+            now = time.time()
+            stage_changed = bool(stage and stage != prev_stage)
+            if stage_changed or job.get("progress") in (0, 100) or (now - self._last_persist_ts >= 2.0):
+                self._persist()
+                self._last_persist_ts = now
 
     def enqueue(
         self,
@@ -156,6 +216,12 @@ class DualLaneQueue:
                 "title": title or reel_id,
                 "status": "queued",
                 "message": f"Queued in {lane} lane",
+                "progress": None,
+                "stage": "",
+                "rendered_frames": None,
+                "total_frames": None,
+                "eta_sec": None,
+                "extra": {},
                 "created_at": _now_iso(),
                 "started_at": "",
                 "finished_at": "",
@@ -210,6 +276,10 @@ class DualLaneQueue:
                         job["started_at"] = _now_iso()
                         job["started_ts"] = time.time()
                         job["message"] = "Running…"
+                        if job.get("progress") is None and lane in ("render", "publish"):
+                            job["progress"] = 0
+                        if not job.get("stage"):
+                            job["stage"] = "preparing" if lane == "render" else "running"
                         runner = self._runners.get(jid)
                         job_snapshot = dict(job)
                         self._persist()
@@ -226,6 +296,8 @@ class DualLaneQueue:
                     cur = self._jobs.get(jid)
                     if cur and cur.get("status") != "cancelled":
                         cur["status"] = "done"
+                        cur["progress"] = 100
+                        cur["stage"] = "done"
                         cur["message"] = msg or "Done"
                         cur["finished_at"] = _now_iso()
             except asyncio.CancelledError:

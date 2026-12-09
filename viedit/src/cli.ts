@@ -425,17 +425,43 @@ program
   .command("render <projectDir>")
   .description("Render the final video using Remotion + HyperFrames overlays")
   .option("--out <path>", "Custom output MP4 path")
-  .action(async (projectDir: string, opts: { out?: string }) => {
-    const res = await renderProject(projectDir, {
-      outputPath: opts.out,
-      onProgress: (p) => {
-        const pct = Math.round(p * 100);
-        process.stdout.write(`\rRendering: ${pct}%`);
-      },
-    });
-    process.stdout.write("\n");
-    console.log(`Rendered video: ${res.outputPath}`);
-  });
+  .option("--json-progress", "Emit newline-delimited VIEDIT_PROGRESS JSON lines", false)
+  .action(
+    async (
+      projectDir: string,
+      opts: { out?: string; jsonProgress: boolean }
+    ) => {
+      let lastEmittedPct = -1;
+      let lastEmittedStage = "";
+      const res = await renderProject(projectDir, {
+        outputPath: opts.out,
+        onProgress: opts.jsonProgress
+          ? undefined
+          : (p) => {
+              const pct = Math.round(p * 100);
+              process.stdout.write(`\rRendering: ${pct}%`);
+            },
+        onDetailedProgress: opts.jsonProgress
+          ? (detail) => {
+              if (
+                detail.percent !== lastEmittedPct ||
+                detail.stage !== lastEmittedStage
+              ) {
+                lastEmittedPct = detail.percent;
+                lastEmittedStage = detail.stage;
+                process.stdout.write(
+                  `VIEDIT_PROGRESS:${JSON.stringify(detail)}\n`
+                );
+              }
+            }
+          : undefined,
+      });
+      if (!opts.jsonProgress) {
+        process.stdout.write("\n");
+      }
+      console.log(`Rendered video: ${res.outputPath}`);
+    }
+  );
 
 program
   .command("elevenlabs-voices")

@@ -69,7 +69,7 @@ Each reel is a folder at `REELS_DATA_DIR/<slug>/` (default `./data/reels`) conta
 ### Rendering path
 
 1. `POST /reels/api/{id}/edit-plan` validates that the body is a JSON object and writes `data/viedit_projects/{id}/work/edit_plan.json` (keeping `edit_plan.prev.json`).
-2. `POST /reels/api/{id}/render` sets `render_job.status=running`, spawns `shlex.split(VIEDIT_CLI) render <projectDir>` as a background asyncio task, then copies the output to `data/reels/{id}/final.mp4` and sets `status=rendered`.
+2. `POST /reels/api/{id}/render` sets `render_job.status=running`, spawns `shlex.split(VIEDIT_CLI) render <projectDir> --json-progress` as a background asyncio task streaming `VIEDIT_PROGRESS` percentage/stage/frame/ETA updates into `job_queue` + `metadata.json`, then copies the output to `data/reels/{id}/final.mp4` and sets `status=rendered`.
 3. `viedit` resolves aspect presets, captions, overlays, **1,081+ modular Remotion snippets (`snippets[]` via `viedit/src/remotion/snippets/` + `SnippetStageAdapter.tsx`)**, SFX, and audio mastering (`amix` with `normalize=0`) from the edit plan (`viedit/src/types.ts` is the Zod source of truth; `viedit/src/render.ts` does the Remotion render).
 4. Procedural Python/WebGL visuals come from `libraries/stickman_studio/` + `stickman_bridge.py` (25 templates, 59 poses, 18 style packs incl. `parchment_ink`), `motion_copy`, and `vfx_webgl` via `POST /reels/api/{id}/scenes/render`. Semantic catalog (`1,135+` entries) lives in `catalog/agent-catalog.json` served by `snippet_catalog.py`.
 
@@ -93,7 +93,7 @@ The consumer Gemini app (and other OAuth-only MCP clients) cannot use static API
 - **Review** (`reel_review.py`): `POST/GET /reels/api/{reel_id}/review` and MCP `review_reel` run zero-token deterministic checks returning structured `reason_codes` (`AUDIO_OUT_OF_SYNC`, `BGM_NOT_IN_PLAN`, `BGM_FILE_MISSING`, `BGM_OUT_OF_SYNC`, `MISSING_HYPERFRAMES`, `MISSING_BROLLS`, `VISUAL_GAP_TOO_LONG` > 7s VO speech-span gap, plus metadata/assets/captions/video/cover/publishing). Results are saved to `data/reels/<slug>/review.json` (0600). `style_override` in `edit_plan.json` downgrades style/gap checks to `warn` and logs in `review.json` / `render_job`. The render gate defaults to `review: "require"`; `needs_changes` returns **409** with `reason_codes`.
 - **Templates (`TEMPLATES_CATALOG`, `CAPTION_TEMPLATES`, `COVER_PROMPT_TEMPLATES`):** 2 core brand templates — `paper-3d-motion` (Paper-Cut 2.5D layered SVG/HyperFrames over parchment `#EADBC0`) and `flow-cinematic` (Google Flow `brolls[]` + Ken Burns/Veo) — plus 6 caption presets (`cairo_bottom_pop`, `editorial_inline_no_box`, `paper_tarot_serif`, `science_clean_shadow`, `neon_high_impact`, `boxed_documentary`) and 5 cover/post prompt presets including `tarot-parchment` & `tarot-post-16x9`.
 - **Flow Cover & Post (`flow_media.py`):** `POST /reels/api/{reel_id}/generate-cover` and `POST /reels/api/{reel_id}/generate-post` drive Google Flow over Chrome CDP (`127.0.0.1:9223`) directly from `reel_detail.html`, saving `cover_bg.jpg` + `thumb.jpg` and `post.jpg` (stopping cleanly with `409` if sign-in/CAPTCHA is needed).
-- **Dual-Lane Queue (`job_queue.py`):** sequential `render` and `flow` FIFO lanes (`data/queue.json`, `0600`) with `GET /reels/api/queue`, `POST /reels/api/queue/{job_id}/cancel` (terminates active subprocesses/tasks), `POST /reels/api/queue/clear`, and a global Queue status indicator + dialog in `templates/ui/shell.html`.
+- **Multi-Lane Queue (`job_queue.py`):** sequential `render`, `flow`, and `publish` FIFO lanes (`data/queue.json`, `0600`, plus shared `cdp_lock` for `127.0.0.1:9223`) with live percentage/stage tracking, `GET /reels/api/queue`, `POST /reels/api/queue/{job_id}/cancel` (terminates active subprocesses/tasks), `POST /reels/api/queue/clear`, and a global Queue status indicator + dialog in `templates/ui/shell.html`.
 - *(Removed: `ai_providers.py`, `audio_settings.py`, `copy_motion.py`, `/reels/settings`, and `/reels/copy-motion` to eliminate in-system AI token burn and privacy risks.)*
 
 ### Studio UI (`templates/` + `/reels/ui/*`)
@@ -126,8 +126,8 @@ Rules:
 ### Publishing
 
 - `youtube_upload.py` — OAuth2 with `credentials/yt_token.json`, resumable upload.
-- `meta_upload.py` — Facebook Page Reels/videos/photos and Instagram Reels via Graph API v21. Instagram requires staging the MP4 under `/var/www/html/uploads` so Meta can fetch it from `https://digitexc.com/uploads`.
-- `publish_all.py` — unified publisher used by `POST /reels/api/{id}/publish/all`; skips platforms that already have a URL unless `force=true`; TikTok goes through Chrome CDP `127.0.0.1:9223`.
+- `meta_upload.py` — Facebook Page Reels/videos/photos and Instagram Reels via Graph API v21 (with automatic HMAC-SHA256 `appsecret_proof` when `app_secret` or `META_APP_SECRET` is configured). Instagram Graph API stages the MP4 under `/var/www/html/uploads` so Meta can fetch it from `https://digitexc.com/uploads`.
+- `publish_all.py` — unified publisher used by `POST /reels/api/{id}/publish/all` (YouTube + Facebook + Instagram + TikTok on 9:16; YouTube + Facebook on 16:9), `POST /reels/api/{id}/publish/{youtube|facebook|instagram|tiktok}`, and MCP `publish_reel`; skips platforms that already have a URL unless `force=true`, persists each platform URL incrementally, and falls back to Chrome CDP `127.0.0.1:9223` automatically for Facebook/Instagram when Graph API fails or tokens are missing.
 - Browser automation must attach to the existing Chrome over CDP (`127.0.0.1:9223`) and reuse tabs — never launch a new browser or close existing tabs. Logins/2FA/CAPTCHA are completed by the user over VNC.
 
 ### Content pipeline (per reel)

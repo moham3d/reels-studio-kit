@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
-  <script src="/reels/ui/app.js?v=2026-12-07"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
   <style>
     .view { display: flex; flex-direction: column; }
     .gallery-grid { display: grid; gap: 14px; }
@@ -148,6 +148,7 @@
           <option value="">All platforms</option>
           <option value="yt">On YouTube</option>
           <option value="fb">On Facebook</option>
+          <option value="ig">On Instagram</option>
           <option value="tt">On TikTok</option>
           <option value="none">Not published</option>
         </select>
@@ -372,10 +373,13 @@
           <div class="field">
             <label for="c_pub_platforms">Target platforms</label>
             <select class="select" id="c_pub_platforms">
+              <option value="youtube,facebook,instagram,tiktok">All platforms (YouTube + Facebook + Instagram + TikTok)</option>
+              <option value="youtube,facebook,instagram">YouTube + Facebook + Instagram</option>
               <option value="youtube,facebook,tiktok">YouTube + Facebook + TikTok</option>
               <option value="youtube,facebook">YouTube + Facebook</option>
               <option value="youtube">YouTube only</option>
               <option value="facebook">Facebook only</option>
+              <option value="instagram">Instagram only</option>
               <option value="tiktok">TikTok only</option>
             </select>
           </div>
@@ -418,6 +422,8 @@
     templates: [],
     bgm: [],
     fonts: [],
+    queueByReel: {},
+    hadActiveQueue: false,
     loaded: { templates: false, bgm: false, fonts: false }
   };
   var searchTimer = null;
@@ -618,8 +624,9 @@
       if (state.template && reel.template_id !== state.template) return false;
       if (state.platform === "yt" && !reel.youtube_url) return false;
       if (state.platform === "fb" && !reel.facebook_url) return false;
+      if (state.platform === "ig" && !reel.instagram_url) return false;
       if (state.platform === "tt" && !reel.tiktok_url) return false;
-      if (state.platform === "none" && (reel.youtube_url || reel.facebook_url || reel.tiktok_url)) return false;
+      if (state.platform === "none" && (reel.youtube_url || reel.facebook_url || reel.instagram_url || reel.tiktok_url)) return false;
       if (q) {
         var hay = [reel.reel_id, reel.title, reel.category].join(" ").toLowerCase();
         if (hay.indexOf(q) < 0) return false;
@@ -647,6 +654,7 @@
     link.href = "/reels/" + encodeURIComponent(reel.reel_id);
     link.title = reel.title || reel.reel_id;
     link.dataset.status = reel.status || "draft";
+    link.dataset.reelId = reel.reel_id;
     if (index < 12) {
       link.classList.add("is-reveal");
       link.style.setProperty("--i", String(index));
@@ -674,6 +682,10 @@
       empty.style.position = "absolute";
       empty.style.inset = "0";
       thumb.appendChild(empty);
+    }
+    var liveRender = (state.queueByReel && state.queueByReel[reel.reel_id]) || reel.render_job;
+    if (liveRender && (liveRender.status === "running" || liveRender.status === "queued")) {
+      thumb.appendChild(buildCardProgress(liveRender));
     }
     link.appendChild(thumb);
 
@@ -716,6 +728,7 @@
     var platforms = make("span", "frame__platforms");
     if (reel.youtube_url) platforms.appendChild(make("span", "", "YT"));
     if (reel.facebook_url) platforms.appendChild(make("span", "", "FB"));
+    if (reel.instagram_url) platforms.appendChild(make("span", "", "IG"));
     if (reel.tiktok_url) platforms.appendChild(make("span", "", "TT"));
     if (!platforms.childNodes.length) platforms.appendChild(make("span", "muted", "—"));
     foot.appendChild(platforms);
@@ -1140,6 +1153,47 @@
       }
     }
   }
+
+  function buildCardProgress(job) {
+    var box = make("div", "frame-progress");
+    var top = make("div", "frame-progress__top");
+    var hasPct = typeof job.progress === "number" && !isNaN(job.progress);
+    var pct = hasPct ? Math.max(0, Math.min(100, Math.round(job.progress))) : null;
+    var left = make("span", "", job.status === "queued" ? ("Queue #" + (job.position || 1)) : (String(job.type || "render").indexOf("publish") === 0 ? "Publishing" : "Rendering"));
+    top.appendChild(left);
+    top.appendChild(make("span", "", pct != null ? (pct + "%") : "…"));
+    box.appendChild(top);
+    var track = make("div", "progress-track progress-track--thin");
+    var fill = make("div", "progress-fill" + (job.status === "running" ? (pct != null ? " is-active" : " is-indeterminate") : " is-indeterminate"));
+    if (pct != null) fill.style.width = pct + "%";
+    track.appendChild(fill);
+    box.appendChild(track);
+    return box;
+  }
+
+  window.addEventListener("studio:queue-update", function (ev) {
+    var q = ev.detail || {};
+    var active = (q.running || []).concat(q.queued || []);
+    var map = {};
+    active.forEach(function (job) {
+      if (!job.reel_id) return;
+      if (!map[job.reel_id] || job.type === "render") map[job.reel_id] = job;
+    });
+    state.queueByReel = map;
+    document.querySelectorAll("#reelsGrid .frame[data-reel-id]").forEach(function (card) {
+      var rid = card.getAttribute("data-reel-id");
+      var thumb = card.querySelector(".frame__thumb");
+      if (!thumb) return;
+      var old = thumb.querySelector(".frame-progress");
+      if (old) old.remove();
+      if (map[rid]) thumb.appendChild(buildCardProgress(map[rid]));
+    });
+    var hasActive = active.length > 0;
+    if (state.hadActiveQueue && !hasActive && App.getKey()) {
+      loadReels();
+    }
+    state.hadActiveQueue = hasActive;
+  });
 
   function resetFilters() {
     state.status = "all";

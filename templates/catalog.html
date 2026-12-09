@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-07">
-  <script src="/reels/ui/app.js?v=2026-12-07"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
   <style>
     .cat-head {
       display: flex; justify-content: space-between; align-items: flex-end;
@@ -135,14 +135,17 @@
   async function init() {
     if (!App.getKey()) return;
     try {
-      const data = await App.apiFetch("/reels/api/catalog/categories");
-      qs("#catTotal").textContent = `· ${data.total_snippets} snippets across ${data.categories.length} categories`;
-      currentCategories = data.categories || [];
+      const resp = await App.apiFetch("/reels/api/catalog/categories");
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Failed to load catalog categories");
+      const cats = data.categories || [];
+      qs("#catTotal").textContent = `· ${data.total_snippets || 0} snippets across ${cats.length} categories`;
+      currentCategories = cats;
       renderLibPills(data.libraries || {});
       populateCategories();
       await runSearch();
     } catch (err) {
-      qs("#resultsGrid").innerHTML = `<div class="muted">${App.escapeHtml(err.message)}</div>`;
+      qs("#resultsGrid").innerHTML = `<div class="muted">${App.esc(err.message)}</div>`;
     }
   }
 
@@ -169,7 +172,7 @@
     const prev = sel.value;
     const filtered = activeLib ? currentCategories.filter(c => c.library === activeLib) : currentCategories;
     sel.innerHTML = `<option value="">All categories (${filtered.length})</option>` +
-      filtered.map(c => `<option value="${App.escapeHtml(c.category)}">${App.escapeHtml(c.category)} (${c.count})</option>`).join("");
+      filtered.map(c => `<option value="${App.esc(c.category)}">${App.esc(c.category)} (${c.count})</option>`).join("");
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
   }
 
@@ -178,31 +181,34 @@
     const cat = qs("#categorySelect").value;
     const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&library=${encodeURIComponent(activeLib)}&limit=60`;
     try {
-      const res = await App.apiFetch(url);
-      qs("#matchStats").textContent = `Showing ${res.returned} of ${res.total_matches} matching snippets` +
+      const resp = await App.apiFetch(url);
+      const res = await resp.json();
+      if (!resp.ok) throw new Error(res.error || "Search failed");
+      const items = res.results || [];
+      qs("#matchStats").textContent = `Showing ${res.returned ?? items.length} of ${res.total_matches ?? items.length} matching snippets` +
         (res.expanded_terms?.length ? ` · terms: ${res.expanded_terms.slice(0, 8).join(", ")}` : "");
       const grid = qs("#resultsGrid");
-      if (!res.results.length) {
+      if (!items.length) {
         grid.innerHTML = `<div class="muted">No snippets matched this query.</div>`;
         return;
       }
-      grid.innerHTML = res.results.map(item => `
+      grid.innerHTML = items.map(item => `
         <article class="snip-card">
           <div class="snip-top">
             <div>
-              <div class="snip-title">${App.escapeHtml(item.title)}</div>
-              <div class="snip-id">${App.escapeHtml(item.id)}</div>
+              <div class="snip-title">${App.esc(item.title)}</div>
+              <div class="snip-id">${App.esc(item.id)}</div>
             </div>
           </div>
           <div class="snip-meta">
-            <span class="snip-badge">${App.escapeHtml(item.library)}</span>
-            <span class="snip-badge">${App.escapeHtml(item.category)}</span>
-            <span class="snip-badge">${App.escapeHtml(item.render_mode)}</span>
+            <span class="snip-badge">${App.esc(item.library)}</span>
+            <span class="snip-badge">${App.esc(item.category)}</span>
+            <span class="snip-badge">${App.esc(item.render_mode)}</span>
           </div>
-          <p class="snip-desc">${App.escapeHtml(item.description || item.visual_role || "")}</p>
-          <div class="snip-meta">Props: ${App.escapeHtml((item.modifiable_props || []).slice(0, 5).join(", ") || "defaults")}</div>
+          <p class="snip-desc">${App.esc(item.description || item.visual_role || "")}</p>
+          <div class="snip-meta">Props: ${App.esc((item.modifiable_props || []).slice(0, 5).join(", ") || "defaults")}</div>
           <div class="snip-foot">
-            <button type="button" class="btn btn--sm" data-recipe="${App.escapeHtml(item.id)}">View JSON Recipe</button>
+            <button type="button" class="btn btn--sm" data-recipe="${App.esc(item.id)}">View JSON Recipe</button>
           </div>
         </article>
       `).join("");
@@ -217,7 +223,9 @@
   async function openRecipe(id) {
     const theme = qs("#themeSelect").value;
     try {
-      const res = await App.apiFetch(`/reels/api/catalog/snippets/${encodeURIComponent(id)}?theme=${encodeURIComponent(theme)}`);
+      const resp = await App.apiFetch(`/reels/api/catalog/snippets/${encodeURIComponent(id)}?theme=${encodeURIComponent(theme)}`);
+      const res = await resp.json();
+      if (!resp.ok) throw new Error(res.error || "Failed to load recipe");
       const rec = res.recipes?.[0];
       if (!rec) return;
       qs("#recipeTitle").textContent = rec.title;
@@ -242,7 +250,7 @@
       await navigator.clipboard.writeText(qs("#recipeJson").textContent);
       App.toast("Recipe copied");
     });
-    window.addEventListener("app:auth-changed", init);
+    App.onAuthChange((key) => { if (key) init(); });
     if (App.getKey()) init();
   });
 })();

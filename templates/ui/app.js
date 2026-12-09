@@ -411,9 +411,15 @@
     if (pill && pillText) {
       if (active > 0) {
         var head = running[0] || queued[0];
-        var actionWord = head.type === "render" ? "Rendering" : (head.type === "cover" ? "Flow Cover" : "Flow Post");
+        var jtype = String(head.type || "");
+        var actionWord = jtype === "render"
+          ? "Rendering"
+          : (jtype.indexOf("publish") === 0 ? "Publishing" : (jtype === "cover" ? "Flow Cover" : "Flow Post"));
+        var pctSuffix = (head.status === "running" && typeof head.progress === "number")
+          ? (" · " + head.progress + "%")
+          : "";
         var extra = active > 1 ? (" (+" + (active - 1) + " queued)") : "";
-        pillText.textContent = actionWord + ": " + head.reel_id + extra;
+        pillText.textContent = actionWord + ": " + head.reel_id + pctSuffix + extra;
         pill.hidden = false;
       } else {
         pill.hidden = true;
@@ -441,6 +447,12 @@
         var left = document.createElement("div");
         var tline = document.createElement("div");
         tline.className = "queue-item__title";
+        if (job.status === "running") {
+          var sp = document.createElement("span");
+          sp.className = "spin";
+          sp.setAttribute("aria-hidden", "true");
+          tline.appendChild(sp);
+        }
         var badge = document.createElement("span");
         badge.className = "queue-badge queue-badge--" + (job.status || "queued");
         badge.textContent = (job.type || "job").toUpperCase() + (job.position ? (" #" + job.position) : (" · " + job.status));
@@ -455,6 +467,28 @@
         meta.className = "queue-item__meta";
         meta.textContent = job.message || job.status;
         left.appendChild(meta);
+
+        if (job.status === "running" || typeof job.progress === "number") {
+          var prow = document.createElement("div");
+          prow.className = "queue-progress-row";
+          var track = document.createElement("div");
+          track.className = "progress-track progress-track--thin";
+          var fill = document.createElement("div");
+          var hasPct = typeof job.progress === "number";
+          fill.className = "progress-fill" +
+            (job.status === "running" ? (hasPct ? " is-active" : " is-indeterminate") : "") +
+            (job.status === "done" ? " is-done" : "") +
+            (job.status === "error" || job.status === "cancelled" ? " is-error" : "");
+          if (hasPct) fill.style.width = Math.max(0, Math.min(100, job.progress)) + "%";
+          track.appendChild(fill);
+          prow.appendChild(track);
+          var pctEl = document.createElement("span");
+          pctEl.className = "render-pct render-pct--sm" + (job.status === "done" ? " is-done" : "");
+          pctEl.textContent = hasPct ? (job.progress + "%") : "…";
+          prow.appendChild(pctEl);
+          left.appendChild(prow);
+        }
+
         row.appendChild(left);
 
         if (cancellable) {
