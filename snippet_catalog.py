@@ -4,34 +4,39 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Set
 
 SKIA_SNIPPETS: List[Dict[str, Any]] = [
-    {"id": "core-bar-chart", "name": "Bar Chart", "category": "charts", "library": "core", "aspect": "both"},
-    {"id": "core-donut-chart", "name": "Donut Chart", "category": "charts", "library": "core", "aspect": "both"},
-    {"id": "core-explainer-flow", "name": "Explainer Flow", "category": "diagrams", "library": "core", "aspect": "both"},
-    {"id": "core-funnel-chart", "name": "Funnel Chart", "category": "charts", "library": "core", "aspect": "both"},
-    {"id": "core-progress-steps", "name": "Progress Steps", "category": "lists", "library": "core", "aspect": "both"},
-    {"id": "core-quote-highlight", "name": "Quote Highlight", "category": "quotes", "library": "core", "aspect": "both"},
-    {"id": "core-stat-counter", "name": "Stat Counter", "category": "stats", "library": "core", "aspect": "both"},
-    {"id": "core-timeline-era", "name": "Timeline Era", "category": "timelines", "library": "core", "aspect": "both"},
-    {"id": "dataviz-donut-kpi", "name": "Donut KPI", "category": "charts", "library": "dataviz", "aspect": "both"},
-    {"id": "rve-animated-list", "name": "Animated List", "category": "lists", "library": "rve", "aspect": "both"},
-    {"id": "rve-animated-text", "name": "Animated Text", "category": "titles", "library": "rve", "aspect": "both"},
-    {"id": "rve-bokeh-circles", "name": "Bokeh Circles", "category": "backgrounds", "library": "rve", "aspect": "both"},
-    {"id": "rve-chapter-title", "name": "Chapter Title", "category": "titles", "library": "rve", "aspect": "both"},
-    {"id": "rve-chart-animation", "name": "Chart Animation", "category": "charts", "library": "rve", "aspect": "both"},
-    {"id": "rve-circular-progress", "name": "Circular Progress", "category": "stats", "library": "rve", "aspect": "both"},
-    {"id": "rve-comparison-chart", "name": "Comparison Chart", "category": "charts", "library": "rve", "aspect": "both"},
-    {"id": "rve-donut-chart", "name": "Donut Chart (RVE)", "category": "charts", "library": "rve", "aspect": "both"},
-    {"id": "rve-end-card", "name": "End Card CTA", "category": "outros", "library": "rve", "aspect": "both"},
-    {"id": "rve-grid-pulse", "name": "Grid Pulse", "category": "backgrounds", "library": "rve", "aspect": "both"},
-    {"id": "rve-progress-steps", "name": "Progress Steps (RVE)", "category": "lists", "library": "rve", "aspect": "both"},
-    {"id": "rve-quote-card", "name": "Quote Card", "category": "quotes", "library": "rve", "aspect": "both"},
-    {"id": "rve-sound-wave", "name": "Sound Wave", "category": "audio", "library": "rve", "aspect": "both"},
-    {"id": "rve-stat-counter", "name": "Stat Counter (RVE)", "category": "stats", "library": "rve", "aspect": "both"},
-    {"id": "rve-timeline-era", "name": "Timeline Era (RVE)", "category": "timelines", "library": "rve", "aspect": "both"},
-    {"id": "stories-interactive-emoji-slider", "name": "Emoji Slider", "category": "interactive", "library": "stories", "aspect": "both"},
+    {"id": "core-bar-chart", "title": "Bar Chart", "category": "charts", "library": "core", "description": "Staggered vertical bar chart with animated counts.", "modifiable_props": ["title", "items", "value"]},
+    {"id": "core-donut-chart", "title": "Donut Chart", "category": "charts", "library": "core", "description": "Animated arc donut chart with centered metric.", "modifiable_props": ["title", "value", "suffix"]},
+    {"id": "core-explainer-flow", "title": "Explainer Flow", "category": "diagrams", "library": "core", "description": "Sequential node flow diagram with directional arrows.", "modifiable_props": ["title", "items"]},
+    {"id": "core-funnel-chart", "title": "Funnel Chart", "category": "charts", "library": "core", "description": "Stepped conversion/drop-off funnel bars.", "modifiable_props": ["title", "items"]},
+    {"id": "core-progress-steps", "title": "Progress Steps", "category": "lists", "library": "core", "description": "Numbered action cards sliding in with stagger.", "modifiable_props": ["title", "items"]},
+    {"id": "core-quote-highlight", "title": "Quote Highlight", "category": "quotes", "library": "core", "description": "Glass quote card with highlighted key insight.", "modifiable_props": ["kicker", "quote"]},
+    {"id": "core-stat-counter", "title": "Stat Counter", "category": "stats", "library": "core", "description": "EaseOutExpo animated numeric counter card.", "modifiable_props": ["kicker", "value", "suffix", "title"]},
+    {"id": "core-timeline-era", "title": "Timeline Era", "category": "timelines", "library": "core", "description": "Milestone timeline with growing progress track.", "modifiable_props": ["title", "items"]},
+    {"id": "dataviz-donut-kpi", "title": "Donut KPI", "category": "charts", "library": "dataviz", "description": "High-contrast KPI donut ring with label.", "modifiable_props": ["title", "value", "suffix"]},
+    {"id": "rve-animated-list", "title": "Animated List", "category": "lists", "library": "rve", "description": "Staggered glowing bullet list.", "modifiable_props": ["kicker", "title", "items"]},
+    {"id": "rve-animated-text", "title": "Animated Text", "category": "titles", "library": "rve", "description": "RTL-aware kinetic headline reveal.", "modifiable_props": ["kicker", "title", "subtitle"]},
+    {"id": "rve-bokeh-circles", "title": "Bokeh Circles", "category": "backgrounds", "library": "rve", "description": "Ambient glowing cyan bokeh backdrop.", "modifiable_props": ["title"]},
+    {"id": "rve-chapter-title", "title": "Chapter Title", "category": "titles", "library": "rve", "description": "Section divider with kicker and subtitle.", "modifiable_props": ["kicker", "title", "subtitle"]},
+    {"id": "rve-chart-animation", "title": "Chart Animation", "category": "charts", "library": "rve", "description": "Animated multi-bar data comparison.", "modifiable_props": ["title", "items"]},
+    {"id": "rve-circular-progress", "title": "Circular Progress", "category": "stats", "library": "rve", "description": "Circular progress gauge with percentage.", "modifiable_props": ["title", "value", "suffix"]},
+    {"id": "rve-comparison-chart", "title": "Comparison Chart", "category": "charts", "library": "rve", "description": "Side-by-side 2-card contrast (e.g. Fe vs Cu).", "modifiable_props": ["title", "leftLabel", "leftValue", "rightLabel", "rightValue"]},
+    {"id": "rve-donut-chart", "title": "Donut Chart (RVE)", "category": "charts", "library": "rve", "description": "Segmented donut visualization.", "modifiable_props": ["title", "value"]},
+    {"id": "rve-end-card", "title": "End Card CTA", "category": "outros", "library": "rve", "description": "Channel handle + comment/follow CTA card.", "modifiable_props": ["title", "subtitle"]},
+    {"id": "rve-grid-pulse", "title": "Grid Pulse", "category": "backgrounds", "library": "rve", "description": "Pulsing dark-navy technical grid backdrop.", "modifiable_props": ["title"]},
+    {"id": "rve-progress-steps", "title": "Progress Steps (RVE)", "category": "lists", "library": "rve", "description": "Numbered step cards with cyan accents.", "modifiable_props": ["title", "items"]},
+    {"id": "rve-quote-card", "title": "Quote Card", "category": "quotes", "library": "rve", "description": "Editorial quote card with clean border.", "modifiable_props": ["kicker", "quote"]},
+    {"id": "rve-sound-wave", "title": "Sound Wave", "category": "audio", "library": "rve", "description": "Animated audio spectrum bars.", "modifiable_props": ["title"]},
+    {"id": "rve-stat-counter", "title": "Stat Counter (RVE)", "category": "stats", "library": "rve", "description": "Big animated stat counter with subtitle.", "modifiable_props": ["kicker", "value", "suffix", "title"]},
+    {"id": "rve-timeline-era", "title": "Timeline Era (RVE)", "category": "timelines", "library": "rve", "description": "Vertical milestone progression.", "modifiable_props": ["title", "items"]},
+    {"id": "stories-interactive-emoji-slider", "title": "Emoji Slider", "category": "interactive", "library": "stories", "description": "Interactive-style reaction slider card.", "modifiable_props": ["title", "emoji"]},
 ]
 
 for _s in SKIA_SNIPPETS:
+    _s["name"] = _s["title"]
+    _s["render_mode"] = "skia"
+    _s["aspect"] = "both"
+    _s["aspect_class"] = "responsive"
+    _s["native_resolution"] = "1080x1920"
     _s["preview_url"] = f"/reels/templates-assets/skia-{_s['id']}.png"
     _s["engine"] = "skia"
 
@@ -54,7 +59,7 @@ def find_unsupported_snippets(snippets: List[Dict[str, Any]]) -> List[str]:
 def engine_guidance() -> str:
     return (
         "Only the 25 Skia-supported snippets are available. "
-        "Call GET /reels/api/snippets to list them."
+        "Call GET /reels/api/catalog/search to list them."
     )
 
 
@@ -98,14 +103,21 @@ def search_snippets(
         items = [s for s in items if s["category"].lower() == c]
     if q:
         ql = q.strip().lower()
-        items = [s for s in items if ql in s["id"].lower() or ql in s["name"].lower()]
+        items = [
+            s for s in items
+            if ql in s["id"].lower() or ql in s["title"].lower() or ql in s["description"].lower()
+        ]
     total = len(items)
+    sliced = items[offset : offset + limit]
     return {
         "total": total,
+        "total_matches": total,
+        "returned": len(sliced),
         "offset": offset,
         "limit": limit,
-        "items": items[offset : offset + limit],
-        "snippets": items[offset : offset + limit],
+        "results": sliced,
+        "items": sliced,
+        "snippets": sliced,
     }
 
 
@@ -115,13 +127,15 @@ def get_snippet_recipes(
     aspect: str = "9:16",
 ) -> Dict[str, Any]:
     recipes = []
+    not_found = []
     for sid in ids or []:
         s = _BY_ID.get(sid)
         if not s:
+            not_found.append(sid)
             continue
         recipes.append({
             "snippetId": s["id"],
-            "name": s["name"],
+            "title": s["title"],
             "category": s["category"],
             "preview_url": s["preview_url"],
             "brand_theme": brand_theme,
@@ -133,4 +147,4 @@ def get_snippet_recipes(
                 "props": {"title": "عنوان المشهد", "subtitle": "وصف قصير"},
             },
         })
-    return {"recipes": recipes, "count": len(recipes)}
+    return {"recipes": recipes, "count": len(recipes), "not_found": not_found}

@@ -203,6 +203,7 @@
       }
       grid.innerHTML = items.map(item => `
         <article class="snip-card">
+          ${item.preview_url ? `<img src="${App.esc(item.preview_url)}" alt="${App.esc(item.title)}" loading="lazy" style="width:100%;aspect-ratio:9/16;max-height:260px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#02060D;" />` : ""}
           <div class="snip-top">
             <div>
               <div class="snip-title">${App.esc(item.title)}</div>
