@@ -10,6 +10,8 @@ Manages per-reel folders under /media/data/uploads/reels/{reel_id}/:
 """
 
 import asyncio
+import base64
+import binascii
 import json
 import mimetypes
 import os
@@ -56,6 +58,8 @@ YOUTUBE_PYTHON = os.environ.get("YOUTUBE_PYTHON", os.sys.executable if hasattr(o
 VOICE_EXTS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".opus"}
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_IMAGE_UPLOAD_MB = max(1, int(os.environ.get("REELS_MAX_IMAGE_UPLOAD_MB", "10") or "10"))
+MAX_IMAGE_UPLOAD_BYTES = MAX_IMAGE_UPLOAD_MB * 1024 * 1024
 
 MAX_UPLOAD_MB = int(os.environ.get("REELS_MAX_UPLOAD_MB", "500"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
@@ -899,6 +903,14 @@ SERVER_CAPABILITIES = {
             "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
         ],
     },
+    "mcp_image_upload": {
+        "tools": ["upload_reel_thumb", "upload_reel_post"],
+        "input": "image_base64 (raw base64 or data:image/...;base64,...)",
+        "formats": ["image/jpeg", "image/png", "image/webp"],
+        "max_mb": MAX_IMAGE_UPLOAD_MB,
+        "max_mb_env": "REELS_MAX_IMAGE_UPLOAD_MB",
+        "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=thumb|post",
+    },
     "snippet_catalog_endpoints": {
         "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 1135),
         "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
@@ -1287,6 +1299,7 @@ async def api_system_manifest():
         "version": "2.2",
         "docs_ui": "/reels/docs",
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
+        "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
         "endpoints": {
             "list_reels": "GET /reels/api/list",
             "create_reel": "POST /reels/api/create",
@@ -1575,7 +1588,7 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
 @router.post("/reels/api/{reel_id}/upload")
 async def api_upload_reel_asset(
     reel_id: str,
-    kind: str = Form(...),  # vo | script | thumb_prompt | thumb | video
+    kind: str = Form(...),  # vo | script | thumb_prompt | thumb | post | video
     file: UploadFile = File(...),
     force: bool = Form(False),
 ):
@@ -2932,6 +2945,32 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "upload_reel_thumb",
+        "description": f"Upload an existing thumbnail image as thumb.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=thumb.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "image_base64": {"type": "string", "description": "Base64-encoded JPEG/PNG/WebP bytes, optionally a data URI"},
+                "mime_type": {"type": "string", "description": "Optional MIME hint (image/jpeg, image/png, image/webp); magic bytes are authoritative"},
+            },
+            "required": ["reel_id", "image_base64"],
+        },
+    },
+    {
+        "name": "upload_reel_post",
+        "description": f"Upload an existing post image as post.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=post.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "image_base64": {"type": "string", "description": "Base64-encoded JPEG/PNG/WebP bytes, optionally a data URI"},
+                "mime_type": {"type": "string", "description": "Optional MIME hint (image/jpeg, image/png, image/webp); magic bytes are authoritative"},
+            },
+            "required": ["reel_id", "image_base64"],
+        },
+    },
+    {
         "name": "render_reel",
         "description": (
             "Run the pre-render review (default) and trigger a background Viedit render. "
@@ -3069,6 +3108,74 @@ def _mcp_create_reel(args: dict) -> dict:
     return {"status": "ok", "reel_id": slug, "page_url": f"/reels/{slug}", "reel": saved}
 
 
+def _sniff_image_ext(data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return ""
+
+
+def _decode_mcp_image(image_base64: str) -> Tuple[bytes, str]:
+    text = str(image_base64 or "").strip()
+    if text.startswith("data:"):
+        try:
+            header, text = text.split(",", 1)
+        except ValueError:
+            raise ValueError("Invalid data URI in image_base64")
+        if ";base64" not in header.lower():
+            raise ValueError("image_base64 data URI must be base64-encoded")
+    text = "".join(text.split())
+    if not text:
+        raise ValueError("image_base64 is empty")
+    estimated = (len(text) * 3) // 4
+    if estimated > MAX_IMAGE_UPLOAD_BYTES:
+        raise ValueError(f"Image exceeds the {MAX_IMAGE_UPLOAD_MB} MB limit")
+    try:
+        data = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("image_base64 is not valid base64")
+    if len(data) > MAX_IMAGE_UPLOAD_BYTES:
+        raise ValueError(f"Image exceeds the {MAX_IMAGE_UPLOAD_MB} MB limit")
+    ext = _sniff_image_ext(data)
+    if not ext:
+        raise ValueError("Unsupported image format; expected JPEG, PNG, or WebP")
+    return data, ext
+
+
+def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]:
+    if kind not in ("thumb", "post"):
+        raise ValueError("kind must be 'thumb' or 'post'")
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise ValueError(f"Reel not found: {slug}")
+    data, ext = _decode_mcp_image(image_base64)
+    _remove_existing_prefix(rdir, kind, IMAGE_EXTS)
+    dest = os.path.join(rdir, f"{kind}{ext}")
+    fd, tmp_path = tempfile.mkstemp(prefix=f".{kind}-", dir=rdir)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    saved = _save_meta(slug, _load_meta(slug))
+    return {
+        "status": "ok",
+        "kind": kind,
+        "asset": os.path.basename(dest),
+        "size_bytes": len(data),
+        "max_bytes": MAX_IMAGE_UPLOAD_BYTES,
+        "reel": saved,
+    }
+
+
 def _mcp_require(args: dict, *keys: str) -> None:
     missing = [k for k in keys if args.get(k) in (None, "")]
     if missing:
@@ -3167,6 +3274,15 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         if aspect_error:
             return aspect_error
         return _save_edit_plan_obj(slug, plan)
+    if name in ("upload_reel_thumb", "upload_reel_post"):
+        _mcp_require(args, "reel_id", "image_base64")
+        kind = "thumb" if name == "upload_reel_thumb" else "post"
+        return await asyncio.to_thread(
+            _mcp_upload_image,
+            _sanitize_reel_id(args["reel_id"]),
+            kind,
+            str(args["image_base64"]),
+        )
     if name == "render_reel":
         _mcp_require(args, "reel_id")
         review_mode = str(args.get("review") or "require").strip().lower()
@@ -3363,6 +3479,7 @@ def _mcp_server_info_payload(request: Request):
         "endpoint": "/reels/mcp",
         "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
+        "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
         "tools": [t["name"] for t in MCP_TOOLS_SPEC],
     }
 

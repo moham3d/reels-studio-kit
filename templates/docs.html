@@ -150,7 +150,7 @@
             <table>
               <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
               <tbody>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/upload</code></td><td data-label="Purpose">Replace one asset. Multipart <code>kind=vo|script|thumb_prompt|thumb|video</code> plus <code>file</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/upload</code></td><td data-label="Purpose">Replace one asset. Multipart <code>kind=vo|script|thumb_prompt|thumb|post|video</code> plus <code>file</code>. <code>thumb</code> saves <code>thumb.&lt;ext&gt;</code>; <code>post</code> saves <code>post.&lt;ext&gt;</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/audio-timing</code></td><td data-label="Purpose">Inspect actual VO duration, pauses, spoken phrases, and recommended 4–6s scene windows.</td></tr>
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/scenes/render</code></td><td data-label="Purpose">Render Stickman-Studio, Motion-Copy, WebGL VFX, or HTML HyperFrame scenes. Output dimensions derive from the reel format; <code>hyperframe_html</code> must declare matching <code>data-width</code>/<code>data-height</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Read <code>work/edit_plan.json</code> from the Viedit project.</td></tr>
@@ -234,6 +234,14 @@ curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"template_id":"paper-3d-motion","bgm_track":"pharaohs.wav","publish_mode":"render_only"}' \
   http://127.0.0.1:8000/reels/api/mars-canyon
+
+# Upload a thumbnail or post image
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  -F "kind=thumb" -F "file=@thumb.jpg" \
+  http://127.0.0.1:8000/reels/api/mars-canyon/upload
+curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
+  -F "kind=post" -F "file=@post.jpg" \
+  http://127.0.0.1:8000/reels/api/mars-canyon/upload
 
 # Search reel-native snippets (defaults to aspect=9:16; use aspect=16:9 for long videos)
 curl -s -H "X-Api-Key: $REELS_API_KEY" \
@@ -347,8 +355,26 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
-        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>inspect_reel_audio</code>, <code>render_procedural_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_post</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>render_reel</code>, <code>publish_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
+        <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>inspect_reel_audio</code>, <code>render_procedural_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_post</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>upload_reel_thumb</code>, <code>upload_reel_post</code>, <code>review_reel</code>, <code>render_reel</code>, <code>publish_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval. Aspect-aware tools: <code>search_snippets</code> and <code>get_snippet_recipe</code> default to <code>aspect=9:16</code> (pass <code>aspect: "16:9"</code> only for long videos), <code>upload_edit_plan</code> rejects opposite-aspect snippets, <code>render_procedural_scene</code> derives dimensions from the reel format, and <code>get_capabilities</code> returns <code>visual_aspect_policy</code>.</p>
+
+        <h3>Upload thumb / post images over MCP</h3>
+        <p>OAuth-only MCP clients can upload existing images with <code>upload_reel_thumb</code> and <code>upload_reel_post</code>. Send raw base64 or a <code>data:image/...;base64,...</code> URI. JPEG, PNG, and WebP are detected from magic bytes; the cap is <code>REELS_MAX_IMAGE_UPLOAD_MB</code> (default 10 MB). REST clients can use <code>POST /reels/api/{reel_id}/upload</code> with <code>kind=thumb|post</code> instead.</p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy-target="#mcp-upload-example">Copy</button>
+          <pre id="mcp-upload-example">{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "upload_reel_thumb",
+    "arguments": {
+      "reel_id": "mars-canyon",
+      "image_base64": "data:image/jpeg;base64,/9j/4AAQSkZJRg..."
+    }
+  }
+}</pre>
+        </div>
 
         <h3>API key clients</h3>
         <div class="code-block">

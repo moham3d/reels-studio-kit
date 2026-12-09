@@ -24,6 +24,7 @@ Before starting any task, read:
 - **Viedit CLI & MCP:**
   - CLI: `node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js`
   - MCP: `node /home/ubuntu/reels-studio-kit/viedit/dist/mcp.js`
+- **Remote MCP image upload:** `upload_reel_thumb` / `upload_reel_post` accept raw base64 or `data:image/...;base64,...` URIs (JPEG/PNG/WebP, max `REELS_MAX_IMAGE_UPLOAD_MB`, default 10 MB) and save `thumb.<ext>` / `post.<ext>`. REST equivalent: `POST /reels/api/{reel_id}/upload` with `kind=thumb|post`.
 - **Cover Generator:** `/home/ubuntu/reels-studio-kit/make_reel_thumb.py` (renders 9:16 `1080x1920` gold-gradient Arabic hook covers `thumb.jpg`).
 - **YouTube API:** `/home/ubuntu/reels-studio-kit/youtube_upload.py` using `/home/ubuntu/reels-studio-kit/credentials/yt_token.json` (`youtube.upload` + `youtube.readonly`).
 
