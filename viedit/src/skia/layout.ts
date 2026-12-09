@@ -301,10 +301,18 @@ export function drawCaptions(
   const keywords = (style?.highlightKeywords ?? []).map((k) => k.trim()).filter(Boolean);
   const displayText = style?.uppercase ? active.text.toUpperCase() : active.text;
 
-  const enterP = easeOutCubic((t - active.startSec) / 0.18);
-  const exitP = easeOutCubic((active.endSec - t) / 0.15);
-  const alpha = Math.min(enterP, exitP);
-  const slideY = (1 - enterP) * 14;
+  const anim = style?.animation ?? "pop";
+  const enterP = anim === "none" ? 1 : easeOutCubic((t - active.startSec) / 0.18);
+  const exitP = anim === "none" ? 1 : easeOutCubic((active.endSec - t) / 0.15);
+  const alpha = anim === "none" ? 1 : Math.min(enterP, exitP);
+  const slideY = anim === "slide-up" ? (1 - enterP) * 24 : anim === "fade" ? (1 - enterP) * 10 : 0;
+  // Spring-like overshoot scale for "pop" animation (0.82 -> 1.05 -> 1.0)
+  const popScale =
+    anim === "pop"
+      ? enterP < 0.7
+        ? 0.82 + (enterP / 0.7) * 0.23
+        : 1.05 - ((enterP - 0.7) / 0.3) * 0.05
+      : 1;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -328,6 +336,12 @@ export function drawCaptions(
     baseY = h - brand.caption.bottomOffset - ((lines.length - 1) * lineH) / 2;
   }
   baseY += slideY;
+  if (popScale !== 1) {
+    const centerY = baseY + ((lines.length - 1) * lineH) / 2;
+    ctx.translate(w / 2, centerY);
+    ctx.scale(popScale, popScale);
+    ctx.translate(-w / 2, -centerY);
+  }
 
   lines.forEach((line, i) => {
     const y = baseY + i * lineH;
