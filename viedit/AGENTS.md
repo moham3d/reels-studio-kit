@@ -5,7 +5,15 @@ Instructions and conventions for AI agents working on **Viedit** or using the `v
 ## 1. Git & Commit Policy
 - **Always ask the user for confirmation before committing or pushing** any changes in `Viedit` (`git commit`, `git push`). Summarize the modified/created files first and wait for approval.
 
-## 2. Video Editing Workflow (One-Shot Creator Q&A)
+## 2. Aspect Policy (Hard)
+Reels are **9:16** (`1080×1920`); long videos are **16:9** (`1920×1080`). This is enforced, not advisory:
+- **Snippets:** a 9:16 render accepts only `native_resolution` `1080x1920` or responsive; a 16:9 render accepts only `1920x1080` or responsive. `snippetAspect.ts` validates `snippets[]` from the generated `snippetAspectMap.ts` and `render.ts` aborts before rendering on a mismatch.
+- **HyperFrames:** `render.ts` probes every resolved overlay and aborts if a wide overlay is used in a 9:16 render (or a vertical overlay in 16:9). `hyperframe_html` scenes must declare matching `data-width`/`data-height`.
+- **Procedural scenes:** pass `--width`/`--height` to `motion-copy`, `vfx-overlay`, `stickman-broll`, and `motion-broll`; defaults are `1080×1920`. Stickman uses the same dimensions. For long videos use `1920×1080`.
+- **Catalog defaults:** the Reels Studio catalog/API defaults to `aspect=9:16`; pass `aspect=16:9` only for long-video planning.
+- **Map regeneration:** `npm run build` runs `prebuild` → `scripts/generate-snippet-aspect-map.mjs`, which reads `../catalog/agent-catalog.json`. Do not hand-edit `snippetAspectMap.ts`.
+
+## 3. Video Editing Workflow (One-Shot Creator Q&A)
 When `viedit` is invoked on a video project:
 1. Run `prepare_hybrid_pack` (or `prepare_project`) to inspect raw takes, speech segments (`usable`, `skipReason`, `isLastInCluster`), `[START | ZOOM | END]` `contactSheets` (zoomed upper-body mid frames to reject phone/script-reading, rehearsal, and off-camera takes — prefer `*` cluster-final takes), and `hookPlacement` (`recommendedPlacement`: `"top"` vs `"bottom-above-captions"`).
 2. **Run a concise one-shot Q&A** with the creator before calling `save_edit_plan`:
@@ -21,26 +29,29 @@ When `viedit` is invoked on a video project:
    - **Retention & finishing kit:** `progressBar`, `brandBadge`, `ctaEndCard`, `qrUrl`, extra callouts
 3. When `cuts[]` exist, call `verify_cuts` and visually inspect `work/thumbs/verify_cuts.jpg` (`[START | ZOOM | END]` per chosen cut) to confirm every selected cut is an **on-camera acting take** (not holding a phone or reading a script/notes), set `performanceConfirmed: true` on each cut (or `cutsVerified: true` on the plan), render transparent HyperFrames scenes (`data-fps`, `data-duration`, `data-composition-id`, `window.__timelines`), save `work/edit_plan.json` via `save_edit_plan`, and render `output/final.mp4` via `render_video`.
 
-## 3. Repository Layout
+## 4. Repository Layout
 - `src/mcp.ts` — MCP stdio server (`list_viedit_capabilities`, `prepare_project`, `prepare_hybrid_pack`, `extract_frame_sheet`, `index_brolls`, `render_hyperframe_scene`, `render_stickman_broll`, `render_vfx_overlay`, `render_motion_broll`, `render_motion_copy_scene`, `verify_cuts`, `save_edit_plan`, `elevenlabs_list_voices`, `elevenlabs_generate_voiceover`, `elevenlabs_generate_sfx`, `elevenlabs_generate_music`, `elevenlabs_isolate_voice`, `elevenlabs_transcribe_audio`, `elevenlabs_change_voice`, `render_video`)
 - `src/cli.ts` — Commander CLI (`viedit`)
 - `src/elevenlabs.ts` — ElevenLabs audio suite (`@elevenlabs/elevenlabs-js` + `.env` loader): TTS voiceover (`eleven_v4`), SFX (`eleven_text_to_sound_v3`), Music (`music_v2_5`), Voice Isolator, Scribe STT (`scribe_v3` → `CaptionSegment[]`), Voice Changer, and voice search
 - `src/project.ts` — Clip probing, silence detection, audio normalization, hybrid pack generation, EditPlan validation
 - `src/hyperframes.ts` — HyperFrames HTML scaffolding & VP9 alpha WebM rendering (`work/overlays/<sceneId>.webm`)
 - `src/motionCopy.ts` — Motion-Copy / `system-project` templates & deterministic GSAP/SVG move cookbook
-- `src/render.ts` — Remotion bundler/renderer, local HTTP media server, font/SFX (`@remotion/sfx` + local) resolution
-- `src/ffmpeg.ts` — `ffmpeg-static` / `ffprobe-static` resolution, `extractFrameSheet`, `runBinary`
+- `src/render.ts` — Remotion bundler/renderer, local HTTP media server, font/SFX (`@remotion/sfx` + local) resolution, and the snippet/HyperFrame aspect guard
+- `src/snippetAspect.ts` — Output-aspect resolution + `snippets[]` validation against the generated native-aspect map
+- `src/remotion/snippets/snippetAspectMap.ts` — Generated `id -> vertical|wide|responsive` map (do not hand-edit; regenerate via `scripts/generate-snippet-aspect-map.mjs`)
+- `scripts/generate-snippet-aspect-map.mjs` — Reads `../catalog/agent-catalog.json` and writes the aspect map (`prebuild` / `prepare`)
+- `src/ffmpeg.ts` — `ffmpeg-static` / `ffprobe-static` resolution, `probeMedia`, `extractFrameSheet`, `runBinary`
 - `src/types.ts` — Zod schemas for `EditPlan`, `SnippetSceneSchema` (`snippets[]`), transitions, camera motion, Remotion effects, `CaptionStyle`, finishing kit, `SfxEvent`, `AutoSfx`, `AudioTrack`
 - `src/remotion/` — `Root.tsx`, `Composition.tsx`, `Captions.tsx`, `timeline.ts`, `transitions.tsx`, `effects.tsx`, and `snippets/` (`100` modular family files + `81` RVE files + `SnippetStageAdapter.tsx`)
 - `assets/fonts/` — Bundled `PlaypenSansArabic[wght].ttf`, `cairo-arabic.woff2`, `MarkaziText[wght].ttf`
 - `assets/sfx/` — Bundled `whoosh-in.wav`, `whoosh-out.wav`, `pop.wav`, `shimmer.wav`, `tick.wav`, `thump.wav`, `ding.wav`, `swoosh-soft.wav`
 - `assets/vendor/opuscar/` — MIT-licensed `lib.js` (deterministic math/springs) and `crt.js` (WebGL2 CRT/VHS post pass) from `lemomo-ai/lemo-opuscar`
 
-## 4. Windows & Rendering Rules
+## 5. Windows & Rendering Rules
 - **No `spawn EINVAL`:** `hyperframes` is invoked via `process.execPath` + `node_modules/hyperframes/bin/hyperframes.mjs`. Any `.cmd`/`.bat` binary in `runBinary` uses `shell: true`.
 - **Bundled FFmpeg on `PATH`:** `runBinary` prepends `ffmpeg-static` and `ffprobe-static` directories to `PATH` so HyperFrames and child tools always find `ffmpeg` / `ffprobe`.
 - **Transparent overlays:** HyperFrames renders to `--format webm` (VP9 with alpha) and `Composition.tsx` passes `transparent` on `<OffthreadVideo>`.
 - **Local media server + CORS:** `startLocalMediaServer` in `src/render.ts` serves clips, overlays, SFX, and `@font-face` fonts over `http://127.0.0.1` with `Access-Control-Allow-Origin: *` and HTTP `Range` support.
 - **Shared Remotion browser:** `resolveBrowserExecutable()` resolves `chrome-headless-shell` from `Viedit/.remotion` (installed via `postinstall`) so project folders stay clean.
 - **Bundled `vfx-js` shaders:** `@vfx-js/core` is installed locally and copied by `scaffoldHyperframeScene` into `<sceneDir>/assets/vendor/vfx-core/` so `buildVfxOverlayHtml` runs offline with deterministic GSAP uniforms (`uTime`, `uGlitch`, `uPixel`).
-- **Build & test:** Run `npm run build` (`tsc`) after editing `src/` and `npm test` (`vitest run`) to verify. Reload the `viedit` MCP server if `dist/mcp.js` changed.
+- **Build & test:** Run `npm run build` (regenerates `snippetAspectMap.ts` via `prebuild`, then `tsc`) after editing `src/` and `npm test` (`vitest run`) to verify. Reload the `viedit` MCP server if `dist/mcp.js` changed.

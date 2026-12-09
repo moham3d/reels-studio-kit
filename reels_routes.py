@@ -867,7 +867,7 @@ TEMPLATES_CATALOG = [
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
-    "version": "3.0",
+    "version": "3.1",
     "smart_template": "paper-3d-motion",
     "brand_themes": ["paper-3d-motion", "flow-cinematic"],
     "visual_aspect_policy": {
@@ -1232,6 +1232,7 @@ async def api_catalog_search(
     aspect: str = "9:16",
     include_incompatible: bool = False,
 ):
+    """Search snippets. Defaults to aspect=9:16 (reels); pass 16:9 only for long videos."""
     tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
     return snippet_catalog.search_snippets(
         q=q, category=category, library=library, tags=tag_list, limit=limit,
@@ -1241,6 +1242,7 @@ async def api_catalog_search(
 
 @router.get("/reels/api/catalog/snippets/{snippet_ids}")
 async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-motion", aspect: str = "9:16"):
+    """Fetch theme-ready recipes. Aspect defaults to 9:16; mismatches are flagged and staged explicitly."""
     ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
     res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme, aspect=aspect)
     if res["count"] == 0 and res["not_found"]:
@@ -1282,8 +1284,9 @@ async def api_system_manifest():
     bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
     return {
         "service": "reels-studio",
-        "version": "2.1",
+        "version": "2.2",
         "docs_ui": "/reels/docs",
+        "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "endpoints": {
             "list_reels": "GET /reels/api/list",
             "create_reel": "POST /reels/api/create",
@@ -1291,9 +1294,9 @@ async def api_system_manifest():
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
-            "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan",
+            "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
             "delete_reel": "DELETE /reels/api/{reel_id}",
-            "render_reel": "POST /reels/api/{reel_id}/render (body: review, force)",
+            "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
             "review_reel": "POST /reels/api/{reel_id}/review",
             "get_reel_review": "GET /reels/api/{reel_id}/review",
             "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
@@ -1302,10 +1305,10 @@ async def api_system_manifest():
             "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
             "list_templates": "GET /reels/api/templates",
             "catalog_categories": "GET /reels/api/catalog/categories",
-            "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=",
-            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion",
+            "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=&aspect=9:16|16:9 (default 9:16)",
+            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion&aspect=9:16|16:9",
             "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
-            "render_scene": "POST /reels/api/{reel_id}/scenes/render",
+            "render_scene": "POST /reels/api/{reel_id}/scenes/render (dimensions derive from format; hyperframe_html requires matching data-width/data-height)",
             "capabilities": "GET /reels/api/capabilities",
             "list_bgm": "GET /reels/api/bgm",
             "upload_bgm": "POST /reels/api/bgm/upload",
@@ -1704,7 +1707,12 @@ def _ensure_brolls_symlink(proj_dir: str) -> str:
 
 @router.post("/reels/api/{reel_id}/edit-plan")
 async def api_upload_edit_plan(reel_id: str, request: Request):
-    """Upload or replace work/edit_plan.json for a reel (accepts raw JSON body or multipart file)."""
+    """Upload or replace work/edit_plan.json for a reel (accepts raw JSON body or multipart file).
+
+    Rejects (409) snippets whose native aspect does not match the reel format:
+    9:16 reels accept 1080x1920-native or responsive snippets; 16:9 long videos
+    accept 1920x1080-native or responsive snippets.
+    """
     slug = _sanitize_reel_id(reel_id)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
@@ -2002,7 +2010,11 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 
 @router.post("/reels/api/{reel_id}/render")
 async def api_render_reel(reel_id: str, request: Request):
-    """Run the pre-render review (default) and then start a background Viedit render."""
+    """Run the pre-render review (default) and then start a background Viedit render.
+
+    The review gate rejects snippet/HyperFrame aspect mismatches with 409; the
+    viedit renderer independently hard-fails them even with review='skip'.
+    """
     limited = _rate_limited(request, "render", 10)
     if limited:
         return limited
@@ -2422,6 +2434,11 @@ async def api_reel_audio_timing(reel_id: str):
 
 @router.post("/reels/api/{reel_id}/scenes/render")
 async def api_render_procedural_scene(reel_id: str, request: Request):
+    """Render a procedural scene. Output dimensions derive from the reel format.
+
+    Stickman, Motion-Copy, and VFX use 1080x1920 for reels and 1920x1080 for
+    long videos. hyperframe_html must declare matching data-width/data-height.
+    """
     slug = _sanitize_reel_id(reel_id)
     try:
         body = await request.json()
@@ -3340,11 +3357,12 @@ def _mcp_server_info_payload(request: Request):
         return Response(status_code=405, headers={"Allow": "POST"})
     return {
         "name": "reels-studio-mcp",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "transport": "streamable-http (POST-only)",
         "protocol_versions": list(MCP_SUPPORTED_PROTOCOL_VERSIONS),
         "endpoint": "/reels/mcp",
         "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
+        "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "tools": [t["name"] for t in MCP_TOOLS_SPEC],
     }
 

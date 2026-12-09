@@ -77,7 +77,7 @@ const MOTION_COPY_PRESETS = [
 
 export const CREATOR_QA_CHECKLIST = [
   "Mode: edit recorded takes, create a motion video from scratch, Motion-Copy remake (render_motion_copy_scene), or combine both?",
-  "Aspect ratio: 9:16 (Reels/Shorts/TikTok), 16:9 (YouTube), 4:5 (IG Feed), or 1:1 (Square)?",
+  "Aspect ratio: 9:16 (Reels/Shorts/TikTok), 16:9 (YouTube), 4:5 (IG Feed), or 1:1 (Square)? Aspect is enforced: 9:16 renders accept only 1080x1920-native/responsive snippets; 16:9 renders accept only 1920x1080-native/responsive snippets.",
   "Hook / overlay position & framing: top safe zone, bottom (above captions), center, or none — framed boxed (dark glass), unboxed (borderless), or both?",
   "Cut transitions (cutTransition): none, fade, slide-*, wipe-*, flip-*, cube-*, clock-wipe, iris, push-cut, whip-blur, zoom-crossfade, or flash-cut?",
   "Camera motion & Remotion effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
@@ -325,7 +325,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_hyperframe_scene",
-    "Write (optional) HTML/CSS/GSAP and render a transparent WebM HyperFrames overlay scene into work/overlays/<sceneId>.webm.",
+    "Write (optional) HTML/CSS/GSAP and render a transparent WebM HyperFrames overlay scene into work/overlays/<sceneId>.webm. HTML must declare data-width/data-height matching the target canvas (1080x1920 reels, 1920x1080 long videos).",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the overlay scene"),
@@ -361,7 +361,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_stickman_broll",
-    "Generate and render a 3-step transparent animated stickman explainer B-roll overlay into work/overlays/<sceneId>.webm.",
+    "Generate and render a 3-step transparent animated stickman explainer B-roll overlay into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the B-roll scene"),
@@ -382,6 +382,8 @@ export function createVieditMcpServer(): McpServer {
         .optional()
         .describe("Card placement over the talking-head video"),
       durationSec: z.number().positive().optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
       rtl: z.boolean().optional(),
       accentColor: z.string().optional(),
     },
@@ -392,6 +394,8 @@ export function createVieditMcpServer(): McpServer {
       beats,
       placement,
       durationSec,
+      width,
+      height,
       rtl,
       accentColor,
     }) => {
@@ -400,16 +404,18 @@ export function createVieditMcpServer(): McpServer {
         beats,
         placement,
         durationSec,
+        width,
+        height,
         rtl,
         accentColor,
       });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
     }
   );
 
   server.tool(
     "render_vfx_overlay",
-    "Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed) into work/overlays/<sceneId>.webm.",
+    "Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the overlay scene"),
@@ -430,6 +436,8 @@ export function createVieditMcpServer(): McpServer {
         .optional()
         .describe("Overlay placement over the talking-head video"),
       durationSec: z.number().positive().optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
       rtl: z.boolean().optional(),
       accentColor: z.string().optional(),
     },
@@ -444,6 +452,8 @@ export function createVieditMcpServer(): McpServer {
       style,
       placement,
       durationSec,
+      width,
+      height,
       rtl,
       accentColor,
     }) => {
@@ -456,16 +466,18 @@ export function createVieditMcpServer(): McpServer {
         style,
         placement,
         durationSec,
+        width,
+        height,
         rtl,
         accentColor,
       });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
     }
   );
 
   server.tool(
     "render_motion_broll",
-    "Generate and render documentary-style motion B-roll / scratch scenes (stat-counter, split-compare, quote-highlight) into work/overlays/<sceneId>.webm.",
+    "Generate and render documentary-style motion B-roll / scratch scenes (stat-counter, split-compare, quote-highlight) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the overlay scene"),
@@ -476,6 +488,8 @@ export function createVieditMcpServer(): McpServer {
       style: z.enum(["boxed", "unboxed"]).optional(),
       placement: z.enum(["top", "center", "bottom-above-captions"]).optional(),
       durationSec: z.number().positive().optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
       rtl: z.boolean().optional(),
       accentColor: z.string().optional(),
       sourceTag: z.string().optional().describe("Optional source chip (e.g. study or report)"),
@@ -491,15 +505,15 @@ export function createVieditMcpServer(): McpServer {
       highlightText: z.string().optional(),
     },
     async (args) => {
-      const { projectDir, sceneId, durationSec, ...opts } = args;
-      const html = buildMotionBrollHtml(sceneId, { ...opts, durationSec });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
+      const { projectDir, sceneId, durationSec, width, height, ...opts } = args;
+      const html = buildMotionBrollHtml(sceneId, { ...opts, durationSec, width, height });
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
     }
   );
 
   server.tool(
     "render_motion_copy_scene",
-    "Generate and render high-craft Motion-Copy / system-project scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel) into work/overlays/<sceneId>.webm.",
+    "Generate and render high-craft Motion-Copy / system-project scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the scene"),
@@ -749,7 +763,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_video",
-    "Render the final video using Remotion (transitions, effects, captions, progressBar, ctaEndCard, SFX) + HyperFrames overlays into output/final.mp4.",
+    "Render the final video using Remotion (transitions, effects, captions, progressBar, ctaEndCard, SFX) + HyperFrames overlays into output/final.mp4. Aborts before rendering on opposite-aspect snippets or HyperFrame overlays.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       outputPath: z.string().optional().describe("Optional custom output MP4 path"),

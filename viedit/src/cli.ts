@@ -131,6 +131,8 @@ program
   .option("--icons <items>", "Comma-separated icons (bottle,shredder,pot,shorts,chart,check,alert,spark)")
   .option("--placement <pos>", "top or bottom-above-captions", "top")
   .option("--duration <sec>", "Duration in seconds", "4.5")
+  .option("--width <px>", "Output width in pixels", "1080")
+  .option("--height <px>", "Output height in pixels", "1920")
   .action(
     async (
       projectDir: string,
@@ -141,6 +143,8 @@ program
         icons?: string;
         placement: "top" | "bottom-above-captions";
         duration: string;
+        width: string;
+        height: string;
       }
     ) => {
       const labels = opts.beats
@@ -161,6 +165,8 @@ program
         })),
         placement: opts.placement,
         durationSec,
+        width: Number(opts.width) || 1080,
+        height: Number(opts.height) || 1920,
       });
       await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }
@@ -221,6 +227,8 @@ program
   .option("--style <framing>", "boxed or unboxed", "boxed")
   .option("--placement <pos>", "top, center, or bottom-above-captions", "top")
   .option("--duration <sec>", "Duration in seconds", "4.0")
+  .option("--width <px>", "Output width in pixels", "1080")
+  .option("--height <px>", "Output height in pixels", "1920")
   .option("--source <tag>", "Optional source chip")
   .option("--value <num>", "Target number for stat-counter")
   .option("--prefix <text>", "Stat prefix")
@@ -241,6 +249,8 @@ program
         style: "boxed" | "unboxed";
         placement: "top" | "center" | "bottom-above-captions";
         duration: string;
+        width: string;
+        height: string;
         source?: string;
         value?: string;
         prefix?: string;
@@ -260,6 +270,8 @@ program
         style: opts.style,
         placement: opts.placement,
         durationSec,
+        width: Number(opts.width) || 1080,
+        height: Number(opts.height) || 1920,
         sourceTag: opts.source,
         value: opts.value !== undefined ? Number(opts.value) : undefined,
         prefix: opts.prefix,

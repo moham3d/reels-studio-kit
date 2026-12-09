@@ -97,6 +97,15 @@ my_video_project/
 - `startSec`, `endSec`: Timeline timestamps
 - `layer`: `"below-captions" | "above"` (default `"below-captions"`)
 
+### `snippets` Item (`SnippetSceneSchema`)
+- `snippetId`: Catalog snippet ID (e.g. `stats-percentage-ring-trio`, `rve-stat-counter`, `social-reels-fast-facts`)
+- `startSec`, `endSec`: Timeline timestamps
+- `layer`: `"background" | "below-captions" | "above-captions"` (default `"below-captions"`)
+- `placement`: `"top" | "center" | "bottom" | "fullscreen"` (default `"center"`)
+- `stageMode`: `"auto" | "parchment-card" | "cutout-floating" | "dark-card" | "fullscreen"`
+- `palette`, `font`, `stageKicker`, `stageTitle`, `stageSubtitle`, `props`
+- **Aspect rule:** `native_resolution` must be `1080x1920`/responsive for 9:16 renders and `1920x1080`/responsive for 16:9 renders. Aspect-compatible snippets are staged `fullscreen`; `render.ts` aborts on a mismatch (`WIDE_SNIPPET_IN_VERTICAL` / `VERTICAL_SNIPPET_IN_WIDE`).
+
 ### `captionStyle` (`CaptionStyleSchema`)
 - `font`: `"playpen" | "cairo" | "markazi" | "system"` (default `"playpen"`)
 - `animation`: `"pop" | "slide-up" | "fade" | "none"` (default `"pop"`)
@@ -122,11 +131,19 @@ Bundled SFX names in `assets/sfx/`: `whoosh-in`, `whoosh-out`, `pop`, `shimmer` 
 
 HyperFrames scenes are rendered via `node_modules/hyperframes/bin/hyperframes.mjs` using `--format webm` (VP9 with alpha channel) into `work/overlays/<sceneId>.webm`.
 
+### Aspect Policy (`src/snippetAspect.ts` + `snippetAspectMap.ts`)
+- `snippetAspectMap.ts` is generated from `../catalog/agent-catalog.json` by `scripts/generate-snippet-aspect-map.mjs` (`prebuild`/`prepare`). Each snippet is `vertical` (1080x1920), `wide` (1920x1080), `responsive`, or `unknown`.
+- `renderProject()` resolves the output aspect from `width`/`height` (then `aspectPreset`, defaulting to vertical), validates every `snippets[]` entry, and aborts with `Aspect-ratio mismatch in edit_plan.json snippets` before rendering.
+- After resolving HyperFrame overlays, `renderProject()` probes each file with `probeMedia()`; a wide overlay in a 9:16 render (or a vertical overlay in 16:9) aborts with `Aspect-ratio mismatch in HyperFrame overlays`.
+- `SnippetStageAdapter.tsx` stages vertical/responsive snippets fullscreen in 9:16 and wide/responsive snippets fullscreen in 16:9; it never scales a compatible snippet into a 16:9 card.
+- Motion-Copy, VFX, Stickman-broll, and Motion-broll CLI commands accept `--width`/`--height`; `hyperframe_html` must declare matching `data-width`/`data-height` (validated server-side).
+
 ### Authoring Rules for Determinism & Transparency
 1. **Transparent canvas:** Set `html, body { background: transparent; }` so the talking-head video shows underneath.
-2. **Explicit duration & composition ID:** HyperFrames requires:
+2. **Explicit duration, dimensions & composition ID:** HyperFrames requires:
    - `data-fps="30"` and `data-duration="<sec>"` on `<body>`
-   - `data-composition-id="<sceneId>"` and `data-duration="<sec>"` on the root wrapper
+   - `data-composition-id="<sceneId>"`, `data-width="<px>"`, `data-height="<px>"`, and `data-duration="<sec>"` on the root wrapper
+   - `data-width`/`data-height` must match the target canvas: `1080×1920` for reels, `1920×1080` for long videos
    - Register GSAP timeline on `window.__timelines["<sceneId>"] = tl`
 3. **Motion blur (optional):** Add `data-motion-blur="on" data-motion-blur-shutter="220"` on the root element (and `data-motion-blur="off"` on elements that rotate/scale in 3D).
 4. **Offline Arabic fonts & local `vfx-js`:** `scaffoldHyperframeScene()` copies `cairo-arabic.woff2` into `<sceneDir>/assets/fonts/` and `@vfx-js/core` ESM modules into `<sceneDir>/assets/vendor/vfx-core/`. Use `./assets/vendor/vfx-core/index.js` with GSAP-driven uniforms (`uTime`, `uGlitch` / `uPixel`) and `vfx.update(target)` inside `tl` `onUpdate` so WebGL shaders render deterministically offline.
@@ -156,11 +173,11 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `prepare_hybrid_pack` | Create `work/hybrid_speech.mp3`, 360p thumbnails, zoomed `[START \| ZOOM \| END]` `contactSheets` with cluster markers (`*`), `hookPlacement`, and `creatorQuestions` |
 | `extract_frame_sheet` | Extract a timestamped `cols × rows` contact sheet grid from a reference reel or render |
 | `index_brolls` | List and probe B-roll videos and images in a directory |
-| `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm` |
+| `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm`; HTML must declare `data-width`/`data-height` matching the target canvas |
 | `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
-| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay (`rgb-glitch`, `holo-pixel`, `crt-retro`) into `work/overlays/<sceneId>.webm` |
+| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay; accepts width/height (default `1080×1920`) |
 | `render_motion_broll` | Generate and render documentary motion B-rolls (`stat-counter`, `split-compare`, `quote-highlight`) into `work/overlays/<sceneId>.webm` |
-| `render_motion_copy_scene` | Generate and render Motion-Copy scenes (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`) |
+| `render_motion_copy_scene` | Generate and render Motion-Copy scenes; accepts width/height (default `1080×1920`, use `1920×1080` for long videos) |
 | `verify_cuts` | Render `work/thumbs/verify_cuts.jpg` (`[START \| ZOOM \| END]` per cut) and check duration, subject visibility, and retake clusters |
 | `save_edit_plan` | Validate, enforce strict cut verification (`performanceConfirmed` / `cutsVerified`) when raw clips exist, and save `EditPlan` JSON to `work/edit_plan.json` |
 | `elevenlabs_list_voices` | List available ElevenLabs voices (`premade`, `cloned`, or search) |
@@ -170,7 +187,7 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `elevenlabs_isolate_voice` | Isolate speech and remove background noise from audio/video clips |
 | `elevenlabs_transcribe_audio` | Transcribe audio/video via Scribe (`scribe_v3`) into word-timed `captions[]` |
 | `elevenlabs_change_voice` | Transform speaker voice in audio/video via Voice Changer (`speechToSpeech`) |
-| `render_video` | Render `output/final.mp4` using Remotion (`TransitionSeries`, effects, camera motion, captions, finishing kit) + transparent WebM overlays + SFX |
+| `render_video` | Render `output/final.mp4` using Remotion (`TransitionSeries`, effects, camera motion, captions, finishing kit) + transparent WebM overlays + SFX. Aborts before rendering on opposite-aspect snippets or HyperFrame overlays. |
 
 ---
 

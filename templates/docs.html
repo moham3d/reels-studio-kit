@@ -92,6 +92,7 @@
         <a href="#endpoints">Endpoints</a>
         <a href="#presets">Presets &amp; workflow</a>
         <a href="#publishing">Publishing rules</a>
+        <a href="#aspect">Aspect policy</a>
         <a href="#ai">Flow &amp; review</a>
         <a href="#mcp">MCP &amp; OAuth</a>
         <a href="#playbook">Playbook</a>
@@ -151,10 +152,10 @@
               <tbody>
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/upload</code></td><td data-label="Purpose">Replace one asset. Multipart <code>kind=vo|script|thumb_prompt|thumb|video</code> plus <code>file</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/audio-timing</code></td><td data-label="Purpose">Inspect actual VO duration, pauses, spoken phrases, and recommended 4–6s scene windows.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/scenes/render</code></td><td data-label="Purpose">Render Stickman-Studio, Motion-Copy, WebGL VFX, or HTML HyperFrame scenes into the project.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/scenes/render</code></td><td data-label="Purpose">Render Stickman-Studio, Motion-Copy, WebGL VFX, or HTML HyperFrame scenes. Output dimensions derive from the reel format; <code>hyperframe_html</code> must declare matching <code>data-width</code>/<code>data-height</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Read <code>work/edit_plan.json</code> from the Viedit project.</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Upload or replace the plan (JSON body or multipart <code>file</code>).</td></tr>
-                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Start a background Viedit render. Poll the reel (<code>render_job.progress</code>, <code>render_job.stage</code>) or <code>/reels/api/queue</code>.</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/edit-plan</code></td><td data-label="Purpose">Upload or replace the plan (JSON body or multipart <code>file</code>). Rejects (409) snippets authored for the opposite aspect (<code>WIDE_SNIPPET_IN_VERTICAL</code> / <code>VERTICAL_SNIPPET_IN_WIDE</code>).</td></tr>
+                <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/{reel_id}/render</code></td><td data-label="Purpose">Start a background Viedit render. Review runs first; aspect or other failures return 409 with <code>reason_codes</code>. Poll the reel (<code>render_job.progress</code>, <code>render_job.stage</code>) or <code>/reels/api/queue</code>.</td></tr>
               </tbody>
             </table>
           </div>
@@ -183,7 +184,7 @@
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/catalog/search</code></td><td data-label="Purpose">Search 1,135+ snippets in English or Arabic (<code>?q=&amp;category=&amp;library=&amp;aspect=9:16|16:9</code>). Incompatible native aspects are excluded.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/catalog/snippets/{ids}</code></td><td data-label="Purpose">Fetch full defaultProps and theme-ready <code>edit_plan</code> JSON recipes (<code>?theme=&amp;aspect=9:16|16:9</code>); aspect-matched snippets use <code>stageMode: "fullscreen"</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/templates</code></td><td data-label="Purpose">Brand themes (<code>paper-3d-motion</code>, <code>flow-cinematic</code>), caption &amp; cover templates.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/capabilities</code></td><td data-label="Purpose">Templates, fonts, BGM, motion snippets, SFX, and edit-plan schema guide.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/capabilities</code></td><td data-label="Purpose">Templates, fonts, BGM, motion snippets, SFX, edit-plan schema guide, and <code>visual_aspect_policy</code> for <code>reel</code> vs <code>long</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/system</code></td><td data-label="Purpose">Machine-readable manifest: endpoints, presets, formats, platforms, audio and cover protocols.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/bgm</code></td><td data-label="Purpose">List background tracks with names, sizes, and public URLs.</td></tr>
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/bgm/upload</code></td><td data-label="Purpose">Upload a track (multipart <code>file</code>).</td></tr>
@@ -234,6 +235,10 @@ curl -s -X PUT -H "X-Api-Key: $REELS_API_KEY" \
   -d '{"template_id":"paper-3d-motion","bgm_track":"pharaohs.wav","publish_mode":"render_only"}' \
   http://127.0.0.1:8000/reels/api/mars-canyon
 
+# Search reel-native snippets (defaults to aspect=9:16; use aspect=16:9 for long videos)
+curl -s -H "X-Api-Key: $REELS_API_KEY" \
+  "http://127.0.0.1:8000/reels/api/catalog/search?q=network&amp;aspect=9:16"
+
 # Render, then poll the reel for render_job.status
 curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
   http://127.0.0.1:8000/reels/api/mars-canyon/render</pre>
@@ -263,6 +268,28 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
           <li><strong>TikTok:</strong> Chrome CDP <code>9223</code> TikTok Studio upload.</li>
           <li><strong>Audience:</strong> verify the post is public before submitting. Never bypass login, 2FA, or CAPTCHA challenges.</li>
           <li><strong>Sync back:</strong> write the returned URLs and status to the reel with <code>PUT /reels/api/{reel_id}</code>.</li>
+        </ul>
+      </section>
+
+      <section id="aspect" data-doc-section>
+        <h2>Aspect policy — reels vs videos</h2>
+        <p>Format is the single source of truth: a <code>reel</code> is vertical 9:16, a <code>long</code> video is wide 16:9. Catalog search, edit-plan upload, the deterministic review, and the renderer all enforce it.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Format</th><th>Canvas</th><th>Allowed snippet aspects</th><th>Rejected code</th></tr></thead>
+            <tbody>
+              <tr><td data-label="Format"><code>reel</code></td><td data-label="Canvas">1080×1920 (9:16)</td><td data-label="Allowed"><code>vertical</code> (1080x1920) + <code>responsive</code></td><td data-label="Rejected"><code>WIDE_SNIPPET_IN_VERTICAL</code></td></tr>
+              <tr><td data-label="Format"><code>long</code></td><td data-label="Canvas">1920×1080 (16:9)</td><td data-label="Allowed"><code>wide</code> (1920x1080) + <code>responsive</code></td><td data-label="Rejected"><code>VERTICAL_SNIPPET_IN_WIDE</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul class="doc-list">
+          <li><strong>Catalog defaults to reels.</strong> <code>GET /reels/api/catalog/search</code>, <code>/catalog/snippets/{ids}</code>, MCP <code>search_snippets</code>, and MCP <code>get_snippet_recipe</code> default to <code>aspect=9:16</code> and exclude opposite-aspect snippets. Pass <code>aspect=16:9</code> only for <code>long</code> videos.</li>
+          <li><strong>Upload rejection before save.</strong> <code>POST /reels/api/{reel_id}/edit-plan</code> and MCP <code>upload_edit_plan</code> return <strong>409</strong> with <code>reason_code</code>, <code>mismatches[]</code>, and <code>guidance</code>; nothing is written to <code>edit_plan.json</code>.</li>
+          <li><strong>Review gate.</strong> <code>snippet_aspect</code> (<code>WIDE_SNIPPET_IN_VERTICAL</code> / <code>VERTICAL_SNIPPET_IN_WIDE</code>), <code>hyperframe_aspect</code> (<code>WIDE_HYPERFRAME_IN_VERTICAL</code> / <code>VERTICAL_HYPERFRAME_IN_WIDE</code>), and <code>broll_aspect</code> (<code>BROLL_ASPECT_MISMATCH</code>, warning). Aspect checks are never downgraded by <code>style_override</code>.</li>
+          <li><strong>Renderer hard-fail.</strong> <code>viedit</code> aborts before rendering opposite-aspect snippets and HyperFrame overlays, even with <code>review: "skip"</code> or <code>force: true</code>.</li>
+          <li><strong>Procedural scenes.</strong> <code>POST /reels/api/{reel_id}/scenes/render</code> derives width/height from the format for Stickman-Studio, Motion-Copy, and VFX. <code>hyperframe_html</code> must declare matching <code>data-width</code>/<code>data-height</code> or the request returns <strong>400</strong>.</li>
+          <li><strong>Machine-readable policy.</strong> <code>GET /reels/api/capabilities</code> exposes <code>visual_aspect_policy</code> for both formats, including allowed aspects, stage mode, and enforcement points.</li>
         </ul>
       </section>
 
@@ -321,7 +348,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
         <p>The remote MCP endpoint is <code>https://app.digitexc.com/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>inspect_reel_audio</code>, <code>render_procedural_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_post</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>review_reel</code>, <code>render_reel</code>, <code>publish_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
-        <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval.</p>
+        <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval. Aspect-aware tools: <code>search_snippets</code> and <code>get_snippet_recipe</code> default to <code>aspect=9:16</code> (pass <code>aspect: "16:9"</code> only for long videos), <code>upload_edit_plan</code> rejects opposite-aspect snippets, <code>render_procedural_scene</code> derives dimensions from the reel format, and <code>get_capabilities</code> returns <code>visual_aspect_policy</code>.</p>
 
         <h3>API key clients</h3>
         <div class="code-block">

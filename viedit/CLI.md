@@ -12,6 +12,16 @@ node dist/cli.js <command> [options]
 
 ## Commands
 
+## Aspect policy (hard)
+
+Reels are **9:16** (`1080×1920`); long videos are **16:9** (`1920×1080`). The renderer enforces it:
+
+- A 9:16 render accepts only snippets whose `native_resolution` is `1080x1920` or responsive; a 16:9 render accepts only `1920x1080` or responsive. `render` aborts before rendering on a mismatch.
+- HyperFrame overlay `.webm`/`.mp4` files are probed; a wide overlay in a 9:16 render (or a vertical overlay in 16:9) aborts.
+- Pass `--width 1920 --height 1080` to `motion-copy`, `vfx-overlay`, `stickman-broll`, or `motion-broll` when rendering for a long video. Defaults are `1080×1920`.
+- `hyperframe` HTML must declare `data-width` / `data-height` matching the target canvas; the API's `hyperframe_html` engine validates this.
+- `npm run build` regenerates `src/remotion/snippets/snippetAspectMap.ts` from `../catalog/agent-catalog.json` via `prebuild` before `tsc`.
+
 ### `prepare <projectDir>`
 Probe raw clips, detect speech segments, and optionally normalize audio.
 
@@ -41,6 +51,8 @@ Scaffold or render a HyperFrames HTML/CSS/GSAP overlay scene into `work/overlays
 - `--html <path>` — Path to custom HTML file for the scene
 - `--scaffold-only` — Only write the starter HTML without rendering (default: `false`)
 
+The HTML composition element must declare `data-width` / `data-height` matching the target canvas (`1080×1920` for reels, `1920×1080` for long videos). The API's `hyperframe_html` engine rejects a mismatch with HTTP 400.
+
 ```bash
 npx viedit hyperframe "./my-video" intro_hook --html "./intro.html"
 npx viedit hyperframe "./my-video" intro_hook --scaffold-only
@@ -54,6 +66,8 @@ Generate and render a 3-step transparent animated stickman explainer B-roll over
 - `--icons <items>` — Comma-separated icons (`bottle,shredder,pot,shorts,chart,check,alert,spark`)
 - `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
 - `--duration <sec>` — Duration in seconds (default: `4.5`)
+- `--width <px>` — Output width in pixels (default: `1080`)
+- `--height <px>` — Output height in pixels (default: `1920`)
 
 ```bash
 npx viedit stickman-broll "./my-video" stickman_broll --title "How It Works" --beats "Step 1,Step 2,Step 3" --icons "bottle,pot,shorts"
@@ -70,9 +84,12 @@ Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` 
 - `--style <framing>` — `boxed` or `unboxed` (default: `unboxed`)
 - `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
 - `--duration <sec>` — Duration in seconds (default: `3.5`)
+- `--width <px>` — Output width in pixels (default: `1080`; use `1920` for long videos)
+- `--height <px>` — Output height in pixels (default: `1920`; use `1080` for long videos)
 
 ```bash
 npx viedit vfx-overlay "./my-video" vfx_hook --title "Key Insight" --effect "holo-pixel" --style "unboxed" --icon "spark"
+npx viedit vfx-overlay "./long-video" vfx_wide --title "Key Insight" --width 1920 --height 1080
 ```
 
 ### `motion-broll <projectDir> <sceneId>`
@@ -83,6 +100,8 @@ Generate and render documentary motion B-roll or scratch-film scenes (`stat-coun
 - `--style <framing>` — `boxed` or `unboxed` (default: `boxed`)
 - `--placement <pos>` — `top`, `center`, or `bottom-above-captions` (default: `top`)
 - `--duration <sec>` — Duration in seconds (default: `4.0`)
+- `--width <px>` — Output width in pixels (default: `1080`)
+- `--height <px>` — Output height in pixels (default: `1920`)
 - `--source <tag>` — Optional source chip (for `stat-counter` / `quote-highlight`)
 - `--value <num>`, `--prefix <text>`, `--suffix <text>` — Number formatting for `stat-counter`
 - `--left-label`, `--left-value`, `--right-label`, `--right-value` — Panels for `split-compare`
@@ -95,9 +114,28 @@ npx viedit motion-broll "./my-video" stat_90 --kind stat-counter --title "Minimu
 ### `motion-copy <projectDir> <sceneId>`
 Generate and render high-craft Motion-Copy / `system-project` scenes (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`) into `work/overlays/<sceneId>.webm`.
 
+- `--preset <preset>` — Motion-Copy preset (required)
+- `--title <title>` — Main headline or brand title (required)
+- `--subtitle <text>` — Optional subtitle
+- `--kicker <text>` — Optional eyebrow label
+- `--items <items>` — Comma-separated steps/words
+- `--url <url>` — URL or handle for `end-card`
+- `--metric <text>` — Metric text for `glass-card`
+- `--progress <pct>` — Progress percentage (0–100) for `glass-card`
+- `--solid` — Solid background instead of transparent overlay (default: `false`)
+- `--placement <pos>` — `top`, `center`, or `bottom-above-captions` (default: `center`)
+- `--duration <sec>` — Duration in seconds (default: `4.0`)
+- `--width <px>` — Output width in pixels (default: `1080`; use `1920` for long videos)
+- `--height <px>` — Output height in pixels (default: `1920`; use `1080` for long videos)
+- `--accent <hex>` — Accent color
+- `--bg <hex>` — Background color (when `--solid`)
+- `--ink <hex>` — Ink/text color (useful for parchment/light backgrounds)
+
 ```bash
 npx viedit motion-copy "./my-video" hero_whip --preset whip-blur --title "فكرة بتتحرك" --subtitle "بنظام واضح"
+npx viedit motion-copy "./my-video" stat_card --preset glass-card --title "نسبة العدوى" --metric "٧٢٪" --ink "#1F1812" --accent "#8B3A2B"
 npx viedit motion-copy "./my-video" full_manifesto --preset manifesto-reel --title "يلا نبدأ" --items "ابدأ بالهيكل,اعمل إيقاع,ادّي معنى" --solid --duration 9
+npx viedit motion-copy "./long-video" wide_title --preset whip-blur --title "Long-form title" --width 1920 --height 1080
 ```
 
 ### `frame-sheet <videoPath> <outPath>`
@@ -134,6 +172,8 @@ npx viedit apply-plan "./my-video" "./plan.json"
 Render the final video using Remotion + 1,081+ modular `snippets[]` (`SnippetStageAdapter.tsx`) + HyperFrames overlays + captions + SFX.
 
 - `--out <path>` — Custom output MP4 path (default: `<projectDir>/output/final.mp4`)
+
+Aspect guard: the renderer aborts before rendering when `snippets[]` or HyperFrame overlays are authored for the opposite aspect. 9:16 renders accept `1080x1920`-native/responsive snippets; 16:9 renders accept `1920x1080`-native/responsive snippets.
 
 ```bash
 npx viedit render "./my-video"
