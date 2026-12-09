@@ -8,7 +8,7 @@ echo "=== 1. Python venv & Reels Studio dependencies ==="
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client playwright yt-dlp
+pip install fastapi uvicorn python-multipart google-auth-oauthlib google-api-python-client playwright yt-dlp pillow
 
 mkdir -p data/reels data/viedit_projects data/copy_jobs credentials static/bgm static/templates
 

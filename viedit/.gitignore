@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .remotion/
+**/.remotion/
+**/chrome-headless-shell/
 .env
 *.log
 .DS_Store
