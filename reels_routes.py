@@ -940,11 +940,14 @@ SERVER_CAPABILITIES = {
         "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=thumb|post",
     },
     "snippet_catalog_endpoints": {
-        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 1135),
+        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 40),
         "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
+        "drawing_guidance": snippet_catalog.DRAWING_GUIDANCE,
         "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
         "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
         "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion|flow-cinematic&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
+        "register_custom": "POST /reels/api/catalog/custom (MCP: register_custom_snippet — save reusable skia-canvas-draw presets + auto PNG preview)",
+        "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
         "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
         "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
         "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
@@ -1357,6 +1360,54 @@ async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-m
             media_type="application/json",
         )
     return res
+
+
+@router.post("/reels/api/catalog/custom")
+async def api_register_custom_snippet(request: Request):
+    """Register or update a custom reusable skia-canvas-draw preset in the catalog and render its PNG preview."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(
+            content=json.dumps({"error": "Invalid JSON body"}),
+            status_code=400,
+            media_type="application/json",
+        )
+    if not isinstance(payload, dict):
+        return Response(
+            content=json.dumps({"error": "Request body must be a JSON object"}),
+            status_code=400,
+            media_type="application/json",
+        )
+    try:
+        res = await asyncio.to_thread(snippet_catalog.register_custom_snippet, payload, True)
+        return {"ok": True, **res}
+    except ValueError as exc:
+        return Response(
+            content=json.dumps({"error": str(exc)}),
+            status_code=400,
+            media_type="application/json",
+        )
+
+
+@router.delete("/reels/api/catalog/custom/{snippet_id}")
+async def api_delete_custom_snippet(snippet_id: str):
+    """Delete a custom agent-registered snippet from the catalog."""
+    try:
+        deleted = await asyncio.to_thread(snippet_catalog.delete_custom_snippet, snippet_id)
+    except ValueError as exc:
+        return Response(
+            content=json.dumps({"error": str(exc)}),
+            status_code=400,
+            media_type="application/json",
+        )
+    if not deleted:
+        return Response(
+            content=json.dumps({"error": f"Custom snippet '{snippet_id}' not found"}),
+            status_code=404,
+            media_type="application/json",
+        )
+    return {"ok": True, "deleted": snippet_id}
 
 
 @router.get("/reels/api/templates")
@@ -2987,22 +3038,22 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities, brand themes (paper-3d-motion, flow-cinematic), caption/cover presets, and 1,135+ Snippet Catalog discovery workflow.",
+        "description": "Get full server capabilities, brand themes (paper-3d-motion, flow-cinematic), caption/cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "browse_snippet_catalog",
-        "description": "Browse all libraries (remotion_families 1,000, rve_templates 81, stickman_studio 25 + 59 poses + 18 styles, motion_copy 10, vfx_webgl 3, viedit_core 16) and categories with visual role descriptions.",
+        "description": "Browse all 40 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, style palettes, and skia-canvas-draw drawing guidance.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "library": {"type": "string", "description": "Optional library filter: remotion_families, rve_templates, stickman_studio, motion_copy, vfx_webgl, viedit_core"}
+                "library": {"type": "string", "description": "Optional library filter: core, rve, skia, dataviz, stories"}
             },
         },
     },
     {
         "name": "search_snippets",
-        "description": "Semantic search (Arabic or English) across all 1,135+ modular visual snippets by script concept, category, library, or tags. Returns matching snippet IDs, roles, descriptions, native aspect, and modifiable props. Defaults to aspect='9:16' for reels; pass aspect='16:9' only for long videos. Incompatible snippets are excluded.",
+        "description": "Search across the 40 Skia-rendered modular visual snippets (including skia-canvas-draw, mind maps, Venn diagrams, gauges, cycles, anatomy callouts, and D3 charts) by concept, category, library, or id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3027,6 +3078,34 @@ MCP_TOOLS_SPEC = [
                 "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos. Recipes mark incompatible snippets and switch compatible ones to stageMode='fullscreen'."},
             },
             "required": ["snippet_ids"],
+        },
+    },
+    {
+        "name": "register_custom_snippet",
+        "description": "Save a reusable custom skia-canvas-draw preset into the catalog (persisted to data/custom_snippets.json) and auto-render its PNG preview so any edit_plan can reference it by id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Unique slug (^[a-z0-9][a-z0-9-]{1,63}$), e.g. 'dna-helix-diagram'"},
+                "title": {"type": "string", "description": "Human-readable title"},
+                "category": {"type": "string", "description": "Category (diagrams, charts, stats, quotes, backgrounds, outros)"},
+                "description": {"type": "string", "description": "Short description of what it visualizes"},
+                "palette": {"type": "string", "description": "Optional default palette: parchment, dark, editorial, cyber, emerald, sunset, minimal"},
+                "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of DrawCommand objects for skia-canvas-draw"},
+                "defaultProps": {"type": "object", "description": "Optional extra default props (title, kicker, coordSpace, accent, bgColor, etc.)"},
+            },
+            "required": ["id", "title", "commands"],
+        },
+    },
+    {
+        "name": "delete_custom_snippet",
+        "description": "Remove a custom agent-registered snippet from the catalog (built-in snippets cannot be deleted).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "snippet_id": {"type": "string", "description": "Custom snippet ID to delete"},
+            },
+            "required": ["snippet_id"],
         },
     },
     {
@@ -3456,6 +3535,13 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             brand_theme=str(args.get("theme") or "paper-3d-motion"),
             aspect=str(args.get("aspect") or "9:16"),
         )
+    if name == "register_custom_snippet":
+        _mcp_require(args, "id", "title", "commands")
+        return await asyncio.to_thread(snippet_catalog.register_custom_snippet, args, True)
+    if name == "delete_custom_snippet":
+        _mcp_require(args, "snippet_id")
+        deleted = await asyncio.to_thread(snippet_catalog.delete_custom_snippet, str(args["snippet_id"]))
+        return {"ok": deleted, "deleted": str(args["snippet_id"]) if deleted else None}
     if name == "inspect_reel_audio":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(_inspect_audio_timing_sync, _sanitize_reel_id(args["reel_id"]))

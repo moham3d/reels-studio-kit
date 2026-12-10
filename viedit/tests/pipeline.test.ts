@@ -21,7 +21,13 @@ import {
   buildStickmanBrollHtml,
   buildVfxOverlayHtml,
 } from "../src/hyperframes.js";
+import { Canvas } from "skia-canvas";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
+import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
+import { PALETTES, resolveSnippetPalette } from "../src/skia/drawEngine.js";
+import { inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
+import { resolveSnippetRenderer } from "../src/skia/snippets.js";
+import { SUPPORTED_SNIPPET_IDS } from "../src/skia/supportedSnippets.js";
 import {
   buildMotionCopySceneHtml,
   MOTION_COPY_MOVES,
@@ -430,6 +436,133 @@ describe("Viedit core pipeline", () => {
     } finally {
       if (prev === undefined) delete process.env.VIEDIT_GPU;
       else process.env.VIEDIT_GPU = prev;
+    }
+  });
+
+  it("registers and renders all 40 Skia snippets including skia-canvas-draw, palettes, and color overrides", () => {
+    expect(SUPPORTED_SNIPPET_IDS.length).toBe(40);
+    for (const id of [
+      "skia-canvas-draw",
+      "skia-mind-map",
+      "skia-venn-diagram",
+      "skia-cycle-loop",
+      "skia-gauge-meter",
+      "skia-anatomy-callout",
+      "skia-bar-race",
+      "skia-matrix-quadrant",
+      "skia-wave-ribbon",
+      "skia-pyramid-tiers",
+    ]) {
+      expect(SUPPORTED_SNIPPET_IDS).toContain(id);
+    }
+
+    // All 7 style palettes + per-snippet color overrides
+    for (const name of ["parchment", "dark", "editorial", "cyber", "emerald", "sunset", "minimal"]) {
+      const pal = resolveSnippetPalette(name, OCTOPUS_BRAND_KIT);
+      expect(pal.accent).toBe(PALETTES[name].accent);
+    }
+    const overridden = resolveSnippetPalette("dark", OCTOPUS_BRAND_KIT, {
+      accent: "#10B981",
+      bgColor: "#052e16",
+      ink: "#ECFDF5",
+    });
+    expect(overridden.accent).toBe("#10B981");
+    expect(overridden.paper).toBe("#052e16");
+    expect(overridden.ink).toBe("#ECFDF5");
+
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+
+    for (const id of SUPPORTED_SNIPPET_IDS) {
+      const fn = resolveSnippetRenderer(id);
+      expect(typeof fn).toBe("function");
+      fn({
+        ctx,
+        props: { title: "Test", items: ["A", "B", "C", "D"], values: [10, 40, 25, 80], value: 75 },
+        localT: 1.2,
+        durationSec: 4,
+        brand: OCTOPUS_BRAND_KIT,
+        fontFamily: "MarkaziText",
+        palette: overridden,
+      });
+    }
+
+    // Exercise every primitive in skia-canvas-draw
+    const drawFn = resolveSnippetRenderer("skia-canvas-draw");
+    drawFn({
+      ctx,
+      props: {
+        title: "Full Engine Test",
+        kicker: "ENGINE",
+        commands: [
+          { type: "grid", cols: 4, rows: 4 },
+          { type: "rect", x: 100, y: 100, w: 200, h: 120, r: 16, fill: "paper", stroke: "accent", rough: true },
+          { type: "circle", cx: 500, cy: 300, r: 60, fill: "accent", animate: "pop" },
+          { type: "ellipse", cx: 700, cy: 300, rx: 80, ry: 40, stroke: "accent2" },
+          { type: "line", x1: 100, y1: 500, x2: 900, y2: 500, stroke: "muted", dash: [8, 6], animate: "draw" },
+          { type: "arrow", x1: 200, y1: 600, x2: 800, y2: 600, stroke: "accent", curved: true, animate: "draw" },
+          { type: "path", d: "M 100 700 Q 300 620 500 700 T 900 700", stroke: "accent2", rough: true },
+          { type: "polyline", points: [[100, 800], [300, 740], [600, 820], [900, 760]], smooth: true, stroke: "accent" },
+          { type: "polygon", points: [[450, 840], [550, 840], [500, 920]], fill: "accent2" },
+          { type: "arc", cx: 200, cy: 200, r: 50, startDeg: 0, endDeg: 270, stroke: "accent" },
+          { type: "icon", name: "Clock", x: 500, y: 500, size: 64, color: "accent" },
+          { type: "badge", x: 500, y: 150, text: "OK" },
+          { type: "text", x: 500, y: 940, text: "النهاية", size: 36, color: "ink" },
+          { type: "group", x: 50, y: 50, scale: 0.9, rotateDeg: 5, children: [{ type: "circle", cx: 0, cy: 0, r: 20, fill: "accent" }] },
+        ],
+      },
+      localT: 1.5,
+      durationSec: 4,
+      brand: OCTOPUS_BRAND_KIT,
+      fontFamily: "MarkaziText",
+      palette: overridden,
+    });
+  });
+
+  it("resolves custom agent-registered snippets from custom_snippets.json to skia-canvas-draw", async () => {
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "viedit-custom-"));
+    const customFile = path.join(tmpDir, "custom_snippets.json");
+    const prevEnv = process.env.REELS_CUSTOM_SNIPPETS_PATH;
+    try {
+      await fs.promises.writeFile(
+        customFile,
+        JSON.stringify([
+          {
+            id: "test-custom-orbit",
+            palette: "cyber",
+            defaultProps: {
+              title: "Orbit",
+              commands: [{ type: "circle", cx: 500, cy: 500, r: 120, stroke: "accent" }],
+            },
+          },
+        ]),
+        "utf8"
+      );
+      process.env.REELS_CUSTOM_SNIPPETS_PATH = customFile;
+      const layers = inferSkiaLayersFromPlan({
+        snippets: [
+          {
+            snippetId: "test-custom-orbit",
+            startSec: 0,
+            endSec: 3,
+            layer: "below-captions",
+            placement: "center",
+            stageMode: "auto",
+            opacity: 1,
+            props: { kicker: "SPACE" },
+          },
+        ],
+      });
+      expect(layers.length).toBe(1);
+      expect(layers[0].kind).toBe("skia-canvas-draw");
+      expect(layers[0].paletteName).toBe("cyber");
+      expect(layers[0].props.title).toBe("Orbit");
+      expect(layers[0].props.kicker).toBe("SPACE");
+      expect(Array.isArray(layers[0].props.commands)).toBe(true);
+    } finally {
+      if (prevEnv === undefined) delete process.env.REELS_CUSTOM_SNIPPETS_PATH;
+      else process.env.REELS_CUSTOM_SNIPPETS_PATH = prevEnv;
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
   });
 });

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { CanvasRenderingContext2D } from "skia-canvas";
 import type { MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
@@ -13,10 +15,44 @@ import {
   resolveSkiaFontFamily,
 } from "./layout.js";
 import {
+  isSnippetSupported,
   resolveSnippetPalette,
   resolveSnippetRenderer,
   type SnippetDrawContext,
 } from "./snippets.js";
+
+interface CustomSnippetEntry {
+  id: string;
+  palette?: string;
+  defaultProps?: Record<string, unknown>;
+}
+
+function loadCustomSnippetsMap(): Map<string, CustomSnippetEntry> {
+  const map = new Map<string, CustomSnippetEntry>();
+  const candidates = [
+    process.env.REELS_CUSTOM_SNIPPETS_PATH?.trim(),
+    path.resolve(process.cwd(), "data", "custom_snippets.json"),
+    path.resolve(process.cwd(), "..", "data", "custom_snippets.json"),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? Object.values(raw) : [];
+      for (const item of list) {
+        if (item && typeof item === "object" && typeof (item as CustomSnippetEntry).id === "string") {
+          const entry = item as CustomSnippetEntry;
+          map.set(entry.id, entry);
+        }
+      }
+      break;
+    } catch {
+      // Ignore malformed custom_snippets.json
+    }
+  }
+  return map;
+}
 
 /** A visual layer derived from the plan, drawn by a registry renderer. */
 export interface SkiaLayerSpec {
@@ -118,22 +154,31 @@ export function inferSkiaLayersFromPlan(
     });
   });
 
+  const customMap = (plan.snippets ?? []).some((s) => !isSnippetSupported(s.snippetId))
+    ? loadCustomSnippetsMap()
+    : new Map<string, CustomSnippetEntry>();
+
   (plan.snippets ?? []).forEach((s, i) => {
+    const custom = !isSnippetSupported(s.snippetId) ? customMap.get(s.snippetId) : undefined;
+    const resolvedKind = custom ? "skia-canvas-draw" : s.snippetId;
+    const mergedProps: Record<string, unknown> = {
+      ...(custom?.defaultProps ?? {}),
+      ...(s.props ?? {}),
+    };
+    if (s.stageTitle) mergedProps.title = mergedProps.title ?? s.stageTitle;
+    if (s.stageSubtitle) mergedProps.subtitle = mergedProps.subtitle ?? s.stageSubtitle;
+    if (s.stageKicker) mergedProps.kicker = mergedProps.kicker ?? s.stageKicker;
+
     layers.push({
       id: `snippet_${i}_${s.snippetId}`,
       source: "snippet",
-      kind: s.snippetId,
+      kind: resolvedKind,
       startSec: s.startSec,
       endSec: s.endSec,
       layer: s.layer,
-      props: {
-        ...(s.props ?? {}),
-        ...(s.stageTitle ? { title: s.props?.title ?? s.stageTitle } : {}),
-        ...(s.stageSubtitle ? { subtitle: s.props?.subtitle ?? s.stageSubtitle } : {}),
-        ...(s.stageKicker ? { kicker: s.props?.kicker ?? s.stageKicker } : {}),
-      },
+      props: mergedProps,
       fontFamily: resolveSkiaFontFamily(s.font ?? undefined),
-      paletteName: s.palette,
+      paletteName: s.palette ?? custom?.palette,
     });
   });
 
@@ -188,7 +233,7 @@ const LAYER_ORDER: Record<SkiaLayerSpec["layer"], number> = {
 
 function paletteFor(layer: SkiaLayerSpec, brand: BrandKit): SnippetDrawContext["palette"] {
   if (layer.source === "motion" || layer.source === "snippet") {
-    return resolveSnippetPalette(layer.paletteName, brand);
+    return resolveSnippetPalette(layer.paletteName, brand, layer.props);
   }
   return {
     ink: brand.colors.textPrimary,

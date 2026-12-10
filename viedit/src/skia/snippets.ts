@@ -1,12 +1,19 @@
 import alea from "alea";
 import { scaleLinear } from "d3-scale";
 import { area, curveCatmullRom, line } from "d3-shape";
-import * as lucideIcons from "lucide-static";
 import QRCode from "qrcode";
 import rough from "roughjs";
 import { createNoise2D } from "simplex-noise";
 import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
-import type { BrandKit } from "./brandKit.js";
+import {
+  canvasDraw,
+  drawLucideIcon,
+  fillRoundedRect,
+  PALETTES,
+  resolveSnippetPalette,
+  type SnippetDrawContext,
+  type SnippetPalette,
+} from "./drawEngine.js";
 import {
   drawGlassCard,
   drawKicker,
@@ -18,51 +25,8 @@ import {
 } from "./layout.js";
 import { SUPPORTED_SNIPPET_IDS } from "./supportedSnippets.js";
 
-/**
- * Native skia snippet registry.
- *
- * Each entry is a real drawing driven by the snippet's props. Anything not in
- * this registry is rejected with an error by `resolveSnippetRenderer` instead
- * of being silently substituted with a different-looking generic card.
- */
-export interface SnippetDrawContext {
-  ctx: CanvasRenderingContext2D;
-  props: Record<string, unknown>;
-  localT: number;
-  durationSec: number;
-  brand: BrandKit;
-  fontFamily: string;
-  palette: {
-    ink: string;
-    paper: string;
-    accent: string;
-    accent2: string;
-    muted: string;
-  };
-}
-
+export { PALETTES, resolveSnippetPalette, type SnippetDrawContext, type SnippetPalette };
 export type SnippetRenderer = (c: SnippetDrawContext) => void;
-
-const PALETTES: Record<string, { ink: string; paper: string; accent: string; accent2: string; muted: string }> = {
-  parchment: { ink: "#1F1812", paper: "#EADBC0", accent: "#B45309", accent2: "#DC2626", muted: "#6B5B45" },
-  dark: { ink: "#F8FAFC", paper: "#0B1220", accent: "#38BDF8", accent2: "#F472B6", muted: "#94A3B8" },
-  editorial: { ink: "#111827", paper: "#F9FAFB", accent: "#DC2626", accent2: "#1D4ED8", muted: "#6B7280" },
-};
-
-export function resolveSnippetPalette(
-  name: string | undefined,
-  brand: BrandKit
-): SnippetDrawContext["palette"] {
-  const key = (name ?? "").toLowerCase();
-  if (PALETTES[key]) return PALETTES[key];
-  return {
-    ink: brand.colors.textPrimary,
-    paper: "#0B1220",
-    accent: brand.colors.accent,
-    accent2: brand.colors.accentWarm,
-    muted: brand.colors.textMuted,
-  };
-}
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map((x) => String(x)) : [];
@@ -603,20 +567,7 @@ function iconGrid(c: SnippetDrawContext): void {
     drawGlassCard(ctx, cx, cy, cellW, cellH, brand, { radius: 20 });
 
     const iconKey = iconNames[idx] || defaultIcons[idx % defaultIcons.length];
-    const iconsMap = lucideIcons as unknown as Record<string, string>;
-    const svgRaw = iconsMap[iconKey] || iconsMap.Sparkles || "";
-    const dList = extractSvgPaths(svgRaw);
-    ctx.save();
-    ctx.translate(cx + cellW / 2 - 22, cy + 26);
-    ctx.scale(1.85, 1.85);
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const d of dList) {
-      ctx.stroke(new Path2D(d));
-    }
-    ctx.restore();
+    drawLucideIcon(ctx, iconKey, cx + cellW / 2, cy + 48, 44, palette.accent, 2);
 
     drawWrappedBlock(ctx, label, cx + cellW / 2, cy + 94, cellW - 24, 28, c.fontFamily, palette.ink, 1.2);
     ctx.restore();
@@ -682,6 +633,461 @@ function qrCta(c: SnippetDrawContext): void {
   }
 }
 
+function mindMap(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const box = drawStageCard(c, 740);
+  const centerLabel = str(props.center ?? props.title, "Core Idea");
+  const rawItems = strings(props.items);
+  const nodes = rawItems.length > 0 ? rawItems.slice(0, 6) : ["Speed", "Clarity", "Reach", "Retention", "Impact"];
+  const icons = strings(props.icons);
+
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2 + 12;
+  const radius = Math.min(box.w, box.h) * 0.34;
+
+  // Branches + outer nodes
+  nodes.forEach((label, i) => {
+    const p = easeOutCubic((localT - i * 0.1) / 0.35);
+    if (p <= 0) return;
+    const angle = -Math.PI / 2 + (i / nodes.length) * Math.PI * 2;
+    const nx = cx + Math.cos(angle) * radius * p;
+    const ny = cy + Math.sin(angle) * radius * p;
+
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const ctrlX = (cx + nx) / 2 + Math.cos(angle + Math.PI / 2) * 26;
+    const ctrlY = (cy + ny) / 2 + Math.sin(angle + Math.PI / 2) * 26;
+    ctx.quadraticCurveTo(ctrlX, ctrlY, nx, ny);
+    ctx.strokeStyle = i % 2 === 0 ? palette.accent : palette.accent2;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    const pillW = 190;
+    const pillH = 74;
+    fillRoundedRect(ctx, nx - pillW / 2, ny - pillH / 2, pillW, pillH, 20, brand.colors.cardBg, i % 2 === 0 ? palette.accent : palette.accent2, 2);
+    if (icons[i]) {
+      drawLucideIcon(ctx, icons[i], nx - pillW / 2 + 30, ny, 28, palette.accent, 2);
+      drawWrappedBlock(ctx, label, nx + 14, ny - 14, pillW - 56, 26, c.fontFamily, palette.ink, 1.15);
+    } else {
+      drawWrappedBlock(ctx, label, nx, ny - 14, pillW - 24, 26, c.fontFamily, palette.ink, 1.15);
+    }
+    ctx.restore();
+  });
+
+  // Center hub
+  const hubP = easeOutCubic(localT / 0.35);
+  ctx.save();
+  ctx.globalAlpha = hubP;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 86 * (0.85 + 0.15 * hubP), 0, Math.PI * 2);
+  ctx.fillStyle = palette.paper;
+  ctx.fill();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  drawWrappedBlock(ctx, centerLabel, cx, cy - 18, 148, 30, c.fontFamily, palette.ink, 1.15);
+  ctx.restore();
+}
+
+function vennDiagram(c: SnippetDrawContext): void {
+  const { ctx, props, palette, localT } = c;
+  const box = drawStageCard(c, 640);
+  const title = str(props.title, "Where They Meet");
+  const items = strings(props.items);
+  const labels = items.length >= 2 ? items.slice(0, 3) : ["Data", "Story", "Design"];
+  const centerText = str(props.center ?? props.insight, "Viral Reel");
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2 + 40;
+  const r = 155;
+  const p = easeOutCubic(localT / 0.55);
+
+  const offsets =
+    labels.length === 3
+      ? [
+          { dx: -95, dy: -45, col: palette.accent },
+          { dx: 95, dy: -45, col: palette.accent2 },
+          { dx: 0, dy: 95, col: palette.muted },
+        ]
+      : [
+          { dx: -105, dy: 0, col: palette.accent },
+          { dx: 105, dy: 0, col: palette.accent2 },
+        ];
+
+  offsets.forEach((o, i) => {
+    const x = cx + o.dx * p;
+    const y = cy + o.dy * p;
+    ctx.save();
+    ctx.globalAlpha = 0.24 * p;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = o.col;
+    ctx.fill();
+    ctx.globalAlpha = 0.9 * p;
+    ctx.strokeStyle = o.col;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    const labelY = o.dy < 0 ? y - 62 : o.dy > 0 ? y + 48 : y - 16;
+    const labelX = o.dx < 0 ? x - 35 : o.dx > 0 ? x + 35 : x;
+    drawWrappedBlock(ctx, labels[i], labelX, labelY, 170, 30, c.fontFamily, palette.ink, 1.15);
+    ctx.restore();
+  });
+
+  if (p > 0.4) {
+    ctx.save();
+    ctx.globalAlpha = easeOutCubic((p - 0.4) / 0.6);
+    fillRoundedRect(ctx, cx - 105, cy - 28, 210, 56, 28, palette.paper, palette.accent, 2.5);
+    drawWrappedBlock(ctx, centerText, cx, cy - 15, 188, 28, c.fontFamily, palette.ink, 1.1);
+    ctx.restore();
+  }
+}
+
+function cycleLoop(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const box = drawStageCard(c, 700);
+  const title = str(props.title, "Feedback Loop");
+  const raw = strings(props.items);
+  const steps = raw.length >= 3 ? raw.slice(0, 5) : ["Hook", "Value", "Retention", "Share"];
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2 + 30;
+  const r = 215;
+
+  // Ring track
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = `${palette.accent}44`;
+  ctx.lineWidth = 6;
+  ctx.setLineDash([12, 10]);
+  ctx.stroke();
+  ctx.restore();
+
+  steps.forEach((label, i) => {
+    const p = easeOutCubic((localT - i * 0.14) / 0.35);
+    if (p <= 0) return;
+    const a = -Math.PI / 2 + (i / steps.length) * Math.PI * 2;
+    const nextA = -Math.PI / 2 + ((i + 1) / steps.length) * Math.PI * 2;
+    const nx = cx + Math.cos(a) * r;
+    const ny = cy + Math.sin(a) * r;
+
+    // Curved arc arrow toward next node
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a + 0.28, a + (nextA - a) * 0.72);
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    const cardW = 195;
+    const cardH = 74;
+    fillRoundedRect(ctx, nx - cardW / 2, ny - cardH / 2, cardW, cardH, 20, brand.colors.cardBg, palette.accent, 2.5);
+    drawWrappedBlock(ctx, `${i + 1}. ${label}`, nx, ny - 15, cardW - 24, 28, c.fontFamily, palette.ink, 1.15);
+    ctx.restore();
+  });
+}
+
+function gaugeMeter(c: SnippetDrawContext): void {
+  const { ctx, props, palette, localT, durationSec } = c;
+  const box = drawStageCard(c, 540);
+  const title = str(props.title, "Performance Score");
+  const value = Math.max(0, Math.min(100, Number(props.value ?? 84)));
+  const suffix = str(props.suffix, "%");
+  const label = str(props.subtitle ?? props.kicker, "Above target");
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 36, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cx = box.x + box.w / 2;
+  const cy = box.y + 350;
+  const r = 210;
+  const p = easeOutExpo(localT / Math.min(1.2, durationSec * 0.65));
+
+  // Background track
+  ctx.save();
+  ctx.lineWidth = 34;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+  ctx.stroke();
+
+  // Value arc
+  const endAngle = Math.PI + (value / 100) * Math.PI * p;
+  ctx.strokeStyle = value >= 70 ? palette.accent : palette.accent2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI, endAngle);
+  ctx.stroke();
+
+  // Needle
+  const nx = cx + Math.cos(endAngle) * (r - 36);
+  const ny = cy + Math.sin(endAngle) * (r - 36);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(nx, ny);
+  ctx.strokeStyle = palette.ink;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+  ctx.fillStyle = palette.accent;
+  ctx.fill();
+
+  ctx.fillStyle = palette.ink;
+  ctx.font = `800 76px "${c.fontFamily}", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`${Math.round(value * p)}${suffix}`, cx, cy + 64);
+
+  drawWrappedBlock(ctx, label, cx, cy + 122, box.w - 100, 32, c.fontFamily, palette.muted, 1.2);
+  ctx.restore();
+}
+
+function anatomyCallout(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const box = drawStageCard(c, 680);
+  const title = str(props.title, "Key Components");
+  const iconName = str(props.icon, "Brain");
+  const raw = strings(props.items);
+  const labels = raw.length >= 2 ? raw.slice(0, 4) : ["Signal", "Filter", "Memory", "Output"];
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2 + 24;
+
+  // Focal hub
+  const hubP = easeOutCubic(localT / 0.35);
+  ctx.save();
+  ctx.globalAlpha = hubP;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 108, 0, Math.PI * 2);
+  ctx.fillStyle = `${palette.accent}22`;
+  ctx.fill();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  drawLucideIcon(ctx, iconName, cx, cy, 96, palette.accent, 2);
+  ctx.restore();
+
+  const anchors = [
+    { ax: cx - 86, ay: cy - 60, lx: box.x + 36, ly: cy - 155, align: "left" as const },
+    { ax: cx + 86, ay: cy - 60, lx: box.x + box.w - 36, ly: cy - 155, align: "right" as const },
+    { ax: cx - 86, ay: cy + 60, lx: box.x + 36, ly: cy + 155, align: "left" as const },
+    { ax: cx + 86, ay: cy + 60, lx: box.x + box.w - 36, ly: cy + 155, align: "right" as const },
+  ];
+
+  labels.forEach((label, i) => {
+    const a = anchors[i];
+    const p = easeOutCubic((localT - i * 0.12) / 0.35);
+    if (p <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = p;
+    const elbowX = a.align === "left" ? a.lx + 120 : a.lx - 120;
+    ctx.beginPath();
+    ctx.moveTo(a.ax, a.ay);
+    ctx.lineTo(elbowX, a.ly);
+    ctx.lineTo(a.lx, a.ly);
+    ctx.strokeStyle = palette.accent2;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(a.ax, a.ay, 6, 0, Math.PI * 2);
+    ctx.fillStyle = palette.accent2;
+    ctx.fill();
+
+    const pillW = 210;
+    const pillH = 56;
+    const px = a.align === "left" ? a.lx : a.lx - pillW;
+    fillRoundedRect(ctx, px, a.ly - pillH - 8, pillW, pillH, 16, brand.colors.cardBg, palette.accent, 2);
+    drawWrappedBlock(ctx, label, px + pillW / 2, a.ly - pillH + 8, pillW - 20, 28, c.fontFamily, palette.ink, 1.1);
+    ctx.restore();
+  });
+}
+
+function barRace(c: SnippetDrawContext): void {
+  const { ctx, props, palette, localT } = c;
+  const items = strings(props.items);
+  const labels = items.length > 0 ? items.slice(0, 5) : ["Alpha", "Beta", "Gamma", "Delta"];
+  const vals = numbers(props.values);
+  const values = vals.length >= labels.length ? vals.slice(0, labels.length) : labels.map((_, i) => 95 - i * 16);
+  const maxV = Math.max(...values, 1);
+
+  const box = drawStageCard(c, 180 + labels.length * 102);
+  const title = str(props.title, "Top Ranking");
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const barMaxW = box.w - 130;
+  labels.forEach((label, i) => {
+    const p = easeOutCubic((localT - i * 0.1) / 0.45);
+    if (p <= 0) return;
+    const y = box.y + 122 + i * 96;
+    const w = Math.max(44, (values[i] / maxV) * barMaxW * p);
+    const col = i === 0 ? palette.accent : i === 1 ? palette.accent2 : palette.muted;
+
+    ctx.save();
+    ctx.globalAlpha = p;
+    fillRoundedRect(ctx, box.x + 36, y + 6, 46, 46, 23, col);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 26px "${c.fontFamily}", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`#${i + 1}`, box.x + 59, y + 29);
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 28px "${c.fontFamily}", sans-serif`;
+    ctx.textAlign = isRtlText(label) ? "right" : "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(label, isRtlText(label) ? box.x + 98 + barMaxW : box.x + 98, y);
+    fillRoundedRect(ctx, box.x + 98, y + 38, w, 24, 12, col);
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 24px "${c.fontFamily}", sans-serif`;
+    ctx.textAlign = "left";
+    ctx.fillText(`${Math.round(values[i] * p)}`, box.x + 110 + w, y + 50);
+    ctx.restore();
+  });
+}
+
+function matrixQuadrant(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const box = drawStageCard(c, 680);
+  const title = str(props.title, "Impact vs Effort");
+  const xLabel = str(props.xLabel, "Effort →");
+  const yLabel = str(props.yLabel, "Impact ↑");
+  const quads = strings(props.quadrants);
+  const qLabels = quads.length >= 4 ? quads.slice(0, 4) : ["Quick Wins", "Big Bets", "Fill-ins", "Avoid"];
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const gx = box.x + 70;
+  const gy = box.y + 120;
+  const gw = box.w - 120;
+  const gh = box.h - 190;
+  const midX = gx + gw / 2;
+  const midY = gy + gh / 2;
+  const p = easeOutCubic(localT / 0.45);
+
+  ctx.save();
+  ctx.globalAlpha = p;
+  fillRoundedRect(ctx, gx, gy, gw, gh, 20, brand.colors.cardBg, `${palette.muted}55`, 2);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(midX, gy + 16);
+  ctx.lineTo(midX, gy + gh - 16);
+  ctx.moveTo(gx + 16, midY);
+  ctx.lineTo(gx + gw - 16, midY);
+  ctx.stroke();
+
+  const centers = [
+    { x: gx + gw * 0.25, y: gy + gh * 0.25, col: palette.accent },
+    { x: gx + gw * 0.75, y: gy + gh * 0.25, col: palette.accent2 },
+    { x: gx + gw * 0.25, y: gy + gh * 0.75, col: palette.muted },
+    { x: gx + gw * 0.75, y: gy + gh * 0.75, col: palette.muted },
+  ];
+  centers.forEach((pt, i) => {
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y - 18, 14, 0, Math.PI * 2);
+    ctx.fillStyle = pt.col;
+    ctx.fill();
+    drawWrappedBlock(ctx, qLabels[i], pt.x, pt.y + 14, gw * 0.42, 28, c.fontFamily, palette.ink, 1.1);
+  });
+
+  drawWrappedBlock(ctx, xLabel, midX, gy + gh + 16, gw, 26, c.fontFamily, palette.muted, 1.1);
+  drawWrappedBlock(ctx, yLabel, gx + 70, gy - 36, 220, 26, c.fontFamily, palette.muted, 1.1);
+  ctx.restore();
+}
+
+function waveRibbon(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const layers = 4;
+  const baseY = brand.height * 0.56;
+  const ptsPerWave = 24;
+
+  for (let l = 0; l < layers; l++) {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= ptsPerWave; i++) {
+      const x = (i / ptsPerWave) * brand.width;
+      const y =
+        baseY +
+        l * 55 +
+        Math.sin(i * 0.45 + localT * (1.8 + l * 0.35) + l) * (48 + l * 10);
+      pts.push([x, y]);
+    }
+    const areaGen = area<[number, number]>()
+      .x((d) => d[0])
+      .y0(brand.height)
+      .y1((d) => d[1])
+      .curve(curveCatmullRom.alpha(0.5));
+    const d = areaGen(pts) || "";
+    if (d) {
+      ctx.save();
+      ctx.globalAlpha = 0.14 + l * 0.06;
+      ctx.fillStyle = l % 2 === 0 ? palette.accent : palette.accent2;
+      ctx.fill(new Path2D(d));
+      ctx.restore();
+    }
+  }
+
+  const title = str(props.title, "");
+  if (title) {
+    drawWrappedBlock(ctx, title, brand.width / 2, brand.height * 0.32, brand.width - 160, 62, c.fontFamily, palette.ink, 1.2);
+  }
+}
+
+function pyramidTiers(c: SnippetDrawContext): void {
+  const { ctx, props, palette, localT } = c;
+  const items = strings(props.items);
+  const tiers = items.length > 0 ? items.slice(0, 5) : ["Purpose", "Strategy", "Systems", "Execution"];
+  const box = drawStageCard(c, 180 + tiers.length * 108);
+  const title = str(props.title, "Hierarchy");
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cx = box.x + box.w / 2;
+  const maxW = box.w - 110;
+  const minW = 220;
+  const tierH = 82;
+  const gap = 14;
+  const startY = box.y + 120;
+
+  tiers.forEach((label, i) => {
+    const idxFromBottom = tiers.length - 1 - i;
+    const p = easeOutCubic((localT - idxFromBottom * 0.12) / 0.35);
+    if (p <= 0) return;
+
+    const topFrac = i / tiers.length;
+    const botFrac = (i + 1) / tiers.length;
+    const topW = minW + (maxW - minW) * topFrac;
+    const botW = minW + (maxW - minW) * botFrac;
+    const y = startY + i * (tierH + gap);
+
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.beginPath();
+    ctx.moveTo(cx - topW / 2, y);
+    ctx.lineTo(cx + topW / 2, y);
+    ctx.lineTo(cx + botW / 2, y + tierH);
+    ctx.lineTo(cx - botW / 2, y + tierH);
+    ctx.closePath();
+    ctx.fillStyle = i === 0 ? `${palette.accent}CC` : i % 2 === 1 ? `${palette.accent2}88` : `${palette.accent}55`;
+    ctx.fill();
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    drawWrappedBlock(ctx, label, cx, y + tierH / 2 - 14, botW - 36, 28, c.fontFamily, palette.ink, 1.1);
+    ctx.restore();
+  });
+}
+
 const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-grid-pulse": backgroundGrid,
   "rve-bokeh-circles": bokehBackground,
@@ -713,6 +1119,16 @@ const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "skia-icon-grid": iconGrid,
   "skia-starfield-particles": starfieldParticles,
   "skia-qr-cta": qrCta,
+  "skia-canvas-draw": canvasDraw,
+  "skia-mind-map": mindMap,
+  "skia-venn-diagram": vennDiagram,
+  "skia-cycle-loop": cycleLoop,
+  "skia-gauge-meter": gaugeMeter,
+  "skia-anatomy-callout": anatomyCallout,
+  "skia-bar-race": barRace,
+  "skia-matrix-quadrant": matrixQuadrant,
+  "skia-wave-ribbon": waveRibbon,
+  "skia-pyramid-tiers": pyramidTiers,
 };
 
 export function resolveSnippetRenderer(snippetId: string): SnippetRenderer {

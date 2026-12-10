@@ -1,0 +1,788 @@
+import { curveCatmullRom, line as d3Line } from "d3-shape";
+import * as lucideIcons from "lucide-static";
+import rough from "roughjs";
+import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
+import type { BrandKit } from "./brandKit.js";
+import {
+  clamp01,
+  drawGlassCard,
+  drawKicker,
+  drawRoundedRect,
+  drawWrappedBlock,
+  easeOutCubic,
+} from "./layout.js";
+
+export interface SnippetPalette {
+  ink: string;
+  paper: string;
+  accent: string;
+  accent2: string;
+  muted: string;
+}
+
+export interface SnippetDrawContext {
+  ctx: CanvasRenderingContext2D;
+  props: Record<string, unknown>;
+  localT: number;
+  durationSec: number;
+  brand: BrandKit;
+  fontFamily: string;
+  palette: SnippetPalette;
+}
+
+export const PALETTES: Record<string, SnippetPalette> = {
+  parchment: { ink: "#1F1812", paper: "#EADBC0", accent: "#B45309", accent2: "#DC2626", muted: "#6B5B45" },
+  dark: { ink: "#F8FAFC", paper: "#0B1220", accent: "#38BDF8", accent2: "#F472B6", muted: "#94A3B8" },
+  editorial: { ink: "#111827", paper: "#F9FAFB", accent: "#DC2626", accent2: "#1D4ED8", muted: "#6B7280" },
+  cyber: { ink: "#E0F2FE", paper: "#090D16", accent: "#22D3EE", accent2: "#A855F7", muted: "#7DD3FC" },
+  emerald: { ink: "#ECFDF5", paper: "#052E16", accent: "#10B981", accent2: "#FBBF24", muted: "#6EE7B7" },
+  sunset: { ink: "#FFF7ED", paper: "#1C1018", accent: "#FB923C", accent2: "#F43F5E", muted: "#FDBA74" },
+  minimal: { ink: "#18181B", paper: "#FFFFFF", accent: "#2563EB", accent2: "#059669", muted: "#71717A" },
+};
+
+export function resolveSnippetPalette(
+  name: string | undefined,
+  brand: BrandKit,
+  props?: Record<string, unknown>
+): SnippetPalette {
+  const propPalette = typeof props?.palette === "string" ? props.palette : undefined;
+  const key = (name ?? propPalette ?? "").toLowerCase().trim();
+  const base: SnippetPalette = PALETTES[key]
+    ? { ...PALETTES[key] }
+    : {
+        ink: brand.colors.textPrimary,
+        paper: "#0B1220",
+        accent: brand.colors.accent,
+        accent2: brand.colors.accentWarm,
+        muted: brand.colors.textMuted,
+      };
+
+  if (props) {
+    if (typeof props.ink === "string" && props.ink.trim()) base.ink = props.ink.trim();
+    if (typeof props.paper === "string" && props.paper.trim()) base.paper = props.paper.trim();
+    if (typeof props.bgColor === "string" && props.bgColor.trim()) base.paper = props.bgColor.trim();
+    if (typeof props.accent === "string" && props.accent.trim()) base.accent = props.accent.trim();
+    if (typeof props.accentColor === "string" && props.accentColor.trim()) base.accent = props.accentColor.trim();
+    if (typeof props.accent2 === "string" && props.accent2.trim()) base.accent2 = props.accent2.trim();
+    if (typeof props.muted === "string" && props.muted.trim()) base.muted = props.muted.trim();
+  }
+  return base;
+}
+
+export function resolveColorToken(
+  token: unknown,
+  palette: SnippetPalette,
+  brand: BrandKit,
+  fallback?: string
+): string | undefined {
+  if (typeof token !== "string" || !token.trim()) return fallback;
+  const t = token.trim();
+  switch (t.toLowerCase()) {
+    case "accent":
+      return palette.accent;
+    case "accent2":
+      return palette.accent2;
+    case "ink":
+      return palette.ink;
+    case "paper":
+      return palette.paper;
+    case "muted":
+      return palette.muted;
+    case "glow":
+      return brand.colors.glowPrimary;
+    case "cardbg":
+      return brand.colors.cardBg;
+    case "cardborder":
+      return brand.colors.cardBorder;
+    case "none":
+      return undefined;
+    default:
+      return t;
+  }
+}
+
+function attr(tag: string, name: string): number {
+  const m = new RegExp(`\\b${name}="([^"]+)"`).exec(tag);
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+/**
+ * Renders any `lucide-static` icon (supporting <path>, <circle>, <rect>, <line>, <polyline>, <polygon>)
+ * centered at (cx, cy) at the requested pixel `size`.
+ */
+export function drawLucideIcon(
+  ctx: CanvasRenderingContext2D,
+  iconName: string,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string,
+  lineWidth = 2
+): void {
+  const iconsMap = lucideIcons as unknown as Record<string, string>;
+  const svgRaw = iconsMap[iconName] || iconsMap.Sparkles || "";
+  if (!svgRaw) return;
+
+  const scale = size / 24;
+  ctx.save();
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const elemRe = /<(path|circle|rect|line|polyline|polygon)\b([^>]*)\/?>/g;
+  let m: RegExpExecArray | null;
+  while ((m = elemRe.exec(svgRaw)) !== null) {
+    const tag = m[1];
+    const attrs = m[2];
+    if (tag === "path") {
+      const dm = /\bd="([^"]+)"/.exec(attrs);
+      if (dm) ctx.stroke(new Path2D(dm[1]));
+    } else if (tag === "circle") {
+      ctx.beginPath();
+      ctx.arc(attr(attrs, "cx"), attr(attrs, "cy"), attr(attrs, "r"), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (tag === "rect") {
+      const x = attr(attrs, "x");
+      const y = attr(attrs, "y");
+      const w = attr(attrs, "width");
+      const h = attr(attrs, "height");
+      const rx = attr(attrs, "rx");
+      ctx.beginPath();
+      if (rx > 0) ctx.roundRect(x, y, w, h, rx);
+      else ctx.rect(x, y, w, h);
+      ctx.stroke();
+    } else if (tag === "line") {
+      ctx.beginPath();
+      ctx.moveTo(attr(attrs, "x1"), attr(attrs, "y1"));
+      ctx.lineTo(attr(attrs, "x2"), attr(attrs, "y2"));
+      ctx.stroke();
+    } else if (tag === "polyline" || tag === "polygon") {
+      const pm = /\bpoints="([^"]+)"/.exec(attrs);
+      if (pm) {
+        const nums = pm[1].trim().split(/[\s,]+/).map(Number);
+        if (nums.length >= 4) {
+          ctx.beginPath();
+          ctx.moveTo(nums[0], nums[1]);
+          for (let i = 2; i < nums.length - 1; i += 2) {
+            ctx.lineTo(nums[i], nums[i + 1]);
+          }
+          if (tag === "polygon") ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+
+export type DrawAnimation =
+  | "fade"
+  | "pop"
+  | "slide-up"
+  | "slide-left"
+  | "slide-right"
+  | "draw"
+  | "pulse"
+  | "float"
+  | "none";
+
+export interface DrawCommand {
+  type: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  r?: number;
+  cx?: number;
+  cy?: number;
+  rx?: number;
+  ry?: number;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  d?: string;
+  points?: Array<[number, number] | { x: number; y: number }>;
+  startDeg?: number;
+  endDeg?: number;
+  fill?: string;
+  stroke?: string;
+  color?: string;
+  textColor?: string;
+  lineWidth?: number;
+  dash?: number[];
+  rough?: boolean;
+  smooth?: boolean;
+  curved?: boolean;
+  headSize?: number;
+  text?: string;
+  name?: string;
+  size?: number;
+  weight?: string;
+  align?: "left" | "center" | "right";
+  maxWidth?: number;
+  lineHeight?: number;
+  font?: string;
+  cols?: number;
+  rows?: number;
+  scale?: number;
+  rotateDeg?: number;
+  opacity?: number;
+  enterAt?: number;
+  exitAt?: number;
+  animate?: DrawAnimation;
+  children?: DrawCommand[];
+}
+
+interface CoordMapper {
+  x: (v: number) => number;
+  y: (v: number) => number;
+  sx: (v: number) => number;
+  sy: (v: number) => number;
+  s: (v: number) => number;
+  box: { x: number; y: number; w: number; h: number };
+}
+
+function createMapper(
+  coordSpace: string,
+  box: { x: number; y: number; w: number; h: number }
+): CoordMapper {
+  if (coordSpace === "pixel") {
+    return {
+      x: (v) => v,
+      y: (v) => v,
+      sx: (v) => v,
+      sy: (v) => v,
+      s: (v) => v,
+      box,
+    };
+  }
+  // Normalized 0..1000 mapped into the drawing box
+  return {
+    x: (v) => box.x + (v / 1000) * box.w,
+    y: (v) => box.y + (v / 1000) * box.h,
+    sx: (v) => (v / 1000) * box.w,
+    sy: (v) => (v / 1000) * box.h,
+    s: (v) => (v / 1000) * Math.min(box.w, box.h),
+    box,
+  };
+}
+
+function num(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function getPoints(pts: DrawCommand["points"], map: CoordMapper): Array<[number, number]> {
+  if (!Array.isArray(pts)) return [];
+  return pts.map((p) =>
+    Array.isArray(p) ? [map.x(num(p[0])), map.y(num(p[1]))] : [map.x(num(p.x)), map.y(num(p.y))]
+  );
+}
+
+export function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fill?: string,
+  stroke?: string,
+  lineWidth = 2
+): void {
+  drawRoundedRect(ctx, x, y, w, h, r);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function drawRoughOp(
+  ctx: CanvasRenderingContext2D,
+  gen: any,
+  drawable: any,
+  fill: string | undefined,
+  stroke: string | undefined,
+  lineWidth: number
+): void {
+  for (const op of gen.toPaths(drawable)) {
+    const p = new Path2D(op.d);
+    if (op.fill && fill) {
+      ctx.fillStyle = fill;
+      ctx.fill(p);
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke(p);
+    }
+  }
+}
+
+function renderCommand(
+  cmd: DrawCommand,
+  c: SnippetDrawContext,
+  map: CoordMapper,
+  gen: any,
+  index: number
+): void {
+  const { ctx, localT, durationSec, palette, brand, fontFamily } = c;
+  const dur = Math.max(0.5, durationSec);
+  const enterSec = clamp01(num(cmd.enterAt, 0)) * dur;
+  const exitSec = clamp01(num(cmd.exitAt, 1)) * dur;
+  if (localT < enterSec || localT > exitSec) return;
+
+  const anim: DrawAnimation = cmd.animate ?? "fade";
+  const enterWindow = Math.min(0.45, Math.max(0.15, (exitSec - enterSec) * 0.35));
+  const rawProg = clamp01((localT - enterSec) / enterWindow);
+  const p = anim === "none" ? 1 : easeOutCubic(rawProg);
+
+  const baseOpacity = cmd.opacity !== undefined ? clamp01(num(cmd.opacity, 1)) : 1;
+  const fadeAlpha = anim === "none" ? 1 : p;
+
+  ctx.save();
+  ctx.globalAlpha *= baseOpacity * fadeAlpha;
+
+  if (anim === "slide-up") {
+    ctx.translate(0, (1 - p) * 32);
+  } else if (anim === "slide-left") {
+    ctx.translate((1 - p) * 40, 0);
+  } else if (anim === "slide-right") {
+    ctx.translate(-(1 - p) * 40, 0);
+  } else if (anim === "float") {
+    ctx.translate(0, Math.sin(localT * 2.4 + index) * 8);
+  } else if (anim === "pulse") {
+    const s = 1 + 0.05 * Math.sin(localT * 4 + index);
+    const cx = map.x(num(cmd.cx ?? cmd.x, 500));
+    const cy = map.y(num(cmd.cy ?? cmd.y, 500));
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.translate(-cx, -cy);
+  } else if (anim === "pop") {
+    const cx = map.x(num(cmd.cx ?? (cmd.x !== undefined && cmd.w !== undefined ? cmd.x + cmd.w / 2 : cmd.x), 500));
+    const cy = map.y(num(cmd.cy ?? (cmd.y !== undefined && cmd.h !== undefined ? cmd.y + cmd.h / 2 : cmd.y), 500));
+    const s = 0.72 + 0.28 * p;
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.translate(-cx, -cy);
+  }
+
+  const fill = resolveColorToken(cmd.fill, palette, brand);
+  const stroke = resolveColorToken(cmd.stroke, palette, brand);
+  const lineWidth = map.s(num(cmd.lineWidth, 3));
+  const drawProg = anim === "draw" ? p : 1;
+
+  switch (cmd.type) {
+    case "grid": {
+      const cols = Math.max(2, Math.min(24, Math.round(num(cmd.cols, 8))));
+      const rows = Math.max(2, Math.min(24, Math.round(num(cmd.rows, 8))));
+      ctx.strokeStyle = stroke ?? `${palette.muted}40`;
+      ctx.lineWidth = Math.max(1, lineWidth * 0.5);
+      for (let i = 1; i < cols; i++) {
+        const gx = map.box.x + (i / cols) * map.box.w;
+        ctx.beginPath();
+        ctx.moveTo(gx, map.box.y);
+        ctx.lineTo(gx, map.box.y + map.box.h);
+        ctx.stroke();
+      }
+      for (let j = 1; j < rows; j++) {
+        const gy = map.box.y + (j / rows) * map.box.h;
+        ctx.beginPath();
+        ctx.moveTo(map.box.x, gy);
+        ctx.lineTo(map.box.x + map.box.w, gy);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case "rect": {
+      const x = map.x(num(cmd.x));
+      const y = map.y(num(cmd.y));
+      const w = map.sx(num(cmd.w, 120));
+      const h = map.sy(num(cmd.h, 80));
+      const r = map.s(num(cmd.r, 0));
+      if (cmd.rough) {
+        const drawable = gen.rectangle(x, y, w, h, {
+          roughness: 1.8,
+          stroke: stroke ?? palette.accent,
+          fill: fill,
+          strokeWidth: lineWidth,
+          seed: index + 11,
+        });
+        drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else {
+        fillRoundedRect(ctx, x, y, w, h, r, fill, stroke, lineWidth);
+      }
+      break;
+    }
+
+    case "circle": {
+      const cx = map.x(num(cmd.cx ?? cmd.x, 500));
+      const cy = map.y(num(cmd.cy ?? cmd.y, 500));
+      const r = map.s(num(cmd.r, 60));
+      if (cmd.rough) {
+        const drawable = gen.circle(cx, cy, r * 2, {
+          roughness: 1.8,
+          stroke: stroke ?? palette.accent,
+          fill,
+          strokeWidth: lineWidth,
+          seed: index + 17,
+        });
+        drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke || !fill) {
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case "ellipse": {
+      const cx = map.x(num(cmd.cx ?? cmd.x, 500));
+      const cy = map.y(num(cmd.cy ?? cmd.y, 500));
+      const rx = map.sx(num(cmd.rx, 90));
+      const ry = map.sy(num(cmd.ry, 55));
+      if (cmd.rough) {
+        const drawable = gen.ellipse(cx, cy, rx * 2, ry * 2, {
+          roughness: 1.8,
+          stroke: stroke ?? palette.accent,
+          fill,
+          strokeWidth: lineWidth,
+          seed: index + 23,
+        });
+        drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke || !fill) {
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case "line": {
+      const x1 = map.x(num(cmd.x1, 100));
+      const y1 = map.y(num(cmd.y1, 500));
+      const x2raw = map.x(num(cmd.x2, 900));
+      const y2raw = map.y(num(cmd.y2, 500));
+      const x2 = x1 + (x2raw - x1) * drawProg;
+      const y2 = y1 + (y2raw - y1) * drawProg;
+      if (cmd.rough) {
+        const drawable = gen.line(x1, y1, x2, y2, {
+          roughness: 1.6,
+          stroke: stroke ?? palette.accent,
+          strokeWidth: lineWidth,
+          seed: index + 29,
+        });
+        drawRoughOp(ctx, gen, drawable, undefined, stroke ?? palette.accent, lineWidth);
+      } else {
+        ctx.beginPath();
+        if (Array.isArray(cmd.dash)) ctx.setLineDash(cmd.dash.map((d) => map.s(num(d))));
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.strokeStyle = stroke ?? palette.accent;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case "arrow": {
+      const x1 = map.x(num(cmd.x1, 200));
+      const y1 = map.y(num(cmd.y1, 500));
+      const x2raw = map.x(num(cmd.x2, 800));
+      const y2raw = map.y(num(cmd.y2, 500));
+      const x2 = x1 + (x2raw - x1) * drawProg;
+      const y2 = y1 + (y2raw - y1) * drawProg;
+      const col = stroke ?? palette.accent;
+      const head = map.s(num(cmd.headSize, 18));
+
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      if (cmd.curved) {
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2 - Math.abs(x2 - x1) * 0.2;
+        ctx.quadraticCurveTo(mx, my, x2, y2);
+      } else {
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+
+      if (drawProg > 0.75) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
+
+    case "path": {
+      const d = typeof cmd.d === "string" ? cmd.d.trim() : "";
+      if (!d) break;
+      if (cmd.rough) {
+        const drawable = gen.path(d, {
+          roughness: 1.6,
+          stroke: stroke ?? palette.accent,
+          fill,
+          strokeWidth: lineWidth,
+          seed: index + 31,
+        });
+        drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else {
+        const p2d = new Path2D(d);
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill(p2d);
+        }
+        if (stroke || !fill) {
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke(p2d);
+        }
+      }
+      break;
+    }
+
+    case "polygon":
+    case "polyline": {
+      const pts = getPoints(cmd.points, map);
+      if (pts.length < 2) break;
+      if (cmd.smooth) {
+        const genLine = d3Line<[number, number]>()
+          .x((pt) => pt[0])
+          .y((pt) => pt[1])
+          .curve(curveCatmullRom.alpha(0.5));
+        const d = genLine(pts) || "";
+        if (d) {
+          const p2d = new Path2D(d);
+          if (fill && cmd.type === "polygon") {
+            ctx.fillStyle = fill;
+            ctx.fill(p2d);
+          }
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "round";
+          ctx.stroke(p2d);
+        }
+      } else if (cmd.rough) {
+        const drawable =
+          cmd.type === "polygon"
+            ? gen.polygon(pts, { roughness: 1.6, stroke: stroke ?? palette.accent, fill, strokeWidth: lineWidth, seed: index + 37 })
+            : gen.linearPath(pts, { roughness: 1.6, stroke: stroke ?? palette.accent, strokeWidth: lineWidth, seed: index + 37 });
+        drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        const limit = cmd.type === "polyline" && anim === "draw"
+          ? Math.max(2, Math.round(pts.length * drawProg))
+          : pts.length;
+        for (let i = 1; i < limit; i++) {
+          ctx.lineTo(pts[i][0], pts[i][1]);
+        }
+        if (cmd.type === "polygon") ctx.closePath();
+        if (fill && cmd.type === "polygon") {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke || !fill || cmd.type === "polyline") {
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case "arc": {
+      const cx = map.x(num(cmd.cx ?? cmd.x, 500));
+      const cy = map.y(num(cmd.cy ?? cmd.y, 500));
+      const r = map.s(num(cmd.r, 100));
+      const start = ((num(cmd.startDeg, -90) * Math.PI) / 180);
+      const endTarget = ((num(cmd.endDeg, 180) * Math.PI) / 180);
+      const end = start + (endTarget - start) * drawProg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, start, end);
+      ctx.strokeStyle = stroke ?? palette.accent;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      break;
+    }
+
+    case "text": {
+      const text = typeof cmd.text === "string" ? cmd.text : "";
+      if (!text) break;
+      const x = map.x(num(cmd.x, 500));
+      const y = map.y(num(cmd.y, 500));
+      const size = Math.max(16, Math.round(map.s(num(cmd.size, 42))));
+      const maxWidth = cmd.maxWidth ? map.sx(num(cmd.maxWidth)) : map.box.w * 0.88;
+      const color = resolveColorToken(cmd.color ?? cmd.fill, palette, brand, palette.ink)!;
+      drawWrappedBlock(
+        ctx,
+        text,
+        x,
+        y,
+        maxWidth,
+        size,
+        typeof cmd.font === "string" ? cmd.font : fontFamily,
+        color,
+        num(cmd.lineHeight, 1.25)
+      );
+      break;
+    }
+
+    case "icon": {
+      const name = typeof cmd.name === "string" ? cmd.name : "Sparkles";
+      const x = map.x(num(cmd.x ?? cmd.cx, 500));
+      const y = map.y(num(cmd.y ?? cmd.cy, 500));
+      const size = Math.max(20, map.s(num(cmd.size, 84)));
+      const color = resolveColorToken(cmd.color ?? cmd.stroke, palette, brand, palette.accent)!;
+      drawLucideIcon(ctx, name, x, y, size, color, num(cmd.lineWidth, 2));
+      break;
+    }
+
+    case "badge": {
+      const text = typeof cmd.text === "string" ? cmd.text : "TAG";
+      const x = map.x(num(cmd.x, 500));
+      const y = map.y(num(cmd.y, 500));
+      const fontSize = Math.max(18, Math.round(map.s(num(cmd.size, 28))));
+      const padX = fontSize * 1.1;
+      const pillW = Math.max(fontSize * 3.5, text.length * fontSize * 0.62 + padX * 2);
+      const pillH = fontSize * 1.9;
+      const pillFill = resolveColorToken(cmd.fill, palette, brand, `${palette.accent}28`);
+      const pillStroke = resolveColorToken(cmd.stroke, palette, brand, palette.accent);
+      const txtCol = resolveColorToken(cmd.textColor ?? cmd.color, palette, brand, palette.ink)!;
+      fillRoundedRect(ctx, x - pillW / 2, y - pillH / 2, pillW, pillH, pillH / 2, pillFill, pillStroke, 2);
+      drawWrappedBlock(ctx, text, x, y - fontSize * 0.55, pillW - 20, fontSize, fontFamily, txtCol, 1.1);
+      break;
+    }
+
+    case "group": {
+      const gx = cmd.x !== undefined ? map.x(num(cmd.x)) : 0;
+      const gy = cmd.y !== undefined ? map.y(num(cmd.y)) : 0;
+      ctx.save();
+      if (cmd.x !== undefined || cmd.y !== undefined) {
+        ctx.translate(gx, gy);
+      }
+      if (cmd.rotateDeg) {
+        ctx.rotate((num(cmd.rotateDeg) * Math.PI) / 180);
+      }
+      if (cmd.scale) {
+        const sc = num(cmd.scale, 1);
+        ctx.scale(sc, sc);
+      }
+      if (Array.isArray(cmd.children)) {
+        cmd.children.forEach((child, ci) => renderCommand(child, c, map, gen, index * 10 + ci));
+      }
+      ctx.restore();
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Declarative agentic drawing engine (`skia-canvas-draw`).
+ * Agents pass `commands[]` (or `shapes[]`) using normalized 0..1000 or pixel coordinates.
+ */
+export function canvasDraw(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette } = c;
+  const fullscreen = props.fullscreen === true;
+  const showCard = fullscreen ? false : props.showCard !== false && props.transparent !== true;
+  const coordSpace = typeof props.coordSpace === "string" ? props.coordSpace : "normalized";
+
+  let box: { x: number; y: number; w: number; h: number };
+  if (fullscreen) {
+    box = { x: 0, y: 0, w: brand.width, h: brand.height };
+  } else {
+    const h = Math.max(360, Math.min(brand.height * 0.72, num(props.cardHeight, 760)));
+    const w = brand.width - brand.safeZone.side * 2;
+    const x = brand.safeZone.side;
+    const y = Math.round(brand.height * 0.24);
+    if (showCard) {
+      drawGlassCard(ctx, x, y, w, h, brand, {
+        glowColor: brand.colors.glowPrimary,
+        bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
+        borderColor: `${palette.accent}66`,
+      });
+    }
+    let topOffset = 36;
+    if (typeof props.kicker === "string" && props.kicker.trim()) {
+      drawKicker(ctx, props.kicker.trim(), x + w / 2, y + topOffset, brand);
+      topOffset += 46;
+    }
+    if (typeof props.title === "string" && props.title.trim()) {
+      drawWrappedBlock(ctx, props.title.trim(), x + w / 2, y + topOffset, w - 80, 44, c.fontFamily, palette.ink, 1.2);
+      topOffset += 70;
+    }
+    box = { x: x + 24, y: y + topOffset, w: w - 48, h: h - topOffset - 24 };
+  }
+
+  const rawList = Array.isArray(props.commands)
+    ? props.commands
+    : Array.isArray(props.shapes)
+      ? props.shapes
+      : [];
+
+  const commands: DrawCommand[] =
+    rawList.length > 0
+      ? (rawList as DrawCommand[])
+      : [
+          { type: "grid", cols: 6, rows: 6, opacity: 0.35 },
+          { type: "circle", cx: 280, cy: 480, r: 120, fill: "accent", opacity: 0.22, stroke: "accent", animate: "pop" },
+          { type: "icon", name: "Cpu", x: 280, cy: 480, y: 480, size: 96, color: "accent", animate: "pop" },
+          { type: "arrow", x1: 410, y1: 480, x2: 590, y2: 480, stroke: "accent2", lineWidth: 6, animate: "draw", enterAt: 0.15 },
+          { type: "rect", x: 600, y: 370, w: 260, h: 220, r: 28, stroke: "accent2", fill: "paper", rough: true, enterAt: 0.25 },
+          { type: "text", x: 730, y: 455, text: "Custom Visual", size: 46, color: "ink", enterAt: 0.3 },
+        ];
+
+  const map = createMapper(coordSpace, box);
+  const gen = (rough as unknown as { generator: () => any }).generator();
+
+  commands.forEach((cmd, idx) => {
+    if (cmd && typeof cmd === "object" && typeof cmd.type === "string") {
+      renderCommand(cmd, c, map, gen, idx);
+    }
+  });
+}

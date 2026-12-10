@@ -177,12 +177,27 @@ export function createVieditMcpServer(): McpServer {
         skiaSnippets: [...SUPPORTED_SNIPPET_IDS],
         drawingGuidance: {
           engine: "skia-canvas + FFmpeg NVENC",
+          drawEngine: {
+            snippetId: "skia-canvas-draw",
+            description: "Declarative drawing engine letting agents draw arbitrary diagrams, flows, anatomy, routes, or scenes via props.commands[].",
+            coordSpace: "normalized (0..1000 inside stage card or fullscreen) | pixel (0..width, 0..height)",
+            primitives: [
+              "rect", "circle", "ellipse", "line", "arrow", "path (SVG d)",
+              "polygon (smooth/rough)", "polyline (smooth/rough)", "arc",
+              "text (RTL/LTR)", "icon (lucide-static)", "badge", "grid", "group",
+            ],
+            animations: ["fade", "pop", "slide-up", "slide-left", "slide-right", "draw", "pulse", "float", "none"],
+            colorTokens: ["accent", "accent2", "ink", "paper", "muted", "glow", "cardBg", "cardBorder", "or any hex/css color"],
+          },
+          palettes: ["parchment", "dark", "editorial", "cyber", "emerald", "sunset", "minimal"],
+          colorOverrides: "Set snippet.palette or pass props.palette, props.accent, props.accent2, props.ink, props.paper, props.bgColor, props.muted.",
           libraries: {
-            "d3-shape + d3-scale": "Use snippetId 'skia-line-area' with props.values: number[] for smooth trend charts.",
-            "roughjs": "Use snippetId 'skia-rough-callout' with props.quote and props.kicker for hand-drawn callout boxes.",
-            "lucide-static": "Use snippetId 'skia-icon-grid' with props.items[] and props.icons[] (Zap, Sparkles, ShieldCheck, Rocket).",
-            "simplex-noise + alea": "Use snippetId 'skia-starfield-particles' with props.count and optional props.title.",
-            "qrcode": "Use snippetId 'skia-qr-cta' with props.url and props.title for scannable end cards.",
+            "skia-canvas-draw": "Pass props.commands: DrawCommand[] for custom agentic visuals.",
+            "d3-shape + d3-scale": "Use 'skia-line-area' (props.values[]) and 'skia-wave-ribbon' (props.title).",
+            "roughjs": "Use 'skia-rough-callout' or set rough: true on commands in 'skia-canvas-draw'.",
+            "lucide-static": "Use 'skia-icon-grid', 'skia-mind-map', 'skia-anatomy-callout', or {type:'icon', name:'Brain'} in 'skia-canvas-draw'.",
+            "simplex-noise + alea": "Use 'skia-starfield-particles' with props.count and optional props.title.",
+            "qrcode": "Use 'skia-qr-cta' with props.url and props.title for scannable end cards.",
           },
         },
         bundledSfx: [

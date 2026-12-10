@@ -1,6 +1,12 @@
 """Skia-only snippet catalog for Reels Studio API, MCP & /reels/catalog UI."""
 
 from collections import Counter
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
 from typing import Any, Dict, List, Optional, Set
 
 SKIA_SNIPPETS: List[Dict[str, Any]] = [
@@ -28,11 +34,21 @@ SKIA_SNIPPETS: List[Dict[str, Any]] = [
     {"id": "rve-sound-wave", "title": "Sound Wave", "category": "audio", "library": "rve", "description": "Animated audio spectrum bars.", "modifiable_props": ["title"]},
     {"id": "rve-stat-counter", "title": "Stat Counter (RVE)", "category": "stats", "library": "rve", "description": "Big animated stat counter with subtitle.", "modifiable_props": ["kicker", "value", "suffix", "title"]},
     {"id": "rve-timeline-era", "title": "Timeline Era (RVE)", "category": "timelines", "library": "rve", "description": "Vertical milestone progression.", "modifiable_props": ["title", "items"]},
-    {"id": "skia-icon-grid", "title": "Icon Grid (Lucide)", "category": "diagrams", "library": "skia", "description": "2x2 crisp Lucide vector icon cards with staggered entrance.", "modifiable_props": ["title", "items", "icons"]},
-    {"id": "skia-line-area", "title": "Line & Area Trend (D3)", "category": "charts", "library": "skia", "description": "Smooth D3 Catmull-Rom area & glowing trend line with peak dot.", "modifiable_props": ["kicker", "title", "values"]},
-    {"id": "skia-qr-cta", "title": "QR Code CTA", "category": "outros", "library": "skia", "description": "Scannable QR code card with channel handle and CTA.", "modifiable_props": ["title", "url"]},
-    {"id": "skia-rough-callout", "title": "Sketch Callout (Rough.js)", "category": "quotes", "library": "skia", "description": "Hand-drawn Rough.js highlight frame around a quote or key tip.", "modifiable_props": ["kicker", "quote"]},
-    {"id": "skia-starfield-particles", "title": "Starfield Particles (Simplex)", "category": "backgrounds", "library": "skia", "description": "Deterministic Simplex-noise deep-space starfield & optional headline.", "modifiable_props": ["title", "count"]},
+    {"id": "skia-anatomy-callout", "title": "Anatomy Callout", "category": "diagrams", "library": "skia", "description": "Central Lucide icon hub with animated pointer lines and 4 leader-dot labels.", "modifiable_props": ["title", "icon", "items", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-bar-race", "title": "Ranked Bar Race", "category": "charts", "library": "skia", "description": "Horizontal ranked leaderboard bars with rank badges and animated counts.", "modifiable_props": ["title", "items", "values", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-canvas-draw", "title": "Canvas Draw Engine (Agentic)", "category": "diagrams", "library": "skia", "description": "Declarative Skia drawing engine: draw anything using commands[] (rect, circle, ellipse, line, arrow, path, polygon, polyline, arc, text, icon, badge, grid, group) with Rough.js, Lucide, D3 curves, and animations.", "modifiable_props": ["title", "kicker", "commands", "coordSpace", "fullscreen", "showCard", "cardHeight", "palette", "accent", "accent2", "ink", "paper", "bgColor"]},
+    {"id": "skia-cycle-loop", "title": "Cycle Feedback Loop", "category": "diagrams", "library": "skia", "description": "Circular cause-and-effect loop with 3-5 numbered nodes and curved directional arcs.", "modifiable_props": ["title", "items", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-gauge-meter", "title": "Gauge Speedometer", "category": "stats", "library": "skia", "description": "Semi-circular gauge arc with animated needle, percentage readout, and label.", "modifiable_props": ["title", "value", "suffix", "subtitle", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-icon-grid", "title": "Icon Grid (Lucide)", "category": "diagrams", "library": "skia", "description": "2x2 crisp Lucide vector icon cards with staggered entrance.", "modifiable_props": ["title", "items", "icons", "palette", "accent", "bgColor"]},
+    {"id": "skia-line-area", "title": "Line & Area Trend (D3)", "category": "charts", "library": "skia", "description": "Smooth D3 Catmull-Rom area & glowing trend line with peak dot.", "modifiable_props": ["kicker", "title", "values", "palette", "accent", "bgColor"]},
+    {"id": "skia-matrix-quadrant", "title": "2x2 Matrix Quadrant", "category": "diagrams", "library": "skia", "description": "Labeled 2x2 impact/effort matrix with X/Y axes and 4 plotted quadrant nodes.", "modifiable_props": ["title", "xLabel", "yLabel", "quadrants", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-mind-map", "title": "Mind Map Web", "category": "diagrams", "library": "skia", "description": "Radial concept web with central hub, curved branches, and optional Lucide icons.", "modifiable_props": ["center", "items", "icons", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-pyramid-tiers", "title": "Pyramid Hierarchy", "category": "diagrams", "library": "skia", "description": "Stacked trapezoid pyramid tiers building bottom-up with labels.", "modifiable_props": ["title", "items", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-qr-cta", "title": "QR Code CTA", "category": "outros", "library": "skia", "description": "Scannable QR code card with channel handle and CTA.", "modifiable_props": ["title", "url", "palette", "accent"]},
+    {"id": "skia-rough-callout", "title": "Sketch Callout (Rough.js)", "category": "quotes", "library": "skia", "description": "Hand-drawn Rough.js highlight frame around a quote or key tip.", "modifiable_props": ["kicker", "quote", "palette", "accent", "bgColor"]},
+    {"id": "skia-starfield-particles", "title": "Starfield Particles (Simplex)", "category": "backgrounds", "library": "skia", "description": "Deterministic Simplex-noise deep-space starfield & optional headline.", "modifiable_props": ["title", "count", "palette", "accent"]},
+    {"id": "skia-venn-diagram", "title": "Venn Diagram", "category": "diagrams", "library": "skia", "description": "2- or 3-circle overlapping Venn diagram with highlighted intersection insight.", "modifiable_props": ["title", "items", "center", "palette", "accent", "accent2", "bgColor"]},
+    {"id": "skia-wave-ribbon", "title": "Wave Ribbon Backdrop (D3)", "category": "backgrounds", "library": "skia", "description": "Multi-layered smooth D3 Catmull-Rom animated wave/aurora backdrop.", "modifiable_props": ["title", "palette", "accent", "accent2"]},
     {"id": "stories-interactive-emoji-slider", "title": "Emoji Slider", "category": "interactive", "library": "stories", "description": "Interactive-style reaction slider card.", "modifiable_props": ["title", "emoji"]},
 ]
 
@@ -46,39 +62,202 @@ for _s in SKIA_SNIPPETS:
     _s["engine"] = "skia"
 
 _BY_ID: Dict[str, Dict[str, Any]] = {s["id"]: s for s in SKIA_SNIPPETS}
+_BUILTIN_IDS: Set[str] = set(_BY_ID.keys())
+_ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+_CUSTOM_SNIPPETS_PATH = os.environ.get(
+    "REELS_CUSTOM_SNIPPETS_PATH",
+    os.path.join(_ROOT_DIR, "data", "custom_snippets.json"),
+)
+_CUSTOM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
+
+
+def _normalize_entry(raw: Dict[str, Any]) -> Dict[str, Any]:
+    s = dict(raw)
+    s.setdefault("category", "diagrams")
+    s["library"] = "custom"
+    s["name"] = s["title"]
+    s["render_mode"] = "skia"
+    s["aspect"] = "both"
+    s["aspect_class"] = "responsive"
+    s["native_resolution"] = "1080x1920"
+    s["preview_url"] = f"/reels/templates-assets/skia-{s['id']}.png"
+    s["engine"] = "skia"
+    s.setdefault("modifiable_props", ["title", "kicker", "commands", "palette", "accent", "accent2", "bgColor"])
+    return s
+
+
+def _load_custom_snippets() -> Dict[str, Dict[str, Any]]:
+    if not os.path.isfile(_CUSTOM_SNIPPETS_PATH):
+        return {}
+    try:
+        with open(_CUSTOM_SNIPPETS_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            items = list(data.values())
+        else:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for item in items:
+            if isinstance(item, dict) and item.get("id") and item["id"] not in _BUILTIN_IDS:
+                norm = _normalize_entry(item)
+                out[norm["id"]] = norm
+        return out
+    except Exception:
+        return {}
+
+
+def _save_custom_snippets(custom: Dict[str, Dict[str, Any]]) -> None:
+    os.makedirs(os.path.dirname(_CUSTOM_SNIPPETS_PATH), exist_ok=True)
+    with open(_CUSTOM_SNIPPETS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(list(custom.values()), fh, ensure_ascii=False, indent=2)
+
+
+def _find_node_bin() -> Optional[str]:
+    node = shutil.which("node")
+    if node:
+        return node
+    candidates = sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")))
+    return candidates[-1] if candidates else None
+
+
+def all_snippets() -> List[Dict[str, Any]]:
+    custom = _load_custom_snippets()
+    return list(SKIA_SNIPPETS) + [custom[k] for k in sorted(custom.keys())]
+
+
+def _by_id_map() -> Dict[str, Dict[str, Any]]:
+    merged = dict(_BY_ID)
+    merged.update(_load_custom_snippets())
+    return merged
 
 
 def supported_snippet_ids() -> Set[str]:
-    return set(_BY_ID.keys())
+    return set(_by_id_map().keys())
+
+
+def has_snippet(snippet_id: str) -> bool:
+    return str(snippet_id or "").strip() in _by_id_map()
+
+
+def get_snippet(snippet_id: str) -> Optional[Dict[str, Any]]:
+    return _by_id_map().get(str(snippet_id or "").strip())
 
 
 def find_unsupported_snippets(snippets: List[Dict[str, Any]]) -> List[str]:
+    by_id = _by_id_map()
     out: List[str] = []
     for item in snippets or []:
         sid = str(item.get("snippetId") or item.get("id") or "").strip()
-        if sid and sid not in _BY_ID:
+        if sid and sid not in by_id:
             out.append(sid)
     return out
 
 
+def register_custom_snippet(payload: Dict[str, Any], render_preview: bool = True) -> Dict[str, Any]:
+    sid = str(payload.get("id") or payload.get("snippetId") or "").strip().lower()
+    if not _CUSTOM_ID_RE.match(sid):
+        raise ValueError("Invalid snippet id: must match ^[a-z0-9][a-z0-9-]{1,63}$")
+    if sid in _BUILTIN_IDS:
+        raise ValueError(f"Cannot overwrite built-in snippet '{sid}'")
+
+    title = str(payload.get("title") or sid).strip()
+    description = str(payload.get("description") or f"Custom agentic Skia drawing: {title}").strip()
+    category = str(payload.get("category") or "diagrams").strip().lower()
+
+    default_props = dict(payload.get("defaultProps") or payload.get("props") or {})
+    if "commands" in payload and isinstance(payload["commands"], list):
+        default_props["commands"] = payload["commands"]
+    if not isinstance(default_props.get("commands"), list) or not default_props["commands"]:
+        raise ValueError("Custom snippet requires non-empty commands[] (DrawCommand list for skia-canvas-draw)")
+    if payload.get("palette"):
+        default_props.setdefault("palette", str(payload["palette"]))
+
+    entry = _normalize_entry({
+        "id": sid,
+        "title": title,
+        "category": category,
+        "description": description,
+        "palette": payload.get("palette"),
+        "defaultProps": default_props,
+    })
+
+    custom = _load_custom_snippets()
+    custom[sid] = entry
+    _save_custom_snippets(custom)
+
+    preview_rendered = False
+    if render_preview:
+        node = _find_node_bin()
+        script = os.path.join(_ROOT_DIR, "viedit", "scripts", "render-snippet-previews.mjs")
+        if node and os.path.isfile(script):
+            res = subprocess.run(
+                [node, script, "--custom-id", sid],
+                cwd=_ROOT_DIR,
+                env={**os.environ, "REELS_CUSTOM_SNIPPETS_PATH": _CUSTOM_SNIPPETS_PATH},
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            preview_rendered = res.returncode == 0
+
+    return {"snippet": entry, "preview_rendered": preview_rendered}
+
+
+def delete_custom_snippet(snippet_id: str) -> bool:
+    sid = str(snippet_id or "").strip()
+    if sid in _BUILTIN_IDS:
+        raise ValueError(f"Cannot delete built-in snippet '{sid}'")
+    custom = _load_custom_snippets()
+    if sid not in custom:
+        return False
+    del custom[sid]
+    _save_custom_snippets(custom)
+    preview_path = os.path.join(_ROOT_DIR, "static", "templates", f"skia-{sid}.png")
+    if os.path.isfile(preview_path):
+        try:
+            os.remove(preview_path)
+        except OSError:
+            pass
+    return True
+
+
 def engine_guidance() -> str:
     return (
-        "30 Skia-supported snippets are available (including d3-shape/d3-scale line-area charts, "
-        "roughjs callouts, lucide-static icon grids, simplex-noise starfields, and QR CTAs). "
+        "40 Skia-supported snippets are available (including the skia-canvas-draw declarative drawing engine, "
+        "mind maps, Venn diagrams, cycle loops, gauges, anatomy callouts, bar races, 2x2 matrices, pyramids, "
+        "D3 line-area & wave ribbons, roughjs callouts, lucide-static icon grids, simplex-noise starfields, and QR CTAs). "
         "Call GET /reels/api/catalog/search to list them."
     )
 
 
 DRAWING_GUIDANCE: Dict[str, Any] = {
     "engine": "skia-canvas + FFmpeg NVENC",
+    "draw_engine": {
+        "snippetId": "skia-canvas-draw",
+        "description": "Declarative vector + icon + text + Rough.js drawing engine for arbitrary agent-authored visuals.",
+        "coordSpace": "normalized (0..1000 inside card or fullscreen) | pixel (0..width, 0..height)",
+        "primitives": [
+            "rect", "circle", "ellipse", "line", "arrow", "path (SVG d)",
+            "polygon (smooth/rough)", "polyline (smooth/rough)", "arc",
+            "text (RTL/LTR)", "icon (lucide-static)", "badge", "grid", "group",
+        ],
+        "animations": ["fade", "pop", "slide-up", "slide-left", "slide-right", "draw", "pulse", "float", "none"],
+        "timing": "enterAt (0..1), exitAt (0..1) per command",
+        "color_tokens": ["accent", "accent2", "ink", "paper", "muted", "glow", "cardBg", "cardBorder", "or any hex/css color"],
+    },
+    "palettes": ["parchment", "dark", "editorial", "cyber", "emerald", "sunset", "minimal"],
+    "color_overrides": "Set snippet.palette or pass props.palette, props.accent, props.accent2, props.ink, props.paper, props.bgColor, props.muted.",
     "libraries": {
-        "d3-shape + d3-scale": "Use skia-line-area with props.values: number[] for smooth trend charts.",
-        "roughjs": "Use skia-rough-callout with props.quote / props.kicker for hand-drawn callout boxes.",
-        "lucide-static": "Use skia-icon-grid with props.items[] and props.icons[] (e.g. Zap, Sparkles, ShieldCheck, Rocket).",
-        "simplex-noise + alea": "Use skia-starfield-particles with props.count and optional props.title for deterministic space backdrops.",
+        "skia-canvas-draw": "Pass props.commands: DrawCommand[] to draw custom diagrams, anatomy, routes, or scenes.",
+        "d3-shape + d3-scale": "Use skia-line-area (props.values[]) and skia-wave-ribbon (props.title).",
+        "roughjs": "Use skia-rough-callout or set rough: true on commands in skia-canvas-draw.",
+        "lucide-static": "Use skia-icon-grid, skia-mind-map, skia-anatomy-callout, or {type:'icon', name:'Brain'} in skia-canvas-draw.",
+        "simplex-noise + alea": "Use skia-starfield-particles with props.count and optional props.title.",
         "qrcode": "Use skia-qr-cta with props.url and props.title for scannable end cards.",
     },
-    "custom_snippet_howto": "Add a pure draw(ctx) function in viedit/src/skia/snippets.ts, register in SNIPPET_REGISTRY, and run npm run build.",
+    "custom_snippet_howto": "Use skia-canvas-draw directly in edit_plan.json for one-off visuals, or add a reusable renderer in viedit/src/skia/snippets.ts.",
 }
 
 
@@ -87,16 +266,17 @@ def find_aspect_mismatches(snippets: List[Dict[str, Any]], target: str) -> List[
 
 
 def aspect_guidance(target: str) -> str:
-    return f"All 25 Skia snippets adapt cleanly to {target}."
+    return f"All {len(all_snippets())} Skia snippets adapt cleanly to {target}."
 
 
 def get_categories_summary(library: Optional[str] = None) -> Dict[str, Any]:
-    items = SKIA_SNIPPETS
+    all_items = all_snippets()
+    items = all_items
     if library:
         lib = library.strip().lower()
         items = [s for s in items if s["library"].lower() == lib]
     cats = Counter(s["category"] for s in items)
-    libs = Counter(s["library"] for s in SKIA_SNIPPETS)
+    libs = Counter(s["library"] for s in all_items)
     return {
         "total_snippets": len(items),
         "categories": [{"category": k, "count": v} for k, v in sorted(cats.items())],
@@ -114,7 +294,7 @@ def search_snippets(
     offset: int = 0,
     **_: Any,
 ) -> Dict[str, Any]:
-    items = SKIA_SNIPPETS
+    items = all_snippets()
     if library:
         lib = library.strip().lower()
         items = [s for s in items if s["library"].lower() == lib]
@@ -146,13 +326,15 @@ def get_snippet_recipes(
     brand_theme: str = "taaraf-octopus",
     aspect: str = "9:16",
 ) -> Dict[str, Any]:
+    by_id = _by_id_map()
     recipes = []
     not_found = []
     for sid in ids or []:
-        s = _BY_ID.get(sid)
+        s = by_id.get(sid)
         if not s:
             not_found.append(sid)
             continue
+        example_props = dict(s.get("defaultProps") or {"title": "عنوان المشهد", "subtitle": "وصف قصير"})
         recipes.append({
             "snippetId": s["id"],
             "title": s["title"],
@@ -164,7 +346,7 @@ def get_snippet_recipes(
                 "snippetId": s["id"],
                 "startSec": 0,
                 "endSec": 4,
-                "props": {"title": "عنوان المشهد", "subtitle": "وصف قصير"},
+                "props": example_props,
             },
         })
     return {"recipes": recipes, "count": len(recipes), "not_found": not_found}
