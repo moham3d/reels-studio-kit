@@ -4,13 +4,40 @@ import rough from "roughjs";
 import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
 import type { BrandKit } from "./brandKit.js";
 import {
+  applyEasing,
   clamp01,
   drawGlassCard,
   drawKicker,
   drawRoundedRect,
   drawWrappedBlock,
+  easeOutBack,
   easeOutCubic,
+  type SkiaEasing,
 } from "./layout.js";
+
+export type MotionTone = "joy-delight" | "elegance-editorial" | "urgency-action" | "trust-clarity";
+
+export interface MotionToneProfile {
+  easing: SkiaEasing;
+  enterSec: number;
+  staggerSec: number;
+  defaultAnimate: DrawAnimation;
+}
+
+export const MOTION_TONES: Record<MotionTone, MotionToneProfile> = {
+  "joy-delight": { easing: "back", enterSec: 0.42, staggerSec: 0.08, defaultAnimate: "squash-pop" },
+  "elegance-editorial": { easing: "in-out", enterSec: 0.55, staggerSec: 0.12, defaultAnimate: "arc-in" },
+  "urgency-action": { easing: "anticipate", enterSec: 0.28, staggerSec: 0.05, defaultAnimate: "anticipation" },
+  "trust-clarity": { easing: "cubic", enterSec: 0.4, staggerSec: 0.09, defaultAnimate: "slide-up" },
+};
+
+export function resolveMotionTone(props?: Record<string, unknown>): MotionToneProfile {
+  const key = typeof props?.motionTone === "string" ? props.motionTone.toLowerCase().trim() : "";
+  if (key in MOTION_TONES) {
+    return MOTION_TONES[key as MotionTone];
+  }
+  return MOTION_TONES["trust-clarity"];
+}
 
 export interface SnippetPalette {
   ink: string;
@@ -181,6 +208,9 @@ export function drawLucideIcon(
 export type DrawAnimation =
   | "fade"
   | "pop"
+  | "squash-pop"
+  | "anticipation"
+  | "arc-in"
   | "slide-up"
   | "slide-left"
   | "slide-right"
@@ -233,6 +263,8 @@ export interface DrawCommand {
   opacity?: number;
   enterAt?: number;
   exitAt?: number;
+  delaySec?: number;
+  easing?: SkiaEasing;
   animate?: DrawAnimation;
   children?: DrawCommand[];
 }
@@ -333,24 +365,29 @@ function renderCommand(
   c: SnippetDrawContext,
   map: CoordMapper,
   gen: any,
-  index: number
+  index: number,
+  tone: MotionToneProfile
 ): void {
   const { ctx, localT, durationSec, palette, brand, fontFamily } = c;
   const dur = Math.max(0.5, durationSec);
-  const enterSec = clamp01(num(cmd.enterAt, 0)) * dur;
+  const enterSec = clamp01(num(cmd.enterAt, 0)) * dur + Math.max(0, num(cmd.delaySec, 0));
   const exitSec = clamp01(num(cmd.exitAt, 1)) * dur;
   if (localT < enterSec || localT > exitSec) return;
 
-  const anim: DrawAnimation = cmd.animate ?? "fade";
-  const enterWindow = Math.min(0.45, Math.max(0.15, (exitSec - enterSec) * 0.35));
+  const anim: DrawAnimation = cmd.animate ?? (c.props.motionTone ? tone.defaultAnimate : "fade");
+  const enterWindow = Math.min(tone.enterSec, Math.max(0.15, (exitSec - enterSec) * 0.35));
   const rawProg = clamp01((localT - enterSec) / enterWindow);
-  const p = anim === "none" ? 1 : easeOutCubic(rawProg);
+  const easing: SkiaEasing = cmd.easing ?? tone.easing;
+  const p = anim === "none" ? 1 : applyEasing(rawProg, easing);
 
   const baseOpacity = cmd.opacity !== undefined ? clamp01(num(cmd.opacity, 1)) : 1;
-  const fadeAlpha = anim === "none" ? 1 : p;
+  const fadeAlpha = anim === "none" ? 1 : clamp01(easeOutCubic(rawProg));
 
   ctx.save();
   ctx.globalAlpha *= baseOpacity * fadeAlpha;
+
+  const cmdCx = map.x(num(cmd.cx ?? (cmd.x !== undefined && cmd.w !== undefined ? cmd.x + cmd.w / 2 : cmd.x), 500));
+  const cmdCy = map.y(num(cmd.cy ?? (cmd.y !== undefined && cmd.h !== undefined ? cmd.y + cmd.h / 2 : cmd.y), 500));
 
   if (anim === "slide-up") {
     ctx.translate(0, (1 - p) * 32);
@@ -358,22 +395,33 @@ function renderCommand(
     ctx.translate((1 - p) * 40, 0);
   } else if (anim === "slide-right") {
     ctx.translate(-(1 - p) * 40, 0);
+  } else if (anim === "arc-in") {
+    const u = 1 - clamp01(rawProg);
+    const arcX = u * 48;
+    const arcY = u * u * 36 - Math.sin(clamp01(rawProg) * Math.PI) * 28;
+    ctx.translate(arcX, arcY);
+  } else if (anim === "anticipation") {
+    const ap = applyEasing(rawProg, "anticipate");
+    ctx.translate(0, (1 - ap) * 34);
+  } else if (anim === "squash-pop") {
+    const sp = easeOutBack(rawProg, 2.0);
+    const sx = 1 + (1 - clamp01(rawProg)) * 0.14 * Math.sin(clamp01(rawProg) * Math.PI);
+    const sy = sp / sx;
+    ctx.translate(cmdCx, cmdCy);
+    ctx.scale(Math.max(0.4, sx), Math.max(0.4, sy));
+    ctx.translate(-cmdCx, -cmdCy);
   } else if (anim === "float") {
     ctx.translate(0, Math.sin(localT * 2.4 + index) * 8);
   } else if (anim === "pulse") {
     const s = 1 + 0.05 * Math.sin(localT * 4 + index);
-    const cx = map.x(num(cmd.cx ?? cmd.x, 500));
-    const cy = map.y(num(cmd.cy ?? cmd.y, 500));
-    ctx.translate(cx, cy);
+    ctx.translate(cmdCx, cmdCy);
     ctx.scale(s, s);
-    ctx.translate(-cx, -cy);
+    ctx.translate(-cmdCx, -cmdCy);
   } else if (anim === "pop") {
-    const cx = map.x(num(cmd.cx ?? (cmd.x !== undefined && cmd.w !== undefined ? cmd.x + cmd.w / 2 : cmd.x), 500));
-    const cy = map.y(num(cmd.cy ?? (cmd.y !== undefined && cmd.h !== undefined ? cmd.y + cmd.h / 2 : cmd.y), 500));
     const s = 0.72 + 0.28 * p;
-    ctx.translate(cx, cy);
+    ctx.translate(cmdCx, cmdCy);
     ctx.scale(s, s);
-    ctx.translate(-cx, -cy);
+    ctx.translate(-cmdCx, -cmdCy);
   }
 
   const fill = resolveColorToken(cmd.fill, palette, brand);
@@ -709,7 +757,7 @@ function renderCommand(
         ctx.scale(sc, sc);
       }
       if (Array.isArray(cmd.children)) {
-        cmd.children.forEach((child, ci) => renderCommand(child, c, map, gen, index * 10 + ci));
+        cmd.children.forEach((child, ci) => renderCommand(child, c, map, gen, index * 10 + ci, tone));
       }
       ctx.restore();
       break;
@@ -779,10 +827,11 @@ export function canvasDraw(c: SnippetDrawContext): void {
 
   const map = createMapper(coordSpace, box);
   const gen = (rough as unknown as { generator: () => any }).generator();
+  const tone = resolveMotionTone(props);
 
   commands.forEach((cmd, idx) => {
     if (cmd && typeof cmd === "object" && typeof cmd.type === "string") {
-      renderCommand(cmd, c, map, gen, idx);
+      renderCommand(cmd, c, map, gen, idx, tone);
     }
   });
 }

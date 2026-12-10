@@ -54,10 +54,52 @@ export function resolveSkiaFontFamily(font: string | undefined, fallback = "Mark
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 export const easeOutCubic = (t: number): number => 1 - Math.pow(1 - clamp01(t), 3);
+export const easeInOutCubic = (t: number): number => {
+  const x = clamp01(t);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+};
+export const easeOutBack = (t: number, overshoot = 1.70158): number => {
+  const x = clamp01(t) - 1;
+  return 1 + (overshoot + 1) * x * x * x + overshoot * x * x;
+};
+export const easeOutElastic = (t: number): number => {
+  const x = clamp01(t);
+  if (x === 0 || x === 1) return x;
+  return Math.pow(2, -10 * x) * Math.sin((x * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1;
+};
+export const easeAnticipate = (t: number): number => {
+  const x = clamp01(t);
+  // Brief wind-up dip (-0.12) in first 22% before accelerating forward
+  if (x < 0.22) {
+    const p = x / 0.22;
+    return -0.12 * Math.sin(p * Math.PI);
+  }
+  const rest = (x - 0.22) / 0.78;
+  return 1 - Math.pow(1 - rest, 3);
+};
 export const easeOutExpo = (t: number): number => {
   const x = clamp01(t);
   return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
 };
+
+export type SkiaEasing = "cubic" | "in-out" | "back" | "elastic" | "anticipate" | "expo";
+
+export function applyEasing(t: number, easing: SkiaEasing = "cubic"): number {
+  switch (easing) {
+    case "in-out":
+      return easeInOutCubic(t);
+    case "back":
+      return easeOutBack(t);
+    case "elastic":
+      return easeOutElastic(t);
+    case "anticipate":
+      return easeAnticipate(t);
+    case "expo":
+      return easeOutExpo(t);
+    default:
+      return easeOutCubic(t);
+  }
+}
 
 export function isRtlText(text: string): boolean {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text);

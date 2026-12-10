@@ -24,7 +24,8 @@ import {
 import { Canvas } from "skia-canvas";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
-import { PALETTES, resolveSnippetPalette } from "../src/skia/drawEngine.js";
+import { PALETTES, resolveMotionTone, resolveSnippetPalette } from "../src/skia/drawEngine.js";
+import { applyEasing, easeAnticipate, easeOutBack, easeOutElastic } from "../src/skia/layout.js";
 import { inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
 import { resolveSnippetRenderer } from "../src/skia/snippets.js";
 import { SUPPORTED_SNIPPET_IDS } from "../src/skia/supportedSnippets.js";
@@ -564,6 +565,37 @@ describe("Viedit core pipeline", () => {
       else process.env.REELS_CUSTOM_SNIPPETS_PATH = prevEnv;
       await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("supports Disney easing curves, motionTone profiles, and squash-pop/anticipation/arc-in animations", () => {
+    expect(easeOutBack(0.75)).toBeGreaterThan(1); // overshoot before settling
+    expect(easeAnticipate(0.11)).toBeLessThan(0); // wind-up dip
+    expect(easeOutElastic(1)).toBe(1);
+    expect(applyEasing(1, "in-out")).toBe(1);
+
+    expect(resolveMotionTone({ motionTone: "joy-delight" }).easing).toBe("back");
+    expect(resolveMotionTone({ motionTone: "urgency-action" }).defaultAnimate).toBe("anticipation");
+    expect(resolveMotionTone({ motionTone: "elegance-editorial" }).defaultAnimate).toBe("arc-in");
+
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+    const drawFn = resolveSnippetRenderer("skia-canvas-draw");
+    drawFn({
+      ctx,
+      props: {
+        motionTone: "joy-delight",
+        commands: [
+          { type: "circle", cx: 300, cy: 400, r: 80, fill: "accent", animate: "squash-pop", easing: "back" },
+          { type: "rect", x: 500, y: 340, w: 180, h: 120, r: 18, fill: "accent2", animate: "anticipation", delaySec: 0.1 },
+          { type: "badge", x: 500, y: 700, text: "Follow-through", animate: "arc-in", delaySec: 0.2 },
+        ],
+      },
+      localT: 0.45,
+      durationSec: 4,
+      brand: OCTOPUS_BRAND_KIT,
+      fontFamily: "MarkaziText",
+      palette: PALETTES.dark,
+    });
   });
 });
 

@@ -10,15 +10,18 @@ import {
   drawLucideIcon,
   fillRoundedRect,
   PALETTES,
+  resolveMotionTone,
   resolveSnippetPalette,
   type SnippetDrawContext,
   type SnippetPalette,
 } from "./drawEngine.js";
 import {
+  clamp01,
   drawGlassCard,
   drawKicker,
   drawRoundedRect,
   drawWrappedBlock,
+  easeOutBack,
   easeOutCubic,
   easeOutExpo,
   isRtlText,
@@ -645,16 +648,19 @@ function mindMap(c: SnippetDrawContext): void {
   const cy = box.y + box.h / 2 + 12;
   const radius = Math.min(box.w, box.h) * 0.34;
 
-  // Branches + outer nodes
+  const tone = resolveMotionTone(props);
+  // Branches + outer nodes (staggered follow-through + overshoot settle)
   nodes.forEach((label, i) => {
-    const p = easeOutCubic((localT - i * 0.1) / 0.35);
-    if (p <= 0) return;
+    const raw = clamp01((localT - i * tone.staggerSec) / tone.enterSec);
+    if (raw <= 0) return;
+    const p = easeOutBack(raw, 1.35);
+    const alpha = easeOutCubic(raw);
     const angle = -Math.PI / 2 + (i / nodes.length) * Math.PI * 2;
     const nx = cx + Math.cos(angle) * radius * p;
     const ny = cy + Math.sin(angle) * radius * p;
 
     ctx.save();
-    ctx.globalAlpha = p;
+    ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     const ctrlX = (cx + nx) / 2 + Math.cos(angle + Math.PI / 2) * 26;
@@ -807,7 +813,9 @@ function gaugeMeter(c: SnippetDrawContext): void {
   const cx = box.x + box.w / 2;
   const cy = box.y + 350;
   const r = 210;
-  const p = easeOutExpo(localT / Math.min(1.2, durationSec * 0.65));
+  const raw = clamp01(localT / Math.min(1.1, durationSec * 0.6));
+  const p = easeOutBack(raw, 1.25);
+  const countP = easeOutExpo(raw);
 
   // Background track
   ctx.save();
@@ -844,7 +852,7 @@ function gaugeMeter(c: SnippetDrawContext): void {
   ctx.font = `800 76px "${c.fontFamily}", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(`${Math.round(value * p)}${suffix}`, cx, cy + 64);
+  ctx.fillText(`${Math.round(value * countP)}${suffix}`, cx, cy + 64);
 
   drawWrappedBlock(ctx, label, cx, cy + 122, box.w - 100, 32, c.fontFamily, palette.muted, 1.2);
   ctx.restore();
@@ -925,16 +933,19 @@ function barRace(c: SnippetDrawContext): void {
   const title = str(props.title, "Top Ranking");
   drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 34, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
 
+  const tone = resolveMotionTone(props);
   const barMaxW = box.w - 130;
   labels.forEach((label, i) => {
-    const p = easeOutCubic((localT - i * 0.1) / 0.45);
-    if (p <= 0) return;
+    const raw = clamp01((localT - i * tone.staggerSec) / Math.max(0.35, tone.enterSec));
+    if (raw <= 0) return;
+    const p = easeOutBack(raw, 1.2);
+    const alpha = easeOutCubic(raw);
     const y = box.y + 122 + i * 96;
     const w = Math.max(44, (values[i] / maxV) * barMaxW * p);
     const col = i === 0 ? palette.accent : i === 1 ? palette.accent2 : palette.muted;
 
     ctx.save();
-    ctx.globalAlpha = p;
+    ctx.globalAlpha = alpha;
     fillRoundedRect(ctx, box.x + 36, y + 6, 46, 46, 23, col);
     ctx.fillStyle = "#FFFFFF";
     ctx.font = `800 26px "${c.fontFamily}", sans-serif`;
@@ -951,7 +962,7 @@ function barRace(c: SnippetDrawContext): void {
     ctx.fillStyle = palette.ink;
     ctx.font = `700 24px "${c.fontFamily}", sans-serif`;
     ctx.textAlign = "left";
-    ctx.fillText(`${Math.round(values[i] * p)}`, box.x + 110 + w, y + 50);
+    ctx.fillText(`${Math.round(values[i] * alpha)}`, box.x + 110 + w, y + 50);
     ctx.restore();
   });
 }
