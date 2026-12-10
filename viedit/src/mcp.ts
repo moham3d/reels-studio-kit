@@ -173,6 +173,17 @@ export function createVieditMcpServer(): McpServer {
           { id: "grid-bg", name: "Grid Background", description: "Animated parchment/dark parallax grid backdrop.", previewUrl: "/reels/templates-assets/remotion-editorial-motion.png" },
           { id: "bokeh-bg", name: "Bokeh Background", description: "Deterministic seeded-random floating bokeh backdrop.", previewUrl: "/reels/templates-assets/remotion-editorial-motion.png" },
         ],
+        skiaSnippets: [...SUPPORTED_SNIPPET_IDS],
+        drawingGuidance: {
+          engine: "skia-canvas + FFmpeg NVENC",
+          libraries: {
+            "d3-shape + d3-scale": "Use snippetId 'skia-line-area' with props.values: number[] for smooth trend charts.",
+            "roughjs": "Use snippetId 'skia-rough-callout' with props.quote and props.kicker for hand-drawn callout boxes.",
+            "lucide-static": "Use snippetId 'skia-icon-grid' with props.items[] and props.icons[] (Zap, Sparkles, ShieldCheck, Rocket).",
+            "simplex-noise + alea": "Use snippetId 'skia-starfield-particles' with props.count and optional props.title.",
+            "qrcode": "Use snippetId 'skia-qr-cta' with props.url and props.title for scannable end cards.",
+          },
+        },
         bundledSfx: [
           "whoosh-in",
           "whoosh-out",

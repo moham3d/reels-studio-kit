@@ -28,6 +28,11 @@ SKIA_SNIPPETS: List[Dict[str, Any]] = [
     {"id": "rve-sound-wave", "title": "Sound Wave", "category": "audio", "library": "rve", "description": "Animated audio spectrum bars.", "modifiable_props": ["title"]},
     {"id": "rve-stat-counter", "title": "Stat Counter (RVE)", "category": "stats", "library": "rve", "description": "Big animated stat counter with subtitle.", "modifiable_props": ["kicker", "value", "suffix", "title"]},
     {"id": "rve-timeline-era", "title": "Timeline Era (RVE)", "category": "timelines", "library": "rve", "description": "Vertical milestone progression.", "modifiable_props": ["title", "items"]},
+    {"id": "skia-icon-grid", "title": "Icon Grid (Lucide)", "category": "diagrams", "library": "skia", "description": "2x2 crisp Lucide vector icon cards with staggered entrance.", "modifiable_props": ["title", "items", "icons"]},
+    {"id": "skia-line-area", "title": "Line & Area Trend (D3)", "category": "charts", "library": "skia", "description": "Smooth D3 Catmull-Rom area & glowing trend line with peak dot.", "modifiable_props": ["kicker", "title", "values"]},
+    {"id": "skia-qr-cta", "title": "QR Code CTA", "category": "outros", "library": "skia", "description": "Scannable QR code card with channel handle and CTA.", "modifiable_props": ["title", "url"]},
+    {"id": "skia-rough-callout", "title": "Sketch Callout (Rough.js)", "category": "quotes", "library": "skia", "description": "Hand-drawn Rough.js highlight frame around a quote or key tip.", "modifiable_props": ["kicker", "quote"]},
+    {"id": "skia-starfield-particles", "title": "Starfield Particles (Simplex)", "category": "backgrounds", "library": "skia", "description": "Deterministic Simplex-noise deep-space starfield & optional headline.", "modifiable_props": ["title", "count"]},
     {"id": "stories-interactive-emoji-slider", "title": "Emoji Slider", "category": "interactive", "library": "stories", "description": "Interactive-style reaction slider card.", "modifiable_props": ["title", "emoji"]},
 ]
 
@@ -58,9 +63,23 @@ def find_unsupported_snippets(snippets: List[Dict[str, Any]]) -> List[str]:
 
 def engine_guidance() -> str:
     return (
-        "Only the 25 Skia-supported snippets are available. "
+        "30 Skia-supported snippets are available (including d3-shape/d3-scale line-area charts, "
+        "roughjs callouts, lucide-static icon grids, simplex-noise starfields, and QR CTAs). "
         "Call GET /reels/api/catalog/search to list them."
     )
+
+
+DRAWING_GUIDANCE: Dict[str, Any] = {
+    "engine": "skia-canvas + FFmpeg NVENC",
+    "libraries": {
+        "d3-shape + d3-scale": "Use skia-line-area with props.values: number[] for smooth trend charts.",
+        "roughjs": "Use skia-rough-callout with props.quote / props.kicker for hand-drawn callout boxes.",
+        "lucide-static": "Use skia-icon-grid with props.items[] and props.icons[] (e.g. Zap, Sparkles, ShieldCheck, Rocket).",
+        "simplex-noise + alea": "Use skia-starfield-particles with props.count and optional props.title for deterministic space backdrops.",
+        "qrcode": "Use skia-qr-cta with props.url and props.title for scannable end cards.",
+    },
+    "custom_snippet_howto": "Add a pure draw(ctx) function in viedit/src/skia/snippets.ts, register in SNIPPET_REGISTRY, and run npm run build.",
+}
 
 
 def find_aspect_mismatches(snippets: List[Dict[str, Any]], target: str) -> List[Dict[str, Any]]:
@@ -82,6 +101,7 @@ def get_categories_summary(library: Optional[str] = None) -> Dict[str, Any]:
         "total_snippets": len(items),
         "categories": [{"category": k, "count": v} for k, v in sorted(cats.items())],
         "libraries": dict(libs),
+        "drawing_guidance": DRAWING_GUIDANCE,
     }
 
 

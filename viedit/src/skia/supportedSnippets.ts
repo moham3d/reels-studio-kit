@@ -26,6 +26,11 @@ export const SUPPORTED_SNIPPET_IDS: readonly string[] = [
   "rve-sound-wave",
   "rve-stat-counter",
   "rve-timeline-era",
+  "skia-icon-grid",
+  "skia-line-area",
+  "skia-qr-cta",
+  "skia-rough-callout",
+  "skia-starfield-particles",
   "stories-interactive-emoji-slider",
 ];
 

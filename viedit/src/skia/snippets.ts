@@ -1,4 +1,11 @@
-import type { CanvasRenderingContext2D } from "skia-canvas";
+import alea from "alea";
+import { scaleLinear } from "d3-scale";
+import { area, curveCatmullRom, line } from "d3-shape";
+import * as lucideIcons from "lucide-static";
+import QRCode from "qrcode";
+import rough from "roughjs";
+import { createNoise2D } from "simplex-noise";
+import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
 import type { BrandKit } from "./brandKit.js";
 import {
   drawGlassCard,
@@ -452,7 +459,230 @@ export const BACKGROUND_RENDERERS: Record<string, SnippetRenderer> = {
   "rve-bokeh-circles": bokehBackground,
 };
 
-export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
+export function lineAreaChart(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT, durationSec } = c;
+  const box = drawStageCard(c, 580);
+  const title = str(props.title, "Trend");
+  const kicker = str(props.kicker, "DATA TREND");
+  drawKicker(ctx, kicker, box.x + box.w / 2, box.y + 44, brand);
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 72, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const vals = numbers(props.values);
+  const data = vals.length >= 2 ? vals : [18, 32, 28, 54, 48, 86, 94];
+  const minV = Math.min(...data);
+  const maxV = Math.max(...data, minV + 1);
+
+  const padX = 64;
+  const plotX = box.x + padX;
+  const plotW = box.w - padX * 2;
+  const plotY = box.y + 185;
+  const plotH = 310;
+
+  const xScale = scaleLinear().domain([0, data.length - 1]).range([plotX, plotX + plotW]);
+  const yScale = scaleLinear().domain([minV * 0.85, maxV * 1.05]).range([plotY + plotH, plotY]);
+
+  const pts: Array<[number, number]> = data.map((v, i) => [xScale(i), yScale(v)]);
+  const lineGen = line<[number, number]>().curve(curveCatmullRom.alpha(0.5));
+  const areaGen = area<[number, number]>()
+    .x((d) => d[0])
+    .y0(plotY + plotH)
+    .y1((d) => d[1])
+    .curve(curveCatmullRom.alpha(0.5));
+
+  const lineD = lineGen(pts) ?? "";
+  const areaD = areaGen(pts) ?? "";
+
+  const prog = easeOutCubic(localT / Math.min(1.4, Math.max(0.4, durationSec * 0.55)));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotX - 10, plotY - 20, (plotW + 20) * prog, plotH + 40);
+  ctx.clip();
+
+  const grad = ctx.createLinearGradient(0, plotY, 0, plotY + plotH);
+  grad.addColorStop(0, `${palette.accent}55`);
+  grad.addColorStop(1, `${palette.accent}00`);
+  ctx.fillStyle = grad;
+  ctx.fill(new Path2D(areaD));
+
+  ctx.shadowColor = palette.accent;
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 5;
+  ctx.stroke(new Path2D(lineD));
+  ctx.restore();
+
+  // Peak dot
+  if (prog > 0.85) {
+    const last = pts[pts.length - 1];
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(last[0], last[1], 9, 0, Math.PI * 2);
+    ctx.fillStyle = palette.ink;
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = palette.accent;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function roughCallout(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT, durationSec } = c;
+  const box = drawStageCard(c, 420);
+  const kicker = str(props.kicker, "NOTE");
+  const text = str(props.quote ?? props.title, "Key insight highlighted");
+  drawKicker(ctx, kicker, box.x + box.w / 2, box.y + 46, brand);
+
+  const gen = (rough as unknown as { generator: () => any }).generator();
+  const rect = gen.rectangle(box.x + 38, box.y + 84, box.w - 76, box.h - 122, {
+    roughness: 2.2,
+    bowing: 1.8,
+    stroke: palette.accent,
+    strokeWidth: 3.2,
+    seed: 42,
+  });
+  const prog = easeOutCubic(localT / Math.min(0.9, Math.max(0.3, durationSec * 0.4)));
+  ctx.save();
+  ctx.globalAlpha = prog;
+  for (const op of gen.toPaths(rect)) {
+    ctx.strokeStyle = op.stroke || palette.accent;
+    ctx.lineWidth = op.strokeWidth || 3;
+    ctx.stroke(new Path2D(op.d));
+  }
+  drawWrappedBlock(
+    ctx,
+    text,
+    box.x + box.w / 2,
+    box.y + 130,
+    box.w - 140,
+    46,
+    c.fontFamily,
+    palette.ink,
+    1.32
+  );
+  ctx.restore();
+}
+
+function extractSvgPaths(svgStr: string): string[] {
+  const paths: string[] = [];
+  const dRe = /\sd="([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = dRe.exec(svgStr)) !== null) {
+    paths.push(m[1]);
+  }
+  return paths;
+}
+
+function iconGrid(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const items = strings(props.items);
+  const labels = items.length > 0 ? items.slice(0, 4) : ["Speed", "Clarity", "Consistency", "Scale"];
+  const iconNames = strings(props.icons);
+  const defaultIcons = ["Zap", "Sparkles", "ShieldCheck", "Rocket"];
+
+  const box = drawStageCard(c, 160 + Math.ceil(labels.length / 2) * 190);
+  const title = str(props.title, "Highlights");
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 36, box.w - 80, 42, c.fontFamily, palette.ink, 1.2);
+
+  const cols = 2;
+  const gap = 24;
+  const cellW = (box.w - 64 - gap) / cols;
+  const cellH = 165;
+  const startY = box.y + 125;
+
+  labels.forEach((label, idx) => {
+    const p = easeOutCubic((localT - idx * 0.14) / 0.35);
+    if (p <= 0) return;
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const cx = box.x + 32 + col * (cellW + gap);
+    const cy = startY + row * (cellH + gap);
+
+    ctx.save();
+    ctx.globalAlpha = p;
+    drawGlassCard(ctx, cx, cy, cellW, cellH, brand, { radius: 20 });
+
+    const iconKey = iconNames[idx] || defaultIcons[idx % defaultIcons.length];
+    const iconsMap = lucideIcons as unknown as Record<string, string>;
+    const svgRaw = iconsMap[iconKey] || iconsMap.Sparkles || "";
+    const dList = extractSvgPaths(svgRaw);
+    ctx.save();
+    ctx.translate(cx + cellW / 2 - 22, cy + 26);
+    ctx.scale(1.85, 1.85);
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const d of dList) {
+      ctx.stroke(new Path2D(d));
+    }
+    ctx.restore();
+
+    drawWrappedBlock(ctx, label, cx + cellW / 2, cy + 94, cellW - 24, 28, c.fontFamily, palette.ink, 1.2);
+    ctx.restore();
+  });
+}
+
+function starfieldParticles(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette, localT } = c;
+  const rng = alea("taaraf-starfield");
+  const noise2D = createNoise2D(rng);
+  const count = Math.min(80, Math.max(20, Number(props.count ?? 55)));
+
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const bx = rng() * brand.width;
+    const by = rng() * brand.height;
+    const r = 1.5 + rng() * 3.5;
+    const n = noise2D(i * 0.37, localT * 0.45);
+    const x = bx + n * 28;
+    const y = (by - localT * (14 + (i % 5) * 6) + brand.height * 4) % brand.height;
+    ctx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(localT * 2 + i));
+    ctx.fillStyle = i % 4 === 0 ? palette.accent : palette.ink;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const title = str(props.title);
+  if (title) {
+    drawWrappedBlock(ctx, title, brand.width / 2, brand.height * 0.38, brand.width - 140, 58, c.fontFamily, palette.ink, 1.22);
+  }
+}
+
+function qrCta(c: SnippetDrawContext): void {
+  const { ctx, props, brand, palette } = c;
+  const box = drawStageCard(c, 500);
+  const title = str(props.title, "Scan to Continue");
+  const url = str(props.url, "https://co.undo.it/reels");
+
+  drawKicker(ctx, brand.channelHandle, box.x + box.w / 2, box.y + 44, brand);
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 78, box.w - 80, 42, c.fontFamily, palette.ink, 1.22);
+
+  const qr = QRCode.create(url, { errorCorrectionLevel: "M" });
+  const size = qr.modules.size;
+  const qrPx = 240;
+  const cell = qrPx / size;
+  const qx = box.x + box.w / 2 - qrPx / 2;
+  const qy = box.y + 185;
+
+  drawGlassCard(ctx, qx - 18, qy - 18, qrPx + 36, qrPx + 36, brand, {
+    bgColor: "#FFFFFF",
+    borderColor: palette.accent,
+    radius: 18,
+  });
+  ctx.fillStyle = "#02060D";
+  for (let r = 0; r < size; r++) {
+    for (let col = 0; col < size; col++) {
+      if (qr.modules.get(r, col)) {
+        ctx.fillRect(qx + col * cell, qy + r * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+}
+
+const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-grid-pulse": backgroundGrid,
   "rve-bokeh-circles": bokehBackground,
   "core-donut-chart": donutChart,
@@ -478,6 +708,11 @@ export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-sound-wave": soundWave,
   "rve-chapter-title": genericHero,
   "rve-animated-text": genericHero,
+  "skia-line-area": lineAreaChart,
+  "skia-rough-callout": roughCallout,
+  "skia-icon-grid": iconGrid,
+  "skia-starfield-particles": starfieldParticles,
+  "skia-qr-cta": qrCta,
 };
 
 export function resolveSnippetRenderer(snippetId: string): SnippetRenderer {
