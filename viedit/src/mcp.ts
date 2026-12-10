@@ -15,6 +15,7 @@ import {
   transcribeElevenlabsAudio,
 } from "./elevenlabs.js";
 import { extractFrameSheet } from "./ffmpeg.js";
+import { SUPPORTED_SNIPPET_IDS } from "./skia/supportedSnippets.js";
 import {
   buildMotionBrollHtml,
   buildStickmanBrollHtml,
