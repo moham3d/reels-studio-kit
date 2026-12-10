@@ -132,10 +132,11 @@
     "": "All",
     "remotion_families": "Remotion Families (1,000)",
     "rve_templates": "ReactVideoEditor (81)",
-    "stickman_studio": "Stickman-Studio (25)",
-    "motion_copy": "Motion-Copy (10)",
-    "vfx_webgl": "VFX WebGL (3)",
-    "viedit_core": "Core Overlays (16)",
+  const LIB_NAMES = {
+    "core": "Core",
+    "dataviz": "DataViz",
+    "rve": "RVE",
+    "stories": "Stories",
   };
 
   async function init() {
@@ -159,7 +160,8 @@
   function renderLibPills(libs) {
     const host = qs("#libPills");
     host.innerHTML = "";
-    for (const [k, label] of Object.entries(LIB_LABELS)) {
+    const entries = [["", "All"], ...Object.entries(libs).map(([k, count]) => [k, `${LIB_NAMES[k] || k} (${count})`])];
+    for (const [k, label] of entries) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "lib-pill" + (activeLib === k ? " is-active" : "");
