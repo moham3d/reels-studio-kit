@@ -120,6 +120,7 @@ def render_stickman_studio_scene(
         base_tpl["effects"] = list(params["effects"])
     base_tpl["narration"] = str(params.get("narration") or params.get("title") or scene_id)
     base_tpl["topic"] = str(params.get("topic") or slug)
+    base_tpl["transparent"] = bool(transparent)
 
     style_id = str(params.get("style_pack") or style_pack or "parchment_ink")
     if style_id not in STYLE_PACKS:

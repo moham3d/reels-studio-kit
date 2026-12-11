@@ -52,13 +52,13 @@ class VideoFrameStream {
 
   constructor(ffmpegBin: string, videoPath: string, w: number, h: number, fps: number) {
     this.frameBytes = w * h * 4;
+    const inputArgs = videoPath.toLowerCase().endsWith(".webm")
+      ? ["-c:v", "libvpx-vp9", "-stream_loop", "-1", "-i", videoPath]
+      : ["-stream_loop", "-1", "-i", videoPath];
     this.proc = spawn(
       ffmpegBin,
       [
-        "-stream_loop",
-        "-1",
-        "-i",
-        videoPath,
+        ...inputArgs,
         "-vf",
         `fps=${fps},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`,
         "-f",
@@ -196,7 +196,7 @@ export async function renderSkiaProject(
   const brollImages = new Map<string, Image>();
   const brollVideos = new Map<string, VideoFrameStream>();
   for (const b of plan.brolls) {
-    const p = resolveAssetFile(b.asset, paths.rootDir, ["brolls"]);
+    const p = resolveAssetFile(b.asset, paths.rootDir, ["brolls", "work", "work/overlays"]);
     if (!p) continue;
     if (/\.(png|jpe?g|webp)$/i.test(p) && !brollImages.has(b.asset)) {
       brollImages.set(b.asset, await loadImage(p));
@@ -298,13 +298,16 @@ export async function renderSkiaProject(
 
   const canvas = new Canvas(w, h);
   const ctx = canvas.getContext("2d");
+  const overlayCanvas = new Canvas(w, h);
+  const overlayCtx = overlayCanvas.getContext("2d");
   const captionFontFamily = resolveSkiaFontFamily(plan.captionStyle?.font, brand.fonts.caption);
   const verifiedLayers = new Set<string>();
 
   try {
     for (let frame = 0; frame < totalFrames; frame++) {
       const t = frame / fps;
-      const activeBroll = plan.brolls.find((b) => t >= b.startSec && t < b.endSec);
+      const activeBroll = plan.brolls.find((b) => b.mode !== "overlay" && t >= b.startSec && t < b.endSec);
+      const activeOverlays = plan.brolls.filter((b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec);
       const bgImg = activeBroll ? brollImages.get(activeBroll.asset) : undefined;
       const bgVid = activeBroll ? brollVideos.get(activeBroll.asset) : undefined;
 
@@ -338,6 +341,26 @@ export async function renderSkiaProject(
             : undefined,
           plan.backgroundColor
         );
+      }
+
+      for (const ov of activeOverlays) {
+        const ovVid = brollVideos.get(ov.asset);
+        const ovImg = brollImages.get(ov.asset);
+        if (ovVid) {
+          const ovBuf = await ovVid.nextFrame();
+          if (ovBuf) {
+            overlayCtx.putImageData(new ImageData(new Uint8ClampedArray(ovBuf), w, h), 0, 0);
+            ctx.save();
+            ctx.globalAlpha = ov.opacity ?? 1;
+            ctx.drawImage(overlayCanvas, 0, 0);
+            ctx.restore();
+          }
+        } else if (ovImg) {
+          ctx.save();
+          ctx.globalAlpha = ov.opacity ?? 1;
+          ctx.drawImage(ovImg, 0, 0, w, h);
+          ctx.restore();
+        }
       }
 
       const drawn = drawSkiaLayers(ctx, layers, t, brand);

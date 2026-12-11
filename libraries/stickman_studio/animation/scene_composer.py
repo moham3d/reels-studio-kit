@@ -161,9 +161,13 @@ class SceneComposer:
             char_hips_y.append(hip_y)
 
         char_configs = self._build_char_configs(characters, n_frames, char_hips_y, res_scale=res_scale)
-        base_bg = AssetLibrary.get_cached_background(
-            bg_name, self.width, self.height, self.sp, style=self.pack.id, scene=scene
-        )
+        is_transparent = bool(scene.get("transparent", False))
+        if is_transparent:
+            base_bg = Image.new("RGBA", (self.width, self.height), (0, 0, 0, 0))
+        else:
+            base_bg = AssetLibrary.get_cached_background(
+                bg_name, self.width, self.height, self.sp, style=self.pack.id, scene=scene
+            )
 
         # Style-aware transition durations (slower/softer for A4 Cozy Storytelling)
         trans_sec = 0.45 if self.sp.get("motion_feel") == "gentle_slow" else 0.30
@@ -362,7 +366,8 @@ class SceneComposer:
             img = self._apply_camera(img, camera, t)
 
             # 4. Style-native dynamic atmosphere + lighting overlays (A3, A4, A6, B3, B4)
-            img = self._apply_style_atmosphere(img, time_sec, t, scene_id, emotion=scene.get("emotion", ""))
+            if not is_transparent:
+                img = self._apply_style_atmosphere(img, time_sec, t, scene_id, emotion=scene.get("emotion", ""))
 
             # 5. Atmosphere and Lighting Overlays (clean, uncluttered - top headline banners disabled)
             if self.sp.get("presenter_pip"):
@@ -380,10 +385,10 @@ class SceneComposer:
 
             # 7. Streaming transitions
             if n_trans_in and f < n_trans_in:
-                img = self._apply_single_transition(img, trans_in, f / n_trans_in, at_start=True, frame_idx=f)
+                img = self._apply_single_transition(img, trans_in, f / n_trans_in, at_start=True, frame_idx=f, transparent=is_transparent)
             elif n_trans_out and f >= n_frames - n_trans_out:
                 rem = (n_frames - 1 - f) / n_trans_out
-                img = self._apply_single_transition(img, trans_out, rem, at_start=False, frame_idx=f)
+                img = self._apply_single_transition(img, trans_out, rem, at_start=False, frame_idx=f, transparent=is_transparent)
 
             yield img
 
@@ -1514,11 +1519,17 @@ class SceneComposer:
         progress: float,
         at_start: bool = True,
         frame_idx: int = 0,
+        transparent: bool = False,
     ) -> Image.Image:
         t = max(0.0, min(1.0, progress))
-        bg_rgba = _hex_to_rgba(self.sp.get("bg", "#000000"))
+        bg_rgba = (0, 0, 0, 0) if transparent else _hex_to_rgba(self.sp.get("bg", "#000000"))
 
         if transition == "FADE":
+            if transparent:
+                rgba = frame.convert("RGBA")
+                r, g, b, a = rgba.split()
+                a = a.point(lambda p: int(p * t))
+                return Image.merge("RGBA", (r, g, b, a))
             alpha = int((1.0 - t) * 235)
             overlay = Image.new("RGBA", frame.size, (bg_rgba[0], bg_rgba[1], bg_rgba[2], alpha))
             return Image.alpha_composite(frame.convert("RGBA"), overlay)

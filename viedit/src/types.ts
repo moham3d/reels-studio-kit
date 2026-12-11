@@ -169,7 +169,7 @@ export const BrollOverlaySchema = z.object({
   asset: z.string().min(1),
   startSec: z.number().nonnegative(),
   endSec: z.number().positive(),
-  mode: z.enum(["fullscreen", "pip"]).default("fullscreen"),
+  mode: z.enum(["fullscreen", "pip", "overlay"]).default("fullscreen"),
   opacity: z.number().min(0).max(1).default(1),
 });
 

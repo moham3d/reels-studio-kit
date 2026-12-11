@@ -143,6 +143,7 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
     vo_file = _find_asset(rdir, "vo", VOICE_EXTS)
     thumb_file = _find_asset(rdir, "thumb", IMAGE_EXTS)
     post_file = _find_asset(rdir, "post", IMAGE_EXTS)
+    reel_bg_file = _find_asset(rdir, "reel_bg", IMAGE_EXTS)
     video_file = _find_asset(rdir, "final", VIDEO_EXTS)
     has_script = os.path.isfile(os.path.join(rdir, "script.txt"))
     has_thumb_prompt = os.path.isfile(os.path.join(rdir, "thumb_prompt.txt"))
@@ -164,6 +165,7 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
         "vo": _file_info(vo_file),
         "thumb": _file_info(thumb_file),
         "post": _file_info(post_file),
+        "reel_bg": _file_info(reel_bg_file),
         "video": _file_info(video_file),
         "script": _file_info("script.txt") if has_script else None,
         "thumb_prompt": _file_info("thumb_prompt.txt") if has_thumb_prompt else None,
@@ -172,6 +174,10 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
 
 def _normalize_format(val: Any) -> str:
     return "long" if str(val or "").strip().lower() == "long" else "reel"
+
+
+def _normalize_background_source(val: Any) -> str:
+    return "flow" if str(val or "").strip().lower() == "flow" else "default"
 
 
 def _derived_aspect(fmt: str) -> str:
@@ -342,6 +348,8 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_mode": meta.get("publish_mode", "render_only"),
         "publish_platforms": meta.get("publish_platforms") or default_pub_platforms,
         "post_prompt": meta.get("post_prompt", ""),
+        "background_source": _normalize_background_source(meta.get("background_source")),
+        "bg_prompt": meta.get("bg_prompt", ""),
         "art_style": meta.get("art_style", ""),
         "caption_style": meta.get("caption_style", "cairo_bottom_pop"),
         "audience_tone": meta.get("audience_tone", "curious-documentary"),
@@ -599,6 +607,8 @@ async def api_create_reel(
     script_text: str = Form(""),
     thumb_prompt: str = Form(""),
     post_prompt: str = Form(""),
+    background_source: str = Form(""),
+    bg_prompt: str = Form(""),
     art_style: str = Form(""),
     caption_style: str = Form("cairo_bottom_pop"),
     audience_tone: str = Form("curious-documentary"),
@@ -690,6 +700,7 @@ async def api_create_reel(
         ("publish_platforms", publish_platforms),
         ("scheduled_at", scheduled_at),
         ("post_prompt", post_prompt),
+        ("bg_prompt", bg_prompt),
         ("art_style", art_style),
         ("caption_style", caption_style),
         ("audience_tone", audience_tone),
@@ -697,6 +708,8 @@ async def api_create_reel(
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
     existing["format"] = _normalize_format(format if format.strip() else existing.get("format"))
+    if background_source.strip():
+        existing["background_source"] = _normalize_background_source(background_source)
     if existing.get("status") not in ("published", "scheduled"):
         existing["status"] = ""  # recompute from assets
     saved = _save_meta(slug, existing)
@@ -1461,6 +1474,7 @@ async def api_system_manifest():
             "get_reel_review": "GET /reels/api/{reel_id}/review",
             "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
             "generate_post": "POST /reels/api/{reel_id}/generate-post",
+            "generate_bg": "POST /reels/api/{reel_id}/generate-bg",
             "publish_all": "POST /reels/api/{reel_id}/publish/all",
             "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
             "list_templates": "GET /reels/api/templates",
@@ -1599,13 +1613,15 @@ async def api_update_reel(reel_id: str, request: Request):
         "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
         "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
-        "art_style", "caption_style", "audience_tone",
+        "art_style", "caption_style", "audience_tone", "bg_prompt",
     ):
         if key in body and body[key] is not None:
             meta[key] = str(body[key])
 
     if "format" in body and body["format"] is not None:
         meta["format"] = _normalize_format(body["format"])
+    if "background_source" in body and body["background_source"] is not None:
+        meta["background_source"] = _normalize_background_source(body["background_source"])
 
     if "script_text" in body and body["script_text"] is not None:
         with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
@@ -1749,8 +1765,13 @@ def _resolve_caption_style(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _auto_build_plan_sync(slug: str, scene_count: Optional[int] = None,
-                          force: bool = False) -> Dict[str, Any]:
+def _auto_build_plan_sync(
+    slug: str,
+    scene_count: Optional[int] = None,
+    force: bool = False,
+    background_source: Optional[str] = None,
+    bg_image_path: Optional[str] = None,
+) -> Dict[str, Any]:
     """Build a complete edit plan from script + VO + presets using procedural scenes."""
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
@@ -1776,6 +1797,13 @@ def _auto_build_plan_sync(slug: str, scene_count: Optional[int] = None,
     caption_style = _resolve_caption_style(meta)
     audio_asset = str(sync.get("audio_track_asset") or "brolls/vo.wav")
 
+    bg_src = _normalize_background_source(background_source or meta.get("background_source"))
+    resolved_bg = bg_image_path
+    if bg_src == "flow" and not resolved_bg:
+        bg_fname = _find_asset(rdir, "reel_bg", IMAGE_EXTS)
+        if bg_fname:
+            resolved_bg = os.path.join(rdir, bg_fname)
+
     built = auto_plan.build_plan(
         slug=slug,
         script_text=script_text,
@@ -1786,6 +1814,8 @@ def _auto_build_plan_sync(slug: str, scene_count: Optional[int] = None,
         width=width,
         height=height,
         scene_count=scene_count,
+        background_source=bg_src,
+        bg_image_path=resolved_bg,
     )
     _save_edit_plan_obj(slug, built["plan"])
     return {
@@ -1795,6 +1825,27 @@ def _auto_build_plan_sync(slug: str, scene_count: Optional[int] = None,
         "plan": built["plan"],
         "summary": built["summary"],
     }
+
+
+async def _ensure_flow_bg_for_auto_plan(
+    slug: str,
+    background_source: Optional[str] = None,
+    bg_prompt: Optional[str] = None,
+) -> Optional[str]:
+    """Generate reel_bg.jpg via Google Flow if background_source=='flow' and missing."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return None
+    meta = _load_meta(slug)
+    bg_src = _normalize_background_source(background_source or meta.get("background_source"))
+    if bg_src != "flow":
+        return None
+    existing = _find_asset(rdir, "reel_bg", IMAGE_EXTS)
+    if existing:
+        return os.path.join(rdir, existing)
+    await _enqueue_bg_generation(slug=slug, prompt=bg_prompt, wait=True)
+    generated = _find_asset(rdir, "reel_bg", IMAGE_EXTS)
+    return os.path.join(rdir, generated) if generated else None
 
 
 @router.post("/reels/api/{reel_id}/upload")
@@ -1834,6 +1885,10 @@ async def api_upload_reel_asset(
         ext = ext if ext in IMAGE_EXTS else ".jpg"
         _remove_existing_prefix(rdir, "post", IMAGE_EXTS)
         dest = os.path.join(rdir, f"post{ext}")
+    elif kind in ("bg", "reel_bg"):
+        ext = ext if ext in IMAGE_EXTS else ".jpg"
+        _remove_existing_prefix(rdir, "reel_bg", IMAGE_EXTS)
+        dest = os.path.join(rdir, f"reel_bg{ext}")
     elif kind == "video":
         ext = ext if ext in VIDEO_EXTS else ".mp4"
         _remove_existing_prefix(rdir, "final", VIDEO_EXTS)
@@ -2018,7 +2073,8 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
     edit_plan = os.path.join(proj_dir, "work", "edit_plan.json")
     if not os.path.isfile(edit_plan) and auto_plan:
         try:
-            await asyncio.to_thread(_auto_build_plan_sync, slug)
+            bg_img_path = await _ensure_flow_bg_for_auto_plan(slug)
+            await asyncio.to_thread(_auto_build_plan_sync, slug, None, False, None, bg_img_path)
         except FileExistsError:
             pass
         except FileNotFoundError as exc:
@@ -2285,8 +2341,22 @@ async def api_auto_plan(reel_id: str, request: Request):
     except Exception:
         scene_count = None
     force = bool(body.get("force", False))
+    bg_src = body.get("background_source")
+    if bg_src is not None:
+        meta = _load_meta(slug)
+        meta["background_source"] = _normalize_background_source(bg_src)
+        if body.get("bg_prompt"):
+            meta["bg_prompt"] = str(body["bg_prompt"])
+        _save_meta(slug, meta)
     try:
-        return await asyncio.to_thread(_auto_build_plan_sync, slug, scene_count, force)
+        bg_img_path = await _ensure_flow_bg_for_auto_plan(
+            slug,
+            background_source=bg_src,
+            bg_prompt=body.get("bg_prompt"),
+        )
+        return await asyncio.to_thread(
+            _auto_build_plan_sync, slug, scene_count, force, bg_src, bg_img_path
+        )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except FileExistsError as exc:
@@ -2501,6 +2571,53 @@ async def _enqueue_post_generation(
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Post generation failed")
+    return {
+        "status": "ok", "job": done_job, "reel": _load_meta(slug),
+        "aspect": aspect, "prompt_aligned": prompt_rewritten,
+    }
+
+
+async def _enqueue_bg_generation(
+    slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None, wait: bool = False,
+) -> dict:
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    raw_prompt = str(
+        prompt
+        or meta.get("bg_prompt")
+        or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        or ""
+    ).strip()
+    if not raw_prompt:
+        title_hint = str(meta.get("title") or slug).strip()
+        raw_prompt = (
+            f"Vertical 9:16 atmospheric background illustration for {title_hint}, "
+            "clean uncluttered composition, no text, no words, no numbers"
+        )
+    aspect = _derived_aspect(meta.get("format") or "reel")
+    final_prompt, prompt_rewritten = _align_prompt_aspect(raw_prompt, aspect)
+    if prompt and str(prompt).strip():
+        meta["bg_prompt"] = str(prompt).strip()
+        _save_meta(slug, meta)
+
+    async def _run_bg_job(job: dict) -> str:
+        res = await flow_media.generate_reel_bg(rdir=rdir, prompt=final_prompt, aspect_ratio=aspect)
+        note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
+        return f"Reel background saved ({res.get('size_bytes', 0)} bytes){note}"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow", job_type="reel_bg", reel_id=slug,
+        title=meta.get("title") or slug, runner=_run_bg_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {
+            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
+            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": prompt_rewritten,
+        }
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
+    if done_job and done_job.get("status") == "error":
+        raise RuntimeError(done_job.get("message") or "Reel background generation failed")
     return {
         "status": "ok", "job": done_job, "reel": _load_meta(slug),
         "aspect": aspect, "prompt_aligned": prompt_rewritten,
@@ -2813,6 +2930,37 @@ async def api_generate_post(reel_id: str, request: Request):
 
     try:
         return await _enqueue_post_generation(
+            slug=slug,
+            prompt=body.get("prompt"),
+            aspect_ratio=body.get("aspect_ratio"),
+            wait=bool(body.get("wait", False)),
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        msg = str(exc)
+        code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+        return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/generate-bg")
+async def api_generate_bg(reel_id: str, request: Request):
+    limited = _rate_limited(request, "flow-bg", 10)
+    if limited:
+        return limited
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    try:
+        return await _enqueue_bg_generation(
             slug=slug,
             prompt=body.get("prompt"),
             aspect_ratio=body.get("aspect_ratio"),
@@ -3163,6 +3311,19 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "generate_reel_bg",
+        "description": "Generate a separate reel_bg.jpg via Google Flow (Chrome CDP 9223) for use as the full-timeline Ken Burns video background when background_source='flow'. Aspect is derived from the reel format (9:16 reels, 16:9 long videos).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "prompt": {"type": "string", "description": "Background image prompt (saved to bg_prompt)"},
+                "wait": {"type": "boolean"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "list_templates",
         "description": "List video templates (smart-hybrid, paper-3d-motion), caption_templates, and cover_prompt_templates (tarot-parchment, tarot-post-9x16, tarot-post-16x9, etc.).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -3206,6 +3367,8 @@ MCP_TOOLS_SPEC = [
                 "script_text": {"type": "string", "description": "Narration script (written to script.txt)"},
                 "thumb_prompt": {"type": "string", "description": "Thumbnail prompt (written to thumb_prompt.txt)"},
                 "post_prompt": {"type": "string"},
+                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Use 'flow' to animate reel_bg.jpg via Ken Burns in brolls[] with transparent Stickman/snippet overlays"},
+                "bg_prompt": {"type": "string", "description": "Prompt for generating reel_bg.jpg via Google Flow"},
                 "art_style": {"type": "string"},
                 "caption_style": {"type": "string"},
                 "audience_tone": {"type": "string"},
@@ -3288,6 +3451,8 @@ MCP_TOOLS_SPEC = [
             "properties": {
                 "reel_id": {"type": "string"},
                 "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
+                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background and renders transparent Stickman overlays"},
+                "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
                 "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
             },
             "required": ["reel_id"],
@@ -3416,13 +3581,15 @@ def _mcp_create_reel(args: dict) -> dict:
     for pkey in (
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
         "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "scheduled_at",
-        "post_prompt", "art_style", "caption_style", "audience_tone",
+        "post_prompt", "bg_prompt", "art_style", "caption_style", "audience_tone",
     ):
         pval = args.get(pkey)
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
     if args.get("format"):
         existing["format"] = _normalize_format(args.get("format"))
+    if args.get("background_source") is not None:
+        existing["background_source"] = _normalize_background_source(args.get("background_source"))
     if existing.get("status") not in ("published", "scheduled"):
         existing["status"] = ""  # recompute from assets
 
@@ -3572,6 +3739,13 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             prompt=args.get("prompt"),
             wait=bool(args.get("wait", False)),
         )
+    if name == "generate_reel_bg":
+        _mcp_require(args, "reel_id")
+        return await _enqueue_bg_generation(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            prompt=args.get("prompt"),
+            wait=bool(args.get("wait", False)),
+        )
     if name == "list_templates":
         return await api_list_templates()
     if name == "list_fonts":
@@ -3616,17 +3790,32 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         )
     if name == "build_reel_plan":
         _mcp_require(args, "reel_id")
+        slug = _sanitize_reel_id(args["reel_id"])
         raw_count = args.get("scene_count")
         try:
             scene_count = int(raw_count) if raw_count not in (None, "") else None
         except Exception:
             scene_count = None
+        bg_src = args.get("background_source")
+        if bg_src is not None:
+            meta = _load_meta(slug)
+            meta["background_source"] = _normalize_background_source(bg_src)
+            if args.get("bg_prompt"):
+                meta["bg_prompt"] = str(args["bg_prompt"])
+            _save_meta(slug, meta)
         try:
+            bg_img_path = await _ensure_flow_bg_for_auto_plan(
+                slug,
+                background_source=bg_src,
+                bg_prompt=args.get("bg_prompt"),
+            )
             return await asyncio.to_thread(
                 _auto_build_plan_sync,
-                _sanitize_reel_id(args["reel_id"]),
+                slug,
                 scene_count,
                 bool(args.get("force", False)),
+                bg_src,
+                bg_img_path,
             )
         except FileExistsError as exc:
             return {"error": str(exc), "hint": "pass force=true to rebuild"}

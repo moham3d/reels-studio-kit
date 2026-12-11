@@ -249,3 +249,13 @@ async def generate_reel_post(rdir: str, prompt: str, aspect_ratio: str = "16:9")
         "post": "post.jpg",
         "size_bytes": os.path.getsize(post_path),
     }
+
+
+async def generate_reel_bg(rdir: str, prompt: str, aspect_ratio: str = "9:16") -> dict:
+    """Generate reel_bg.jpg in Google Flow for use as the full-timeline reel background."""
+    bg_path = os.path.join(rdir, "reel_bg.jpg")
+    await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
+    return {
+        "reel_bg": "reel_bg.jpg",
+        "size_bytes": os.path.getsize(bg_path),
+    }

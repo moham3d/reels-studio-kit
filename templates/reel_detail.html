@@ -420,6 +420,23 @@
           <textarea class="textarea" id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt for the social post image"></textarea>
           <p class="form-note" id="postGenMsg" role="status"></p>
         </div>
+        <div class="field-grid" style="margin-top:12px">
+          <div class="field">
+            <label for="f_bg_source">Video background source</label>
+            <select class="select" id="f_bg_source">
+              <option value="default">Default (template / Stickman backdrop)</option>
+              <option value="flow">Google Flow (reel_bg.jpg Ken Burns + transparent overlays)</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="copy-row">
+              <label for="f_bg_prompt">Reel background prompt</label>
+              <button class="btn btn--sm" type="button" data-action="generate-bg">Generate bg (Flow)</button>
+            </div>
+            <input class="input" id="f_bg_prompt" dir="auto" placeholder="e.g. Background of papyrus paper for reels">
+            <p class="form-note" id="bgGenMsg" role="status"></p>
+          </div>
+        </div>
       </fieldset>
     </form>
 
@@ -495,6 +512,15 @@
             <input class="input" type="file" id="up_post" accept="image/*">
             <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="post" data-input="up_post">Upload</button>
             <button class="btn btn--ghost btn--sm" type="button" data-action="generate-post">Generate (Flow)</button>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label for="up_bg">Reel background (reel_bg.jpg)</label>
+          <div id="bgAssetInfo" class="asset-line"><span>No file</span></div>
+          <div class="upload-row">
+            <input class="input" type="file" id="up_bg" accept="image/*">
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="bg" data-input="up_bg">Upload</button>
+            <button class="btn btn--ghost btn--sm" type="button" data-action="generate-bg">Generate (Flow)</button>
           </div>
         </div>
       </section>
@@ -930,6 +956,7 @@
     $("voAssetInfo").replaceWith(Object.assign(fileLine(assets.vo, true), { id: "voAssetInfo" }));
     $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.thumb, true), { id: "thumbAssetInfo" }));
     $("postAssetInfo").replaceWith(Object.assign(fileLine(assets.post, true), { id: "postAssetInfo" }));
+    $("bgAssetInfo").replaceWith(Object.assign(fileLine(assets.reel_bg, true), { id: "bgAssetInfo" }));
   }
 
   async function loadPlan() {
@@ -994,6 +1021,8 @@
     setVal("f_script", d.script_text);
     setVal("f_thumb_prompt", d.thumb_prompt_text);
     setVal("f_post_prompt", d.post_prompt);
+    setVal("f_bg_source", d.background_source || "default");
+    setVal("f_bg_prompt", d.bg_prompt);
     state.filling = false;
     state.dirty = false;
     updateSaveBar();
@@ -1197,7 +1226,9 @@
       publish_platforms: $("f_pub_platforms").value,
       script_text: $("f_script").value,
       thumb_prompt_text: $("f_thumb_prompt").value,
-      post_prompt: $("f_post_prompt").value
+      post_prompt: $("f_post_prompt").value,
+      background_source: $("f_bg_source").value,
+      bg_prompt: $("f_bg_prompt").value
     };
   }
 
@@ -1364,22 +1395,24 @@
 
   async function generateFlowAsset(kind) {
     var isCover = kind === "cover";
-    var endpoint = isCover ? "/generate-cover" : "/generate-post";
-    var msgEl = $(isCover ? "coverGenMsg" : "postGenMsg");
-    var promptVal = $(isCover ? "f_thumb_prompt" : "f_post_prompt").value.trim();
-    if (!promptVal) {
+    var isBg = kind === "bg";
+    var endpoint = isCover ? "/generate-cover" : (isBg ? "/generate-bg" : "/generate-post");
+    var msgEl = $(isCover ? "coverGenMsg" : (isBg ? "bgGenMsg" : "postGenMsg"));
+    var promptVal = $(isCover ? "f_thumb_prompt" : (isBg ? "f_bg_prompt" : "f_post_prompt")).value.trim();
+    if (!promptVal && !isBg) {
       var emptyMsg = isCover ? "Write a Thumbnail prompt first." : "Write a Post image prompt first.";
       if (msgEl) msgEl.textContent = emptyMsg;
       App.toast(emptyMsg, "error");
       return;
     }
-    var buttons = document.querySelectorAll('[data-action="' + (isCover ? "generate-cover" : "generate-post") + '"]');
+    var actionName = isCover ? "generate-cover" : (isBg ? "generate-bg" : "generate-post");
+    var buttons = document.querySelectorAll('[data-action="' + actionName + '"]');
     buttons.forEach(function (b) { b.disabled = true; });
     if (msgEl) msgEl.textContent = "Queuing Google Flow task…";
     try {
       var payload = isCover
         ? { prompt: promptVal, hook_line1: $("f_hook1").value, hook_line2: $("f_hook2").value, apply_hooks: true }
-        : { prompt: promptVal };
+        : (promptVal ? { prompt: promptVal } : {});
       var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1397,7 +1430,7 @@
       }
       var qText = qjob.position ? ("Queued (#" + qjob.position + ") in Flow queue…") : "Running in Google Flow…";
       if (msgEl) msgEl.textContent = qText;
-      App.toast(isCover ? "Cover queued in Flow" : "Post queued in Flow", "ok");
+      App.toast(isCover ? "Cover queued in Flow" : (isBg ? "Background queued in Flow" : "Post queued in Flow"), "ok");
       if (App.refreshQueue) App.refreshQueue();
     } catch (e) {
       if (e.status !== 401) {
@@ -1858,6 +1891,7 @@
         if (action === "apply-post-preset") { event.preventDefault(); applyPromptPreset("post"); return; }
         if (action === "generate-cover") { event.preventDefault(); generateFlowAsset("cover"); return; }
         if (action === "generate-post") { event.preventDefault(); generateFlowAsset("post"); return; }
+        if (action === "generate-bg") { event.preventDefault(); generateFlowAsset("bg"); return; }
         if (action === "check-job") { event.preventDefault(); refreshJob(); return; }
         if (action === "cancel-render") { event.preventDefault(); cancelRenderJob(); return; }
         if (action === "quick-status") { event.preventDefault(); quickStatus(actionEl.getAttribute("data-status")); return; }

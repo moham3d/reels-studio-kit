@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 import os
 import re
+import shutil
+import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
 import snippet_catalog
@@ -376,6 +378,68 @@ def match_stickman_template(text: str, position: int, aspect: str) -> str:
     return FALLBACK_TEMPLATES[index]
 
 
+def _probe_video_duration(path: str) -> float:
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe, "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", path,
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+        return float(out.decode("utf-8", "replace").strip() or 0.0)
+    except Exception:
+        return 0.0
+
+
+def build_ken_burns_bg_clip(
+    bg_image_path: str,
+    out_mp4_path: str,
+    duration_sec: float,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+) -> str:
+    """Convert a still background image into a full-timeline Ken Burns MP4."""
+    dur = max(1.0, float(duration_sec or 5.0))
+    if (
+        os.path.isfile(out_mp4_path)
+        and os.path.getmtime(out_mp4_path) >= os.path.getmtime(bg_image_path)
+        and _probe_video_duration(out_mp4_path) >= dur - 0.25
+    ):
+        return out_mp4_path
+
+    os.makedirs(os.path.dirname(out_mp4_path), exist_ok=True)
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    total_frames = max(int(math.ceil(dur * fps)), fps)
+    # Slow smooth Ken Burns zoom-in (1.0 -> 1.12) with subtle vertical drift
+    scale_w = width * 2
+    scale_h = height * 2
+    vf = (
+        f"scale={scale_w}:{scale_h}:force_original_aspect_ratio=increase,"
+        f"crop={scale_w}:{scale_h},"
+        f"zoompan=z='1+0.12*on/{max(1, total_frames - 1)}':"
+        f"x='iw/2-(iw/zoom/2)':"
+        f"y='ih/2-(ih/zoom/2)-12*on/{max(1, total_frames - 1)}':"
+        f"d={total_frames}:s={width}x{height}:fps={fps},"
+        f"format=yuv420p"
+    )
+    tmp_path = f"{out_mp4_path}.tmp.mp4"
+    cmd = [
+        ffmpeg, "-y", "-loop", "1", "-i", bg_image_path,
+        "-vf", vf,
+        "-t", f"{dur:.3f}",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        tmp_path,
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240)
+    os.replace(tmp_path, out_mp4_path)
+    return out_mp4_path
+
+
 def build_plan(
     *,
     slug: str,
@@ -387,6 +451,8 @@ def build_plan(
     width: int,
     height: int,
     scene_count: Optional[int] = None,
+    background_source: Optional[str] = None,
+    bg_image_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build and return a complete EditPlan dict. Caller persists it."""
     duration = float(audio_timing.get("duration_sec") or 0.0)
@@ -407,6 +473,20 @@ def build_plan(
 
     brolls: List[Dict[str, Any]] = []
     sfx: List[Dict[str, Any]] = [{"asset": "whoosh-in", "atSec": 0.05, "volume": 0.4}]
+
+    bg_src = str(background_source or meta.get("background_source") or "default").strip().lower()
+    use_flow_bg = bg_src == "flow" and bool(bg_image_path and os.path.isfile(bg_image_path))
+    if use_flow_bg:
+        bg_mp4_path = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "reel_bg.mp4")
+        build_ken_burns_bg_clip(bg_image_path, bg_mp4_path, duration, width=width, height=height, fps=30)
+        brolls.append({
+            "asset": "brolls/reel_bg.mp4",
+            "startSec": 0,
+            "endSec": round(duration, 2),
+            "mode": "fullscreen",
+            "opacity": 1,
+        })
+
     for index, section in enumerate(sections):
         start = float(section["startSec"])
         end = float(section["endSec"])
@@ -426,7 +506,7 @@ def build_plan(
             width=width,
             height=height,
             fps=30,
-            transparent=False,
+            transparent=use_flow_bg,
             params={"title": str(section.get("text") or "")[:160]},
         )
         asset = str(result.get("asset") or "").replace("work/", "", 1)
@@ -436,7 +516,7 @@ def build_plan(
             "asset": asset,
             "startSec": round(start, 2),
             "endSec": round(end, 2),
-            "mode": "fullscreen",
+            "mode": "overlay" if use_flow_bg else "fullscreen",
             "opacity": 1,
         })
         if start > 0.1:
@@ -490,7 +570,7 @@ def build_plan(
                 "rtl": True,
                 "title": "",
             }
-        ] if is_paper else [],
+        ] if (is_paper and not use_flow_bg) else [],
         "brolls": brolls,
         "hyperframes": [],
         "snippets": [],
@@ -499,7 +579,8 @@ def build_plan(
         "plan": plan,
         "summary": {
             "duration_sec": round(duration, 2),
-            "scene_count": len(brolls),
+            "scene_count": len(sections),
+            "background_source": "flow" if use_flow_bg else "default",
             "caption_count": len(captions),
             "style_pack": style_pack,
             "templates": [b.get("asset") for b in brolls],
