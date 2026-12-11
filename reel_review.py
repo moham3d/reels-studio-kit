@@ -860,9 +860,18 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         for index, item in enumerate(plan.get("brolls") or []):
             if not isinstance(item, dict):
                 continue
-            asset = str(item.get("asset") or "")
-            if asset and not os.path.isfile(os.path.join(project, asset)):
-                issues.append(f"broll {index} missing: {asset}")
+            asset = str(item.get("asset") or "").strip()
+            if asset:
+                cleaned = asset[len("viedit/"):] if asset.startswith("viedit/") else asset
+                found = any(
+                    os.path.isfile(cand)
+                    for cand in (
+                        os.path.join(project, cleaned),
+                        os.path.join(project, "work", cleaned),
+                    )
+                )
+                if not found:
+                    issues.append(f"broll {index} missing: {asset}")
             start = float(item.get("startSec") or 0)
             end = float(item.get("endSec") or 0)
             if end <= start:

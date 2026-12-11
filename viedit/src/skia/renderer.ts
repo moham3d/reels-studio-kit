@@ -27,12 +27,15 @@ function resolveAssetFile(
   subDirs: string[]
 ): string | null {
   if (!asset) return null;
+  const cleaned = asset.replace(/^viedit\//, "");
   if (path.isAbsolute(asset) && fs.existsSync(asset)) return asset;
-  const rel = path.resolve(rootDir, asset);
-  if (fs.existsSync(rel)) return rel;
-  for (const sub of subDirs) {
-    const p = path.resolve(rootDir, sub, asset);
-    if (fs.existsSync(p)) return p;
+  for (const cand of [asset, cleaned]) {
+    const rel = path.resolve(rootDir, cand);
+    if (fs.existsSync(rel)) return rel;
+    for (const sub of subDirs) {
+      const p = path.resolve(rootDir, sub, cand);
+      if (fs.existsSync(p)) return p;
+    }
   }
   const bundledSfx = path.resolve(__dirname, "..", "..", "assets", "sfx");
   for (const cand of [asset, `${asset}.wav`, `${asset}.mp3`]) {
@@ -234,15 +237,21 @@ export async function renderSkiaProject(
 
   const audioInputs: Array<{ path: string; startSec: number; volume: number }> = [];
   if (plan.voiceover) {
-    const p = resolveAssetFile(plan.voiceover.asset, paths.rootDir, ["audio", "sfx"]);
-    if (p) audioInputs.push({ path: p, startSec: plan.voiceover.startSec, volume: plan.voiceover.volume });
+    const p = resolveAssetFile(plan.voiceover.asset, paths.rootDir, ["work", "audio", "sfx"]);
+    if (!p) {
+      throw new Error(`Voiceover audio asset not found: ${plan.voiceover.asset}`);
+    }
+    audioInputs.push({ path: p, startSec: plan.voiceover.startSec, volume: plan.voiceover.volume });
   }
   if (plan.audioTrack) {
-    const p = resolveAssetFile(plan.audioTrack.asset, paths.rootDir, ["audio", "sfx"]);
-    if (p) audioInputs.push({ path: p, startSec: plan.audioTrack.startSec, volume: plan.audioTrack.volume });
+    const p = resolveAssetFile(plan.audioTrack.asset, paths.rootDir, ["work", "audio", "sfx"]);
+    if (!p) {
+      throw new Error(`AudioTrack asset not found: ${plan.audioTrack.asset}`);
+    }
+    audioInputs.push({ path: p, startSec: plan.audioTrack.startSec, volume: plan.audioTrack.volume });
   }
   for (const s of plan.sfx) {
-    const p = resolveAssetFile(s.asset, paths.rootDir, ["sfx", "audio"]);
+    const p = resolveAssetFile(s.asset, paths.rootDir, ["work", "sfx", "audio"]);
     if (p) audioInputs.push({ path: p, startSec: s.atSec, volume: s.volume });
   }
 

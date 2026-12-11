@@ -1413,6 +1413,15 @@ async def api_system_manifest():
             "bgm_generator": "https://www.flowmusic.app/ (CDP 9223)",
             "bgm_style_rule": "Daf (frame drum) ONLY, ZERO musical instruments; wordless human vocals/humming allowed with NO lyrics.",
         },
+        "rate_limits": {
+            "window_sec": 600,
+            "auto_plan": 60,
+            "review": 120,
+            "render": 60,
+            "flow_media": 60,
+            "publish": 60,
+            "mcp_tool": 120,
+        },
         "cover_protocol": {
             "source": "google_flow_from_thumb_prompt_txt",
             "renderer": "make_reel_thumb.py",
@@ -2544,6 +2553,27 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
         cur = _load_meta(slug)
         out_mp4 = os.path.join(proj_dir, "output", "final.mp4")
         if proc.returncode == 0 and os.path.isfile(out_mp4):
+            # Never silently emit a video without an audio stream when VO or audioTrack is expected
+            plan_expects_audio = bool(_find_asset(rdir, "vo", VOICE_EXTS))
+            if not plan_expects_audio and os.path.isfile(edit_plan):
+                try:
+                    with open(edit_plan, "r", encoding="utf-8") as epf:
+                        ep_obj = json.load(epf)
+                    plan_expects_audio = bool(ep_obj.get("audioTrack") or ep_obj.get("voiceover"))
+                except Exception:
+                    pass
+            if plan_expects_audio:
+                ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+                aprobe = subprocess.run(
+                    [ffprobe_bin, "-v", "quiet", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "default=nw=1:nk=1", out_mp4],
+                    capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                )
+                if "audio" not in (aprobe.stdout or "").lower():
+                    err_msg = "Render produced a silent video (no audio stream in output/final.mp4 despite VO/audioTrack)."
+                    cur["render_job"] = {"status": "error", "job_id": jid, "message": err_msg}
+                    _save_meta(slug, cur)
+                    raise RuntimeError(err_msg)
+
             shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
             msg = f"Rendered at {_now_iso()}"
@@ -2614,15 +2644,77 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
     }
 
 
+async def _enqueue_auto_plan(
+    slug: str,
+    scene_count: Optional[int] = None,
+    force: bool = False,
+    bg_src: Optional[str] = None,
+    bg_prompt: Optional[str] = None,
+    wait: bool = False,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    meta = _load_meta(slug)
+    if bg_src is not None:
+        meta["background_source"] = _normalize_background_source(bg_src)
+    if bg_prompt:
+        meta["bg_prompt"] = str(bg_prompt)
+    if bg_src is not None or bg_prompt:
+        _save_meta(slug, meta)
+
+    async def _run_auto_plan_job(job: dict) -> str:
+        bg_img_path = await _ensure_flow_bg_for_auto_plan(
+            slug,
+            background_source=bg_src,
+            bg_prompt=bg_prompt,
+        )
+        res = await asyncio.to_thread(
+            _auto_build_plan_sync, slug, scene_count, force, bg_src, bg_img_path
+        )
+        summary = res.get("summary") or {}
+        msg = f"Auto-planned {summary.get('scene_count', 0)} scene(s)"
+        job_queue.queue.update_progress(
+            job["id"], 100, message=msg, stage="done", extra={"plan_result": res}
+        )
+        return msg
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="auto_plan",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_auto_plan_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {
+            "status": "queued",
+            "deduplicated": enq["deduplicated"],
+            "job_id": qjob["id"],
+            "job": qjob,
+            "reel": _load_meta(slug),
+        }
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=600.0)
+    if done_job and done_job.get("status") == "error":
+        raise RuntimeError(done_job.get("message") or "Auto-plan failed")
+    plan_res = ((done_job or {}).get("extra") or {}).get("plan_result") or {}
+    return {
+        "status": "ok",
+        "job_id": (done_job or {}).get("id") or qjob["id"],
+        "job": done_job,
+        **plan_res,
+    }
+
+
 @router.post("/reels/api/{reel_id}/auto-plan")
 async def api_auto_plan(reel_id: str, request: Request):
     """Build a complete edit plan from script + VO + presets using procedural scenes.
 
-    Optional JSON: {"scene_count": 5, "force": false}. If a plan already exists,
-    pass force=true to rebuild it. The plan uses Stickman-Studio scenes matched
-    to the script text, synced captions, and the reel's caption/template presets.
+    Returns immediately with a job_id by default (poll GET /reels/api/queue for
+    job.extra.plan_result), or pass wait=true to block until complete.
     """
-    limited = _rate_limited(request, "auto-plan", 5)
+    limited = _rate_limited(request, "auto-plan", 60)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -2639,20 +2731,11 @@ async def api_auto_plan(reel_id: str, request: Request):
         scene_count = None
     force = bool(body.get("force", False))
     bg_src = body.get("background_source")
-    if bg_src is not None:
-        meta = _load_meta(slug)
-        meta["background_source"] = _normalize_background_source(bg_src)
-        if body.get("bg_prompt"):
-            meta["bg_prompt"] = str(body["bg_prompt"])
-        _save_meta(slug, meta)
+    wait = bool(body.get("wait", False))
     try:
-        bg_img_path = await _ensure_flow_bg_for_auto_plan(
-            slug,
-            background_source=bg_src,
-            bg_prompt=body.get("bg_prompt"),
-        )
-        return await asyncio.to_thread(
-            _auto_build_plan_sync, slug, scene_count, force, bg_src, bg_img_path
+        return await _enqueue_auto_plan(
+            slug, scene_count=scene_count, force=force,
+            bg_src=bg_src, bg_prompt=body.get("bg_prompt"), wait=wait,
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
@@ -2675,7 +2758,7 @@ async def api_render_reel(reel_id: str, request: Request):
     The review gate rejects snippet/HyperFrame aspect mismatches with 409; the
     viedit renderer independently hard-fails them even with review='skip'.
     """
-    limited = _rate_limited(request, "render", 10)
+    limited = _rate_limited(request, "render", 60)
     if limited:
         return limited
     review_mode = "require"
@@ -2697,7 +2780,7 @@ async def api_render_reel(reel_id: str, request: Request):
 @router.post("/reels/api/{reel_id}/render-all")
 async def api_render_all(reel_id: str, request: Request):
     """Queue Viedit render + Google Flow Cover + Post image generation together."""
-    limited = _rate_limited(request, "render-all", 10)
+    limited = _rate_limited(request, "render-all", 60)
     if limited:
         return limited
     review_mode = "require"
@@ -2765,7 +2848,7 @@ async def api_render_all(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/review")
 async def api_review_reel(reel_id: str, request: Request):
-    limited = _rate_limited(request, "review", 10)
+    limited = _rate_limited(request, "review", 120)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -3251,7 +3334,7 @@ async def api_render_procedural_scene(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/generate-cover")
 async def api_generate_cover(reel_id: str, request: Request):
-    limited = _rate_limited(request, "flow-cover", 10)
+    limited = _rate_limited(request, "flow-cover", 60)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -3285,7 +3368,7 @@ async def api_generate_cover(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/generate-post")
 async def api_generate_post(reel_id: str, request: Request):
-    limited = _rate_limited(request, "flow-post", 10)
+    limited = _rate_limited(request, "flow-post", 60)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -3316,7 +3399,7 @@ async def api_generate_post(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/generate-scenes")
 async def api_generate_scenes(reel_id: str, request: Request):
-    limited = _rate_limited(request, "flow-scenes", 10)
+    limited = _rate_limited(request, "flow-scenes", 60)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -3345,7 +3428,7 @@ async def api_generate_scenes(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/generate-bg")
 async def api_generate_bg(reel_id: str, request: Request):
-    limited = _rate_limited(request, "flow-bg", 10)
+    limited = _rate_limited(request, "flow-bg", 60)
     if limited:
         return limited
     slug = _sanitize_reel_id(reel_id)
@@ -3532,7 +3615,7 @@ async def _publish_reel_impl(
 @router.post("/reels/api/{reel_id}/publish/all")
 async def api_publish_all(reel_id: str, request: Request):
     """Unified multi-platform publish (YouTube + Facebook + Instagram + TikTok) via publish_all.py."""
-    limited = _rate_limited(request, "publish", 20)
+    limited = _rate_limited(request, "publish", 60)
     if limited:
         return limited
     platforms = None
@@ -3557,7 +3640,7 @@ async def api_publish_all(reel_id: str, request: Request):
 @router.post("/reels/api/{reel_id}/publish/{platform}")
 async def api_publish_platform(reel_id: str, platform: str, request: Request):
     """Publish a reel to a single platform: youtube, facebook, instagram, or tiktok."""
-    limited = _rate_limited(request, "publish", 20)
+    limited = _rate_limited(request, "publish", 60)
     if limited:
         return limited
     plat = str(platform or "").strip().lower()
@@ -3885,6 +3968,7 @@ MCP_TOOLS_SPEC = [
                 "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background and renders transparent Stickman overlays"},
                 "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
                 "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
+                "wait": {"type": "boolean", "description": "Wait synchronously for completion (default false; returns job_id immediately)"},
             },
             "required": ["reel_id"],
         },
@@ -4139,8 +4223,8 @@ def _mcp_require(args: dict, *keys: str) -> None:
 
 
 async def _dispatch_mcp_tool(name: str, args: dict):
-    if name in ("render_reel", "review_reel"):
-        if not rate_limit.allow("mcp:" + name, "global", 30, 600):
+    if name in ("render_reel", "review_reel", "build_reel_plan"):
+        if not rate_limit.allow("mcp:" + name, "global", 120, 600):
             return {"error": "Too many requests. Try again later."}
     if name == "get_capabilities":
         return await api_server_capabilities()
@@ -4271,29 +4355,14 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             scene_count = int(raw_count) if raw_count not in (None, "") else None
         except Exception:
             scene_count = None
-        bg_src = args.get("background_source")
-        if bg_src is not None:
-            meta = _load_meta(slug)
-            meta["background_source"] = _normalize_background_source(bg_src)
-            if args.get("bg_prompt"):
-                meta["bg_prompt"] = str(args["bg_prompt"])
-            _save_meta(slug, meta)
-        try:
-            bg_img_path = await _ensure_flow_bg_for_auto_plan(
-                slug,
-                background_source=bg_src,
-                bg_prompt=args.get("bg_prompt"),
-            )
-            return await asyncio.to_thread(
-                _auto_build_plan_sync,
-                slug,
-                scene_count,
-                bool(args.get("force", False)),
-                bg_src,
-                bg_img_path,
-            )
-        except FileExistsError as exc:
-            return {"error": str(exc), "hint": "pass force=true to rebuild"}
+        return await _enqueue_auto_plan(
+            slug,
+            scene_count=scene_count,
+            force=bool(args.get("force", False)),
+            bg_src=args.get("background_source"),
+            bg_prompt=args.get("bg_prompt"),
+            wait=bool(args.get("wait", False)),
+        )
     if name == "render_reel":
         _mcp_require(args, "reel_id")
         review_mode = str(args.get("review") or "require").strip().lower()
