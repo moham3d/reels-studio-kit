@@ -1344,6 +1344,7 @@ async def api_system_manifest():
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
             "get_file": "GET /reels/files/{reel_id}/{file_name}",
+            "list_reel_files": "GET /reels/api/{reel_id}/files (lists reel_files and viedit work_files with broll_asset paths and sizes)",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
             "auto_plan": "POST /reels/api/{reel_id}/auto-plan (script + VO + presets -> complete plan)",
@@ -2201,6 +2202,53 @@ async def api_serve_reel_file(reel_id: str, file_name: str):
 # and /reels/api/{reel_id}/publish/{platform} below.
 
 
+@router.get("/reels/api/{reel_id}/files")
+async def api_list_reel_files(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+
+    reel_files: List[Dict[str, Any]] = []
+    for root_p, dirs, files in os.walk(rdir):
+        dirs[:] = [d for d in sorted(dirs) if d != ".trash"]
+        for fn in sorted(files):
+            full = os.path.join(root_p, fn)
+            rel = os.path.relpath(full, rdir).replace("\\", "/")
+            reel_files.append({
+                "path": rel,
+                "size_bytes": os.path.getsize(full),
+            })
+
+    work_files: List[Dict[str, Any]] = []
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    if os.path.isdir(proj_dir):
+        for sub in ("work", "output"):
+            sub_dir = os.path.join(proj_dir, sub)
+            if not os.path.isdir(sub_dir):
+                continue
+            for root_p, dirs, files in os.walk(sub_dir):
+                dirs.sort()
+                for fn in sorted(files):
+                    full = os.path.join(root_p, fn)
+                    rel = os.path.relpath(full, proj_dir).replace("\\", "/")
+                    entry: Dict[str, Any] = {
+                        "path": f"viedit/{rel}",
+                        "relative_path": rel,
+                        "size_bytes": os.path.getsize(full),
+                    }
+                    if rel.startswith("work/brolls/"):
+                        entry["broll_asset"] = rel[len("work/"):]
+                    work_files.append(entry)
+
+    return {
+        "reel_id": slug,
+        "reel_files": reel_files,
+        "work_files": work_files,
+        "counts": {"reel_files": len(reel_files), "work_files": len(work_files)},
+    }
+
+
 @router.get("/reels/api/{reel_id}/edit-plan")
 async def api_get_edit_plan(reel_id: str):
     """Fetch work/edit_plan.json for a reel's Viedit project."""
@@ -2889,11 +2937,39 @@ async def _enqueue_scenes_generation(
         sc["prompt"] = p
         aligned_scenes.append(sc)
 
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+
     async def _run_scenes_job(job: dict) -> str:
         res = await flow_media.generate_flow_scenes(
             rdir=rdir, scenes=aligned_scenes, media_type=media_type, aspect_ratio=aspect
         )
-        return f"Generated {len(res)} Flow {media_type} scene(s)"
+        scenes_out: List[Dict[str, Any]] = []
+        for idx, item in enumerate(res, start=1):
+            rel_asset = str(item.get("asset") or "")
+            src_file = os.path.join(rdir, rel_asset)
+            fname = os.path.basename(rel_asset)
+            dst_file = os.path.join(brolls_dir, fname)
+            if os.path.isfile(src_file) and os.path.abspath(src_file) != os.path.abspath(dst_file):
+                shutil.copy2(src_file, dst_file)
+            entry: Dict[str, Any] = {
+                "index": idx,
+                "scene_id": item.get("scene_id"),
+                "asset": f"brolls/{fname}",
+                "path": f"viedit/work/brolls/{fname}",
+                "reel_path": rel_asset,
+                "placement": item.get("placement", "center"),
+                "size_bytes": item.get("size_bytes", 0),
+            }
+            if "duration_sec" in item:
+                entry["duration_sec"] = item["duration_sec"]
+            scenes_out.append(entry)
+
+        msg = f"Generated {len(scenes_out)} Flow {media_type} scene(s)"
+        job_queue.queue.update_progress(
+            job["id"], 100, message=msg, stage="done", extra={"scenes": scenes_out}
+        )
+        return msg
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="flow_scenes", reel_id=slug,
@@ -2902,15 +2978,20 @@ async def _enqueue_scenes_generation(
     qjob = enq["job"]
     if not wait:
         return {
-            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
+            "status": "queued", "deduplicated": enq["deduplicated"],
+            "job_id": qjob["id"], "job": qjob,
             "reel": _load_meta(slug), "aspect": aspect, "media_type": media_type,
         }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=600.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Flow scenes generation failed")
+    scenes_res = ((done_job or {}).get("extra") or {}).get("scenes") or []
     return {
-        "status": "ok", "job": done_job, "reel": _load_meta(slug),
-        "aspect": aspect, "media_type": media_type,
+        "status": "ok",
+        "job_id": (done_job or {}).get("id") or qjob["id"],
+        "job": done_job,
+        "scenes": scenes_res,
+        "reel": _load_meta(slug), "aspect": aspect, "media_type": media_type,
     }
 
 
