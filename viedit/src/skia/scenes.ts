@@ -20,6 +20,7 @@ import {
   resolveSnippetRenderer,
   type SnippetDrawContext,
 } from "./snippets.js";
+import type { SkiaPlacement } from "./drawEngine.js";
 
 interface CustomSnippetEntry {
   id: string;
@@ -65,6 +66,8 @@ export interface SkiaLayerSpec {
   props: Record<string, unknown>;
   fontFamily: string;
   paletteName?: string;
+  placement?: SkiaPlacement;
+  transparent?: boolean;
 }
 
 function motionKind(template: string): string {
@@ -151,6 +154,8 @@ export function inferSkiaLayersFromPlan(
       props: motionProps(m, kind),
       fontFamily: resolveSkiaFontFamily(m.font ?? undefined),
       paletteName: m.theme === "dark" ? "dark" : "editorial",
+      placement: m.placement,
+      transparent: m.transparent,
     });
   });
 
@@ -169,6 +174,15 @@ export function inferSkiaLayersFromPlan(
     if (s.stageSubtitle) mergedProps.subtitle = mergedProps.subtitle ?? s.stageSubtitle;
     if (s.stageKicker) mergedProps.kicker = mergedProps.kicker ?? s.stageKicker;
 
+    const isTransparent = Boolean(
+      s.transparent ||
+      s.stageMode === "cutout-floating" ||
+      mergedProps.transparent === true ||
+      mergedProps.bgColor === "transparent"
+    );
+    const placement: SkiaPlacement =
+      s.placement ?? (s.stageMode === "fullscreen" ? "fullscreen" : "center");
+
     layers.push({
       id: `snippet_${i}_${s.snippetId}`,
       source: "snippet",
@@ -179,6 +193,8 @@ export function inferSkiaLayersFromPlan(
       props: mergedProps,
       fontFamily: resolveSkiaFontFamily(s.font ?? undefined),
       paletteName: s.palette ?? custom?.palette,
+      placement,
+      transparent: isTransparent,
     });
   });
 
@@ -232,16 +248,20 @@ const LAYER_ORDER: Record<SkiaLayerSpec["layer"], number> = {
 };
 
 function paletteFor(layer: SkiaLayerSpec, brand: BrandKit): SnippetDrawContext["palette"] {
-  if (layer.source === "motion" || layer.source === "snippet") {
-    return resolveSnippetPalette(layer.paletteName, brand, layer.props);
+  const pal =
+    layer.source === "motion" || layer.source === "snippet"
+      ? resolveSnippetPalette(layer.paletteName, brand, layer.props)
+      : {
+          ink: brand.colors.textPrimary,
+          paper: "#0B1220",
+          accent: brand.colors.accent,
+          accent2: brand.colors.accentWarm,
+          muted: brand.colors.textMuted,
+        };
+  if (layer.transparent) {
+    return { ...pal, paper: "transparent" };
   }
-  return {
-    ink: brand.colors.textPrimary,
-    paper: "#0B1220",
-    accent: brand.colors.accent,
-    accent2: brand.colors.accentWarm,
-    muted: brand.colors.textMuted,
-  };
+  return pal;
 }
 
 /**
@@ -279,6 +299,8 @@ export function drawSkiaLayers(
       brand,
       fontFamily: layer.fontFamily,
       palette: paletteFor(layer, brand),
+      placement: layer.placement,
+      transparent: layer.transparent,
     });
     ctx.restore();
     drawn.push(layer.id);

@@ -313,12 +313,9 @@
           <div class="field">
             <label for="f_caption_style">Caption style</label>
             <select class="select" id="f_caption_style">
-              <option value="cairo_bottom_pop">Cairo bottom pop</option>
-              <option value="editorial_inline_no_box">Editorial parchment inline</option>
-              <option value="paper_tarot_serif">Tarot ink &amp; crimson (Amiri)</option>
-              <option value="science_clean_shadow">Science clean shadow (IBM Plex)</option>
-              <option value="neon_high_impact">Bold hook neon (Lalezar)</option>
-              <option value="boxed_documentary">Documentary boxed (Markazi)</option>
+              <option value="lalezar_pop">Lalezar · Pop (Spoken Highlight)</option>
+              <option value="playpen_pop">Playpen · Pop (Spoken Highlight)</option>
+              <option value="ibm_plex_pop">IBM Plex · Pop (Spoken Highlight)</option>
               <option value="none">No burned-in captions</option>
             </select>
           </div>
@@ -1007,7 +1004,7 @@
     setVal("f_format", d.format || "reel");
     setVal("f_template", d.template_id);
     setVal("f_art_style", d.art_style);
-    setVal("f_caption_style", d.caption_style || "cairo_bottom_pop");
+    setVal("f_caption_style", d.caption_style || "lalezar_pop");
     setVal("f_audience_tone", d.audience_tone || "curious-documentary");
     setVal("f_bgm", d.bgm_track);
     setVal("f_bgm_offset", d.bgm_offset_sec || "0");

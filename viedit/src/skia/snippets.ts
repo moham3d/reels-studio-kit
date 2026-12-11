@@ -11,6 +11,7 @@ import {
   fillRoundedRect,
   PALETTES,
   resolveMotionTone,
+  resolvePlacementBox,
   resolveSnippetPalette,
   type SnippetDrawContext,
   type SnippetPalette,
@@ -44,16 +45,21 @@ function str(v: unknown, fallback = ""): string {
 }
 
 function drawStageCard(c: SnippetDrawContext, height: number): { x: number; y: number; w: number; h: number } {
-  const { ctx, brand, palette } = c;
-  const w = brand.width - brand.safeZone.side * 2;
-  const x = brand.safeZone.side;
-  const y = Math.round(brand.height * 0.28);
-  drawGlassCard(ctx, x, y, w, height, brand, {
-    glowColor: brand.colors.glowPrimary,
-    bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
-    borderColor: `${palette.accent}66`,
-  });
-  return { x, y, w, h: height };
+  const { ctx, brand, palette, props } = c;
+  const box = resolvePlacementBox(brand, height, c.placement ?? "center");
+  const isTransparent =
+    c.transparent === true ||
+    props.transparent === true ||
+    props.showCard === false ||
+    palette.paper === "transparent";
+  if (!isTransparent) {
+    drawGlassCard(ctx, box.x, box.y, box.w, box.h, brand, {
+      glowColor: brand.colors.glowPrimary,
+      bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
+      borderColor: `${palette.accent}66`,
+    });
+  }
+  return box;
 }
 
 function drawArcSegments(

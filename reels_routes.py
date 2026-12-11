@@ -853,68 +853,92 @@ async def api_delete_font(file_name: str):
 
 TEMPLATES_CATALOG = [
     {
-        "id": "paper-3d-motion",
-        "name": "الورق ثلاثي الأبعاد والقصاصات (Paper-Cut 2.5D Theme)",
-        "desc": "ثيم الهوية الرئيسية للعلوم والتاريخ والحقائق: ورق بردي دافئ (#EADBC0) + أي مزيج يختاره الوكيل من مكتبة القصاصات المعيارية (1,135+ قصاصة في snippets[] وStickman-Studio وHyperFrames بظلال 2.5D) + غلاف Tarot Parchment وكابشن تحريري بدون صندوق أسود.",
-        "tools": "1,135+ Modular Snippets (snippets[]) + Stickman-Studio (parchment_ink) + HyperFrames + Paper/Whoosh SFX",
-        "visual_source": "modular_snippets_and_hyperframes",
-        "ken_burns": False,
-        "overlays": [
-            "snippets[] (aspect-matched: 9:16 reels use 1080x1920-native or responsive snippets, rendered fullscreen — never a 16:9 card)",
-            "hyperframes[] / brolls[] (Stickman-Studio parchment_ink & Motion-Copy scenes)",
-            "visualEffects (vignette, filmGrain)",
-        ],
-        "caption_style": "editorial_inline_no_box",
-        "cover_family": "tarot-parchment",
-        "example_reel": "water-body",
-        "font_spec": "Recommended: tajawal, amiri, lalezar (solid paintOrder editorial ink #1F1812)",
-        "caption_spec": "Editorial Inline (no dark box · #1F1812 ink · #8B3A2B / #DC2626 highlight)",
-        "motion_spec": "Aspect-matched modular snippets fullscreen + 2.5D drop-shadows + >= 3 visual scenes + no gap > 7s across VO",
-        "best_for": "Science, Nature, History & Documentary Reels needing rich non-repetitive illustrations on parchment",
-        "agent_recipe": (
-            "1) Inspect GET /reels/api/{reel_id}/audio-timing for exact phrase windows -> "
-            "2) Search GET /reels/api/catalog/search?q=<concept>&aspect=9:16 across the 1,135+ snippets -> "
-            "3) Fetch GET /reels/api/catalog/snippets/{ids}?theme=paper-3d-motion&aspect=9:16 for ready props, palette='parchment', and fullscreen staging -> "
-            "4) Optionally render Stickman-Studio/Motion-Copy via POST /reels/api/{reel_id}/scenes/render -> "
-            "5) Compose edit_plan.json with aspect-matched snippets[] + captions[] + core-grid-bg -> review -> render. "
-            "16:9-native snippets are rejected in reels; use vertical families or Stickman/Motion-Copy instead."
-        ),
-        "preview_url": "/reels/templates-assets/paper-3d-motion.png",
-    },
-    {
-        "id": "flow-cinematic",
-        "name": "المشاهد السينمائية بالذكاء الاصطناعي (Flow Cinematic Theme)",
-        "desc": "ثيم الهوية السينمائية للقصص والأحداث الدرامية: لقطات Google Flow (Veo أو صور متحركة بـ Ken Burns) في brolls[] + قصاصات داكنة aspect-matched من الكتالوج (snippets[] fullscreen) + غلاف Dramatic Period Poster وكابشن Cairo Bottom Pop.",
-        "tools": "Google Flow (CDP 9223) + ffmpeg Ken Burns + 1,135+ Modular Snippets (aspect-matched fullscreen) & VisualEffects",
-        "visual_source": "google_flow_brolls_and_snippets",
+        "id": "flow-images",
+        "name": "Flow-Images (Generated Images + Transparent Skia + Pop Captions)",
+        "desc": "Strict Profile 1: Generate any # of scene images via Google Flow with prompts tailored to leave clean negative space in the exact Skia placement zone, layer transparent Skia snippets on top in that exact placement, and burn Pop Captions (lalezar, playpen, or ibm-plex ONLY) highlighting spoken words.",
+        "tools": "Google Flow Images (CDP 9223) + ffmpeg Ken Burns + Transparent Skia Snippets + Pop Captions (lalezar | playpen | ibm-plex)",
+        "visual_source": "google_flow_images_and_transparent_skia",
         "ken_burns": True,
+        "allowed_fonts": ["lalezar", "playpen", "ibm-plex"],
+        "allowed_caption_styles": ["lalezar_pop", "playpen_pop", "ibm_plex_pop", "none"],
+        "skia_transparent_required": True,
+        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
+        "placement_zones": {
+            "9:16": {
+                "top": "Upper third (y: 150..720) — prompt must keep upper sky/space clean & uncluttered for transparent Skia",
+                "center": "Middle band (y: 560..1360) — prompt must frame subject at edges/background with clean center",
+                "bottom": "Lower-mid band (y: 1020..1540, above captions) — prompt must keep lower-mid clean",
+                "fullscreen": "Full frame with dark atmospheric scrim/negative space; keep y > 1620 clean for Pop Captions",
+            },
+            "16:9": {
+                "top": "Upper band (y: 80..420)",
+                "center": "Center band (y: 260..800)",
+                "bottom": "Lower-mid band (y: 520..880, above captions)",
+                "fullscreen": "Full frame with clean negative space",
+            },
+        },
         "overlays": [
-            "brolls[] (mandatory >= 1, max speech-span gap <= 7.0s)",
-            "snippets[] / motionOverlays[] (aspect-matched dark-cinema snippets rendered fullscreen above footage)",
-            "visualEffects (vignette, filmGrain, lightLeak)",
+            "brolls[] (any # of Flow-generated scene images animated via Ken Burns, covering speech)",
+            "snippets[] (transparent: true mandatory, exact placement matching image prompt negative space)",
+            "captions[] (Pop Captions using lalezar, playpen, or ibm-plex ONLY, highlighting spoken words)",
         ],
-        "caption_style": "cairo_bottom_pop",
+        "caption_style": "lalezar_pop",
         "cover_family": "dramatic-period-poster",
-        "example_reel": "egyptian-blue",
-        "font_spec": "Recommended: cairo, lalezar, ibm-plex (high-contrast white + gold/coral accent)",
-        "caption_spec": "Cairo Bottom Pop / Dark Pill (high readability over cinematic footage)",
-        "motion_spec": "Cinematic AI video or alternating Ken Burns zoom/pan (30fps) + aspect-matched fullscreen dark snippets",
-        "best_for": "Storytelling, Dramatic History, Mysteries & Photorealistic Reels",
+        "font_spec": "STRICT: lalezar, playpen, or ibm-plex ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar / playpen / ibm-plex ONLY)",
+        "motion_spec": "Ken Burns on Flow scene images + transparent Skia snippets in exact placement",
+        "best_for": "Explainers, Science, History & Storytelling with bespoke AI art + precise transparent Skia overlays",
         "agent_recipe": (
-            "1) Generate scenes in Google Flow (CDP 9223) at the format aspect (9:16 reels, 16:9 long videos) -> "
-            "2) Place clips in brolls[] covering speech with max gap <= 7.0s -> "
-            "3) Search GET /reels/api/catalog/search?aspect=9:16|16:9 & layer aspect-matched snippets[] with theme=flow-cinematic -> "
-            "4) Use the format-matched cover + cairo_bottom_pop captions -> review -> render."
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
+            "2) Design N scenes with explicit Skia placement (top/center/bottom/fullscreen) -> "
+            "3) Generate N images via POST /reels/api/{reel_id}/generate-scenes (media_type='image') with prompts that reserve clean negative space in each scene's Skia placement -> "
+            "4) Layer Skia snippets[] with transparent: true and matching placement -> "
+            "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
+    {
+        "id": "flow-videos",
+        "name": "Flow-Videos (3s-4s Generated Videos + Optional Transparent Skia + Pop Captions)",
+        "desc": "Strict Profile 2: Generate any # of 3s-4s scene videos via Google Flow based on the topic and agent scenes, burn Pop Captions (lalezar, playpen, or ibm-plex ONLY) highlighting spoken words, and layer transparent Skia snippets on top if needed.",
+        "tools": "Google Flow Videos 3s-4s (CDP 9223) + Optional Transparent Skia Snippets + Pop Captions (lalezar | playpen | ibm-plex)",
+        "visual_source": "google_flow_videos_3_4s_and_optional_skia",
+        "ken_burns": False,
+        "clip_duration_range": [3.0, 4.0],
+        "allowed_fonts": ["lalezar", "playpen", "ibm-plex"],
+        "allowed_caption_styles": ["lalezar_pop", "playpen_pop", "ibm_plex_pop", "none"],
+        "skia_transparent_required": True,
+        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
+        "overlays": [
+            "brolls[] (any # of 3s-4s Flow-generated videos covering speech)",
+            "snippets[] (optional, transparent: true when layered on top of videos)",
+            "captions[] (Pop Captions using lalezar, playpen, or ibm-plex ONLY, highlighting spoken words)",
+        ],
+        "caption_style": "lalezar_pop",
+        "cover_family": "dramatic-period-poster",
+        "font_spec": "STRICT: lalezar, playpen, or ibm-plex ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar / playpen / ibm-plex ONLY)",
+        "motion_spec": "3s-4s Flow AI video clips + optional transparent Skia snippets",
+        "best_for": "Cinematic Storytelling, Dramatic History, Dynamic Motion Reels",
+        "agent_recipe": (
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
+            "2) Design N scenes (each 3s-4s) -> "
+            "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (media_type='video') -> "
+            "4) Optionally layer transparent: true Skia snippets[] on top if needed -> "
+            "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
+        ),
+        "preview_url": "/reels/templates-assets/cinematic-flow.png",
+    },
 ]
+
+STUDIO_VERSION = "4.0"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
-    "version": "3.1",
-    "smart_template": "paper-3d-motion",
-    "brand_themes": ["paper-3d-motion", "flow-cinematic"],
+    "version": STUDIO_VERSION,
+    "smart_template": "flow-images",
+    "brand_themes": ["flow-images", "flow-videos"],
+    "unified_visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
     "visual_aspect_policy": {
         "default_format": "reel",
         "catalog_default_aspect": "9:16",
@@ -958,32 +982,14 @@ SERVER_CAPABILITIES = {
         "drawing_guidance": snippet_catalog.DRAWING_GUIDANCE,
         "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
         "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
-        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion|flow-cinematic&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
+        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
+        "list_custom": "GET /reels/api/catalog/custom (MCP: list_custom_snippets — list all custom agent-registered presets)",
         "register_custom": "POST /reels/api/catalog/custom (MCP: register_custom_snippet — save reusable skia-canvas-draw presets + auto PNG preview)",
         "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
         "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
         "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
         "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
         "ui_catalog": "/reels/catalog",
-    },
-    "paper_3d_motion_spec": {
-        "template_id": "paper-3d-motion",
-        "style": "Paper-cut 2.5D layered SVG/HTML illustrations with soft cast shadows over warm parchment paper",
-        "palette": {
-            "parchment_bg": "#EADBC0",
-            "parchment_center": "#F4E8CE",
-            "ink": "#1F1812",
-            "accent_terracotta": "#8B3A2B",
-            "water_deep": "#2A5775",
-            "water_mid": "#4A7C9B",
-            "water_light": "#78A7C2",
-            "highlight_red": "#DC2626",
-        },
-        "depth_and_shadows": [
-            "Every foreground illustration uses SVG feDropShadow or CSS drop-shadow(0 12px 20px rgba(31,24,18,0.22)) so elements feel lifted off the paper.",
-            "Layer 1: parchment grid-bg (layer:'background'). Layer 2: mid-ground waves/diagrams. Layer 3: foreground hero objects (droplets, faceted crystals, callouts) with stronger shadows and parallax.",
-            "Keep continuous ambient motion (gentle wave oscillation, falling droplets with ripples, rotating 3D-shaded polygons) instead of static cards.",
-        ],
     },
     "recommended_workflow": [
         "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
@@ -1000,18 +1006,12 @@ SERVER_CAPABILITIES = {
         "1:1": {"width": 1080, "height": 1080, "use": "Square Social"},
     },
     "fonts": [
-        {"id": "cairo", "family": "Cairo", "best_for": "General modern Arabic & clean UI"},
-        {"id": "amiri", "family": "Amiri", "best_for": "Aged parchment, history, quotes & editorial covers"},
-        {"id": "tajawal", "family": "Tajawal", "best_for": "Clean readable science, steps & captions"},
-        {"id": "ibm-plex", "family": "IBM Plex Sans Arabic", "best_for": "Medical, technical & data charts"},
-        {"id": "changa", "family": "Changa", "best_for": "Wide bold titles & social hooks"},
-        {"id": "lalezar", "family": "Lalezar", "best_for": "Heavy high-impact numbers & hooks"},
-        {"id": "playpen", "family": "Playpen Sans Arabic", "best_for": "Casual, friendly handwritten storytelling"},
-        {"id": "markazi", "family": "Markazi Text", "best_for": "Classic editorial & documentary subtitles"},
-        {"id": "system", "family": "Segoe UI / Tahoma", "best_for": "Fallback system font"},
+        {"id": "lalezar", "family": "Lalezar", "best_for": "Pop Captions: heavy high-impact numbers & hooks"},
+        {"id": "playpen", "family": "Playpen Sans Arabic", "best_for": "Pop Captions: casual, friendly storytelling"},
+        {"id": "ibm-plex", "family": "IBM Plex Sans Arabic", "best_for": "Pop Captions: medical, technical & data explainers"},
     ],
-    "caption_presets": ["editorial", "word-pill", "boxed", "clean-shadow", "neon"],
-    "caption_animations": ["pop", "slide-up", "fade", "karaoke-pill", "typewriter", "bounce", "none"],
+    "caption_presets": ["word-pill"],
+    "caption_animations": ["pop"],
     "motion_snippets": [
         {"template": "editorial-cover", "category": "Editorial", "fields": ["kicker", "metric", "title", "subtitle"], "description": "Newspaper/magazine masthead cover with animated rules."},
         {"template": "chapter-title", "category": "Editorial", "fields": ["kicker", "title", "subtitle"], "description": "Section divider with kicker badge and expanding rule."},
@@ -1073,110 +1073,7 @@ SERVER_CAPABILITIES = {
 }
 
 
-CAPTION_TEMPLATES = [
-    {
-        "id": "cairo_bottom_pop",
-        "name": "Cairo Bottom Pop",
-        "desc": "كابشن عربي عصري بكبسولة داكنة أسفل الشاشة مع تمييز ذهبي.",
-        "best_for": "smart-hybrid, dark/cinematic brolls",
-        "captionStyle": {
-            "font": "cairo",
-            "preset": "word-pill",
-            "animation": "pop",
-            "position": "bottom",
-            "fontSize": 52,
-            "textColor": "#FFFFFF",
-            "highlightColor": "#FACC15",
-            "backgroundColor": "rgba(10, 12, 18, 0.78)",
-        },
-    },
-    {
-        "id": "editorial_inline_no_box",
-        "name": "Editorial Parchment Inline",
-        "desc": "حبر داكن أنيق مباشرة على ورق البردي بدون صندوق خلفي مع تمييز طيني/قرمزي.",
-        "best_for": "paper-3d-motion, editorial parchment reels",
-        "captionStyle": {
-            "font": "tajawal",
-            "preset": "editorial",
-            "animation": "pop",
-            "position": "bottom",
-            "fontSize": 48,
-            "textColor": "#1F1812",
-            "highlightColor": "#8B3A2B",
-            "strokeColor": "#EADBC0",
-            "strokeWidth": 0,
-        },
-    },
-    {
-        "id": "paper_tarot_serif",
-        "name": "Tarot Ink & Crimson (Amiri)",
-        "desc": "خط أميري كلاسيكي على ورق البردي مع تمييز قرمزي — مثالي مع أغلفة التاروت وpaper-3d-motion.",
-        "best_for": "paper-3d-motion, tarot-parchment covers, history/science stories",
-        "captionStyle": {
-            "font": "amiri",
-            "preset": "editorial",
-            "animation": "fade",
-            "position": "bottom",
-            "fontSize": 50,
-            "textColor": "#1F1812",
-            "highlightColor": "#DC2626",
-            "strokeColor": "#EADBC0",
-            "strokeWidth": 0,
-        },
-    },
-    {
-        "id": "science_clean_shadow",
-        "name": "Science Clean Shadow (IBM Plex)",
-        "desc": "خط علمي واضح بظل نظيف وتمييز سماوي للأرقام والحقائق.",
-        "best_for": "Science & medical explainers over visuals",
-        "captionStyle": {
-            "font": "ibm-plex",
-            "preset": "clean-shadow",
-            "animation": "slide-up",
-            "position": "bottom",
-            "fontSize": 48,
-            "textColor": "#FFFFFF",
-            "highlightColor": "#38BDF8",
-            "strokeColor": "rgba(0, 0, 0, 0.85)",
-            "strokeWidth": 2,
-        },
-    },
-    {
-        "id": "neon_high_impact",
-        "name": "Bold Hook Neon (Lalezar)",
-        "desc": "خط ثقيل عالي التأثير في المنتصف بوهج ذهبي للهوك السريع.",
-        "best_for": "Fast hooks & dramatic reveals",
-        "captionStyle": {
-            "font": "lalezar",
-            "preset": "neon",
-            "animation": "bounce",
-            "position": "center",
-            "fontSize": 58,
-            "textColor": "#FFFFFF",
-            "highlightColor": "#FACC15",
-            "strokeColor": "rgba(0, 0, 0, 0.9)",
-            "strokeWidth": 2,
-        },
-    },
-    {
-        "id": "boxed_documentary",
-        "name": "Documentary Boxed (Markazi)",
-        "desc": "صندوق داكن دافئ مع خط مركزي وثائقي واضح.",
-        "best_for": "16:9 & 9:16 documentaries",
-        "captionStyle": {
-            "font": "markazi",
-            "preset": "boxed",
-            "animation": "fade",
-            "position": "bottom",
-            "fontSize": 52,
-            "textColor": "#F8FAFC",
-            "highlightColor": "#F59E0B",
-            "backgroundColor": "rgba(24, 20, 16, 0.84)",
-        },
-    },
-]
-
-# Same word-pill/pop style as cairo_bottom_pop, with alternate Arabic/Latin fonts.
+# Same word-pill/pop style with spoken-word highlighting; restricted strictly to lalezar, playpen, and ibm-plex.
 POP_CAPTION_STYLE = {
     "preset": "word-pill",
     "animation": "pop",
@@ -1184,70 +1081,44 @@ POP_CAPTION_STYLE = {
     "fontSize": 52,
     "textColor": "#FFFFFF",
     "highlightColor": "#FACC15",
-    "strokeColor": "#EADBC0",
-    "strokeWidth": 0,
+    "strokeColor": "rgba(0, 0, 0, 0.85)",
+    "strokeWidth": 1,
     "backgroundColor": "rgba(10, 12, 18, 0.78)",
 }
 
 CAPTION_FONT_VARIANTS = [
     {
-        "id": "tajawal_pop",
-        "name": "Tajawal · Pop",
-        "desc": "نفس ستايل الـ pop مع خط طجوال النظيف.",
-        "best_for": "Science, explainers, clean editorial",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "tajawal"},
-    },
-    {
-        "id": "amiri_pop",
-        "name": "Amiri · Pop",
-        "desc": "نفس ستايل الـ pop مع خط أميري الكلاسيكي.",
-        "best_for": "History, parchment, tarot editorial",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "amiri"},
-    },
-    {
         "id": "lalezar_pop",
-        "name": "Lalezar · Pop",
-        "desc": "نفس ستايل الـ pop مع خط لاله زار العريض.",
-        "best_for": "Hooks, high-impact facts, social",
+        "name": "Lalezar · Pop (Spoken Highlight)",
+        "desc": "Pop Captions with Lalezar font highlighting spoken words in real time.",
+        "best_for": "Hooks, high-impact facts, social (flow-images & flow-videos)",
         "captionStyle": {**POP_CAPTION_STYLE, "font": "lalezar"},
     },
     {
-        "id": "changa_pop",
-        "name": "Changa · Pop",
-        "desc": "نفس ستايل الـ pop مع خط تشانجا العصري.",
-        "best_for": "Bold modern stories, tech",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "changa"},
+        "id": "playpen_pop",
+        "name": "Playpen · Pop (Spoken Highlight)",
+        "desc": "Pop Captions with Playpen Sans Arabic font highlighting spoken words in real time.",
+        "best_for": "Friendly educational storytelling (flow-images & flow-videos)",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "playpen"},
     },
     {
         "id": "ibm_plex_pop",
-        "name": "IBM Plex · Pop",
-        "desc": "نفس ستايل الـ pop مع خط IBM Plex التقني.",
-        "best_for": "Science, data, medical explainers",
+        "name": "IBM Plex · Pop (Spoken Highlight)",
+        "desc": "Pop Captions with IBM Plex Sans Arabic font highlighting spoken words in real time.",
+        "best_for": "Science, data, medical explainers (flow-images & flow-videos)",
         "captionStyle": {**POP_CAPTION_STYLE, "font": "ibm-plex"},
     },
-    {
-        "id": "markazi_pop",
-        "name": "Markazi · Pop",
-        "desc": "نفس ستايل الـ pop مع خط مركزي الوثائقي.",
-        "best_for": "Documentary, history, long-form",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "markazi"},
-    },
-    {
-        "id": "playpen_pop",
-        "name": "Playpen · Pop",
-        "desc": "نفس ستايل الـ pop مع خط بلاي بن الودود.",
-        "best_for": "Friendly educational, kids, casual",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "playpen"},
-    },
 ]
+
+CAPTION_TEMPLATES = list(CAPTION_FONT_VARIANTS)
 
 COVER_PROMPT_TEMPLATES = [
     {
         "id": "tarot-parchment",
-        "name": "Tarot Card on Parchment (9:16 · paper-3d-motion)",
+        "name": "Tarot Card on Parchment (9:16 · flow-images)",
         "kind": "cover",
         "aspect_ratio": "9:16",
-        "recommended_template": "paper-3d-motion",
+        "recommended_template": "flow-images",
         "desc": "كارت تاروت مرسوم بالألوان والحبر على نفس ورق البردي الدافئ (#EADBC0) بإطار مزخرف وظلال 2.5D.",
         "prompt_template": (
             "Vertical 9:16 vintage tarot card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
@@ -1262,7 +1133,7 @@ COVER_PROMPT_TEMPLATES = [
         "name": "Tarot Parchment Post (9:16 · Reel Teaser)",
         "kind": "post",
         "aspect_ratio": "9:16",
-        "recommended_template": "paper-3d-motion",
+        "recommended_template": "flow-images",
         "desc": "بوست تشويقي رأسي 9:16 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0) للريلز والشورتس.",
         "prompt_template": (
             "Vertical 9:16 editorial tarot-card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
@@ -1276,7 +1147,7 @@ COVER_PROMPT_TEMPLATES = [
         "name": "Tarot Parchment Post (16:9 · Teaser)",
         "kind": "post",
         "aspect_ratio": "16:9",
-        "recommended_template": "paper-3d-motion",
+        "recommended_template": "flow-images",
         "desc": "بوست تشويقي أفقي 16:9 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0).",
         "prompt_template": (
             "Landscape 16:9 editorial tarot-card diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
@@ -1290,7 +1161,7 @@ COVER_PROMPT_TEMPLATES = [
         "name": "Macro Realistic + Parchment Border (9:16)",
         "kind": "cover",
         "aspect_ratio": "9:16",
-        "recommended_template": "smart-hybrid",
+        "recommended_template": "flow-images",
         "desc": "لقطة ماكرو واقعية عالية التباين مؤطرة بحافة ورقية مع نص عربي عريض في الثلث العلوي.",
         "prompt_template": (
             "Vertical 9:16 documentary thumbnail framed with a subtle hand-drawn ink border and distressed parchment margin (#EADBC0). "
@@ -1304,7 +1175,7 @@ COVER_PROMPT_TEMPLATES = [
         "name": "Dramatic Period Illustration (9:16)",
         "kind": "cover",
         "aspect_ratio": "9:16",
-        "recommended_template": "smart-hybrid",
+        "recommended_template": "flow-videos",
         "desc": "رسم تاريخي/وثائقي درامي بإضاءة جانبية قوية وتدرج ذهبي.",
         "prompt_template": (
             "Vertical 9:16 hyper-realistic period documentary illustration depicting {title}, desaturated sepia-and-teal cinematic grade, dramatic rim light, atmospheric depth. "
@@ -1317,7 +1188,7 @@ COVER_PROMPT_TEMPLATES = [
         "name": "Colored Ink Diagram on Paper (9:16 / 16:9)",
         "kind": "both",
         "aspect_ratio": "9:16",
-        "recommended_template": "paper-3d-motion",
+        "recommended_template": "flow-images",
         "desc": "رسم توضيحي علمي ملون بالحبر وألوان مائية على ورق البردي مع ظلال خفيفة.",
         "prompt_template": (
             "Editorial colored ink and watercolor scientific illustration on warm textured parchment paper (#EADBC0) with soft 2.5D paper-cut shadows explaining {title}. "
@@ -1362,7 +1233,7 @@ async def api_catalog_search(
 
 
 @router.get("/reels/api/catalog/snippets/{snippet_ids}")
-async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-motion", aspect: str = "9:16"):
+async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "flow-images", aspect: str = "9:16"):
     """Fetch theme-ready recipes. Aspect defaults to 9:16; mismatches are flagged and staged explicitly."""
     ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
     res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme, aspect=aspect)
@@ -1373,6 +1244,12 @@ async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "paper-3d-m
             media_type="application/json",
         )
     return res
+
+
+@router.get("/reels/api/catalog/custom")
+async def api_list_custom_snippets():
+    """List all custom agent-registered snippets from data/custom_snippets.json."""
+    return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
 
 
 @router.post("/reels/api/catalog/custom")
@@ -1455,7 +1332,7 @@ async def api_system_manifest():
     bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
     return {
         "service": "reels-studio",
-        "version": "2.2",
+        "version": STUDIO_VERSION,
         "docs_ui": "/reels/docs",
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
@@ -1465,6 +1342,7 @@ async def api_system_manifest():
             "get_reel": "GET /reels/api/{reel_id}",
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
+            "get_file": "GET /reels/files/{reel_id}/{file_name}",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
             "auto_plan": "POST /reels/api/{reel_id}/auto-plan (script + VO + presets -> complete plan)",
@@ -1475,12 +1353,16 @@ async def api_system_manifest():
             "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
             "generate_post": "POST /reels/api/{reel_id}/generate-post",
             "generate_bg": "POST /reels/api/{reel_id}/generate-bg",
+            "generate_scenes": "POST /reels/api/{reel_id}/generate-scenes (media_type=image|video, scenes[])",
             "publish_all": "POST /reels/api/{reel_id}/publish/all",
             "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
             "list_templates": "GET /reels/api/templates",
             "catalog_categories": "GET /reels/api/catalog/categories",
             "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=&aspect=9:16|16:9 (default 9:16)",
-            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=paper-3d-motion&aspect=9:16|16:9",
+            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9",
+            "list_custom_snippets": "GET /reels/api/catalog/custom",
+            "register_custom_snippet": "POST /reels/api/catalog/custom",
+            "delete_custom_snippet": "DELETE /reels/api/catalog/custom/{snippet_id}",
             "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
             "render_scene": "POST /reels/api/{reel_id}/scenes/render (dimensions derive from format; hyperframe_html requires matching data-width/data-height)",
             "capabilities": "GET /reels/api/capabilities",
@@ -1490,6 +1372,12 @@ async def api_system_manifest():
             "list_fonts": "GET /reels/api/fonts",
             "upload_font": "POST /reels/api/fonts/upload",
             "delete_font": "DELETE /reels/api/fonts/{file_name}",
+            "create_session": "POST /reels/api/session",
+            "delete_session": "DELETE /reels/api/session",
+            "get_queue": "GET /reels/api/queue",
+            "cancel_job": "POST /reels/api/queue/{job_id}/cancel",
+            "delete_queue_job": "DELETE /reels/api/queue/{job_id}",
+            "clear_queue": "POST /reels/api/queue/clear",
             "system_manifest": "GET /reels/api/system",
         },
         "preset_fields": [
@@ -1529,6 +1417,16 @@ async def api_system_manifest():
 
 
 # ---------- Media session ----------
+
+@router.get("/reels/api/session")
+async def api_get_session_not_allowed():
+    return Response(
+        content='{"error":"Method Not Allowed"}',
+        status_code=405,
+        headers={"Allow": "POST, DELETE"},
+        media_type="application/json",
+    )
+
 
 @router.post("/reels/api/session")
 async def api_create_session(request: Request):
@@ -1692,7 +1590,7 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
     proc = subprocess.run(
         [
             ffmpeg, "-y", "-i", vo_src,
-            "-af", "adelay=150:all=1",
+            "-af", "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,adelay=150:all=1",
             "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", vo_dst,
         ],
         capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
@@ -1749,17 +1647,15 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
 
 
 def _resolve_caption_style(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    preset_id = str(meta.get("caption_style") or "cairo_bottom_pop").strip()
+    preset_id = str(meta.get("caption_style") or "lalezar_pop").strip()
+    if preset_id == "none":
+        return None
     for tpl in CAPTION_TEMPLATES:
         if str(tpl.get("id") or "") == preset_id:
             style = tpl.get("captionStyle")
             return copy.deepcopy(style) if isinstance(style, dict) else None
-    for tpl in CAPTION_FONT_VARIANTS:
-        if str(tpl.get("id") or "") == preset_id:
-            style = tpl.get("captionStyle")
-            return copy.deepcopy(style) if isinstance(style, dict) else None
     for tpl in CAPTION_TEMPLATES:
-        if str(tpl.get("id") or "") == "cairo_bottom_pop":
+        if str(tpl.get("id") or "") == "lalezar_pop":
             style = tpl.get("captionStyle")
             return copy.deepcopy(style) if isinstance(style, dict) else None
     return None
@@ -2624,6 +2520,47 @@ async def _enqueue_bg_generation(
     }
 
 
+async def _enqueue_scenes_generation(
+    slug: str,
+    scenes: list[dict],
+    media_type: str = "image",
+    wait: bool = False,
+) -> dict:
+    rdir = _reel_dir(slug)
+    meta = _load_meta(slug)
+    aspect = _derived_aspect(meta.get("format") or "reel")
+    aligned_scenes = []
+    for s in scenes:
+        sc = dict(s)
+        p, _ = _align_prompt_aspect(str(sc.get("prompt") or ""), aspect)
+        sc["prompt"] = p
+        aligned_scenes.append(sc)
+
+    async def _run_scenes_job(job: dict) -> str:
+        res = await flow_media.generate_flow_scenes(
+            rdir=rdir, scenes=aligned_scenes, media_type=media_type, aspect_ratio=aspect
+        )
+        return f"Generated {len(res)} Flow {media_type} scene(s)"
+
+    enq = job_queue.queue.enqueue(
+        lane="flow", job_type="flow_scenes", reel_id=slug,
+        title=meta.get("title") or slug, runner=_run_scenes_job,
+    )
+    qjob = enq["job"]
+    if not wait:
+        return {
+            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
+            "reel": _load_meta(slug), "aspect": aspect, "media_type": media_type,
+        }
+    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=600.0)
+    if done_job and done_job.get("status") == "error":
+        raise RuntimeError(done_job.get("message") or "Flow scenes generation failed")
+    return {
+        "status": "ok", "job": done_job, "reel": _load_meta(slug),
+        "aspect": aspect, "media_type": media_type,
+    }
+
+
 def _inspect_audio_timing_sync(slug: str) -> dict:
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
@@ -2943,6 +2880,35 @@ async def api_generate_post(reel_id: str, request: Request):
         return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
 
 
+@router.post("/reels/api/{reel_id}/generate-scenes")
+async def api_generate_scenes(reel_id: str, request: Request):
+    limited = _rate_limited(request, "flow-scenes", 10)
+    if limited:
+        return limited
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    scenes = body.get("scenes") or []
+    media_type = str(body.get("media_type") or "image").strip().lower()
+    try:
+        return await _enqueue_scenes_generation(
+            slug=slug, scenes=scenes, media_type=media_type, wait=bool(body.get("wait", False))
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        msg = str(exc)
+        code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+        return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/generate-bg")
 async def api_generate_bg(reel_id: str, request: Request):
     limited = _rate_limited(request, "flow-bg", 10)
@@ -3186,7 +3152,7 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities, brand themes (paper-3d-motion, flow-cinematic), caption/cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
+        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar, playpen, ibm-plex), cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -3217,16 +3183,21 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "get_snippet_recipe",
-        "description": "Get complete defaultProps, modifiable fields, agent guidance, native aspect, and theme-configured edit_plan.json / scenes/render snippets for one or more snippet_ids. Defaults to aspect='9:16' for reels; pass aspect='16:9' only for long videos so the recipe is staged fullscreen and aspect-correct.",
+        "description": "Get modifiable_props, real example props, agent guidance, native aspect, and transparent placement-ready edit_plan.json snippets for one or more snippet_ids. Defaults to aspect='9:16' for reels.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "snippet_ids": {"type": "array", "items": {"type": "string"}, "description": "List of snippet IDs from search_snippets"},
-                "theme": {"type": "string", "enum": ["paper-3d-motion", "flow-cinematic"], "description": "Brand identity theme (default paper-3d-motion)"},
-                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos. Recipes mark incompatible snippets and switch compatible ones to stageMode='fullscreen'."},
+                "theme": {"type": "string", "enum": ["flow-images", "flow-videos"], "description": "Strict visual profile (default flow-images)"},
+                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
             },
             "required": ["snippet_ids"],
         },
+    },
+    {
+        "name": "list_custom_snippets",
+        "description": "List all custom agent-registered skia-canvas-draw presets saved in data/custom_snippets.json.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "register_custom_snippet",
@@ -3311,6 +3282,32 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "generate_reel_scenes",
+        "description": "Generate any # of Flow scene images (with Skia placement negative space) or 3s-4s Flow scene videos via Chrome CDP 9223.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "media_type": {"type": "string", "enum": ["image", "video"]},
+                "scenes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "scene_id": {"type": "string"},
+                            "prompt": {"type": "string"},
+                            "placement": {"type": "string", "enum": ["top", "center", "bottom", "fullscreen"]},
+                            "duration_sec": {"type": "number", "minimum": 3.0, "maximum": 4.0},
+                        },
+                        "required": ["prompt"],
+                    },
+                },
+                "wait": {"type": "boolean"},
+            },
+            "required": ["reel_id", "scenes"],
+        },
+    },
+    {
         "name": "generate_reel_bg",
         "description": "Generate a separate reel_bg.jpg via Google Flow (Chrome CDP 9223) for use as the full-timeline Ken Burns video background when background_source='flow'. Aspect is derived from the reel format (9:16 reels, 16:9 long videos).",
         "inputSchema": {
@@ -3325,7 +3322,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "list_templates",
-        "description": "List video templates (smart-hybrid, paper-3d-motion), caption_templates, and cover_prompt_templates (tarot-parchment, tarot-post-9x16, tarot-post-16x9, etc.).",
+        "description": "List strict visual profiles (flow-images, flow-videos), strict Pop Caption templates (lalezar_pop, playpen_pop, ibm_plex_pop), and cover_prompt_templates.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -3445,7 +3442,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "build_reel_plan",
-        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets. Uses content-matched procedural Stickman scenes (parchment_ink for paper-3d-motion, cinematic noir for flow-cinematic) and captions timed to the voiceover, so agents do not need to hand-author snippets or drawings. Pass force=true to overwrite an existing plan.",
+        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets for flow-images or flow-videos, using Pop Captions (lalezar, playpen, or ibm-plex ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3699,9 +3696,11 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             raise ValueError("snippet_ids must be a non-empty list of snippet IDs")
         return snippet_catalog.get_snippet_recipes(
             [str(x) for x in sids],
-            brand_theme=str(args.get("theme") or "paper-3d-motion"),
+            brand_theme=str(args.get("theme") or "flow-images"),
             aspect=str(args.get("aspect") or "9:16"),
         )
+    if name == "list_custom_snippets":
+        return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
     if name == "register_custom_snippet":
         _mcp_require(args, "id", "title", "commands")
         return await asyncio.to_thread(snippet_catalog.register_custom_snippet, args, True)
@@ -3737,6 +3736,14 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return await _enqueue_post_generation(
             slug=_sanitize_reel_id(args["reel_id"]),
             prompt=args.get("prompt"),
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "generate_reel_scenes":
+        _mcp_require(args, "reel_id", "scenes")
+        return await _enqueue_scenes_generation(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scenes=list(args.get("scenes") or []),
+            media_type=str(args.get("media_type") or "image"),
             wait=bool(args.get("wait", False)),
         )
     if name == "generate_reel_bg":

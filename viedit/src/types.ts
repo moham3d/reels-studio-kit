@@ -198,6 +198,8 @@ export const BuiltInCaptionFontSchema = z.enum([
   "system",
 ]);
 
+export const STRICT_POP_FONTS = ["lalezar", "playpen", "ibm-plex"] as const;
+
 export const CaptionFontSchema = z.union([
   BuiltInCaptionFontSchema,
   z.string().min(1),
@@ -386,6 +388,7 @@ export const SnippetSceneSchema = z
       ])
       .default("auto"),
     palette: z.string().optional(),
+    transparent: z.boolean().default(false),
     font: CaptionFontSchema.optional(),
     stageKicker: z.string().optional(),
     stageTitle: z.string().optional(),

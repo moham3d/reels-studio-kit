@@ -385,39 +385,100 @@ export function drawCaptions(
     ctx.translate(-w / 2, -centerY);
   }
 
+  const preset = style?.preset ?? "word-pill";
+  const bgColor = style?.backgroundColor ?? "rgba(10, 12, 18, 0.78)";
+  const rtl = ctx.direction === "rtl";
+
+  // Build per-word timing table (from active.words or proportional interpolation)
+  const rawTokens = displayText.split(/\s+/).filter(Boolean);
+  const segSpan = Math.max(0.05, active.endSec - active.startSec);
+  const timedWords: Array<{ text: string; startSec: number; endSec: number }> = [];
+  if (Array.isArray(active.words) && active.words.length > 0) {
+    for (const wt of active.words) {
+      timedWords.push({
+        text: style?.uppercase ? wt.text.toUpperCase() : wt.text,
+        startSec: wt.startSec,
+        endSec: wt.endSec,
+      });
+    }
+  } else if (rawTokens.length > 0) {
+    const weights = rawTokens.map((tok) => Math.max(1, tok.length));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    let cursor = active.startSec;
+    rawTokens.forEach((tok, idx) => {
+      const dur = (weights[idx] / totalW) * segSpan;
+      timedWords.push({ text: tok, startSec: cursor, endSec: cursor + dur });
+      cursor += dur;
+    });
+  }
+
+  let activeWordIdx = -1;
+  for (let wi = 0; wi < timedWords.length; wi++) {
+    if (t >= timedWords[wi].startSec && t <= timedWords[wi].endSec) {
+      activeWordIdx = wi;
+      break;
+    }
+    if (t > timedWords[wi].endSec) {
+      activeWordIdx = wi;
+    }
+  }
+
+  let globalWordCursor = 0;
+
   lines.forEach((line, i) => {
     const y = baseY + i * lineH;
-    ctx.lineJoin = "round";
-    if (strokeWidth > 0) {
-      ctx.lineWidth = strokeWidth * 2;
-      ctx.strokeStyle = strokeColor;
-      ctx.strokeText(line, w / 2, y);
+    const lineTokens = line.split(/(\s+)/).filter((part) => part.length > 0);
+    const lineWidths = lineTokens.map((part) => ctx.measureText(part).width);
+    const totalLineW = lineWidths.reduce((a, b) => a + b, 0);
+
+    if (preset === "word-pill" || preset === "boxed") {
+      const padX = 26;
+      const padY = 12;
+      const pillW = totalLineW + padX * 2;
+      const pillH = fontSize * 1.18 + padY;
+      ctx.save();
+      ctx.fillStyle = bgColor;
+      drawRoundedRect(ctx, w / 2 - pillW / 2, y - pillH / 2, pillW, pillH, 18);
+      ctx.fill();
+      ctx.restore();
     }
 
-    // Keyword highlighting: split the line around each keyword and paint the
-    // keyword spans in the keyword color while keeping the base text color.
-    const hits = keywords.filter((k) => line.includes(k));
-    if (hits.length === 0) {
-      ctx.fillStyle = textColor;
-      ctx.fillText(line, w / 2, y);
-      return;
-    }
-    const pattern = new RegExp(`(${hits.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
-    const parts = line.split(pattern);
-    const widths = parts.map((part) => ctx.measureText(part).width);
-    const total = widths.reduce((a, b) => a + b, 0);
-    const rtl = ctx.direction === "rtl";
-    let x = w / 2 - total / 2;
-    parts.forEach((part, idx) => {
-      if (!part) return;
-      ctx.fillStyle = hits.includes(part) ? keywordColor : textColor;
-      ctx.textAlign = "left";
-      if (rtl) {
-        // RTL runs are laid out right-to-left, so consume widths from the right.
-        x = w / 2 + total / 2 - widths.slice(0, idx + 1).reduce((a, b) => a + b, 0);
+    ctx.lineJoin = "round";
+    let x = w / 2 - totalLineW / 2;
+    lineTokens.forEach((part, idx) => {
+      const isSpace = /^\s+$/.test(part);
+      let isSpoken = false;
+      if (!isSpace) {
+        isSpoken = globalWordCursor === activeWordIdx;
+        globalWordCursor += 1;
       }
-      ctx.fillText(part, x, y);
-      if (!rtl) x += widths[idx];
+      const isKeyword = !isSpace && keywords.some((k) => part.includes(k));
+      const wordColor = isSpoken ? highlightColor : isKeyword ? keywordColor : textColor;
+
+      if (rtl) {
+        x = w / 2 + totalLineW / 2 - lineWidths.slice(0, idx + 1).reduce((a, b) => a + b, 0);
+      }
+
+      if (!isSpace) {
+        ctx.save();
+        ctx.textAlign = "left";
+        if (isSpoken && (anim === "pop" || anim === "karaoke-pill")) {
+          const cx = x + lineWidths[idx] / 2;
+          ctx.translate(cx, y);
+          ctx.scale(1.06, 1.06);
+          ctx.translate(-cx, -y);
+        }
+        if (strokeWidth > 0) {
+          ctx.lineWidth = strokeWidth * 2;
+          ctx.strokeStyle = strokeColor;
+          ctx.strokeText(part, x, y);
+        }
+        ctx.fillStyle = wordColor;
+        ctx.fillText(part, x, y);
+        ctx.restore();
+      }
+
+      if (!rtl) x += lineWidths[idx];
     });
     ctx.textAlign = "center";
   });

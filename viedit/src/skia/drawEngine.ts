@@ -47,6 +47,8 @@ export interface SnippetPalette {
   muted: string;
 }
 
+export type SkiaPlacement = "top" | "center" | "bottom" | "fullscreen";
+
 export interface SnippetDrawContext {
   ctx: CanvasRenderingContext2D;
   props: Record<string, unknown>;
@@ -55,6 +57,33 @@ export interface SnippetDrawContext {
   brand: BrandKit;
   fontFamily: string;
   palette: SnippetPalette;
+  placement?: SkiaPlacement;
+  transparent?: boolean;
+}
+
+export function resolvePlacementBox(
+  brand: BrandKit,
+  height: number,
+  placement: SkiaPlacement = "center"
+): { x: number; y: number; w: number; h: number } {
+  if (placement === "fullscreen") {
+    return { x: 0, y: 0, w: brand.width, h: brand.height };
+  }
+  const w = brand.width - brand.safeZone.side * 2;
+  const x = brand.safeZone.side;
+  const clampedH = Math.max(220, Math.min(brand.height - brand.safeZone.top - 220, height));
+  let y: number;
+  if (placement === "top") {
+    y = Math.max(brand.safeZone.top, Math.round(brand.height * 0.08));
+  } else if (placement === "bottom") {
+    y = Math.max(
+      brand.safeZone.top,
+      brand.height - brand.caption.bottomOffset - clampedH - 110
+    );
+  } else {
+    y = Math.max(brand.safeZone.top, Math.round((brand.height - clampedH) * 0.44));
+  }
+  return { x, y, w, h: clampedH };
 }
 
 export const PALETTES: Record<string, SnippetPalette> = {
@@ -776,20 +805,21 @@ function renderCommand(
  */
 export function canvasDraw(c: SnippetDrawContext): void {
   const { ctx, props, brand, palette } = c;
-  const fullscreen = props.fullscreen === true;
-  const showCard = fullscreen ? false : props.showCard !== false && props.transparent !== true;
+  const placement = c.placement ?? (props.fullscreen === true ? "fullscreen" : "center");
+  const fullscreen = placement === "fullscreen" || props.fullscreen === true;
+  const isTransparent = c.transparent === true || props.transparent === true || palette.paper === "transparent";
+  const showCard = fullscreen ? false : props.showCard !== false && !isTransparent;
   const coordSpace = typeof props.coordSpace === "string" ? props.coordSpace : "normalized";
 
   let box: { x: number; y: number; w: number; h: number };
   if (fullscreen) {
     box = { x: 0, y: 0, w: brand.width, h: brand.height };
   } else {
-    const h = Math.max(360, Math.min(brand.height * 0.72, num(props.cardHeight, 760)));
-    const w = brand.width - brand.safeZone.side * 2;
-    const x = brand.safeZone.side;
-    const y = Math.round(brand.height * 0.24);
+    const h = Math.max(360, Math.min(brand.height * 0.72, num(props.cardHeight, 620)));
+    const placed = resolvePlacementBox(brand, h, placement);
+    const { x, y, w } = placed;
     if (showCard) {
-      drawGlassCard(ctx, x, y, w, h, brand, {
+      drawGlassCard(ctx, x, y, w, placed.h, brand, {
         glowColor: brand.colors.glowPrimary,
         bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
         borderColor: `${palette.accent}66`,
@@ -804,7 +834,7 @@ export function canvasDraw(c: SnippetDrawContext): void {
       drawWrappedBlock(ctx, props.title.trim(), x + w / 2, y + topOffset, w - 80, 44, c.fontFamily, palette.ink, 1.2);
       topOffset += 70;
     }
-    box = { x: x + 24, y: y + topOffset, w: w - 48, h: h - topOffset - 24 };
+    box = { x: x + 24, y: y + topOffset, w: w - 48, h: placed.h - topOffset - 24 };
   }
 
   const rawList = Array.isArray(props.commands)

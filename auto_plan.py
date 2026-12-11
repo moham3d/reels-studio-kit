@@ -47,20 +47,23 @@ CTA_RE = re.compile(
 )
 
 STICKMAN_STYLE_BY_THEME = {
-    "paper-3d-motion": "parchment_ink",
-    "flow-cinematic": "s12_cinematic_noir",
+    "flow-images": "s12_cinematic_noir",
+    "flow-videos": "s12_cinematic_noir",
 }
 
+STRICT_POP_FONTS = ("lalezar", "playpen", "ibm-plex")
+
 DEFAULT_CAPTION_STYLE = {
-    "font": "tajawal",
-    "preset": "editorial",
+    "font": "lalezar",
+    "preset": "word-pill",
     "animation": "pop",
     "position": "bottom",
-    "fontSize": 48,
-    "textColor": "#1F1812",
-    "highlightColor": "#8B3A2B",
-    "strokeColor": "#EADBC0",
-    "strokeWidth": 0,
+    "fontSize": 52,
+    "textColor": "#FFFFFF",
+    "highlightColor": "#FACC15",
+    "strokeColor": "rgba(0, 0, 0, 0.85)",
+    "strokeWidth": 1,
+    "backgroundColor": "rgba(10, 12, 18, 0.78)",
 }
 
 
@@ -460,9 +463,11 @@ def build_plan(
         raise ValueError("Voiceover duration is zero; upload a valid vo.* file first.")
 
     fmt = str(meta.get("format") or "reel")
-    theme = str(meta.get("template_id") or "paper-3d-motion")
+    theme = str(meta.get("template_id") or "flow-images")
+    if theme not in ("flow-images", "flow-videos"):
+        theme = "flow-images"
     aspect = "16:9" if fmt == "long" else "9:16"
-    style_pack = STICKMAN_STYLE_BY_THEME.get(theme, "parchment_ink")
+    style_pack = STICKMAN_STYLE_BY_THEME.get(theme, "s12_cinematic_noir")
     captions = build_captions(script_text, audio_timing, rtl=True)
     if not captions:
         raise ValueError("Could not derive captions from script.txt; provide narration text.")
@@ -522,24 +527,20 @@ def build_plan(
         if start > 0.1:
             sfx.append({"asset": "paper-turn", "atSec": round(start, 2), "volume": 0.42})
 
-    is_paper = theme != "flow-cinematic"
-    caption_style_final = dict(DEFAULT_CAPTION_STYLE if is_paper else {
-        **DEFAULT_CAPTION_STYLE,
-        "font": "cairo",
-        "textColor": "#FFFFFF",
-        "highlightColor": "#F59E0B",
-        "strokeColor": "rgba(0, 0, 0, 0.85)",
-        "strokeWidth": 2,
-    })
+    caption_style_final = dict(DEFAULT_CAPTION_STYLE)
     if isinstance(caption_style, dict) and caption_style:
         caption_style_final.update(caption_style)
+    if str(caption_style_final.get("font") or "") not in STRICT_POP_FONTS:
+        caption_style_final["font"] = "lalezar"
+    caption_style_final["preset"] = "word-pill"
+    caption_style_final["animation"] = "pop"
 
     plan: Dict[str, Any] = {
         "aspectPreset": aspect,
         "width": width,
         "height": height,
         "fps": 30,
-        "backgroundColor": "#EADBC0" if is_paper else "#0D0C0A",
+        "backgroundColor": "#0D0C0A",
         "colorPreset": "clean",
         "cameraMotion": "none",
         "videoEffect": "none",
@@ -555,22 +556,10 @@ def build_plan(
         "captions": captions,
         "sfx": sfx,
         "visualEffects": {
-            "vignette": {"enabled": True, "strength": 0.12 if is_paper else 0.2},
-            "filmGrain": {"enabled": True, "amount": 0.04 if is_paper else 0.06},
+            "vignette": {"enabled": True, "strength": 0.2},
+            "filmGrain": {"enabled": True, "amount": 0.05},
         },
-        "motionOverlays": [
-            {
-                "template": "grid-bg",
-                "startSec": 0,
-                "endSec": round(duration, 2),
-                "layer": "background",
-                "placement": "fullscreen",
-                "theme": "editorial" if is_paper else "dark",
-                "transparent": False,
-                "rtl": True,
-                "title": "",
-            }
-        ] if (is_paper and not use_flow_bg) else [],
+        "motionOverlays": [],
         "brolls": brolls,
         "hyperframes": [],
         "snippets": [],

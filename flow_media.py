@@ -80,9 +80,48 @@ async def _check_auth_gate(page) -> None:
             )
 
 
-async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9:16") -> str:
+UNIFIED_VISUAL_IDENTITY = {
+    "linework_and_medium": (
+        "Detailed pen-and-ink line art featuring fine hatching and cross-hatching for shading, "
+        "layered over soft watercolor washes on an aged, parchment-textured background."
+    ),
+    "color_palette": (
+        "A warm, muted vintage palette of sepia, cream, burnt ochre, and deep indigo shadows, "
+        "contrasted by a single vibrant pop of glowing red-orange on the key focal subject to anchor the viewer's eye."
+    ),
+    "framing_and_motifs": (
+        "An ornate Art Nouveau and vintage cartography border featuring compass roses, "
+        "swirling decorative flourishes, and retro aviation altimeter dials in the corners."
+    ),
+    "celestial_and_atmospheric_details": (
+        "Stylized, swirling wind currents, puffy vintage clouds, tiny hand-drawn stars, "
+        "and dotted aroma/energy lines that give the scene a slightly mystical, magical-realism feel."
+    ),
+}
+
+UNIFIED_STYLE_SUFFIX = (
+    "STRICT VISUAL STYLE: "
+    f"{UNIFIED_VISUAL_IDENTITY['linework_and_medium']} "
+    f"{UNIFIED_VISUAL_IDENTITY['color_palette']} "
+    f"{UNIFIED_VISUAL_IDENTITY['framing_and_motifs']} "
+    f"{UNIFIED_VISUAL_IDENTITY['celestial_and_atmospheric_details']}"
+)
+
+
+def apply_unified_visual_style(prompt: str) -> str:
+    """Enforce the strict unified pen-and-ink parchment/watercolor visual identity on every Flow prompt."""
+    base = str(prompt or "").strip()
+    if not base:
+        return base
+    lower = base.lower()
+    if "pen-and-ink line art" in lower and "art nouveau" in lower and "compass roses" in lower:
+        return base
+    return f"{base.rstrip('. ')}. {UNIFIED_STYLE_SUFFIX}"
+
+
+async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9:16", enforce_style: bool = True) -> str:
     """Generate a single image in Google Flow via CDP 9223 and save it to ``out_path``."""
-    prompt = str(prompt or "").strip()
+    prompt = apply_unified_visual_style(prompt) if enforce_style else str(prompt or "").strip()
     if not prompt:
         raise ValueError("Prompt is empty.")
 
@@ -259,3 +298,191 @@ async def generate_reel_bg(rdir: str, prompt: str, aspect_ratio: str = "9:16") -
         "reel_bg": "reel_bg.jpg",
         "size_bytes": os.path.getsize(bg_path),
     }
+
+
+async def generate_flow_video(
+    prompt: str,
+    out_path: str,
+    aspect_ratio: str = "9:16",
+    duration_sec: float = 4.0,
+    enforce_style: bool = True,
+) -> str:
+    """Generate a 3s-4s video in Google Flow via CDP 9223 and save normalized MP4 to ``out_path``."""
+    prompt = apply_unified_visual_style(prompt) if enforce_style else str(prompt or "").strip()
+    if not prompt:
+        raise ValueError("Prompt is empty.")
+    target_dur = max(3.0, min(4.0, float(duration_sec or 4.0)))
+
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise FlowGenerationError("Playwright is not installed in this environment.") from exc
+
+    ws_url = _cdp_ws_url()
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    raw_tmp = f"{out_path}.raw.mp4"
+
+    async with job_queue.acquire_cdp_lock():
+        async with async_playwright() as p:
+            browser = await p.chromium.connect_over_cdp(ws_url)
+            page = await _find_or_open_flow_page(browser)
+            await _check_auth_gate(page)
+
+            # Snapshot existing video elements before submission
+            existing_vids = set(
+                await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('video'))
+                        .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
+                        .filter(Boolean)"""
+                )
+            )
+
+            await page.bring_to_front()
+            await asyncio.sleep(0.4)
+
+            # Switch to Video mode in Google Flow if a Video tab/button is visible
+            for selector in (
+                "button:has-text('Video')",
+                "[role='tab']:has-text('Video')",
+                "[aria-label*='Video' i]",
+            ):
+                try:
+                    btn = page.locator(selector).first
+                    if await btn.count() > 0 and await btn.is_visible():
+                        await btn.click()
+                        await asyncio.sleep(0.35)
+                        break
+                except Exception:
+                    pass
+
+            box = page.locator("[contenteditable='true'][role='textbox']").first
+            if not await box.is_visible():
+                await page.reload(wait_until="domcontentloaded", timeout=30000)
+                await asyncio.sleep(2.5)
+            try:
+                await box.wait_for(state="visible", timeout=15000)
+            except Exception as exc:
+                await _check_auth_gate(page)
+                raise FlowGenerationError(
+                    "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the video workspace."
+                ) from exc
+
+            await box.click()
+            await page.keyboard.press("Control+A")
+            await page.keyboard.press("Backspace")
+            await box.fill(prompt)
+            await asyncio.sleep(0.35)
+
+            submit = page.locator(
+                "button[aria-label='Start generation'], button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
+            ).first
+            if await submit.count() > 0 and await submit.is_visible():
+                await submit.click()
+            else:
+                await box.press("Enter")
+
+            # Video generation takes longer than images; poll up to 240s
+            target_src: Optional[str] = None
+            for _ in range(120):
+                await asyncio.sleep(2.0)
+                await _check_auth_gate(page)
+                srcs = await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('video'))
+                        .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
+                        .filter(Boolean)"""
+                )
+                for s in srcs:
+                    if s not in existing_vids:
+                        target_src = s
+                        break
+                if target_src:
+                    break
+
+            if not target_src:
+                raise FlowGenerationError("Timed out waiting for Google Flow to generate the video.")
+
+            raw_bytes: Optional[bytes] = None
+            try:
+                api_resp = await page.context.request.get(target_src, timeout=60000)
+                if api_resp.ok:
+                    raw_bytes = await api_resp.body()
+            except Exception:
+                raw_bytes = None
+
+            if not raw_bytes:
+                raise FlowGenerationError("Generated video appeared in Flow but could not be downloaded.")
+
+            with open(raw_tmp, "wb") as f:
+                f.write(raw_bytes)
+
+    # Normalize to 30fps and clamp duration strictly to [3.0, 4.0] seconds
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    w, h = (1920, 1080) if aspect_ratio == "16:9" else (1080, 1920)
+    tmp_out = f"{out_path}.tmp.mp4"
+    subprocess.run(
+        [
+            ffmpeg_bin, "-y", "-i", raw_tmp,
+            "-t", f"{target_dur:.2f}",
+            "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,format=yuv420p",
+            "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            tmp_out,
+        ],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+    try:
+        os.remove(raw_tmp)
+    except OSError:
+        pass
+    os.replace(tmp_out, out_path)
+    return out_path
+
+
+async def generate_flow_scenes(
+    rdir: str,
+    scenes: list[dict],
+    media_type: str = "image",
+    aspect_ratio: str = "9:16",
+) -> list[dict]:
+    """Generate N Flow images (with optional Skia placement hint) or 3s-4s Flow videos for scenes."""
+    if not scenes:
+        raise ValueError("scenes[] must contain at least 1 scene.")
+    kind = str(media_type or "image").strip().lower()
+    if kind not in ("image", "video"):
+        raise ValueError("media_type must be 'image' or 'video'.")
+
+    out_dir = os.path.join(rdir, "scenes" if kind == "image" else "brolls")
+    os.makedirs(out_dir, exist_ok=True)
+    results: list[dict] = []
+
+    for idx, scene in enumerate(scenes, start=1):
+        scene_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene.get("scene_id") or f"scene_{idx:02d}")).strip("_") or f"scene_{idx:02d}"
+        prompt = str(scene.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError(f"Scene '{scene_id}' is missing a prompt.")
+        placement = str(scene.get("placement") or "center").strip().lower()
+
+        if kind == "image":
+            out_path = os.path.join(out_dir, f"{scene_id}.jpg")
+            await generate_flow_image(prompt, out_path, aspect_ratio=aspect_ratio)
+            results.append({
+                "scene_id": scene_id,
+                "asset": f"scenes/{scene_id}.jpg",
+                "placement": placement,
+                "size_bytes": os.path.getsize(out_path),
+            })
+        else:
+            dur = float(scene.get("duration_sec") or 4.0)
+            dur = max(3.0, min(4.0, dur))
+            out_path = os.path.join(out_dir, f"{scene_id}.mp4")
+            await generate_flow_video(prompt, out_path, aspect_ratio=aspect_ratio, duration_sec=dur)
+            results.append({
+                "scene_id": scene_id,
+                "asset": f"brolls/{scene_id}.mp4",
+                "duration_sec": round(dur, 2),
+                "placement": placement,
+                "size_bytes": os.path.getsize(out_path),
+            })
+
+    return results

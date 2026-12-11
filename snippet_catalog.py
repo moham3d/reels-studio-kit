@@ -223,6 +223,12 @@ def delete_custom_snippet(snippet_id: str) -> bool:
     return True
 
 
+def list_custom_snippets() -> Dict[str, Any]:
+    custom = _load_custom_snippets()
+    items = sorted(custom.values(), key=lambda x: str(x.get("id") or ""))
+    return {"snippets": items, "count": len(items)}
+
+
 def engine_guidance() -> str:
     return (
         "40 Skia-supported snippets are available (including the skia-canvas-draw declarative drawing engine, "
@@ -331,9 +337,45 @@ def search_snippets(
     }
 
 
+_PROP_SAMPLE_VALUES: Dict[str, Any] = {
+    "title": "عنوان المشهد",
+    "subtitle": "وصف قصير",
+    "kicker": "حقيقة سريعة",
+    "quote": "اقتباس ملهم يوضح الفكرة الأساسية.",
+    "value": 85,
+    "suffix": "%",
+    "items": ["الخطوة الأولى", "الخطوة الثانية", "الخطوة الثالثة"],
+    "values": [35, 65, 90],
+    "leftLabel": "قبل",
+    "leftValue": 24,
+    "rightLabel": "بعد",
+    "rightValue": 88,
+    "icon": "Sparkles",
+    "icons": ["Sparkles", "Brain", "Compass", "Layers"],
+    "palette": "dark",
+    "accent": "#FACC15",
+    "accent2": "#38BDF8",
+    "ink": "#FFFFFF",
+    "paper": "transparent",
+    "bgColor": "transparent",
+    "coordSpace": "normalized",
+    "fullscreen": False,
+    "showCard": False,
+    "cardHeight": 620,
+    "commands": [
+        {"type": "circle", "cx": 500, "cy": 420, "r": 140, "stroke": "accent", "animate": "pop"},
+        {"type": "text", "x": 500, "y": 420, "text": "مثال", "size": 52, "color": "ink"},
+    ],
+    "url": "https://taaraf.eg",
+    "count": 48,
+    "emoji": "🔥",
+    "question": "ما رأيك؟",
+}
+
+
 def get_snippet_recipes(
     ids: List[str],
-    brand_theme: str = "taaraf-octopus",
+    brand_theme: str = "flow-images",
     aspect: str = "9:16",
 ) -> Dict[str, Any]:
     by_id = _by_id_map()
@@ -344,11 +386,26 @@ def get_snippet_recipes(
         if not s:
             not_found.append(sid)
             continue
-        example_props = dict(s.get("defaultProps") or {"title": "عنوان المشهد", "subtitle": "وصف قصير"})
+        mod_props = list(s.get("modifiable_props") or [])
+        if s.get("defaultProps"):
+            example_props = dict(s["defaultProps"])
+        elif mod_props:
+            example_props = {
+                k: _PROP_SAMPLE_VALUES[k]
+                for k in mod_props
+                if k in _PROP_SAMPLE_VALUES and k not in ("palette", "accent", "accent2", "ink", "paper", "bgColor")
+            }
+            if not example_props:
+                example_props = {"title": s["title"]}
+        else:
+            example_props = {"title": s["title"]}
         recipes.append({
             "snippetId": s["id"],
             "title": s["title"],
+            "description": s.get("description", ""),
             "category": s["category"],
+            "library": s.get("library", "core"),
+            "modifiable_props": mod_props,
             "preview_url": s["preview_url"],
             "brand_theme": brand_theme,
             "aspect": aspect,
@@ -356,6 +413,8 @@ def get_snippet_recipes(
                 "snippetId": s["id"],
                 "startSec": 0,
                 "endSec": 4,
+                "placement": "center",
+                "transparent": True,
                 "props": example_props,
             },
         })

@@ -25,8 +25,8 @@ import { Canvas } from "skia-canvas";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
 import { PALETTES, resolveMotionTone, resolveSnippetPalette } from "../src/skia/drawEngine.js";
-import { applyEasing, easeAnticipate, easeOutBack, easeOutElastic } from "../src/skia/layout.js";
-import { inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
+import { applyEasing, drawCaptions, easeAnticipate, easeOutBack, easeOutElastic } from "../src/skia/layout.js";
+import { drawSkiaLayers, inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
 import { resolveSnippetRenderer } from "../src/skia/snippets.js";
 import { SUPPORTED_SNIPPET_IDS } from "../src/skia/supportedSnippets.js";
 import {
@@ -596,6 +596,83 @@ describe("Viedit core pipeline", () => {
       fontFamily: "MarkaziText",
       palette: PALETTES.dark,
     });
+  });
+
+  it("renders Pop Captions with spoken-word highlighting for strict fonts", () => {
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+    for (const font of ["lalezar", "playpen", "ibm-plex"] as const) {
+      const painted = drawCaptions(
+        ctx,
+        1.2,
+        [
+          {
+            startSec: 0,
+            endSec: 3,
+            text: "سر الصحراء البيضاء في مصر",
+            rtl: true,
+            words: [
+              { text: "سر", startSec: 0.0, endSec: 0.5 },
+              { text: "الصحراء", startSec: 0.5, endSec: 1.4 },
+              { text: "البيضاء", startSec: 1.4, endSec: 2.2 },
+              { text: "في", startSec: 2.2, endSec: 2.5 },
+              { text: "مصر", startSec: 2.5, endSec: 3.0 },
+            ],
+          },
+        ],
+        1080,
+        1920,
+        OCTOPUS_BRAND_KIT,
+        {
+          style: {
+            font,
+            preset: "word-pill",
+            animation: "pop",
+            position: "bottom",
+            fontSize: 52,
+            textColor: "#FFFFFF",
+            highlightColor: "#FACC15",
+            backgroundColor: "rgba(10, 12, 18, 0.78)",
+            strokeColor: "rgba(0, 0, 0, 0.85)",
+            strokeWidth: 1,
+            uppercase: false,
+          },
+          fontFamily: font,
+        }
+      );
+      expect(painted).toBe(true);
+    }
+  });
+
+  it("threads transparent and placement through inferSkiaLayersFromPlan and drawSkiaLayers", async () => {
+    const layers = inferSkiaLayersFromPlan({
+      snippets: [
+        {
+          snippetId: "core-stat-counter",
+          startSec: 0,
+          endSec: 4,
+          layer: "below-captions",
+          placement: "top",
+          stageMode: "auto",
+          transparent: true,
+          opacity: 1,
+          props: { value: 95, suffix: "%", label: "Accuracy" },
+        },
+      ],
+    });
+    expect(layers).toHaveLength(1);
+    expect(layers[0].placement).toBe("top");
+    expect(layers[0].transparent).toBe(true);
+
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+    const drawn = drawSkiaLayers(ctx, layers, 1.0, OCTOPUS_BRAND_KIT);
+    expect(drawn).toEqual([layers[0].id]);
+
+    // Verify bottom-half pixels remain transparent (alpha === 0) when placement is "top" & transparent is true
+    const raw = await canvas.toBuffer("raw");
+    const bottomPixelAlpha = raw[(1400 * 1080 + 540) * 4 + 3];
+    expect(bottomPixelAlpha).toBe(0);
   });
 });
 
