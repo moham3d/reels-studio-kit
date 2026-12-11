@@ -191,6 +191,10 @@
           <button type="button" data-action="view-plan">View edit plan</button>
           <label for="planUploadInput">Upload edit_plan.json</label>
           <input type="file" id="planUploadInput" accept=".json,application/json" hidden>
+          <hr class="menu-sep">
+          <button type="button" data-action="open-reset">Reset to script + VO…</button>
+          <button type="button" data-action="open-restore">Restore snapshot…</button>
+          <hr class="menu-sep">
           <button type="button" data-action="delete-reel" class="is-danger">Delete reel</button>
         </div>
       </details>
@@ -559,12 +563,16 @@
       </section>
 
       <section class="panel panel--danger">
-        <div class="panel-head"><h2 class="panel-title">Danger zone</h2></div>
-        <p class="danger-copy">Deleting this reel removes its metadata, script, voiceover, thumbnail, and final video.</p>
-        <button class="btn btn--danger btn--sm" type="button" data-action="delete-reel">
-          <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-trash"></use></svg>
-          Delete reel
-        </button>
+        <div class="panel-head"><h2 class="panel-title">Reset &amp; danger zone</h2></div>
+        <p class="danger-copy">Reset clears the edit plan, generated scenes, cover, post, review, and final video while keeping script, VO, and packaging (archived for undo). Deleting removes the reel permanently.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn--warning btn--sm" type="button" data-action="open-reset">Reset to script + VO</button>
+          <button class="btn btn--ghost btn--sm" type="button" data-action="open-restore">Restore snapshot</button>
+          <button class="btn btn--danger btn--sm" type="button" data-action="delete-reel">
+            <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-trash"></use></svg>
+            Delete reel
+          </button>
+        </div>
       </section>
     </aside>
   </div>
@@ -592,6 +600,51 @@
       <span class="spacer"></span>
       <button class="btn" type="button" data-action="copy-plan">Copy JSON</button>
       <button class="btn" type="button" data-action="close-plan">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="resetDialog" aria-labelledby="resetTitle">
+  <div class="dialog-card" style="width:min(640px, calc(100vw - 32px))">
+    <div class="dialog-head">
+      <div>
+        <h2 id="resetTitle">Reset reel to script + VO</h2>
+        <p class="dialog-sub">Preview what will be removed, kept, and archived before confirming.</p>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-reset" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">
+      <label class="checkbox-row"><input type="checkbox" id="resetKeepScript" checked> Keep script.txt</label>
+      <label class="checkbox-row"><input type="checkbox" id="resetKeepVo" checked> Keep vo.wav</label>
+      <label class="checkbox-row"><input type="checkbox" id="resetKeepThumbPrompt"> Keep thumb_prompt.txt</label>
+      <label class="checkbox-row"><input type="checkbox" id="resetArchive" checked> Archive removed files (.trash)</label>
+    </div>
+    <pre id="resetPreviewPre" style="max-height:280px;overflow:auto">Loading dry-run preview…</pre>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button class="btn" type="button" data-action="close-reset">Cancel</button>
+      <button class="btn btn--warning" type="button" data-action="confirm-reset" id="confirmResetBtn">Confirm reset</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="dialog" id="restoreDialog" aria-labelledby="restoreTitle">
+  <div class="dialog-card" style="width:min(640px, calc(100vw - 32px))">
+    <div class="dialog-head">
+      <div>
+        <h2 id="restoreTitle">Restore archived snapshot</h2>
+        <p class="dialog-sub">Put back the previous edit plan, media, and render from a reset archive.</p>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-restore" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <div id="restoreListBox" style="max-height:320px;overflow:auto;margin:12px 0">Loading snapshots…</div>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button class="btn" type="button" data-action="close-restore">Close</button>
     </div>
   </div>
 </dialog>
@@ -1612,6 +1665,116 @@
     $("planDialog").showModal();
   }
 
+  function resetPayload(confirm) {
+    var keep = [];
+    if ($("resetKeepScript") && $("resetKeepScript").checked) keep.push("script");
+    if ($("resetKeepVo") && $("resetKeepVo").checked) keep.push("vo");
+    if ($("resetKeepThumbPrompt") && $("resetKeepThumbPrompt").checked) keep.push("thumb_prompt");
+    return {
+      keep: keep,
+      archive: $("resetArchive") ? $("resetArchive").checked : true,
+      confirm: Boolean(confirm)
+    };
+  }
+
+  function refreshResetPreview() {
+    var pre = $("resetPreviewPre");
+    if (pre) pre.textContent = "Computing dry-run manifest…";
+    fetch("/reels/api/" + encodeURIComponent(reelId) + "/reset", {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, App.getKey ? { "X-Api-Key": App.getKey() } : {}),
+      body: JSON.stringify(resetPayload(false))
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (pre) pre.textContent = JSON.stringify(data.manifest || data, null, 2);
+      })
+      .catch(function (err) {
+        if (pre) pre.textContent = "Dry-run preview failed: " + String(err);
+      });
+  }
+
+  function openResetDialog() {
+    $("resetDialog").showModal();
+    refreshResetPreview();
+  }
+
+  function confirmReset() {
+    var btn = $("confirmResetBtn");
+    if (btn) btn.disabled = true;
+    App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(resetPayload(true))
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        $("resetDialog").close();
+        var msg = data.reset_id
+          ? ("Reset complete (archived as " + data.reset_id + ")")
+          : "Reset complete";
+        App.toast(msg, "ok");
+        loadReel();
+      })
+      .catch(function (err) {
+        App.toast("Reset failed: " + (err && err.message ? err.message : String(err)), "error");
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function openRestoreDialog() {
+    var box = $("restoreListBox");
+    if (box) box.replaceChildren(make("p", "muted", "Loading snapshots…"));
+    $("restoreDialog").showModal();
+    App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/resets")
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!box) return;
+        box.replaceChildren();
+        var list = data.resets || [];
+        if (!list.length) {
+          box.appendChild(make("p", "muted", "No archived reset snapshots found for this reel."));
+          return;
+        }
+        list.forEach(function (item) {
+          var row = make("div", "pub-row");
+          var info = make("div", "pub-row__info");
+          info.appendChild(make("div", "pub-row__name", item.reset_id));
+          var c = item.counts || {};
+          info.appendChild(make("div", "muted",
+            "Archived: " + (c.archived_items || (item.archived_items || []).length || 0) +
+            " item(s) · Removed entries: " + (c.removed_reel_entries || 0)));
+          var btn = make("button", "btn btn--primary btn--sm", "Restore");
+          btn.type = "button";
+          btn.setAttribute("data-action", "do-restore");
+          btn.setAttribute("data-reset-id", item.reset_id);
+          row.appendChild(info);
+          row.appendChild(btn);
+          box.appendChild(row);
+        });
+      })
+      .catch(function (err) {
+        if (box) box.replaceChildren(make("p", "form-note is-error", "Failed to load snapshots: " + String(err)));
+      });
+  }
+
+  function doRestore(resetId) {
+    App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/restore/" + encodeURIComponent(resetId), {
+      method: "POST"
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        $("restoreDialog").close();
+        App.toast("Restored snapshot " + (data.reset_id || resetId), "ok");
+        loadReel();
+      })
+      .catch(function (err) {
+        App.toast("Restore failed: " + (err && err.message ? err.message : String(err)), "error");
+      });
+  }
+
   var PLATFORM_DEFS = [
     { key: "youtube", badge: "YT", name: "YouTube", field: "youtube_url" },
     { key: "facebook", badge: "FB", name: "Facebook", field: "facebook_url" },
@@ -1907,6 +2070,12 @@
         if (action === "publish-platform") { event.preventDefault(); publishPlatform(actionEl.getAttribute("data-platform") || "all"); return; }
         if (action === "publish-selected") { event.preventDefault(); publishPlatform("selected"); return; }
         if (action === "copy-caption") { event.preventDefault(); copyCaption(); return; }
+        if (action === "open-reset") { event.preventDefault(); openResetDialog(); return; }
+        if (action === "close-reset") { event.preventDefault(); $("resetDialog").close(); return; }
+        if (action === "confirm-reset") { event.preventDefault(); confirmReset(); return; }
+        if (action === "open-restore") { event.preventDefault(); openRestoreDialog(); return; }
+        if (action === "close-restore") { event.preventDefault(); $("restoreDialog").close(); return; }
+        if (action === "do-restore") { event.preventDefault(); doRestore(actionEl.getAttribute("data-reset-id") || ""); return; }
         if (action === "delete-reel") { event.preventDefault(); deleteReel(); return; }
         if (action === "retry") { event.preventDefault(); loadReel(); return; }
       }
@@ -1920,6 +2089,10 @@
       var menu = event.target.closest("details.menu");
       if (!menu) closeMenus(null);
       else closeMenus(menu);
+    });
+
+    ["resetKeepScript", "resetKeepVo", "resetKeepThumbPrompt", "resetArchive"].forEach(function (cid) {
+      if ($(cid)) $(cid).addEventListener("change", refreshResetPreview);
     });
 
     window.addEventListener("beforeunload", function (event) {

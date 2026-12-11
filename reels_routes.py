@@ -21,6 +21,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import uuid
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -1346,6 +1347,9 @@ async def api_system_manifest():
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
             "auto_plan": "POST /reels/api/{reel_id}/auto-plan (script + VO + presets -> complete plan)",
+            "reset_reel": "POST /reels/api/{reel_id}/reset (dry-run without confirm=true; resets to script + VO, archives removed files)",
+            "restore_reel": "POST /reels/api/{reel_id}/restore/{reset_id} (restores archived snapshot)",
+            "list_resets": "GET /reels/api/{reel_id}/resets (lists available restore snapshots)",
             "delete_reel": "DELETE /reels/api/{reel_id}",
             "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
             "review_reel": "POST /reels/api/{reel_id}/review",
@@ -1814,6 +1818,355 @@ async def api_delete_reel(reel_id: str):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     shutil.rmtree(rdir)
     return {"status": "deleted", "reel_id": slug}
+
+
+ALLOWED_RESET_KEEP = {"script", "vo", "thumb_prompt"}
+RESET_PACKAGING_KEYS = (
+    "id", "reel_id", "title", "description", "hashtags", "format", "created_at",
+    "publish_platforms", "publish_mode", "scheduled_at",
+    "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
+)
+
+
+def _normalize_reset_keep(keep: Any) -> List[str]:
+    if keep is None:
+        return ["script", "vo"]
+    if not isinstance(keep, list):
+        raise ValueError("keep must be a list of strings (allowed: script, vo, thumb_prompt)")
+    out: List[str] = []
+    for item in keep:
+        k = str(item or "").strip().lower()
+        if not k:
+            continue
+        if k not in ALLOWED_RESET_KEEP:
+            raise ValueError(f"Invalid keep item '{k}'. Allowed values: script, vo, thumb_prompt")
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def _collect_reset_plan(slug: str, keep_list: List[str]) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    keep_set = set(keep_list)
+
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    kept_files: List[str] = ["metadata.json"]
+    if "script" in keep_set and os.path.isfile(os.path.join(rdir, "script.txt")):
+        kept_files.append("script.txt")
+    if "vo" in keep_set and vo_name:
+        kept_files.append(vo_name)
+    if "thumb_prompt" in keep_set and os.path.isfile(os.path.join(rdir, "thumb_prompt.txt")):
+        kept_files.append("thumb_prompt.txt")
+
+    kept_set_files = set(kept_files)
+    removed_reel_entries: List[str] = []
+    for entry in sorted(os.listdir(rdir)):
+        if entry == ".trash" or entry in kept_set_files:
+            continue
+        removed_reel_entries.append(entry)
+
+    removed_viedit_entries: List[str] = []
+    if os.path.isdir(proj_dir):
+        for sub in ("work", "output"):
+            sub_path = os.path.join(proj_dir, sub)
+            if os.path.isdir(sub_path):
+                for root_p, _, files in os.walk(sub_path):
+                    for fn in sorted(files):
+                        rel = os.path.relpath(os.path.join(root_p, fn), proj_dir)
+                        removed_viedit_entries.append(rel)
+
+    active_jobs = job_queue.queue.active_jobs_for_reel(slug)
+    meta = _load_meta(slug)
+    removed_meta_fields = [
+        k for k in ("template_id", "bgm_track", "bgm_offset_sec", "art_style", "caption_style", "bg_prompt", "render_job", "review_summary")
+        if meta.get(k) not in (None, "", 0, {})
+    ]
+
+    return {
+        "reel_id": slug,
+        "keep_allowlist": keep_list,
+        "kept_files": kept_files,
+        "removed_reel_entries": removed_reel_entries,
+        "removed_viedit_entries": removed_viedit_entries,
+        "removed_meta_fields": removed_meta_fields,
+        "active_jobs_to_cancel": [
+            {"id": j["id"], "type": j.get("type"), "lane": j.get("lane"), "status": j.get("status")}
+            for j in active_jobs
+        ],
+        "counts": {
+            "kept_files": len(kept_files),
+            "removed_reel_entries": len(removed_reel_entries),
+            "removed_viedit_entries": len(removed_viedit_entries),
+            "active_jobs_to_cancel": len(active_jobs),
+        },
+    }
+
+
+def _execute_reel_reset_sync(slug: str, keep_list: List[str], archive: bool = True) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    plan_info = _collect_reset_plan(slug, keep_list)
+
+    # 1. Cancel any queued or running jobs for this reel first
+    cancelled_jobs = job_queue.queue.cancel_for_reel(slug)
+
+    # 2. Archive removed assets & metadata snapshot if archive=True
+    reset_id = f"reset_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+    archive_dir = os.path.join(rdir, ".trash", reset_id)
+    archived_items: List[str] = []
+
+    if archive:
+        reel_arch = os.path.join(archive_dir, "reel")
+        viedit_arch = os.path.join(archive_dir, "viedit")
+        os.makedirs(reel_arch, exist_ok=True)
+        os.makedirs(viedit_arch, exist_ok=True)
+
+        mpath = _meta_path(slug)
+        if os.path.isfile(mpath):
+            shutil.copy2(mpath, os.path.join(reel_arch, "metadata.json"))
+            archived_items.append("reel/metadata.json")
+
+        for entry in plan_info["removed_reel_entries"]:
+            src = os.path.join(rdir, entry)
+            dst = os.path.join(reel_arch, entry)
+            if os.path.isdir(src):
+                shutil.move(src, dst)
+            elif os.path.isfile(src):
+                shutil.move(src, dst)
+            archived_items.append(f"reel/{entry}")
+
+        if os.path.isdir(proj_dir):
+            for sub in ("work", "output"):
+                src_sub = os.path.join(proj_dir, sub)
+                if os.path.isdir(src_sub):
+                    shutil.move(src_sub, os.path.join(viedit_arch, sub))
+                    archived_items.append(f"viedit/{sub}")
+    else:
+        for entry in plan_info["removed_reel_entries"]:
+            target = os.path.join(rdir, entry)
+            if os.path.isdir(target):
+                shutil.rmtree(target)
+            elif os.path.isfile(target):
+                os.remove(target)
+        if os.path.isdir(proj_dir):
+            for sub in ("work", "output"):
+                sub_path = os.path.join(proj_dir, sub)
+                if os.path.isdir(sub_path):
+                    shutil.rmtree(sub_path)
+
+    # 3. Reset metadata.json preserving only packaging fields
+    old_meta = _load_meta(slug)
+    new_meta: Dict[str, Any] = {}
+    for k in RESET_PACKAGING_KEYS:
+        if k in old_meta and old_meta[k] is not None:
+            new_meta[k] = old_meta[k]
+    new_meta["id"] = slug
+    new_meta["reel_id"] = slug
+    new_meta["status"] = "draft"
+    new_meta["template_id"] = "flow-images"
+    new_meta["caption_style"] = "lalezar_pop"
+    new_meta["bgm_track"] = ""
+    new_meta["bgm_offset_sec"] = 0
+    new_meta["art_style"] = ""
+    new_meta["bg_prompt"] = ""
+    new_meta["updated_at"] = _now_iso()
+    if archive:
+        new_meta["last_reset_id"] = reset_id
+
+    with open(_meta_path(slug), "w", encoding="utf-8") as f:
+        json.dump(new_meta, f, ensure_ascii=False, indent=2)
+
+    # 4. Recreate clean viedit work/brolls and re-normalise VO to 0.15s lead silence + recompute timing
+    _ensure_brolls_symlink(proj_dir)
+    vo_sync: Dict[str, Any] = {"synced": False}
+    audio_timing: Optional[Dict[str, Any]] = None
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    if vo_name:
+        vo_sync = _sync_vo_to_viedit(slug)
+        try:
+            audio_timing = _inspect_audio_timing_sync(slug)
+        except Exception as exc:
+            audio_timing = {"error": str(exc)}
+
+    manifest = {
+        "status": "reset",
+        "reel_id": slug,
+        "reset_id": reset_id if archive else None,
+        "archived": archive,
+        "archived_count": len(archived_items),
+        "archived_items": archived_items,
+        "cancelled_jobs": cancelled_jobs,
+        "removed": {
+            "reel_entries": plan_info["removed_reel_entries"],
+            "viedit_entries": plan_info["removed_viedit_entries"],
+            "meta_fields": plan_info["removed_meta_fields"],
+        },
+        "kept": {
+            "files": plan_info["kept_files"],
+            "packaging_fields": [k for k in RESET_PACKAGING_KEYS if k in new_meta],
+        },
+        "vo_sync": vo_sync,
+        "audio_timing": audio_timing,
+        "counts": {
+            "cancelled_jobs": len(cancelled_jobs),
+            "removed_reel_entries": len(plan_info["removed_reel_entries"]),
+            "removed_viedit_entries": len(plan_info["removed_viedit_entries"]),
+            "kept_files": len(plan_info["kept_files"]),
+            "archived_items": len(archived_items),
+        },
+    }
+
+    if archive:
+        with open(os.path.join(archive_dir, "reset_manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+    return {**manifest, "reel": _load_meta(slug)}
+
+
+def _list_resets_sync(slug: str) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    trash_dir = os.path.join(rdir, ".trash")
+    resets: List[Dict[str, Any]] = []
+    if os.path.isdir(trash_dir):
+        for rid in sorted(os.listdir(trash_dir), reverse=True):
+            adir = os.path.join(trash_dir, rid)
+            if not os.path.isdir(adir):
+                continue
+            mfile = os.path.join(adir, "reset_manifest.json")
+            info: Dict[str, Any] = {"reset_id": rid}
+            if os.path.isfile(mfile):
+                try:
+                    with open(mfile, "r", encoding="utf-8") as f:
+                        mdata = json.load(f)
+                    info["counts"] = mdata.get("counts", {})
+                    info["archived_items"] = mdata.get("archived_items", [])
+                except Exception:
+                    pass
+            resets.append(info)
+    return {"reel_id": slug, "resets": resets, "count": len(resets)}
+
+
+def _restore_reel_sync(slug: str, reset_id: str) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_rid = re.sub(r"[^a-zA-Z0-9_-]", "", str(reset_id or ""))
+    if not safe_rid or safe_rid != reset_id:
+        raise ValueError("Invalid reset_id")
+    archive_dir = os.path.join(rdir, ".trash", safe_rid)
+    if not os.path.isdir(archive_dir):
+        raise FileNotFoundError(f"Reset archive '{safe_rid}' not found for reel '{slug}'")
+
+    # Cancel any active jobs before restoring
+    cancelled_jobs = job_queue.queue.cancel_for_reel(slug)
+
+    restored: List[str] = []
+    reel_arch = os.path.join(archive_dir, "reel")
+    viedit_arch = os.path.join(archive_dir, "viedit")
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+
+    if os.path.isdir(reel_arch):
+        for entry in sorted(os.listdir(reel_arch)):
+            src = os.path.join(reel_arch, entry)
+            dst = os.path.join(rdir, entry)
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            elif os.path.isfile(dst):
+                os.remove(dst)
+            shutil.move(src, dst)
+            restored.append(f"reel/{entry}")
+
+    if os.path.isdir(viedit_arch):
+        os.makedirs(proj_dir, exist_ok=True)
+        for sub in sorted(os.listdir(viedit_arch)):
+            src = os.path.join(viedit_arch, sub)
+            dst = os.path.join(proj_dir, sub)
+            if os.path.isdir(dst):
+                shutil.rmtree(dst)
+            elif os.path.isfile(dst):
+                os.remove(dst)
+            shutil.move(src, dst)
+            restored.append(f"viedit/{sub}")
+
+    shutil.rmtree(archive_dir, ignore_errors=True)
+    return {
+        "status": "restored",
+        "reel_id": slug,
+        "reset_id": safe_rid,
+        "cancelled_jobs": cancelled_jobs,
+        "restored_items": restored,
+        "restored_count": len(restored),
+        "reel": _load_meta(slug),
+    }
+
+
+@router.post("/reels/api/{reel_id}/reset")
+async def api_reset_reel(reel_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        keep_list = _normalize_reset_keep(body.get("keep"))
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+    archive = bool(body.get("archive", True))
+    confirm = body.get("confirm") is True
+
+    if not confirm:
+        manifest = await asyncio.to_thread(_collect_reset_plan, slug, keep_list)
+        return Response(
+            content=json.dumps({
+                "dry_run": True,
+                "confirm_required": True,
+                "archive": archive,
+                "error": "Confirmation required: resend with confirm=true to execute reset.",
+                "manifest": manifest,
+            }),
+            status_code=400,
+            media_type="application/json",
+        )
+
+    try:
+        return await asyncio.to_thread(_execute_reel_reset_sync, slug, keep_list, archive)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/{reel_id}/resets")
+async def api_list_reel_resets(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        return await asyncio.to_thread(_list_resets_sync, slug)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/restore/{reset_id}")
+async def api_restore_reel(reel_id: str, reset_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        return await asyncio.to_thread(_restore_reel_sync, slug, reset_id)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
 
 @router.get("/reels/templates-assets/{file_name}")
@@ -3492,6 +3845,40 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "reset_reel",
+        "description": (
+            "Reset a reel back to script + VO, keeping packaging fields, archiving removed assets, "
+            "cancelling active jobs, re-normalizing VO to 0.15s lead silence, and returning to draft. "
+            "Without confirm=true, returns a dry-run manifest without mutating anything."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "keep": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["script", "vo", "thumb_prompt"]},
+                    "description": "Explicit allow-list of files to keep (default: ['script', 'vo'])",
+                },
+                "archive": {"type": "boolean", "description": "Archive removed assets under .trash/{reset_id} (default true)"},
+                "confirm": {"type": "boolean", "description": "Must be true to execute; false/omitted returns a dry-run manifest"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "restore_reel",
+        "description": "Restore a reel from an archived reset snapshot (.trash/{reset_id}).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "reset_id": {"type": "string"},
+            },
+            "required": ["reel_id", "reset_id"],
+        },
+    },
+    {
         "name": "review_reel",
         "description": (
             "Run the deterministic pre-render review (0 tokens) on a reel. Returns a structured verdict "
@@ -3849,6 +4236,26 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             force=bool(args.get("force", False)),
             async_mode=bool(args.get("async", True)),
         )
+    if name == "reset_reel":
+        _mcp_require(args, "reel_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        keep_list = _normalize_reset_keep(args.get("keep"))
+        archive = bool(args.get("archive", True))
+        confirm = args.get("confirm") is True
+        if not confirm:
+            manifest = await asyncio.to_thread(_collect_reset_plan, slug, keep_list)
+            return {
+                "dry_run": True,
+                "confirm_required": True,
+                "archive": archive,
+                "error": "Confirmation required: resend with confirm=true to execute reset.",
+                "manifest": manifest,
+            }
+        return await asyncio.to_thread(_execute_reel_reset_sync, slug, keep_list, archive)
+    if name == "restore_reel":
+        _mcp_require(args, "reel_id", "reset_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        return await asyncio.to_thread(_restore_reel_sync, slug, str(args["reset_id"]))
     if name == "review_reel":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(

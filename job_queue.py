@@ -378,6 +378,30 @@ class DualLaneQueue:
                 on_cancel(job_copy)
             except Exception:
                 pass
+        return self._public_job(job_copy) if job_copy else None
+
+    def active_jobs_for_reel(self, reel_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [
+                self._public_job(j)
+                for j in self._jobs.values()
+                if j.get("reel_id") == reel_id and j.get("status") in ("queued", "running")
+            ]
+
+    def cancel_for_reel(self, reel_id: str) -> List[Dict[str, Any]]:
+        active = self.active_jobs_for_reel(reel_id)
+        cancelled: List[Dict[str, Any]] = []
+        for j in active:
+            prev_status = j.get("status")
+            res = self.cancel(j["id"])
+            if res:
+                cancelled.append({
+                    "id": j["id"],
+                    "type": j.get("type"),
+                    "lane": j.get("lane"),
+                    "previous_status": prev_status,
+                })
+        return cancelled
         return self.get_job(job_id)
 
     def clear_history(self) -> int:
