@@ -2747,14 +2747,38 @@ async def api_serve_template_asset(file_name: str):
 @router.get("/reels/files/{reel_id}/{file_name:path}")
 async def api_serve_reel_file(reel_id: str, file_name: str):
     slug = _sanitize_reel_id(reel_id)
-    safe_name = os.path.basename(file_name)
-    target = os.path.join(_reel_dir(slug), safe_name)
-    if os.path.isfile(target):
+    rel = str(file_name or "").strip().lstrip("/").replace("\\", "/")
+    if not rel or ".." in rel.split("/"):
+        return Response(content='{"error":"Invalid file path"}', status_code=400, media_type="application/json")
+
+    rdir = os.path.realpath(_reel_dir(slug))
+    proj_dir = os.path.realpath(os.path.join(VIEDIT_PROJECTS_DIR, slug))
+    candidates: List[Tuple[str, str]] = [
+        (rdir, os.path.realpath(os.path.join(rdir, rel))),
+    ]
+    if rel.startswith(("work/", "output/")):
+        candidates.append((proj_dir, os.path.realpath(os.path.join(proj_dir, rel))))
+    elif rel.startswith(("overlays/", "brolls/")):
+        candidates.append((proj_dir, os.path.realpath(os.path.join(proj_dir, "work", rel))))
+    elif "/" not in rel:
+        # Backwards compatibility for flat filename requests
+        candidates.append((rdir, os.path.realpath(os.path.join(rdir, os.path.basename(rel)))))
+
+    target: Optional[str] = None
+    for root_dir, cand in candidates:
+        if cand.startswith(root_dir + os.sep) and os.path.isfile(cand):
+            if root_dir == rdir and os.path.relpath(cand, rdir).replace("\\", "/").startswith(".trash/"):
+                continue
+            target = cand
+            break
+
+    if target:
         mime_type, _ = mimetypes.guess_type(target)
+        dl_name = os.path.basename(target)
         return FileResponse(
             target,
             media_type=mime_type or "application/octet-stream",
-            headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+            headers={"Content-Disposition": f'inline; filename="{dl_name}"'},
         )
     return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
 
@@ -2778,6 +2802,7 @@ async def api_list_reel_files(reel_id: str):
             rel = os.path.relpath(full, rdir).replace("\\", "/")
             reel_files.append({
                 "path": rel,
+                "url": f"/reels/files/{slug}/{rel}",
                 "size_bytes": os.path.getsize(full),
             })
 
@@ -2796,6 +2821,7 @@ async def api_list_reel_files(reel_id: str):
                     entry: Dict[str, Any] = {
                         "path": f"viedit/{rel}",
                         "relative_path": rel,
+                        "url": f"/reels/files/{slug}/{rel}",
                         "size_bytes": os.path.getsize(full),
                     }
                     if rel.startswith("work/brolls/"):
@@ -4007,11 +4033,50 @@ async def _render_overlay_impl(
         commands=commands,
         comp=comp or "Overlay",
     )
+
+    # Copy into data/reels/{slug}/overlays/{safe_scene}.mov so it is listed in reel_files and served at /reels/files/
+    reel_overlays_dir = os.path.join(rdir, "overlays")
+    os.makedirs(reel_overlays_dir, exist_ok=True)
+    reel_ov_abs = os.path.join(reel_overlays_dir, f"{safe_scene}.mov")
+    if os.path.abspath(out_abs) != os.path.abspath(reel_ov_abs):
+        shutil.copy2(out_abs, reel_ov_abs)
+
+    # Register overlay in metadata.json scenes[]
+    ov_record = {
+        "template": res["template"],
+        "mode": res["mode"],
+        "renderer": "effectcraft",
+        "asset": f"overlays/{safe_scene}.mov",
+        "duration_sec": res["duration_sec"],
+        "pix_fmt": res["pix_fmt"],
+        "alpha_verified": res["alpha_verified"],
+        "alpha_stats": res["alpha_stats"],
+    }
+    if isinstance(values, dict) and values:
+        ov_record["values"] = values
+    cur_meta = _load_meta(slug)
+    scenes_list = list(cur_meta.get("scenes") or []) if isinstance(cur_meta.get("scenes"), list) else []
+    found_idx = next(
+        (i for i, sc in enumerate(scenes_list) if isinstance(sc, dict) and str(sc.get("scene_id") or sc.get("id") or "") == safe_scene),
+        None,
+    )
+    if found_idx is not None:
+        scenes_list[found_idx]["overlay"] = ov_record
+    else:
+        scenes_list.append({
+            "scene_id": safe_scene,
+            "overlay": ov_record,
+        })
+    cur_meta["scenes"] = scenes_list
+    _save_meta(slug, cur_meta)
+
     return {
         "status": "ok",
         "reel_id": slug,
         "scene_id": safe_scene,
         "asset": f"overlays/{safe_scene}.mov",
+        "url": f"/reels/files/{slug}/overlays/{safe_scene}.mov",
+        "work_url": f"/reels/files/{slug}/work/overlays/{safe_scene}.mov",
         "renderer": "effectcraft",
         "mode": res["mode"],
         "template": res["template"],
@@ -4019,6 +4084,7 @@ async def _render_overlay_impl(
         "duration_sec": res["duration_sec"],
         "pix_fmt": res["pix_fmt"],
         "alpha_verified": res["alpha_verified"],
+        "alpha_stats": res["alpha_stats"],
         "size_bytes": res["size_bytes"],
     }
 

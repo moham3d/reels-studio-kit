@@ -110,20 +110,35 @@ def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
     px = subprocess.run(
         [
             ffmpeg, "-v", "quiet", "-y", "-i", asset_path,
-            "-vf", "crop=1:1:0:0", "-frames:v", "1",
+            "-frames:v", "1",
             "-f", "rawvideo", "-pix_fmt", "rgba", "-",
         ],
         capture_output=True,
-        timeout=20,
+        timeout=30,
         stdin=subprocess.DEVNULL,
     )
     if px.returncode != 0 or len(px.stdout) < 4:
-        raise OverlayAlphaError(f"Could not sample top-left pixel of overlay '{asset_path}'.")
+        raise OverlayAlphaError(f"Could not decode RGBA frame from overlay '{asset_path}'.")
+
+    alphas = px.stdout[3::4]
+    total_pixels = len(alphas)
+    transparent_pixels = alphas.count(0)
+    opaque_pixels = total_pixels - transparent_pixels
+    transparent_pct = round((transparent_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0
+    opaque_pct = round((opaque_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0
 
     r, g, b, a = px.stdout[0], px.stdout[1], px.stdout[2], px.stdout[3]
     if a != 0:
         raise OverlayAlphaError(
             f"Rendered overlay '{asset_path}' is not transparent at top-left pixel (0,0): rgba=({r},{g},{b},{a})."
+        )
+    if transparent_pixels == 0:
+        raise OverlayAlphaError(
+            f"Rendered overlay '{asset_path}' has 0 transparent pixels out of {total_pixels}."
+        )
+    if opaque_pixels == 0:
+        raise OverlayAlphaError(
+            f"Rendered overlay '{asset_path}' is completely empty (0 opaque pixels out of {total_pixels})."
         )
 
     dur = 0.0
@@ -138,6 +153,13 @@ def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
         "codec": info.get("codec_name", ""),
         "duration_sec": round(dur, 4),
         "top_left_rgba": [r, g, b, a],
+        "alpha_stats": {
+            "total_pixels": total_pixels,
+            "transparent_pixels": transparent_pixels,
+            "opaque_pixels": opaque_pixels,
+            "transparent_pct": transparent_pct,
+            "opaque_pct": opaque_pct,
+        },
     }
 
 
@@ -283,6 +305,7 @@ def render_overlay(
             "duration_sec": alpha_info["duration_sec"] or round(dur, 4),
             "pix_fmt": alpha_info["pix_fmt"],
             "alpha_verified": True,
+            "alpha_stats": alpha_info["alpha_stats"],
             "size_bytes": os.path.getsize(out_abs),
         }
     finally:
