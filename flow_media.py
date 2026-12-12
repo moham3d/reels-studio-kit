@@ -19,6 +19,7 @@ import urllib.request
 from typing import Optional, Tuple
 
 import job_queue
+import plate_prompt
 
 logger = logging.getLogger("reels-studio.flow")
 
@@ -242,6 +243,12 @@ UNIFIED_STYLE_SUFFIX = (
 
 def apply_unified_visual_style(prompt: str) -> str:
     """Enforce the strict unified pen-and-ink parchment/watercolor visual identity on every Flow prompt."""
+    obj = plate_prompt.parse_plate_prompt(prompt)
+    if obj is not None:
+        if not str(obj.get("style") or "").strip():
+            obj = dict(obj)
+            obj["style"] = UNIFIED_STYLE_SUFFIX
+        return json.dumps(obj, ensure_ascii=False, indent=2)
     base = str(prompt or "").strip()
     if not base:
         return base
@@ -346,11 +353,17 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
                         .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
                         .map(i => i.src)"""
                 )
-                for s in srcs:
-                    if s not in existing_srcs:
-                        target_src = s
-                        break
-                if target_src:
+                new_srcs = [s for s in srcs if s not in existing_srcs]
+                if new_srcs:
+                    # Wait briefly for any sibling variation from the same batch, then pick the newest
+                    await asyncio.sleep(0.8)
+                    srcs2 = await page.evaluate(
+                        """() => Array.from(document.querySelectorAll('img'))
+                            .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
+                            .map(i => i.src)"""
+                    )
+                    new_srcs2 = [s for s in srcs2 if s not in existing_srcs]
+                    target_src = (new_srcs2 or new_srcs)[-1]
                     break
 
             if not target_src:
@@ -733,7 +746,10 @@ async def generate_flow_scenes(
 
     for idx, scene in enumerate(scenes, start=1):
         scene_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene.get("scene_id") or f"scene_{idx:02d}")).strip("_") or f"scene_{idx:02d}"
-        prompt = str(scene.get("prompt") or "").strip()
+        raw_prompt = scene.get("prompt")
+        parsed_prompt = plate_prompt.parse_plate_prompt(raw_prompt)
+        prompt = plate_prompt.serialize_plate_prompt(raw_prompt)
+        stored_prompt = parsed_prompt if parsed_prompt is not None else prompt
         if not prompt:
             raise ValueError(f"Scene '{scene_id}' is missing a prompt.")
         placement = str(scene.get("placement") or "center").strip().lower()
@@ -747,7 +763,7 @@ async def generate_flow_scenes(
             if os.path.isfile(existing_abs) and os.path.getsize(existing_abs) > 0:
                 results.append({
                     "scene_id": scene_id,
-                    "prompt": prompt,
+                    "prompt": stored_prompt,
                     "media_type": "image",
                     "duration_sec": dur,
                     "model": str(scene.get("model") or "google-flow-image"),
@@ -764,7 +780,7 @@ async def generate_flow_scenes(
             await generate_flow_image(prompt, out_path, aspect_ratio=aspect_ratio)
             item: dict = {
                 "scene_id": scene_id,
-                "prompt": prompt,
+                "prompt": stored_prompt,
                 "media_type": "image",
                 "duration_sec": dur,
                 "model": str(scene.get("model") or "google-flow-image"),
@@ -780,7 +796,7 @@ async def generate_flow_scenes(
             await generate_flow_video(prompt, out_path, aspect_ratio=aspect_ratio, duration_sec=video_dur)
             results.append({
                 "scene_id": scene_id,
-                "prompt": prompt,
+                "prompt": stored_prompt,
                 "media_type": "video",
                 "duration_sec": round(video_dur, 2),
                 "model": str(scene.get("model") or "google-flow-video"),
@@ -790,4 +806,8 @@ async def generate_flow_scenes(
                 "size_bytes": os.path.getsize(out_path),
             })
 
+    if len(results) != len(scenes):
+        raise FlowGenerationError(
+            f"Scene count mismatch: requested {len(scenes)} scene(s), generated {len(results)}."
+        )
     return results

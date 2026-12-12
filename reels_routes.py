@@ -1614,6 +1614,7 @@ async def api_system_manifest():
             "get_reel": "GET /reels/api/{reel_id}",
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
+            "upload_scene_image": "POST /reels/api/{reel_id}/scenes/{scene_id}/image (multipart file -> scenes/{scene_id} + work/brolls/{scene_id}, records source dimensions)",
             "get_file": "GET /reels/files/{reel_id}/{file_name}",
             "list_reel_files": "GET /reels/api/{reel_id}/files (lists reel_files and viedit work_files with broll_asset paths and sizes)",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
@@ -1893,6 +1894,16 @@ def _validate_prompt_version(meta: Dict[str, Any], prompt_version: Any) -> int:
     return current_ver
 
 
+ALLOWED_PUT_FIELDS = {
+    "title", "category", "description", "hashtags", "status",
+    "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
+    "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+    "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
+    "art_style", "caption_style", "audience_tone", "bg_prompt",
+    "format", "background_source", "script_text", "thumb_prompt_text", "prompt_version",
+}
+
+
 @router.put("/reels/api/{reel_id}")
 async def api_update_reel(reel_id: str, request: Request):
     slug = _sanitize_reel_id(reel_id)
@@ -1905,6 +1916,19 @@ async def api_update_reel(reel_id: str, request: Request):
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError("Request body must be a JSON object")
+
+        unknown = sorted(set(body.keys()) - ALLOWED_PUT_FIELDS)
+        if unknown:
+            return Response(
+                content=json.dumps({
+                    "error": f"Unknown field(s): {', '.join(unknown)}",
+                    "unknown_fields": unknown,
+                    "allowed_fields": sorted(ALLOWED_PUT_FIELDS),
+                    "prompt_version": int(meta.get("prompt_version") or 1),
+                }),
+                status_code=400,
+                media_type="application/json",
+            )
 
         for key in (
             "title", "category", "description", "hashtags", "status",
@@ -2223,6 +2247,88 @@ async def api_upload_reel_asset(
     return {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
 
 
+def _probe_image_meta(path: str) -> Dict[str, Any]:
+    ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+    out: Dict[str, Any] = {"source_width": None, "source_height": None, "source_codec": None}
+    try:
+        pr = subprocess.run(
+            [ffprobe_bin, "-v", "quiet", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height,codec_name", "-of", "json", path],
+            capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+        )
+        info = json.loads(pr.stdout or "{}")
+        streams = info.get("streams") or []
+        if streams:
+            out["source_width"] = streams[0].get("width")
+            out["source_height"] = streams[0].get("height")
+            out["source_codec"] = streams[0].get("codec_name")
+    except Exception:
+        pass
+    return out
+
+
+@router.post("/reels/api/{reel_id}/scenes/{scene_id}/image")
+async def api_upload_scene_image(
+    reel_id: str,
+    scene_id: str,
+    file: UploadFile = File(...),
+):
+    """Install a supplied image into scenes/{scene_id} and work/brolls/{scene_id} without silent upscaling."""
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "")).strip("_")
+    if not safe_scene:
+        return Response(content='{"error":"Invalid scene_id"}', status_code=400, media_type="application/json")
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in IMAGE_EXTS:
+        return Response(content='{"error":"Invalid image type (expected jpg, jpeg, png, webp)"}', status_code=400, media_type="application/json")
+
+    scenes_dir = os.path.join(rdir, "scenes")
+    os.makedirs(scenes_dir, exist_ok=True)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+
+    scene_dest = os.path.join(scenes_dir, f"{safe_scene}{ext}")
+    broll_dest = os.path.join(brolls_dir, f"{safe_scene}{ext}")
+    await _save_upload_file(file, scene_dest)
+    shutil.copy2(scene_dest, broll_dest)
+
+    img_meta = await asyncio.to_thread(_probe_image_meta, scene_dest)
+    size_bytes = os.path.getsize(scene_dest)
+
+    manifest_path = os.path.join(rdir, "scenes_manifest.json")
+    manifest: Dict[str, Any] = {}
+    if os.path.isfile(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                manifest = json.load(mf)
+        except Exception:
+            manifest = {}
+    assets_map = manifest.get("available_scene_assets") if isinstance(manifest.get("available_scene_assets"), dict) else {}
+    assets_map[safe_scene] = {
+        "scene_id": safe_scene,
+        "asset": f"brolls/{safe_scene}{ext}",
+        "path": f"viedit/work/brolls/{safe_scene}{ext}",
+        "reel_path": f"scenes/{safe_scene}{ext}",
+        "size_bytes": size_bytes,
+        **img_meta,
+        "uploaded_at": _now_iso(),
+    }
+    manifest["available_scene_assets"] = assets_map
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        json.dump(manifest, mf, ensure_ascii=False, indent=2)
+
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        **assets_map[safe_scene],
+    }
+
+
 @router.delete("/reels/api/{reel_id}")
 async def api_delete_reel(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -2416,6 +2522,7 @@ def _execute_reel_reset_sync(slug: str, keep_list: List[str], archive: bool = Tr
             "reel_entries": plan_info["removed_reel_entries"],
             "viedit_entries": plan_info["removed_viedit_entries"],
             "meta_fields": plan_info["removed_meta_fields"],
+            "cleared_prompts": (["thumb_prompt.txt"] if "thumb_prompt" not in keep_list else []) + ["post_prompt"],
         },
         "kept": {
             "files": plan_info["kept_files"],
@@ -3693,8 +3800,21 @@ async def _enqueue_scenes_generation(
     aligned_scenes = []
     for s in scenes:
         sc = dict(s)
-        p, _ = _align_prompt_aspect(str(sc.get("prompt") or ""), aspect)
-        sc["prompt"] = p
+        raw_p = sc.get("prompt")
+        if isinstance(raw_p, dict):
+            sc["prompt"] = raw_p
+        else:
+            p_str = str(raw_p or "").strip()
+            if p_str.startswith("{"):
+                try:
+                    parsed = json.loads(p_str)
+                    sc["prompt"] = parsed if isinstance(parsed, dict) else p_str
+                except Exception:
+                    p, _ = _align_prompt_aspect(p_str, aspect)
+                    sc["prompt"] = p
+            else:
+                p, _ = _align_prompt_aspect(p_str, aspect)
+                sc["prompt"] = p
         resolved_type, resolved_dur = flow_media.resolve_scene_media_type(sc, default_media_type=fallback_type)
         sc["media_type"] = resolved_type
         if resolved_dur is not None:

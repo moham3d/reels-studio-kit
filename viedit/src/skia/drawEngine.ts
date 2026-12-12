@@ -6,12 +6,13 @@ import type { BrandKit } from "./brandKit.js";
 import {
   applyEasing,
   clamp01,
-  drawGlassCard,
   drawKicker,
   drawRoundedRect,
   drawWrappedBlock,
   easeOutBack,
   easeOutCubic,
+  getScaledBands,
+  PLATE_BANDS,
   type SkiaEasing,
 } from "./layout.js";
 
@@ -69,19 +70,18 @@ export function resolvePlacementBox(
   if (placement === "fullscreen") {
     return { x: 0, y: 0, w: brand.width, h: brand.height };
   }
-  const w = brand.width - brand.safeZone.side * 2;
-  const x = brand.safeZone.side;
-  const clampedH = Math.max(220, Math.min(brand.height - brand.safeZone.top - 220, height));
+  const bands = getScaledBands(brand.width, brand.height);
+  const w = Math.min(bands.maxLineWidth, brand.width - brand.safeZone.side * 2);
+  const x = Math.round((brand.width - w) / 2);
+  const artHeight = Math.max(220, bands.art.yMax - bands.art.yMin);
+  const clampedH = Math.max(220, Math.min(artHeight, height));
   let y: number;
   if (placement === "top") {
-    y = Math.max(brand.safeZone.top, Math.round(brand.height * 0.08));
+    y = bands.art.yMin;
   } else if (placement === "bottom") {
-    y = Math.max(
-      brand.safeZone.top,
-      brand.height - brand.caption.bottomOffset - clampedH - 110
-    );
+    y = Math.max(bands.art.yMin, bands.art.yMax - clampedH);
   } else {
-    y = Math.max(brand.safeZone.top, Math.round((brand.height - clampedH) * 0.44));
+    y = Math.max(bands.art.yMin, Math.round(bands.art.yMin + (artHeight - clampedH) / 2));
   }
   return { x, y, w, h: clampedH };
 }
@@ -729,7 +729,10 @@ function renderCommand(
       const x = map.x(num(cmd.x, 500));
       const y = map.y(num(cmd.y, 500));
       const size = Math.max(16, Math.round(map.s(num(cmd.size, 42))));
-      const maxWidth = cmd.maxWidth ? map.sx(num(cmd.maxWidth)) : map.box.w * 0.88;
+      const maxWidth = Math.min(
+        PLATE_BANDS.maxLineWidth,
+        cmd.maxWidth ? map.sx(num(cmd.maxWidth)) : map.box.w * 0.88
+      );
       const color = resolveColorToken(cmd.color ?? cmd.fill, palette, brand, palette.ink)!;
       drawWrappedBlock(
         ctx,
@@ -760,14 +763,8 @@ function renderCommand(
       const x = map.x(num(cmd.x, 500));
       const y = map.y(num(cmd.y, 500));
       const fontSize = Math.max(18, Math.round(map.s(num(cmd.size, 28))));
-      const padX = fontSize * 1.1;
-      const pillW = Math.max(fontSize * 3.5, text.length * fontSize * 0.62 + padX * 2);
-      const pillH = fontSize * 1.9;
-      const pillFill = resolveColorToken(cmd.fill, palette, brand, `${palette.accent}28`);
-      const pillStroke = resolveColorToken(cmd.stroke, palette, brand, palette.accent);
       const txtCol = resolveColorToken(cmd.textColor ?? cmd.color, palette, brand, palette.ink)!;
-      fillRoundedRect(ctx, x - pillW / 2, y - pillH / 2, pillW, pillH, pillH / 2, pillFill, pillStroke, 2);
-      drawWrappedBlock(ctx, text, x, y - fontSize * 0.55, pillW - 20, fontSize, fontFamily, txtCol, 1.1);
+      drawWrappedBlock(ctx, text, x, y - fontSize * 0.55, PLATE_BANDS.maxLineWidth, fontSize, fontFamily, txtCol, 1.1);
       break;
     }
 
@@ -807,24 +804,16 @@ export function canvasDraw(c: SnippetDrawContext): void {
   const { ctx, props, brand, palette } = c;
   const placement = c.placement ?? (props.fullscreen === true ? "fullscreen" : "center");
   const fullscreen = placement === "fullscreen" || props.fullscreen === true;
-  const isTransparent = c.transparent === true || props.transparent === true || palette.paper === "transparent";
-  const showCard = fullscreen ? false : props.showCard !== false && !isTransparent;
   const coordSpace = typeof props.coordSpace === "string" ? props.coordSpace : "normalized";
 
   let box: { x: number; y: number; w: number; h: number };
-  if (fullscreen) {
+  if (fullscreen || coordSpace === "pixel") {
     box = { x: 0, y: 0, w: brand.width, h: brand.height };
   } else {
     const h = Math.max(360, Math.min(brand.height * 0.72, num(props.cardHeight, 620)));
     const placed = resolvePlacementBox(brand, h, placement);
     const { x, y, w } = placed;
-    if (showCard) {
-      drawGlassCard(ctx, x, y, w, placed.h, brand, {
-        glowColor: brand.colors.glowPrimary,
-        bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
-        borderColor: `${palette.accent}66`,
-      });
-    }
+    // Never draw a card/box/rectangle behind skia-canvas-draw.
     let topOffset = 36;
     if (typeof props.kicker === "string" && props.kicker.trim()) {
       drawKicker(ctx, props.kicker.trim(), x + w / 2, y + topOffset, brand);
