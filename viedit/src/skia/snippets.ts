@@ -26,6 +26,7 @@ import {
   easeOutCubic,
   easeOutExpo,
   isRtlText,
+  skiaFont,
 } from "./layout.js";
 import { SUPPORTED_SNIPPET_IDS } from "./supportedSnippets.js";
 
@@ -45,21 +46,9 @@ function str(v: unknown, fallback = ""): string {
 }
 
 function drawStageCard(c: SnippetDrawContext, height: number): { x: number; y: number; w: number; h: number } {
-  const { ctx, brand, palette, props } = c;
-  const box = resolvePlacementBox(brand, height, c.placement ?? "center");
-  const isTransparent =
-    c.transparent === true ||
-    props.transparent === true ||
-    props.showCard === false ||
-    palette.paper === "transparent";
-  if (!isTransparent) {
-    drawGlassCard(ctx, box.x, box.y, box.w, box.h, brand, {
-      glowColor: brand.colors.glowPrimary,
-      bgColor: /^#[0-9a-f]{6}$/i.test(palette.paper) ? `${palette.paper}E6` : "rgba(8, 22, 38, 0.82)",
-      borderColor: `${palette.accent}66`,
-    });
-  }
-  return box;
+  const { brand } = c;
+  // Never draw a card/box/rectangle behind text or snippet layers.
+  return resolvePlacementBox(brand, height, c.placement ?? "center");
 }
 
 function drawArcSegments(
@@ -99,7 +88,7 @@ const donutChart: SnippetRenderer = (c) => {
   const top = Math.round(values[0]);
   ctx.save();
   ctx.fillStyle = c.palette.ink;
-  ctx.font = `700 92px ${c.fontFamily}, sans-serif`;
+  ctx.font = skiaFont(92, 400);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = "ltr";
@@ -138,7 +127,7 @@ const barChart: SnippetRenderer = (c) => {
     ctx.fill();
     if (labels[i]) {
       ctx.save();
-      ctx.font = `600 26px ${c.fontFamily}, sans-serif`;
+      ctx.font = skiaFont(26, 400);
       ctx.fillStyle = c.palette.muted;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -175,7 +164,7 @@ const comparisonChart: SnippetRenderer = (c) => {
     ctx.fillStyle = row.color;
     ctx.fill();
     ctx.save();
-    ctx.font = `700 30px ${c.fontFamily}, sans-serif`;
+    ctx.font = skiaFont(30, 400);
     ctx.fillStyle = c.palette.ink;
     ctx.direction = isRtlText(row.label) ? "rtl" : "ltr";
     ctx.textAlign = ctx.direction === "rtl" ? "right" : "left";
@@ -214,7 +203,7 @@ const statCounter: SnippetRenderer = (c) => {
   const title = str(c.props.title ?? c.props.label);
   if (title) drawWrappedBlock(ctx, title, brand.width / 2, card.y + 44, card.w - 80, 38, c.fontFamily, c.palette.muted, 1.2);
   ctx.save();
-  ctx.font = `700 132px ${c.fontFamily}, sans-serif`;
+  ctx.font = skiaFont(132, 400);
   ctx.fillStyle = c.palette.accent;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -248,7 +237,7 @@ const stepsList: SnippetRenderer = (c) => {
     ctx.arc(card.x + card.w - 76, ry + 38, 14, 0, Math.PI * 2);
     ctx.fillStyle = c.palette.accent;
     ctx.fill();
-    ctx.font = `700 32px ${c.fontFamily}, sans-serif`;
+    ctx.font = skiaFont(32, 400);
     ctx.fillStyle = c.palette.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -295,7 +284,7 @@ const timeline: SnippetRenderer = (c) => {
     ctx.arc(lineX + 2, y, 16, 0, Math.PI * 2);
     ctx.fillStyle = c.palette.accent;
     ctx.fill();
-    ctx.font = `700 32px ${c.fontFamily}, sans-serif`;
+    ctx.font = skiaFont(32, 400);
     ctx.fillStyle = c.palette.ink;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
@@ -311,10 +300,6 @@ const ctaCard: SnippetRenderer = (c) => {
   const p = easeOutCubic(c.localT / 0.5);
   ctx.save();
   ctx.globalAlpha *= p;
-  drawGlassCard(ctx, brand.safeZone.side, brand.height * 0.34, brand.width - brand.safeZone.side * 2, 360, brand, {
-    glowColor: brand.colors.glowPrimary,
-    bgColor: "rgba(8, 22, 38, 0.85)",
-  });
   drawKicker(ctx, brand.channelHandle, cx, brand.height * 0.34 + 60, brand);
   drawWrappedBlock(
     ctx,
@@ -573,7 +558,6 @@ function iconGrid(c: SnippetDrawContext): void {
 
     ctx.save();
     ctx.globalAlpha = p;
-    drawGlassCard(ctx, cx, cy, cellW, cellH, brand, { radius: 20 });
 
     const iconKey = iconNames[idx] || defaultIcons[idx % defaultIcons.length];
     drawLucideIcon(ctx, iconKey, cx + cellW / 2, cy + 48, 44, palette.accent, 2);
@@ -855,7 +839,7 @@ function gaugeMeter(c: SnippetDrawContext): void {
   ctx.fill();
 
   ctx.fillStyle = palette.ink;
-  ctx.font = `800 76px "${c.fontFamily}", sans-serif`;
+  ctx.font = skiaFont(76, 400);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(`${Math.round(value * countP)}${suffix}`, cx, cy + 64);
@@ -954,19 +938,19 @@ function barRace(c: SnippetDrawContext): void {
     ctx.globalAlpha = alpha;
     fillRoundedRect(ctx, box.x + 36, y + 6, 46, 46, 23, col);
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = `800 26px "${c.fontFamily}", sans-serif`;
+    ctx.font = skiaFont(26, 400);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(`#${i + 1}`, box.x + 59, y + 29);
 
     ctx.fillStyle = palette.ink;
-    ctx.font = `700 28px "${c.fontFamily}", sans-serif`;
+    ctx.font = skiaFont(28, 400);
     ctx.textAlign = isRtlText(label) ? "right" : "left";
     ctx.textBaseline = "top";
     ctx.fillText(label, isRtlText(label) ? box.x + 98 + barMaxW : box.x + 98, y);
     fillRoundedRect(ctx, box.x + 98, y + 38, w, 24, 12, col);
     ctx.fillStyle = palette.ink;
-    ctx.font = `700 24px "${c.fontFamily}", sans-serif`;
+    ctx.font = skiaFont(24, 400);
     ctx.textAlign = "left";
     ctx.fillText(`${Math.round(values[i] * alpha)}`, box.x + 110 + w, y + 50);
     ctx.restore();

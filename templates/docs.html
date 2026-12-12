@@ -196,7 +196,7 @@
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/catalog/custom</code></td><td data-label="Purpose">List all custom agent-registered <code>skia-canvas-draw</code> presets from <code>data/custom_snippets.json</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--post">POST</span></td><td data-label="Endpoint"><code>/reels/api/catalog/custom</code></td><td data-label="Purpose">Register or update a custom reusable <code>skia-canvas-draw</code> preset (persisted to <code>data/custom_snippets.json</code> with auto PNG preview).</td></tr>
                 <tr><td data-label="Method"><span class="method method--delete">DELETE</span></td><td data-label="Endpoint"><code>/reels/api/catalog/custom/{id}</code></td><td data-label="Purpose">Delete a custom agent-registered snippet from the catalog.</td></tr>
-                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/templates</code></td><td data-label="Purpose">Strict visual profiles (<code>flow-images</code>, <code>flow-videos</code>), Pop Caption presets (<code>lalezar_pop</code>, <code>playpen_pop</code>, <code>ibm_plex_pop</code>), &amp; cover templates.</td></tr>
+                <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/templates</code></td><td data-label="Purpose">Strict visual profiles (<code>flow-images</code>, <code>flow-videos</code>), Pop Caption presets (<code>lalezar_pop</code>), &amp; cover templates.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/capabilities</code></td><td data-label="Purpose">Templates, fonts, BGM, motion snippets, SFX, edit-plan schema guide, and <code>visual_aspect_policy</code> for <code>reel</code> vs <code>long</code>.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/system</code></td><td data-label="Purpose">Machine-readable manifest: endpoints, presets, formats, platforms, audio and cover protocols.</td></tr>
                 <tr><td data-label="Method"><span class="method method--get">GET</span></td><td data-label="Endpoint"><code>/reels/api/bgm</code></td><td data-label="Purpose">List background tracks with names, sizes, and public URLs.</td></tr>
@@ -353,7 +353,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 
         <div class="endpoint-group">
           <h3>Caption &amp; cover templates</h3>
-          <p><code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code> return the 2 strict visual profiles (<code>flow-images</code> and <code>flow-videos</code>), Pop Caption templates (<code>lalezar_pop</code>, <code>playpen_pop</code>, <code>ibm_plex_pop</code> — highlighting spoken words), and <code>cover_prompt_templates</code>.</p>
+          <p><code>GET /reels/api/templates</code> and <code>GET /reels/api/capabilities</code> return the 2 strict visual profiles (<code>flow-images</code> and <code>flow-videos</code>), Pop Caption templates (<code>lalezar_pop</code> — highlighting spoken words), and <code>cover_prompt_templates</code>.</p>
         </div>
 
         <div class="endpoint-group">

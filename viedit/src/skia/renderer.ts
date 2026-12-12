@@ -12,8 +12,10 @@ import { loadBrandKit, type BrandKit } from "./brandKit.js";
 import { drawVisualEffects } from "./effects.js";
 import {
   drawBackground,
+  drawBandScrims,
   drawCaptions,
   drawProgressBar,
+  drawTitle,
   registerBundledSkiaFonts,
   resolveSkiaFontFamily,
 } from "./layout.js";
@@ -218,8 +220,8 @@ export async function renderSkiaProject(
   const unverified: string[] = [];
 
   const videoEncArgs = gpu.hasNvenc
-    ? ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]
-    : ["-c:v", "libx264", "-preset", "medium", "-crf", "19"];
+    ? ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0"]
+    : ["-c:v", "libx264", "-preset", "medium", "-crf", "17"];
 
   const ffArgs: string[] = [
     "-y",
@@ -327,13 +329,10 @@ export async function renderSkiaProject(
         const vidBuf = await bgVid.nextFrame();
         if (vidBuf) {
           ctx.putImageData(new ImageData(new Uint8ClampedArray(vidBuf), w, h), 0, 0);
-          // Dark scrim for caption & overlay legibility
-          const scrim = ctx.createLinearGradient(0, 0, 0, h);
-          scrim.addColorStop(0, "rgba(2, 6, 13, 0.55)");
-          scrim.addColorStop(0.5, "rgba(2, 6, 13, 0.15)");
-          scrim.addColorStop(1, "rgba(2, 6, 13, 0.80)");
-          ctx.fillStyle = scrim;
-          ctx.fillRect(0, 0, w, h);
+          drawBandScrims(ctx, w, h, {
+            title: Boolean(plan.title),
+            caption: plan.captions.length > 0,
+          });
         } else {
           drawBackground(ctx, w, h, t, brand, undefined, plan.backgroundColor);
         }
@@ -351,7 +350,11 @@ export async function renderSkiaProject(
                 durationSec: activeBroll.endSec - activeBroll.startSec,
               }
             : undefined,
-          plan.backgroundColor
+          plan.backgroundColor,
+          {
+            title: Boolean(plan.title),
+            caption: plan.captions.length > 0,
+          }
         );
       }
 
@@ -390,6 +393,7 @@ export async function renderSkiaProject(
         }
       }
 
+      drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
       drawCaptions(ctx, t, plan.captions, w, h, brand, {
         style: plan.captionStyle,
         fontFamily: captionFontFamily,

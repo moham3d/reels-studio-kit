@@ -13,6 +13,7 @@ import asyncio
 import base64
 import binascii
 import copy
+import difflib
 import json
 import mimetypes
 import os
@@ -181,6 +182,25 @@ def _normalize_format(val: Any) -> str:
 
 def _normalize_background_source(val: Any) -> str:
     return "flow" if str(val or "").strip().lower() == "flow" else "default"
+
+
+VALID_PROFILE_TEMPLATE_IDS = ("flow-images", "flow-videos")
+
+
+def _normalize_template_id(val: Any) -> str:
+    """Fall back to the default strict profile when metadata is missing/stale."""
+    v = str(val or "").strip()
+    return v if v in VALID_PROFILE_TEMPLATE_IDS else "flow-images"
+
+
+def _normalize_caption_style(val: Any) -> str:
+    """Keep only presets that exist in CAPTION_FONT_VARIANTS ('none' = no captions)."""
+    v = str(val or "").strip()
+    if not v:
+        return "lalezar_pop"
+    if v == "none":
+        return "none"
+    return v if any(t.get("id") == v for t in CAPTION_FONT_VARIANTS) else "lalezar_pop"
 
 
 def _derived_aspect(fmt: str) -> str:
@@ -499,7 +519,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "scheduled_at": meta.get("scheduled_at", ""),
         "views": meta.get("views", 0),
         "youtube_views": meta.get("youtube_views", 0),
-        "template_id": meta.get("template_id", ""),
+        "template_id": _normalize_template_id(meta.get("template_id")),
         "bgm_track": meta.get("bgm_track", ""),
         "bgm_offset_sec": meta.get("bgm_offset_sec", "0"),
         "cover_mode": meta.get("cover_mode", "keep"),
@@ -511,7 +531,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "background_source": _normalize_background_source(meta.get("background_source")),
         "bg_prompt": meta.get("bg_prompt", ""),
         "art_style": meta.get("art_style", ""),
-        "caption_style": meta.get("caption_style", "cairo_bottom_pop"),
+        "caption_style": _normalize_caption_style(meta.get("caption_style")),
         "audience_tone": meta.get("audience_tone", "curious-documentary"),
         "format": fmt_norm,
         "aspect_ratio": _derived_aspect(fmt_norm),
@@ -773,7 +793,7 @@ async def api_create_reel(
     background_source: str = Form(""),
     bg_prompt: str = Form(""),
     art_style: str = Form(""),
-    caption_style: str = Form("cairo_bottom_pop"),
+    caption_style: str = Form("lalezar_pop"),
     audience_tone: str = Form("curious-documentary"),
     format: str = Form("reel"),
     template_id: str = Form(""),
@@ -1018,12 +1038,12 @@ TEMPLATES_CATALOG = [
     {
         "id": "flow-images",
         "name": "Flow-Images (Generated Images + Transparent Skia + Pop Captions)",
-        "desc": "Strict Profile 1: Generate any # of scene images via Google Flow with prompts tailored to leave clean negative space in the exact Skia placement zone, layer transparent Skia snippets on top in that exact placement, and burn Pop Captions (lalezar, playpen, or ibm-plex ONLY) highlighting spoken words.",
-        "tools": "Google Flow Images (CDP 9223) + ffmpeg Ken Burns + Transparent Skia Snippets + Pop Captions (lalezar | playpen | ibm-plex)",
+        "desc": "Strict Profile 1: Generate any # of scene images via Google Flow with prompts tailored to leave clean negative space in the exact Skia placement zone, layer transparent Skia snippets on top in that exact placement, and burn Pop Captions (lalezar ONLY) highlighting spoken words.",
+        "tools": "Google Flow Images (CDP 9223) + ffmpeg Ken Burns + Transparent Skia Snippets + Pop Captions (lalezar)",
         "visual_source": "google_flow_images_and_transparent_skia",
         "ken_burns": True,
-        "allowed_fonts": ["lalezar", "playpen", "ibm-plex"],
-        "allowed_caption_styles": ["lalezar_pop", "playpen_pop", "ibm_plex_pop", "none"],
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
         "skia_transparent_required": True,
         "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
         "placement_zones": {
@@ -1043,12 +1063,12 @@ TEMPLATES_CATALOG = [
         "overlays": [
             "brolls[] (any # of Flow-generated scene images animated via Ken Burns, covering speech)",
             "snippets[] (transparent: true mandatory, exact placement matching image prompt negative space)",
-            "captions[] (Pop Captions using lalezar, playpen, or ibm-plex ONLY, highlighting spoken words)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
         ],
         "caption_style": "lalezar_pop",
         "cover_family": "dramatic-period-poster",
-        "font_spec": "STRICT: lalezar, playpen, or ibm-plex ONLY (Pop Captions highlighting spoken words)",
-        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar / playpen / ibm-plex ONLY)",
+        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
         "motion_spec": "Ken Burns on Flow scene images + transparent Skia snippets in exact placement",
         "best_for": "Explainers, Science, History & Storytelling with bespoke AI art + precise transparent Skia overlays",
         "agent_recipe": (
@@ -1056,31 +1076,31 @@ TEMPLATES_CATALOG = [
             "2) Design N scenes with explicit Skia placement (top/center/bottom/fullscreen) -> "
             "3) Generate N scenes via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type resolved automatically; do NOT emit skia-canvas-draw text-rect cards over scenes with visual assets unless explicitCard=true) -> "
             "4) Layer optional transparent: true Skia data/diagram snippets[] (no text cards) -> "
-            "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
+            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
     },
     {
         "id": "flow-videos",
         "name": "Flow-Videos (3s-4s Generated Videos + Optional Transparent Skia + Pop Captions)",
-        "desc": "Strict Profile 2: Generate any # of 3s-4s scene videos via Google Flow based on the topic and agent scenes, burn Pop Captions (lalezar, playpen, or ibm-plex ONLY) highlighting spoken words, and layer transparent Skia snippets on top if needed.",
-        "tools": "Google Flow Videos 3s-4s (CDP 9223) + Optional Transparent Skia Snippets + Pop Captions (lalezar | playpen | ibm-plex)",
+        "desc": "Strict Profile 2: Generate any # of 3s-4s scene videos via Google Flow based on the topic and agent scenes, burn Pop Captions (lalezar ONLY) highlighting spoken words, and layer transparent Skia snippets on top if needed.",
+        "tools": "Google Flow Videos 3s-4s (CDP 9223) + Optional Transparent Skia Snippets + Pop Captions (lalezar)",
         "visual_source": "google_flow_videos_3_4s_and_optional_skia",
         "ken_burns": False,
         "clip_duration_range": [3.0, 4.0],
-        "allowed_fonts": ["lalezar", "playpen", "ibm-plex"],
-        "allowed_caption_styles": ["lalezar_pop", "playpen_pop", "ibm_plex_pop", "none"],
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
         "skia_transparent_required": True,
         "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
         "overlays": [
             "brolls[] (any # of 3s-4s Flow-generated videos covering speech)",
             "snippets[] (optional, transparent: true when layered on top of videos)",
-            "captions[] (Pop Captions using lalezar, playpen, or ibm-plex ONLY, highlighting spoken words)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
         ],
         "caption_style": "lalezar_pop",
         "cover_family": "dramatic-period-poster",
-        "font_spec": "STRICT: lalezar, playpen, or ibm-plex ONLY (Pop Captions highlighting spoken words)",
-        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar / playpen / ibm-plex ONLY)",
+        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
         "motion_spec": "3s-4s Flow AI video clips + optional transparent Skia snippets",
         "best_for": "Cinematic Storytelling, Dramatic History, Dynamic Motion Reels",
         "agent_recipe": (
@@ -1088,7 +1108,7 @@ TEMPLATES_CATALOG = [
             "2) Design N scenes (each 3s-4s) -> "
             "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type='video' or auto-resolved from motion/lens/liquid framing; do NOT emit skia-canvas-draw text-rect cards over scenes) -> "
             "4) Optionally layer transparent: true Skia data/diagram snippets[] on top if needed (no text cards) -> "
-            "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
+            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/cinematic-flow.png",
     },
@@ -1177,9 +1197,7 @@ SERVER_CAPABILITIES = {
         "1:1": {"width": 1080, "height": 1080, "use": "Square Social"},
     },
     "fonts": [
-        {"id": "lalezar", "family": "Lalezar", "best_for": "Pop Captions: heavy high-impact numbers & hooks"},
-        {"id": "playpen", "family": "Playpen Sans Arabic", "best_for": "Pop Captions: casual, friendly storytelling"},
-        {"id": "ibm-plex", "family": "IBM Plex Sans Arabic", "best_for": "Pop Captions: medical, technical & data explainers"},
+        {"id": "lalezar", "family": "Lalezar", "best_for": "All captions, titles, snippet labels (bundled face, no fallbacks)"},
     ],
     "caption_presets": ["word-pill"],
     "caption_animations": ["pop"],
@@ -1207,7 +1225,7 @@ SERVER_CAPABILITIES = {
         "theme": ["editorial", "dark", "custom"],
         "transparent": "boolean (true to overlay over brolls/video, false for full parchment/dark card)",
         "rtl": "boolean (default true)",
-        "font": "any of the 8 Arabic fonts (optional, inherits captionStyle.font)",
+        "font": "lalezar ONLY (bundled face, no fallbacks)",
         "custom_colors": ["bgColor", "accentColor", "inkColor"],
     },
     "sfx_bundled": ["paper-turn", "paper-rustle", "whoosh-in", "whoosh-out", "pop", "shimmer", "tick", "thump", "ding", "swoosh-soft"],
@@ -1238,13 +1256,13 @@ SERVER_CAPABILITIES = {
         "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing"],
     },
     "flow_media": {
-        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> cover_bg.jpg + thumb.jpg)",
-        "generate_post": "POST /reels/api/{reel_id}/generate-post (Google Flow over CDP 9223 -> post.jpg)",
+        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> thumb.jpg, prompt sent verbatim)",
+        "generate_post": "POST /reels/api/{reel_id}/generate-post (Google Flow over CDP 9223 -> post.jpg, prompt sent verbatim)",
     },
 }
 
 
-# Same word-pill/pop style with spoken-word highlighting; restricted strictly to lalezar, playpen, and ibm-plex.
+# Same word-pill/pop style with spoken-word highlighting; lalezar only (bundled font).
 POP_CAPTION_STYLE = {
     "preset": "word-pill",
     "animation": "pop",
@@ -1264,20 +1282,6 @@ CAPTION_FONT_VARIANTS = [
         "desc": "Pop Captions with Lalezar font highlighting spoken words in real time.",
         "best_for": "Hooks, high-impact facts, social (flow-images & flow-videos)",
         "captionStyle": {**POP_CAPTION_STYLE, "font": "lalezar"},
-    },
-    {
-        "id": "playpen_pop",
-        "name": "Playpen · Pop (Spoken Highlight)",
-        "desc": "Pop Captions with Playpen Sans Arabic font highlighting spoken words in real time.",
-        "best_for": "Friendly educational storytelling (flow-images & flow-videos)",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "playpen"},
-    },
-    {
-        "id": "ibm_plex_pop",
-        "name": "IBM Plex · Pop (Spoken Highlight)",
-        "desc": "Pop Captions with IBM Plex Sans Arabic font highlighting spoken words in real time.",
-        "best_for": "Science, data, medical explainers (flow-images & flow-videos)",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "ibm-plex"},
     },
 ]
 
@@ -1523,17 +1527,97 @@ def _save_prompt_settings(data: Dict[str, Any]) -> Dict[str, str]:
     return cur
 
 
+def _prompt_already_styled(text: str, prefix: str, threshold: float = 0.8) -> bool:
+    """True when *text* already carries *prefix*, or a near-identical variant of it.
+
+    Agents write prompts that restate the house card style with small wording
+    changes ("vintage tarot card" instead of "vintage card"); comparing only the
+    first 40 chars misses those and duplicates 300+ chars of style into Flow.
+    """
+    norm = lambda s: " ".join(str(s or "").lower().split())
+    t, p = norm(text), norm(prefix)
+    if not p:
+        return True
+    if p in t:
+        return True
+    head_len = min(200, len(p), len(t))
+    if head_len >= 60 and difflib.SequenceMatcher(None, t[:head_len], p[:head_len]).ratio() >= threshold:
+        return True
+    tail = p[-45:]
+    return bool(tail) and tail in t
+
+
+_FRAME_STYLE_HINTS = (
+    "tarot card",
+    "card illustration",
+    "thumbnail plate",
+    "decorative frame",
+    "border frame",
+    "inner frame",
+    "ornate frame",
+    "engraving",
+    "hand-inked",
+    "line art",
+    "lithograph",
+    "woodcut",
+    "etching",
+    "risograph",
+)
+
+
+def _prompt_self_described(text: str) -> bool:
+    """True when the saved prompt already specifies its own medium and framing.
+
+    Those prompts are hand-authored in the house style; prepending the style
+    prefix (or the ink suffix) adds a second, conflicting art direction.
+    """
+    lower = " ".join(str(text or "").lower().split())
+    if flow_media._declares_own_style(lower):
+        return True
+    return any(hint in lower for hint in _FRAME_STYLE_HINTS)
+
+
 def _apply_prompt_prefix(prompt: str, prefix: str, aspect: str) -> Tuple[str, bool]:
     """Prepend the configured style prefix to prompt for Flow generation without mutating saved prompt."""
     clean = str(prompt or "").strip()
     pref = str(prefix or "").strip()
     if pref and clean:
-        head = pref[:40].lower()
-        if not clean.lower().startswith(head):
+        if not _prompt_self_described(clean) and not _prompt_already_styled(clean, pref):
             clean = f"{pref} {clean}"
     elif pref and not clean:
         clean = pref
     return _align_prompt_aspect(clean, aspect)
+
+
+def _flow_prompt_payload(rdir: str, meta: Dict[str, Any], prompt_cfg: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """The exact prompt text Flow receives: the prompt file verbatim, nothing added."""
+    aspect = _derived_aspect(meta.get("format") or "reel")
+    payload: Dict[str, Any] = {}
+
+    def _entry(saved: str) -> Dict[str, Any]:
+        return {
+            "saved_prompt": saved,
+            "flow_prompt": saved,
+            "final_prompt": saved,
+            "prefix_applied": False,
+            "aspect_aligned": False,
+            "aspect": aspect,
+            "saved_chars": len(saved),
+            "flow_chars": len(saved),
+            "final_chars": len(saved),
+        }
+
+    thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
+    if thumb_prompt:
+        payload["cover"] = _entry(thumb_prompt)
+    post_prompt = str(meta.get("post_prompt") or "").strip()
+    if not post_prompt:
+        post_file = os.path.join(rdir, "post_prompt.txt")
+        if os.path.isfile(post_file):
+            post_prompt = _read_text_safe(post_file).strip()
+    if post_prompt:
+        payload["post"] = _entry(post_prompt)
+    return payload
 
 
 @router.get("/reels/api/settings/prompts")
@@ -3515,6 +3599,7 @@ async def api_render_reel(reel_id: str, request: Request):
     review_mode = "require"
     force = False
     auto_plan = True
+    dry_run = request.query_params.get("dry_run", "").strip().lower() in ("1", "true", "yes")
     try:
         body = await request.json()
         if isinstance(body, dict):
@@ -3523,8 +3608,18 @@ async def api_render_reel(reel_id: str, request: Request):
                 review_mode = requested
             force = bool(body.get("force", False))
             auto_plan = bool(body.get("auto_plan", True))
+            dry_run = dry_run or bool(body.get("dry_run", False))
     except Exception:
         pass
+    if dry_run:
+        slug = _sanitize_reel_id(reel_id)
+        if not os.path.isdir(_reel_dir(slug)):
+            return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+        return {
+            "reel_id": slug,
+            "dry_run": True,
+            "prompts": _flow_prompt_payload(_reel_dir(slug), _load_meta(slug), _load_prompt_settings()),
+        }
     return await _render_reel_impl(reel_id, review_mode, force, auto_plan=auto_plan)
 
 
@@ -3556,44 +3651,29 @@ async def api_render_all(reel_id: str, request: Request):
     queued_media: Dict[str, Any] = {}
 
     prompt_cfg = _load_prompt_settings()
-    thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
-    if thumb_prompt:
+    payload = _flow_prompt_payload(rdir, meta)
+    cover_entry = payload.get("cover") or {}
+    post_entry = payload.get("post") or {}
+    if cover_entry:
         aspect = _derived_aspect(meta.get("format") or "reel")
-        flow_thumb_prompt, thumb_prompt_aligned = _apply_prompt_prefix(
-            thumb_prompt, prompt_cfg["thumb_prompt_prefix"], aspect
-        )
-        h1 = str(meta.get("hook_line1") or "").strip()
-        h2 = str(meta.get("hook_line2") or "").strip()
+        thumb_prompt = str(cover_entry["flow_prompt"])
 
         async def _run_cov(job: dict) -> str:
-            res = await flow_media.generate_reel_cover(
-                rdir=rdir, prompt=flow_thumb_prompt, aspect_ratio=aspect,
-                hook_line1=h1, hook_line2=h2, apply_hooks=True,
-            )
-            note = f" (prompt aligned to {aspect})" if thumb_prompt_aligned else ""
-            return f"Cover saved ({res.get('size_bytes', 0)} bytes){note}"
+            res = await flow_media.generate_reel_cover(rdir=rdir, prompt=thumb_prompt, aspect_ratio=aspect)
+            return f"Thumb saved ({res.get('size_bytes', 0)} bytes)"
 
         queued_media["cover"] = job_queue.queue.enqueue(
             lane="flow", job_type="cover", reel_id=slug,
             title=meta.get("title") or slug, runner=_run_cov,
         )["job"]
 
-    post_prompt = str(meta.get("post_prompt") or "").strip()
-    if post_prompt:
+    if post_entry:
         p_aspect = _derived_aspect(meta.get("format") or "reel")
-        flow_post_prompt, post_prompt_aligned = _apply_prompt_prefix(
-            post_prompt, prompt_cfg["post_prompt_prefix"], p_aspect
-        )
-        ph1 = str(meta.get("hook_line1") or "").strip()
-        ph2 = str(meta.get("hook_line2") or "").strip()
+        post_prompt = str(post_entry["flow_prompt"])
 
         async def _run_pst(job: dict) -> str:
-            res = await flow_media.generate_reel_post(
-                rdir=rdir, prompt=flow_post_prompt, aspect_ratio=p_aspect,
-                hook_line1=ph1, hook_line2=ph2, apply_hooks=True,
-            )
-            note = f" (prompt aligned to {p_aspect})" if post_prompt_aligned else ""
-            return f"Post saved ({res.get('size_bytes', 0)} bytes){note}"
+            res = await flow_media.generate_reel_post(rdir=rdir, prompt=post_prompt, aspect_ratio=p_aspect)
+            return f"Post saved ({res.get('size_bytes', 0)} bytes)"
 
         queued_media["post"] = job_queue.queue.enqueue(
             lane="flow", job_type="post", reel_id=slug,
@@ -3655,20 +3735,10 @@ async def _enqueue_cover_generation(
     if prompt and str(prompt).strip():
         with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as tf:
             tf.write(raw_prompt)
-    prompt_cfg = _load_prompt_settings()
-    flow_prompt, prompt_rewritten = _apply_prompt_prefix(
-        raw_prompt, prompt_cfg["thumb_prompt_prefix"], aspect
-    )
-    hook1 = str(hook_line1 if hook_line1 is not None else meta.get("hook_line1", "")).strip()
-    hook2 = str(hook_line2 if hook_line2 is not None else meta.get("hook_line2", "")).strip()
 
     async def _run_cover_job(job: dict) -> str:
-        res = await flow_media.generate_reel_cover(
-            rdir=rdir, prompt=flow_prompt, aspect_ratio=aspect,
-            hook_line1=hook1, hook_line2=hook2, apply_hooks=apply_hooks,
-        )
-        note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
-        return f"Cover saved ({res.get('size_bytes', 0)} bytes){note}"
+        res = await flow_media.generate_reel_cover(rdir=rdir, prompt=raw_prompt, aspect_ratio=aspect)
+        return f"Thumb saved ({res.get('size_bytes', 0)} bytes)"
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="cover", reel_id=slug,
@@ -3678,14 +3748,14 @@ async def _enqueue_cover_generation(
     if not wait:
         return {
             "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
-            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": prompt_rewritten,
+            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": False,
         }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Cover generation failed")
     return {
         "status": "ok", "job": done_job, "reel": _load_meta(slug),
-        "aspect": aspect, "prompt_aligned": prompt_rewritten,
+        "aspect": aspect, "prompt_aligned": False,
     }
 
 
@@ -3706,20 +3776,10 @@ async def _enqueue_post_generation(
     if prompt and str(prompt).strip():
         meta["post_prompt"] = raw_prompt
         _save_meta(slug, meta)
-    prompt_cfg = _load_prompt_settings()
-    flow_prompt, prompt_rewritten = _apply_prompt_prefix(
-        raw_prompt, prompt_cfg["post_prompt_prefix"], aspect
-    )
-    hook1 = str(meta.get("hook_line1") or "").strip()
-    hook2 = str(meta.get("hook_line2") or "").strip()
 
     async def _run_post_job(job: dict) -> str:
-        res = await flow_media.generate_reel_post(
-            rdir=rdir, prompt=flow_prompt, aspect_ratio=aspect,
-            hook_line1=hook1, hook_line2=hook2, apply_hooks=True,
-        )
-        note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
-        return f"Post image saved ({res.get('size_bytes', 0)} bytes){note}"
+        res = await flow_media.generate_reel_post(rdir=rdir, prompt=raw_prompt, aspect_ratio=aspect)
+        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="post", reel_id=slug,
@@ -3729,14 +3789,14 @@ async def _enqueue_post_generation(
     if not wait:
         return {
             "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
-            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": prompt_rewritten,
+            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": False,
         }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
     if done_job and done_job.get("status") == "error":
         raise RuntimeError(done_job.get("message") or "Post generation failed")
     return {
         "status": "ok", "job": done_job, "reel": _load_meta(slug),
-        "aspect": aspect, "prompt_aligned": prompt_rewritten,
+        "aspect": aspect, "prompt_aligned": False,
     }
 
 
@@ -4684,7 +4744,7 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
 MCP_TOOLS_SPEC = [
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar, playpen, ibm-plex), cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
+        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar), cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -4895,7 +4955,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "list_templates",
-        "description": "List strict visual profiles (flow-images, flow-videos), strict Pop Caption templates (lalezar_pop, playpen_pop, ibm_plex_pop), and cover_prompt_templates.",
+        "description": "List strict visual profiles (flow-images, flow-videos), strict Pop Caption templates (lalezar_pop), and cover_prompt_templates.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -5015,7 +5075,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "build_reel_plan",
-        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets for flow-images or flow-videos, using Pop Captions (lalezar, playpen, or ibm-plex ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
+        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets for flow-images or flow-videos, using Pop Captions (lalezar ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
         "inputSchema": {
             "type": "object",
             "properties": {

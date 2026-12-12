@@ -25,7 +25,19 @@ import { Canvas } from "skia-canvas";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
 import { PALETTES, resolveMotionTone, resolveSnippetPalette } from "../src/skia/drawEngine.js";
-import { applyEasing, drawCaptions, easeAnticipate, easeOutBack, easeOutElastic } from "../src/skia/layout.js";
+import {
+  applyEasing,
+  drawBandScrims,
+  drawCaptions,
+  drawTitle,
+  easeAnticipate,
+  easeOutBack,
+  easeOutElastic,
+  fitTextToWidth,
+  PLATE_BANDS,
+  registerBundledSkiaFonts,
+  resolveSkiaFontFamily,
+} from "../src/skia/layout.js";
 import { drawSkiaLayers, inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
 import { resolveSnippetRenderer } from "../src/skia/snippets.js";
 import { SUPPORTED_SNIPPET_IDS } from "../src/skia/supportedSnippets.js";
@@ -279,7 +291,7 @@ describe("Viedit core pipeline", () => {
         particles: "snow",
       },
       captionStyle: {
-        font: "cairo",
+        font: "lalezar",
         preset: "word-pill",
         animation: "karaoke-pill",
       },
@@ -601,7 +613,7 @@ describe("Viedit core pipeline", () => {
   it("renders Pop Captions with spoken-word highlighting for strict fonts", () => {
     const canvas = new Canvas(1080, 1920);
     const ctx = canvas.getContext("2d");
-    for (const font of ["lalezar", "playpen", "ibm-plex"] as const) {
+    for (const font of ["lalezar"] as const) {
       const painted = drawCaptions(
         ctx,
         1.2,
@@ -673,6 +685,141 @@ describe("Viedit core pipeline", () => {
     const raw = await canvas.toBuffer("raw");
     const bottomPixelAlpha = raw[(1400 * 1080 + 540) * 4 + 3];
     expect(bottomPixelAlpha).toBe(0);
+  });
+
+  it("enforces Lalezar-only bundled font, 940px fitting, band contracts, and zero boxes/cards", async () => {
+    registerBundledSkiaFonts();
+    expect(resolveSkiaFontFamily("system")).toBe("Lalezar");
+    expect(resolveSkiaFontFamily("cairo")).toBe("Lalezar");
+    expect(resolveSkiaFontFamily(undefined)).toBe("Lalezar");
+
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+
+    // 1) Long title is reduced to 1 line <= 940 px without cropping
+    const longTitle = "هذا عنوان عربي طويل جداً لاختبار تقليص الخط إلى سطر واحد داخل العرض المسموح";
+    const fittedTitle = fitTextToWidth(ctx, longTitle, {
+      maxWidth: PLATE_BANDS.maxLineWidth,
+      maxLines: 1,
+      startFontSize: 64,
+    });
+    expect(fittedTitle.lines).toHaveLength(1);
+    expect(ctx.measureText(fittedTitle.lines[0]).width).toBeLessThanOrEqual(940);
+
+    // 2) Long caption fits in <= 2 lines, each <= 940 px
+    const longCaption = "هذا نص تعليق طويل يختبر الالتفاف إلى سطرين بحد أقصى مع قياس العرض قبل الرسم";
+    const fittedCap = fitTextToWidth(ctx, longCaption, {
+      maxWidth: PLATE_BANDS.maxLineWidth,
+      maxLines: 2,
+      startFontSize: 62,
+    });
+    expect(fittedCap.lines.length).toBeLessThanOrEqual(2);
+    for (const ln of fittedCap.lines) {
+      expect(ctx.measureText(ln).width).toBeLessThanOrEqual(940);
+    }
+
+    // 3) Band scrims + title + captions leave art band (y=800, y=1490) and the
+    //    bottom margin (1800-1920) transparent; the caption band darkens toward its edge.
+    drawBandScrims(ctx, 1080, 1920, { title: true, caption: true });
+    expect(drawTitle(ctx, "عنوان الاختبار", 1080, 1920, OCTOPUS_BRAND_KIT)).toBe(true);
+    expect(
+      drawCaptions(
+        ctx,
+        0.5,
+        [{ startSec: 0, endSec: 2, text: "نص تجريبي قصير", rtl: true }],
+        1080,
+        1920,
+        OCTOPUS_BRAND_KIT,
+        { style: { font: "lalezar", preset: "word-pill", animation: "none" } as any }
+      )
+    ).toBe(true);
+
+    const raw = await canvas.toBuffer("raw");
+    const artCenterAlpha = raw[(800 * 1080 + 540) * 4 + 3];
+    const aboveScrimAlpha = raw[(1440 * 1080 + 540) * 4 + 3];
+    const captionEdgeAlpha = raw[(1799 * 1080 + 100) * 4 + 3];
+    const bottomMarginAlpha = raw[(1919 * 1080 + 100) * 4 + 3];
+    expect(artCenterAlpha).toBe(0);
+    expect(aboveScrimAlpha).toBe(0);
+    expect(captionEdgeAlpha).toBeGreaterThan(230);
+    expect(bottomMarginAlpha).toBe(0);
+
+    // Captions alone must never paint glyphs into the reserved bottom margin.
+    const capOnly = new Canvas(1080, 1920);
+    const capOnlyCtx = capOnly.getContext("2d");
+    drawCaptions(
+      capOnlyCtx,
+      1.0,
+      [{ startSec: 0, endSec: 5, text: "هذا نص تعليق عربي طويل يختبر حدود الباند السفلي", rtl: true }],
+      1080,
+      1920,
+      OCTOPUS_BRAND_KIT,
+      { style: { font: "lalezar", preset: "word-pill", animation: "none", fontSize: 62 } as any }
+    );
+    const capRaw = await capOnly.toBuffer("raw");
+    let glyphBottom = -1;
+    for (let y = 0; y < 1920; y++) {
+      for (let x = 0; x < 1080; x++) {
+        if (capRaw[(y * 1080 + x) * 4 + 3] > 8) glyphBottom = Math.max(glyphBottom, y);
+      }
+    }
+    expect(glyphBottom).toBeGreaterThan(PLATE_BANDS.caption.yMin);
+    expect(glyphBottom).toBeLessThan(PLATE_BANDS.bottomMargin.yMin);
+
+    // 4) skia-canvas-draw does not paint a card/rectangle behind itself
+    const cardCanvas = new Canvas(1080, 1920);
+    const cardCtx = cardCanvas.getContext("2d");
+    const drawFn = resolveSnippetRenderer("skia-canvas-draw");
+    drawFn({
+      ctx: cardCtx,
+      props: { commands: [], showCard: true },
+      localT: 1,
+      durationSec: 4,
+      brand: OCTOPUS_BRAND_KIT,
+      fontFamily: "Lalezar",
+      palette: resolveSnippetPalette("dark", OCTOPUS_BRAND_KIT),
+      placement: "center",
+    });
+    const cardRaw = await cardCanvas.toBuffer("raw");
+    // Corner of the placement box (x=80, y=500) must remain transparent (no glass card rect)
+    expect(cardRaw[(500 * 1080 + 80) * 4 + 3]).toBe(0);
+  });
+
+  it("honors the minFontSize legibility floor", () => {
+    const canvas = new Canvas(1080, 1920);
+    const ctx = canvas.getContext("2d");
+    const huge = "هذا نص تعليق عربي طويل جدا جدا جدا يختبر حدود الباند السفلي ويحتوي على كلمات كثيرة جدا لقياس التقليص والالتفاف على سطرين فقط في التعليق";
+    const twoLine = fitTextToWidth(ctx, huge, { maxWidth: 940, maxLines: 2, startFontSize: 62, minFontSize: 20 });
+    expect(twoLine.fontSize).toBeGreaterThanOrEqual(20);
+    expect(twoLine.lines).toHaveLength(2);
+
+    const oneLine = fitTextToWidth(ctx, huge, { maxWidth: 940, maxLines: 1, startFontSize: 64, minFontSize: 22 });
+    expect(oneLine.fontSize).toBeGreaterThanOrEqual(22);
+  });
+
+  it("rejects non-bundled caption fonts at schema level", async () => {
+    const { CaptionFontSchema, CaptionStyleSchema } = await import("../src/types.js");
+    expect(CaptionFontSchema.safeParse("lalezar").success).toBe(true);
+    expect(CaptionFontSchema.safeParse("playpen").success).toBe(false);
+    expect(CaptionFontSchema.safeParse("system").success).toBe(false);
+    const parsed = CaptionStyleSchema.parse({});
+    expect(parsed.font).toBe("lalezar");
+  });
+
+  it("keeps PLATE_BANDS in lockstep with plate_prompt.py CANONICAL_BANDS", () => {
+    const pyPath = path.resolve(process.cwd(), "..", "plate_prompt.py");
+    const py = fs.readFileSync(pyPath, "utf8");
+    const readBand = (name: string) => {
+      const m = py.match(new RegExp(`"${name}":\\s*\\{\\s*"y_min":\\s*(\\d+),\\s*"y_max":\\s*(\\d+)`));
+      if (!m) throw new Error(`band '${name}' not found in plate_prompt.py`);
+      return { yMin: Number(m[1]), yMax: Number(m[2]) };
+    };
+    expect(PLATE_BANDS.title).toEqual(readBand("title"));
+    expect(PLATE_BANDS.art).toEqual(readBand("art"));
+    expect(PLATE_BANDS.caption).toEqual(readBand("caption"));
+    expect(PLATE_BANDS.bottomMargin).toEqual(readBand("bottom_margin"));
+    const maxLine = Number((py.match(/MAX_LINE_WIDTH_PX\s*=\s*(\d+)/) || [])[1]);
+    expect(maxLine).toBe(PLATE_BANDS.maxLineWidth);
   });
 });
 

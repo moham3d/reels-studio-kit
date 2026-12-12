@@ -20,6 +20,7 @@ import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
 import overlay_renderer
+import plate_prompt
 import snippet_catalog
 import stickman_bridge
 
@@ -52,7 +53,7 @@ STICKMAN_STYLE_BY_THEME = {
     "flow-videos": "s12_cinematic_noir",
 }
 
-STRICT_POP_FONTS = ("lalezar", "playpen", "ibm-plex")
+STRICT_POP_FONTS = ("lalezar",)
 
 DEFAULT_CAPTION_STYLE = {
     "font": "lalezar",
@@ -569,6 +570,28 @@ def select_overlay_template(text: str) -> Tuple[str, Dict[str, Any]]:
     return "number", {"value": val, "label": short_label, "accent": "#F2C759"}
 
 
+def _as_plate_prompt(value: Any, fallback_subject: str = "") -> Any:
+    """Normalize any stored prompt into a compliant JSON plate prompt.
+
+    A dict *or* a JSON string is kept as-is when it validates; an incomplete or
+    prose prompt is rebuilt from its own subject (never wrapped as literal JSON
+    text, which would send the raw braces to Flow as the drawing subject).
+    """
+    obj = plate_prompt.parse_plate_prompt(value)
+    if obj is not None and plate_prompt.validate_plate_prompt(obj)["valid"]:
+        return obj
+    subject = ""
+    if isinstance(obj, dict):
+        subject = str(obj.get("subject") or "").strip()
+        objs = obj.get("objects")
+        if not subject and isinstance(objs, list) and objs and isinstance(objs[0], dict):
+            subject = str(objs[0].get("name") or "").strip()
+    if not subject:
+        text = str(value or "").strip()
+        subject = "" if text.startswith("{") else text
+    return plate_prompt.build_plate_prompt(subject or fallback_subject)
+
+
 def _discover_background_plates(slug: str, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Return existing background plates (Flow images) for reuse across shots."""
     plates: List[Dict[str, Any]] = []
@@ -586,7 +609,7 @@ def _discover_background_plates(slug: str, meta: Dict[str, Any]) -> List[Dict[st
         seen_assets.add(asset)
         plates.append({
             "asset": asset,
-            "prompt": str(sc.get("prompt") or ""),
+            "prompt": sc.get("prompt") if isinstance(sc.get("prompt"), dict) else str(sc.get("prompt") or ""),
             "media_type": "image",
             "job_id": str(sc.get("job_id") or ""),
         })
@@ -680,11 +703,12 @@ def build_plan(
         if plates:
             plate = plates[min(len(plates) - 1, int(index * len(plates) / max(1, len(sections))))]
             plate_asset = plate["asset"]
-            plate_prompt = plate["prompt"]
+            plate_prompt_val = plate["prompt"]
             plate_job_id = plate["job_id"]
         elif use_flow_bg:
             plate_asset = "brolls/reel_bg.mp4"
-            plate_prompt = str(meta.get("bg_prompt") or "")
+            raw_bg_p = meta.get("bg_prompt")
+            plate_prompt_val = _as_plate_prompt(raw_bg_p, section_text[:120])
             plate_job_id = ""
         else:
             if index == len(sections) - 1 and CTA_RE.search(section_text):
@@ -706,7 +730,7 @@ def build_plan(
             plate_asset = str(result.get("asset") or "").replace("work/", "", 1)
             if not plate_asset:
                 raise ValueError(f"Scene render did not return an asset for {scene_id}")
-            plate_prompt = section_text[:160]
+            plate_prompt_val = plate_prompt.build_plate_prompt(section_text[:120])
             plate_job_id = ""
 
         # Composition order: plate -> overlay with alpha -> captions on top
@@ -730,7 +754,7 @@ def build_plan(
             "end_sec": round(end, 2),
             "background": {
                 "asset": plate_asset,
-                "prompt": plate_prompt,
+                "prompt": plate_prompt_val,
                 "media_type": "image",
                 "job_id": plate_job_id,
             },
@@ -783,6 +807,11 @@ def build_plan(
         "hyperframes": [],
         "snippets": [],
     }
+    # Burn the reel's own title into the reserved title band (Arabic title from metadata).
+    plan_title = re.sub(r"\s+", " ", str(meta.get("title") or "")).strip()
+    if plan_title:
+        plan["title"] = plan_title
+        plan["titleStyle"] = {"fontSize": 56}
     return {
         "plan": plan,
         "summary": {

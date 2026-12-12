@@ -27,10 +27,10 @@ export const BrandKitSchema = z.object({
     .default({}),
   fonts: z
     .object({
-      headline: z.string().default("Cairo"),
-      body: z.string().default("Tajawal"),
-      caption: z.string().default("MarkaziText"),
-      kicker: z.string().default("IBMPlex"),
+      headline: z.string().default("Lalezar"),
+      body: z.string().default("Lalezar"),
+      caption: z.string().default("Lalezar"),
+      kicker: z.string().default("Lalezar"),
     })
     .default({}),
   motion: z
@@ -50,7 +50,7 @@ export const BrandKitSchema = z.object({
     .object({
       fontSize: z.number().positive().default(62),
       bottomOffset: z.number().positive().default(165),
-      maxWidth: z.number().positive().default(920),
+      maxWidth: z.number().positive().default(940),
       strokeWidth: z.number().nonnegative().default(4),
       strokeColor: z.string().default("rgba(0, 0, 0, 0.88)"),
       highlightColor: z.string().default("#7DD3FC"),

@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import job_queue
 import plate_prompt
@@ -63,6 +63,41 @@ def _probe_image_info(path: str) -> Tuple[int, int, str]:
 def _probe_image_size(path: str) -> Tuple[int, int]:
     w, h, _ = _probe_image_info(path)
     return w, h
+
+
+# Flow serves media through URLs with a trailing size token, e.g. ``…=s512-rw``.
+# The DOM <img>/<video> elements always point at the small preview; ``=s0``
+# returns the full-resolution original from the same CDN object.
+_CDN_SIZE_SUFFIX_RE = re.compile(r"=s\d+(?:-[^/?#]*)?$")
+
+
+def _full_res_url(url: str) -> Optional[str]:
+    """Rewrite a Flow CDN thumbnail URL (``…=s512-rw``) to its full-size variant (``…=s0``)."""
+    if not url:
+        return None
+    m = _CDN_SIZE_SUFFIX_RE.search(url)
+    if not m:
+        return None
+    full = url[: m.start()] + "=s0"
+    return full if full != url else None
+
+
+async def _download_media_bytes(page, src: str, expected_prefix, timeout_ms: int = 30000) -> Optional[bytes]:
+    """Download ``src``, preferring the full-resolution CDN variant over the preview."""
+    prefixes = (expected_prefix,) if isinstance(expected_prefix, str) else tuple(expected_prefix)
+    for url in (u for u in (_full_res_url(src), src) if u):
+        try:
+            resp = await page.context.request.get(url, timeout=timeout_ms)
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if resp.ok and ctype.startswith(prefixes):
+                body = await resp.body()
+                if body:
+                    if url != src:
+                        logger.info("Flow full-resolution media fetched: %s", url[:120])
+                    return body
+        except Exception:
+            continue
+    return None
 
 
 def _ensure_min_resolution(out_path: str, aspect_ratio: str) -> Tuple[int, int]:
@@ -120,42 +155,6 @@ def _ensure_min_resolution(out_path: str, aspect_ratio: str) -> Tuple[int, int]:
             except Exception:
                 pass
         return w, h
-
-
-def _derive_fallback_hooks(rdir: str) -> Tuple[str, str]:
-    """Derive 1-2 short hook lines from metadata.json or script.txt when hook_line1/2 are empty."""
-    meta_path = os.path.join(rdir, "metadata.json")
-    meta: dict = {}
-    if os.path.isfile(meta_path):
-        try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f) or {}
-        except Exception:
-            meta = {}
-    h1 = str(meta.get("hook_line1") or "").strip()
-    h2 = str(meta.get("hook_line2") or "").strip()
-    if h1 or h2:
-        return h1, h2
-    title = str(meta.get("title") or "").strip()
-    if not title:
-        script_path = os.path.join(rdir, "script.txt")
-        if os.path.isfile(script_path):
-            try:
-                with open(script_path, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            title = line
-                            break
-            except Exception:
-                pass
-    if not title:
-        return "", ""
-    words = title.split()
-    if len(words) <= 3:
-        return title, ""
-    mid = max(2, len(words) // 2)
-    return " ".join(words[:mid]), " ".join(words[mid : mid + 4])
 
 
 class FlowAuthRequiredError(RuntimeError):
@@ -241,6 +240,41 @@ UNIFIED_STYLE_SUFFIX = (
 )
 
 
+_OWN_STYLE_MARKERS = (
+    "watercolor",
+    "water-colour",
+    "gouache",
+    "acrylic",
+    "oil painting",
+    "digital painting",
+    "photograph",
+    "photorealistic",
+    "3d render",
+    "vector art",
+    "flat illustration",
+    "charcoal",
+    "pastel",
+    "collage",
+    "pen-and-ink",
+    "ink line art",
+    "hand-inked",
+    "engraving",
+    "etching",
+    "lithograph",
+    "woodcut",
+    "risograph",
+    "tarot card",
+    "card illustration",
+    "thumbnail plate",
+)
+
+
+def _declares_own_style(text: str) -> bool:
+    """True when the prompt already states its own medium instead of needing the house ink style."""
+    lower = str(text or "").lower()
+    return any(marker in lower for marker in _OWN_STYLE_MARKERS)
+
+
 def apply_unified_visual_style(prompt: str) -> str:
     """Enforce the strict unified pen-and-ink parchment/watercolor visual identity on every Flow prompt."""
     obj = plate_prompt.parse_plate_prompt(prompt)
@@ -251,6 +285,8 @@ def apply_unified_visual_style(prompt: str) -> str:
         return json.dumps(obj, ensure_ascii=False, indent=2)
     base = str(prompt or "").strip()
     if not base:
+        return base
+    if _declares_own_style(base):
         return base
     lower = base.lower()
     if "pen-and-ink line art" in lower and "art nouveau" in lower and "compass roses" in lower:
@@ -369,15 +405,8 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             if not target_src:
                 raise FlowGenerationError("Timed out waiting for Google Flow to generate the image.")
 
-            # Download original bytes using browser context cookies first, fallback to canvas
-            raw_bytes: Optional[bytes] = None
-            try:
-                api_resp = await page.context.request.get(target_src, timeout=30000)
-                ctype = (api_resp.headers.get("content-type") or "").lower()
-                if api_resp.ok and ctype.startswith("image/"):
-                    raw_bytes = await api_resp.body()
-            except Exception:
-                raw_bytes = None
+            # Download original bytes using browser context cookies first (full-res CDN variant), fallback to canvas
+            raw_bytes: Optional[bytes] = await _download_media_bytes(page, target_src, "image/")
 
             if not raw_bytes:
                 b64_data = await page.evaluate(
@@ -406,13 +435,26 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             return out_path
 
 
+_TEXT_INTENT_RE = re.compile(
+    r"\b(text|headline|title|lettering|letters|calligraph\w*|reading|caption|wording|spell(?:ed|ing)?)\b",
+    re.I,
+)
+_NEGATED_TEXT_RE = re.compile(
+    r"\b(?:no|without|zero|free of|avoid|exclude)\b[^.;]{0,48}?\b(?:text|lettering|letters|words|wording|caption|headline|title)\b",
+    re.I,
+)
+
+
 def _prompt_includes_text(prompt: str) -> bool:
-    """Return True if the prompt itself instructs Flow to render text/Arabic headline."""
-    p = str(prompt or "")
-    return bool(
-        re.search(r"[\u0600-\u06FF]", p)
-        or re.search(r"\b(arabic\s+(text|headline|title|letters|hook)|reading\s+\")", p, re.I)
-    )
+    """True only when the prompt asks Flow to *draw* Arabic text.
+
+    Negated clauses ("no text", "without text", "text-free") are removed first,
+    so an art-only prompt is never mistaken for a text-bearing one.
+    """
+    p = _NEGATED_TEXT_RE.sub(" ", str(prompt or ""))
+    if not re.search(r"[\u0600-\u06FF]", p):
+        return False
+    return bool(_TEXT_INTENT_RE.search(p))
 
 
 def _strip_text_clauses_for_bg(prompt: str) -> str:
@@ -427,97 +469,49 @@ async def generate_reel_cover(
     rdir: str,
     prompt: str,
     aspect_ratio: str = "9:16",
-    hook_line1: str = "",
-    hook_line2: str = "",
-    apply_hooks: bool = True,
+    **_ignored: Any,
 ) -> dict:
-    """Generate cover_bg.jpg (art-only) and thumb.jpg in Google Flow."""
-    bg_path = os.path.join(rdir, "cover_bg.jpg")
+    """Send the saved thumbnail prompt to Google Flow verbatim and save it as thumb.jpg.
+
+    No style prefix, no text rendering, no PIL stamping, no cover_bg duplicate:
+    the prompt file is the whole instruction.
+    """
+    text = str(prompt or "").strip()
+    if not text:
+        raise ValueError("Prompt is empty.")
     thumb_path = os.path.join(rdir, "thumb.jpg")
-
-    l1 = str(hook_line1 or "").strip()
-    l2 = str(hook_line2 or "").strip()
-    prompt_has_text = _prompt_includes_text(prompt)
-    if apply_hooks and not prompt_has_text and not (l1 or l2):
-        l1, l2 = _derive_fallback_hooks(rdir)
-
-    size_arg = "1920x1080" if aspect_ratio == "16:9" else "1080x1920"
-    stamped = False
-    if prompt_has_text:
-        # Render thumb.jpg directly from the text-bearing prompt, and render cover_bg.jpg as its own clean art-only image
-        await generate_flow_image(prompt, thumb_path, aspect_ratio=aspect_ratio)
-        bg_prompt = _strip_text_clauses_for_bg(prompt)
-        await generate_flow_image(bg_prompt, bg_path, aspect_ratio=aspect_ratio)
-    else:
-        await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
-        if apply_hooks and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
-            subprocess.run(
-                [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path, size_arg],
-                check=True,
-                timeout=60,
-            )
-            stamped = True
-        else:
-            # Re-encode thumb.jpg separately if no hooks
-            _ensure_min_resolution(bg_path, aspect_ratio)
-            shutil.copy2(bg_path, thumb_path)
-
+    await generate_flow_image(text, thumb_path, aspect_ratio=aspect_ratio, enforce_style=False)
     w, h = _probe_image_size(thumb_path)
     return {
         "thumb": "thumb.jpg",
-        "cover_bg": "cover_bg.jpg",
-        "hooks_stamped": stamped,
-        "hooks_in_prompt": prompt_has_text,
-        "hook_line1": l1,
-        "hook_line2": l2,
         "width": w,
         "height": h,
         "size_bytes": os.path.getsize(thumb_path),
+        "prompt_chars": len(text),
+        "prompt_sent": text,
     }
 
 
 async def generate_reel_post(
     rdir: str,
     prompt: str,
-    aspect_ratio: str = "16:9",
-    hook_line1: str = "",
-    hook_line2: str = "",
-    apply_hooks: bool = True,
+    aspect_ratio: str = "9:16",
+    **_ignored: Any,
 ) -> dict:
-    """Generate post_bg.jpg in Google Flow from post_prompt and composite hook text onto post.jpg if prompt has no text."""
-    post_bg_path = os.path.join(rdir, "post_bg.jpg")
+    """Send the saved post prompt to Google Flow verbatim and save it as post.jpg."""
+    text = str(prompt or "").strip()
+    if not text:
+        raise ValueError("Prompt is empty.")
     post_path = os.path.join(rdir, "post.jpg")
-    await generate_flow_image(prompt, post_bg_path, aspect_ratio=aspect_ratio)
-
-    l1 = str(hook_line1 or "").strip()
-    l2 = str(hook_line2 or "").strip()
-    prompt_has_text = _prompt_includes_text(prompt)
-    if apply_hooks and not prompt_has_text and not (l1 or l2):
-        l1, l2 = _derive_fallback_hooks(rdir)
-
-    size_arg = "1920x1080" if aspect_ratio == "16:9" else "1080x1920"
-    stamped = False
-    if apply_hooks and not prompt_has_text and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
-        subprocess.run(
-            [sys.executable, MAKE_THUMB_SCRIPT, post_bg_path, l1, l2, post_path, size_arg],
-            check=True,
-            timeout=60,
-        )
-        stamped = True
-    else:
-        shutil.copy2(post_bg_path, post_path)
-
+    await generate_flow_image(text, post_path, aspect_ratio=aspect_ratio, enforce_style=False)
     w, h = _probe_image_size(post_path)
     return {
         "post": "post.jpg",
-        "post_bg": "post_bg.jpg",
-        "hooks_stamped": stamped,
-        "hooks_in_prompt": prompt_has_text,
-        "hook_line1": l1,
-        "hook_line2": l2,
         "width": w,
         "height": h,
         "size_bytes": os.path.getsize(post_path),
+        "prompt_chars": len(text),
+        "prompt_sent": text,
     }
 
 
@@ -632,13 +626,7 @@ async def generate_flow_video(
             if not target_src:
                 raise FlowGenerationError("Timed out waiting for Google Flow to generate the video.")
 
-            raw_bytes: Optional[bytes] = None
-            try:
-                api_resp = await page.context.request.get(target_src, timeout=60000)
-                if api_resp.ok:
-                    raw_bytes = await api_resp.body()
-            except Exception:
-                raw_bytes = None
+            raw_bytes: Optional[bytes] = await _download_media_bytes(page, target_src, ("video/", "application/octet-stream"), timeout_ms=60000)
 
             if not raw_bytes:
                 raise FlowGenerationError("Generated video appeared in Flow but could not be downloaded.")

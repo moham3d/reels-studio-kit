@@ -8,48 +8,71 @@ import type { BrandKit } from "./brandKit.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let fontsRegistered = false;
 
+export const BUNDLED_FONT_FAMILY = "Lalezar";
+export const BUNDLED_FONT_FILE = "Lalezar-Regular.ttf";
+
+export const PLATE_BANDS = {
+  width: 1080,
+  height: 1920,
+  maxLineWidth: 940,
+  title: { yMin: 0, yMax: 260 },
+  art: { yMin: 260, yMax: 1450 },
+  caption: { yMin: 1450, yMax: 1800 },
+  bottomMargin: { yMin: 1800, yMax: 1920 },
+} as const;
+
+export function getScaledBands(w: number, h: number) {
+  if (w === PLATE_BANDS.width && h === PLATE_BANDS.height) {
+    return {
+      title: { ...PLATE_BANDS.title },
+      art: { ...PLATE_BANDS.art },
+      caption: { ...PLATE_BANDS.caption },
+      bottomMargin: { ...PLATE_BANDS.bottomMargin },
+      maxLineWidth: PLATE_BANDS.maxLineWidth,
+    };
+  }
+  const sy = h / PLATE_BANDS.height;
+  return {
+    title: { yMin: 0, yMax: Math.round(PLATE_BANDS.title.yMax * sy) },
+    art: { yMin: Math.round(PLATE_BANDS.art.yMin * sy), yMax: Math.round(PLATE_BANDS.art.yMax * sy) },
+    caption: { yMin: Math.round(PLATE_BANDS.caption.yMin * sy), yMax: Math.round(PLATE_BANDS.caption.yMax * sy) },
+    bottomMargin: { yMin: Math.round(PLATE_BANDS.bottomMargin.yMin * sy), yMax: h },
+    maxLineWidth: Math.min(PLATE_BANDS.maxLineWidth, Math.max(240, w - 140)),
+  };
+}
+
+function findBundledFontPath(): string | null {
+  const candidates = [
+    path.resolve(__dirname, "..", "..", "assets", "fonts", BUNDLED_FONT_FILE),
+    path.resolve(__dirname, "..", "..", "..", "assets", "fonts", BUNDLED_FONT_FILE),
+    path.resolve(process.cwd(), "assets", "fonts", BUNDLED_FONT_FILE),
+    path.resolve(process.cwd(), "viedit", "assets", "fonts", BUNDLED_FONT_FILE),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 export function registerBundledSkiaFonts(): void {
   if (fontsRegistered) return;
-  const fontsDir = path.resolve(__dirname, "..", "..", "assets", "fonts");
-  const mapping: Array<[string, string]> = [
-    ["Tajawal", "Tajawal-Bold.ttf"],
-    ["IBMPlex", "IBMPlexSansArabic-Bold.ttf"],
-    ["Cairo", "Tajawal-Bold.ttf"],
-    ["MarkaziText", "MarkaziText[wght].ttf"],
-    ["Amiri", "Amiri-Bold.ttf"],
-    ["Playpen", "PlaypenSansArabic[wght].ttf"],
-    ["Changa", "Changa-Variable.ttf"],
-    ["Lalezar", "Lalezar-Regular.ttf"],
-  ];
-  for (const [family, file] of mapping) {
-    const full = path.join(fontsDir, file);
-    if (fs.existsSync(full)) {
-      try {
-        FontLibrary.use(family, [full]);
-      } catch {
-        // Ignore individual font registration failures and fall back to system fonts.
-      }
-    }
+  const lalezarPath = findBundledFontPath();
+  if (!lalezarPath) {
+    throw new Error(
+      `Bundled font '${BUNDLED_FONT_FILE}' not found. Refusing to fall back to system fonts.`
+    );
   }
+  FontLibrary.use(BUNDLED_FONT_FAMILY, [lalezarPath]);
   fontsRegistered = true;
 }
 
-const SKIA_FONT_FAMILIES: Record<string, string> = {
-  playpen: "Playpen",
-  cairo: "Cairo",
-  markazi: "MarkaziText",
-  amiri: "Amiri",
-  tajawal: "Tajawal",
-  "ibm-plex": "IBMPlex",
-  changa: "Changa",
-  lalezar: "Lalezar",
-  system: "sans-serif",
-};
+/** Font is strictly bundled Lalezar only; never falls back to system fonts. */
+export function resolveSkiaFontFamily(_font?: string, _fallback = BUNDLED_FONT_FAMILY): string {
+  return BUNDLED_FONT_FAMILY;
+}
 
-/** Maps plan caption font ids to the families registered by registerBundledSkiaFonts. */
-export function resolveSkiaFontFamily(font: string | undefined, fallback = "MarkaziText"): string {
-  if (!font) return fallback;
-  return SKIA_FONT_FAMILIES[font.toLowerCase()] ?? font;
+export function skiaFont(sizePx: number, weight: number | string = 400): string {
+  return `${weight} ${Math.max(10, Math.round(sizePx))}px "${BUNDLED_FONT_FAMILY}"`;
 }
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -177,6 +200,106 @@ export function drawGlassCard(
   ctx.restore();
 }
 
+export interface FitTextOptions {
+  maxWidth?: number;
+  maxLines?: number;
+  startFontSize: number;
+  minFontSize?: number;
+  weight?: number | string;
+}
+
+/**
+ * Measures text before drawing and fits it within maxWidth (default 940 px) and
+ * maxLines by wrapping or reducing font size. Never crops and never lets a line
+ * run off the canvas.
+ */
+export function fitTextToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  options: FitTextOptions
+): { lines: string[]; fontSize: number } {
+  const maxWidth = Math.min(PLATE_BANDS.maxLineWidth, options.maxWidth ?? PLATE_BANDS.maxLineWidth);
+  const maxLines = Math.max(1, options.maxLines ?? 2);
+  const weight = options.weight ?? 400;
+  // Never shrink below the caller's legibility floor (default 12 px) during normal fitting.
+  const floorSize = Math.max(12, Math.round(options.minFontSize ?? 12));
+  let fontSize = Math.max(floorSize, Math.round(options.startFontSize));
+
+  if (maxLines === 1) {
+    const single = text.replace(/\s+/g, " ").trim();
+    if (!single) return { lines: [], fontSize };
+    while (fontSize > floorSize) {
+      ctx.font = skiaFont(fontSize, weight);
+      if (ctx.measureText(single).width <= maxWidth) break;
+      fontSize -= 2;
+    }
+    fontSize = Math.max(floorSize, fontSize);
+    return { lines: [single], fontSize };
+  }
+
+  let lines: string[] = [];
+  while (fontSize >= floorSize) {
+    ctx.font = skiaFont(fontSize, weight);
+    lines = wrapText(ctx, text, maxWidth);
+    const allFit =
+      lines.length <= maxLines &&
+      lines.every((line) => ctx.measureText(line).width <= maxWidth);
+    if (allFit) {
+      return { lines, fontSize };
+    }
+    fontSize -= 2;
+  }
+  // Still too long at the legibility floor: keep all words (never crop) by joining
+  // the excess lines and shrinking only as far as the hard 10 px render floor.
+  fontSize = floorSize;
+  ctx.font = skiaFont(fontSize, weight);
+  lines = wrapText(ctx, text, maxWidth);
+  if (lines.length > maxLines) {
+    const head = lines.slice(0, maxLines - 1);
+    const tail = lines.slice(maxLines - 1).join(" ");
+    lines = [...head, tail];
+    let s = fontSize;
+    while (s > 10) {
+      ctx.font = skiaFont(s, weight);
+      if (lines.every((l) => ctx.measureText(l).width <= maxWidth)) break;
+      s -= 2;
+    }
+    fontSize = Math.max(10, s);
+  }
+  return { lines, fontSize };
+}
+
+/**
+ * Soft vertical gradient scrim applied ONLY in the title and caption bands:
+ * fully transparent at the text/inner edge, darkening toward the frame edge.
+ * Leaves the art band (260..1450) and the bottom margin (1800..1920) untouched.
+ */
+export function drawBandScrims(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  options?: { title?: boolean; caption?: boolean }
+): void {
+  const bands = getScaledBands(w, h);
+  if (options?.title) {
+    const gTop = ctx.createLinearGradient(0, bands.title.yMin, 0, bands.title.yMax);
+    gTop.addColorStop(0, "rgba(0, 0, 0, 0.72)");
+    gTop.addColorStop(0.55, "rgba(0, 0, 0, 0.25)");
+    gTop.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = gTop;
+    ctx.fillRect(0, bands.title.yMin, w, bands.title.yMax - bands.title.yMin);
+  }
+  if (options?.caption) {
+    const gBot = ctx.createLinearGradient(0, bands.caption.yMin, 0, bands.caption.yMax);
+    gBot.addColorStop(0, "rgba(0, 0, 0, 0)");
+    gBot.addColorStop(0.45, "rgba(0, 0, 0, 0.25)");
+    gBot.addColorStop(0.75, "rgba(0, 0, 0, 0.55)");
+    gBot.addColorStop(1, "rgba(0, 0, 0, 0.95)");
+    ctx.fillStyle = gBot;
+    ctx.fillRect(0, bands.caption.yMin, w, bands.caption.yMax - bands.caption.yMin);
+  }
+}
+
 export function drawBackground(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -184,7 +307,8 @@ export function drawBackground(
   t: number,
   brand: BrandKit,
   bgImage?: { img: Image; localT: number; durationSec: number },
-  backgroundColor?: string
+  backgroundColor?: string,
+  scrimBands?: { title?: boolean; caption?: boolean }
 ): void {
   if (backgroundColor) {
     // The plan's backgroundColor is the canvas fill; the brand gradient is
@@ -211,18 +335,13 @@ export function drawBackground(
     const dx = (w - dw) / 2;
     const dy = (h - dh) / 2 - prog * 18;
     ctx.save();
-    ctx.globalAlpha = 0.88;
+    ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img, dx, dy, dw, dh);
     ctx.restore();
 
-    // Top & bottom cinematic scrim for readability
-    const scrim = ctx.createLinearGradient(0, 0, 0, h);
-    scrim.addColorStop(0, "rgba(2, 6, 13, 0.78)");
-    scrim.addColorStop(0.32, "rgba(2, 6, 13, 0.28)");
-    scrim.addColorStop(0.68, "rgba(2, 6, 13, 0.30)");
-    scrim.addColorStop(1, "rgba(2, 6, 13, 0.88)");
-    ctx.fillStyle = scrim;
-    ctx.fillRect(0, 0, w, h);
+    drawBandScrims(ctx, w, h, scrimBands ?? { title: true, caption: true });
   } else {
     // Subtle Octopus-style radial cyan ambient glow
     const pulse = 0.9 + 0.1 * Math.sin(t * 1.4);
@@ -242,6 +361,44 @@ export function drawBackground(
   }
 }
 
+export function drawTitle(
+  ctx: CanvasRenderingContext2D,
+  title: string | undefined,
+  w: number,
+  h: number,
+  brand: BrandKit,
+  options?: { fontSize?: number; textColor?: string }
+): boolean {
+  const clean = (title ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return false;
+  registerBundledSkiaFonts();
+  const bands = getScaledBands(w, h);
+  const startSize = options?.fontSize ?? 64;
+  const { lines, fontSize } = fitTextToWidth(ctx, clean, {
+    maxWidth: bands.maxLineWidth,
+    maxLines: 1,
+    startFontSize: startSize,
+    minFontSize: 22,
+    weight: 400,
+  });
+  if (lines.length === 0) return false;
+
+  const centerY = (bands.title.yMin + bands.title.yMax) / 2;
+  ctx.save();
+  ctx.font = skiaFont(fontSize, 400);
+  ctx.fillStyle = options?.textColor ?? brand.colors.textPrimary;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isRtlText(lines[0]) ? "rtl" : "ltr";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 3;
+  ctx.fillText(lines[0], w / 2, centerY);
+  ctx.restore();
+  return true;
+}
+
 export function drawKicker(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -251,13 +408,22 @@ export function drawKicker(
 ): void {
   if (!text.trim()) return;
   ctx.save();
-  ctx.font = `600 22px ${brand.fonts.kicker}, sans-serif`;
+  const { lines, fontSize } = fitTextToWidth(ctx, text.toUpperCase(), {
+    maxWidth: PLATE_BANDS.maxLineWidth,
+    maxLines: 1,
+    startFontSize: 22,
+    minFontSize: 14,
+    weight: 400,
+  });
+  ctx.font = skiaFont(fontSize, 400);
   ctx.fillStyle = brand.colors.accentLight;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = isRtlText(text) ? "rtl" : "ltr";
   ctx.globalAlpha = 0.85;
-  ctx.fillText(text.toUpperCase(), cx, y);
+  ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+  ctx.shadowBlur = 8;
+  ctx.fillText(lines[0] ?? "", cx, y);
   ctx.restore();
 }
 
@@ -268,18 +434,27 @@ export function drawWrappedBlock(
   startY: number,
   maxWidth: number,
   fontSize: number,
-  fontFamily: string,
+  _fontFamily: string,
   color: string,
   lineHeight = 1.28
 ): number {
   ctx.save();
-  ctx.font = `700 ${fontSize}px ${fontFamily}, sans-serif`;
+  const { lines, fontSize: fittedSize } = fitTextToWidth(ctx, text, {
+    maxWidth: Math.min(PLATE_BANDS.maxLineWidth, maxWidth),
+    maxLines: 4,
+    startFontSize: fontSize,
+    minFontSize: 16,
+    weight: 400,
+  });
+  ctx.font = skiaFont(fittedSize, 400);
   ctx.fillStyle = color;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   ctx.direction = isRtlText(text) ? "rtl" : "ltr";
-  const lines = wrapText(ctx, text, maxWidth);
-  const step = fontSize * lineHeight;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
+  const step = fittedSize * lineHeight;
   lines.forEach((line, idx) => {
     ctx.fillText(line, cx, startY + idx * step);
   });
@@ -332,9 +507,10 @@ export function drawCaptions(
   const active = captions.find((c) => t >= c.startSec && t <= c.endSec);
   if (!active) return false;
 
+  registerBundledSkiaFonts();
+
   const style = options?.style;
-  const fontSize = style?.fontSize ?? brand.caption.fontSize;
-  const fontFamily = options?.fontFamily ?? brand.fonts.caption;
+  const requestedFontSize = style?.fontSize ?? brand.caption.fontSize;
   const textColor = style?.textColor ?? brand.colors.textPrimary;
   const strokeColor = style?.strokeColor ?? brand.caption.strokeColor;
   const strokeWidth = style?.strokeWidth ?? brand.caption.strokeWidth;
@@ -347,7 +523,7 @@ export function drawCaptions(
   const enterP = anim === "none" ? 1 : easeOutCubic((t - active.startSec) / 0.18);
   const exitP = anim === "none" ? 1 : easeOutCubic((active.endSec - t) / 0.15);
   const alpha = anim === "none" ? 1 : Math.min(enterP, exitP);
-  const slideY = anim === "slide-up" ? (1 - enterP) * 24 : anim === "fade" ? (1 - enterP) * 10 : 0;
+  const slideY = anim === "slide-up" ? (1 - enterP) * 18 : anim === "fade" ? (1 - enterP) * 8 : 0;
   // Spring-like overshoot scale for "pop" animation (0.82 -> 1.05 -> 1.0)
   const popScale =
     anim === "pop"
@@ -356,28 +532,33 @@ export function drawCaptions(
         : 1.05 - ((enterP - 0.7) / 0.3) * 0.05
       : 1;
 
+  const bands = getScaledBands(w, h);
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.font = `700 ${fontSize}px ${fontFamily}, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = active.rtl ?? isRtlText(displayText) ? "rtl" : "ltr";
 
-  const maxWidth = Math.min(brand.caption.maxWidth, w - brand.safeZone.side * 2);
-  const lines = wrapText(ctx, displayText, maxWidth);
-  const lineH = fontSize * 1.18;
-
-  const position = style?.position ?? "bottom";
-  const blockH = lines.length * lineH;
-  let baseY: number;
-  if (position === "top") {
-    baseY = brand.safeZone.top + lineH / 2;
-  } else if (position === "center") {
-    baseY = h / 2 - blockH / 2 + lineH / 2;
-  } else {
-    baseY = h - brand.caption.bottomOffset - ((lines.length - 1) * lineH) / 2;
+  const { lines, fontSize } = fitTextToWidth(ctx, displayText, {
+    maxWidth: bands.maxLineWidth,
+    maxLines: 2,
+    startFontSize: requestedFontSize,
+    minFontSize: 20,
+    weight: 400,
+  });
+  if (lines.length === 0) {
+    ctx.restore();
+    return false;
   }
-  baseY += slideY;
+
+  ctx.font = skiaFont(fontSize, 400);
+  const lineH = fontSize * 1.18;
+  const totalBlockH = lines.length * lineH;
+  const bottomPad = Math.round(45 * (h / PLATE_BANDS.height));
+  const minBaseY = bands.caption.yMin + lineH / 2 + 8;
+  const maxBaseY = bands.caption.yMax - totalBlockH + lineH / 2 - bottomPad;
+  const baseY = Math.max(minBaseY, maxBaseY + slideY);
+
   if (popScale !== 1) {
     const centerY = baseY + ((lines.length - 1) * lineH) / 2;
     ctx.translate(w / 2, centerY);
@@ -385,8 +566,6 @@ export function drawCaptions(
     ctx.translate(-w / 2, -centerY);
   }
 
-  const preset = style?.preset ?? "word-pill";
-  const bgColor = style?.backgroundColor ?? "rgba(10, 12, 18, 0.78)";
   const rtl = ctx.direction === "rtl";
 
   // Build per-word timing table (from active.words or proportional interpolation)
@@ -431,18 +610,8 @@ export function drawCaptions(
     const lineWidths = lineTokens.map((part) => ctx.measureText(part).width);
     const totalLineW = lineWidths.reduce((a, b) => a + b, 0);
 
-    if (preset === "word-pill" || preset === "boxed") {
-      const padX = 26;
-      const padY = 12;
-      const pillW = totalLineW + padX * 2;
-      const pillH = fontSize * 1.18 + padY;
-      ctx.save();
-      ctx.fillStyle = bgColor;
-      drawRoundedRect(ctx, w / 2 - pillW / 2, y - pillH / 2, pillW, pillH, 18);
-      ctx.fill();
-      ctx.restore();
-    }
-
+    // No boxes, no cards, no rectangles behind text.
+    // Legibility is provided by the caption band vertical gradient scrim + gentle drop shadow.
     ctx.lineJoin = "round";
     let x = w / 2 - totalLineW / 2;
     lineTokens.forEach((part, idx) => {
@@ -462,6 +631,10 @@ export function drawCaptions(
       if (!isSpace) {
         ctx.save();
         ctx.textAlign = "left";
+        ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 3;
         if (isSpoken && (anim === "pop" || anim === "karaoke-pill")) {
           const cx = x + lineWidths[idx] / 2;
           ctx.translate(cx, y);

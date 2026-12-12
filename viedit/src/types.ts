@@ -186,24 +186,12 @@ export const HyperframeOverlaySchema = z.object({
 
 export type HyperframeOverlay = z.infer<typeof HyperframeOverlaySchema>;
 
-export const BuiltInCaptionFontSchema = z.enum([
-  "playpen",
-  "cairo",
-  "markazi",
-  "amiri",
-  "tajawal",
-  "ibm-plex",
-  "changa",
-  "lalezar",
-  "system",
-]);
+export const BuiltInCaptionFontSchema = z.enum(["lalezar"]);
 
-export const STRICT_POP_FONTS = ["lalezar", "playpen", "ibm-plex"] as const;
+export const STRICT_POP_FONTS = ["lalezar"] as const;
 
-export const CaptionFontSchema = z.union([
-  BuiltInCaptionFontSchema,
-  z.string().min(1),
-]);
+/** Captions render with the single bundled Lalezar face; no font fallbacks. */
+export const CaptionFontSchema = BuiltInCaptionFontSchema;
 
 export type CaptionFont = z.infer<typeof CaptionFontSchema>;
 
@@ -230,7 +218,7 @@ export const CaptionPresetSchema = z.enum([
 export type CaptionPreset = z.infer<typeof CaptionPresetSchema>;
 
 export const CaptionStyleSchema = z.object({
-  font: CaptionFontSchema.default("playpen"),
+  font: CaptionFontSchema.default("lalezar"),
   preset: CaptionPresetSchema.default("boxed"),
   animation: CaptionAnimationSchema.default("pop"),
   position: z.enum(["bottom", "center", "top"]).default("bottom"),
@@ -419,6 +407,13 @@ const EditPlanBaseSchema = z.object({
   hyperframes: z.array(HyperframeOverlaySchema).default([]),
   motionOverlays: z.array(MotionOverlaySchema).default([]),
   snippets: z.array(SnippetSceneSchema).default([]),
+  title: z.string().optional(),
+  titleStyle: z
+    .object({
+      fontSize: z.number().positive().optional(),
+      textColor: z.string().optional(),
+    })
+    .optional(),
   captions: z.array(CaptionSegmentSchema).default([]),
   captionStyle: CaptionStyleSchema.optional(),
   sfx: z.array(SfxEventSchema).default([]),
