@@ -9,6 +9,7 @@ ask the user to complete sign-in over VNC (port 5900).
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import shutil
@@ -19,40 +20,61 @@ from typing import Optional, Tuple
 
 import job_queue
 
+logger = logging.getLogger("reels-studio.flow")
+
 CDP_URL = os.environ.get("REELS_CDP_URL", "http://127.0.0.1:9223").rstrip("/")
 FLOW_URL = os.environ.get("REELS_FLOW_URL", "https://labs.google/fx/tools/flow")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MAKE_THUMB_SCRIPT = os.path.join(BASE_DIR, "make_reel_thumb.py")
 
 
-def _probe_image_size(path: str) -> Tuple[int, int]:
+def _probe_image_info(path: str) -> Tuple[int, int, str]:
     ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
     try:
         res = subprocess.run(
             [
                 ffprobe_bin, "-v", "quiet",
                 "-select_streams", "v:0",
-                "-show_entries", "stream=width,height",
+                "-show_entries", "stream=width,height,codec_name",
                 "-of", "csv=p=0:s=x",
                 path,
             ],
             capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
         )
         txt = (res.stdout or "").strip()
-        if "x" in txt:
-            w, h = txt.split("x", 1)
-            return int(w), int(h)
+        parts = txt.split("x")
+        if len(parts) >= 2:
+            w = int(parts[0])
+            h = int(parts[1])
+            codec = parts[2].strip() if len(parts) >= 3 else ""
+            return w, h, codec
     except Exception:
         pass
-    return 0, 0
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.width, im.height, str(im.format or "").lower()
+    except Exception:
+        pass
+    return 0, 0, ""
+
+
+def _probe_image_size(path: str) -> Tuple[int, int]:
+    w, h, _ = _probe_image_info(path)
+    return w, h
 
 
 def _ensure_min_resolution(out_path: str, aspect_ratio: str) -> Tuple[int, int]:
-    """Ensure generated Flow images meet platform minimum dimensions (1080x1920 or 1920x1080)."""
+    """Ensure generated Flow images meet platform minimum dimensions and are true JPEG."""
     target_w, target_h = (1920, 1080) if aspect_ratio == "16:9" else (1080, 1920)
-    w, h = _probe_image_size(out_path)
-    if w >= target_w and h >= target_h:
+    w, h, codec = _probe_image_info(out_path)
+    logger.info("Flow downloaded image: %dx%d (%s) -> %s", w, h, codec or "unknown", out_path)
+    print(f"[flow_media] downloaded image: {w}x{h} ({codec or 'unknown'}) -> {out_path}", flush=True)
+
+    is_jpeg = codec.lower() in ("mjpeg", "jpeg", "jpg")
+    if w >= target_w and h >= target_h and is_jpeg:
         return w, h
+
     ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
     tmp_up = f"{out_path}.up.jpg"
     vf = (
@@ -62,11 +84,34 @@ def _ensure_min_resolution(out_path: str, aspect_ratio: str) -> Tuple[int, int]:
     )
     try:
         subprocess.run(
-            [ffmpeg_bin, "-y", "-i", out_path, "-vf", vf, "-q:v", "2", tmp_up],
+            [ffmpeg_bin, "-y", "-i", out_path, "-vf", vf, "-frames:v", "1", "-q:v", "2", tmp_up],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
         )
         os.replace(tmp_up, out_path)
         return target_w, target_h
+    except Exception:
+        if os.path.isfile(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except Exception:
+                pass
+    # Pillow fallback (handles animated WebP / unusual containers cleanly)
+    try:
+        from PIL import Image
+        with Image.open(out_path) as im:
+            im.seek(0)
+            rgb = im.convert("RGB")
+            if rgb.width < target_w or rgb.height < target_h:
+                scale = max(target_w / max(1, rgb.width), target_h / max(1, rgb.height))
+                nw = max(target_w, int(round(rgb.width * scale)))
+                nh = max(target_h, int(round(rgb.height * scale)))
+                rgb = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+                left = (nw - target_w) // 2
+                top = (nh - target_h) // 2
+                rgb = rgb.crop((left, top, left + target_w, top + target_h))
+            rgb.save(tmp_up, format="JPEG", quality=92)
+        os.replace(tmp_up, out_path)
+        return _probe_image_size(out_path)
     except Exception:
         if os.path.isfile(tmp_up):
             try:
@@ -238,6 +283,21 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             await page.bring_to_front()
             await asyncio.sleep(0.4)
 
+            # Ensure Flow is in Image mode (not leftover Video mode)
+            for selector in (
+                "button:has-text('Image')",
+                "[role='tab']:has-text('Image')",
+                "[aria-label*='Image' i]",
+            ):
+                try:
+                    btn = page.locator(selector).first
+                    if await btn.count() > 0 and await btn.is_visible():
+                        await btn.click()
+                        await asyncio.sleep(0.3)
+                        break
+                except Exception:
+                    pass
+
             # Locate visible prompt input (Flow uses contenteditable role=textbox)
             box = page.locator("[contenteditable='true'][role='textbox']").first
             if not await box.is_visible():
@@ -342,6 +402,14 @@ def _prompt_includes_text(prompt: str) -> bool:
     )
 
 
+def _strip_text_clauses_for_bg(prompt: str) -> str:
+    """Strip text/headline/ribbon instructions so cover_bg is a clean art-only render."""
+    cleaned = re.sub(r'"[^"]*[\u0600-\u06FF][^"]*"', "", str(prompt or ""))
+    cleaned = re.sub(r"[\u0600-\u06FF]+", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:")
+    return f"{cleaned}, clean art-only illustration, no text, no words, no ribbons, no banners"
+
+
 async def generate_reel_cover(
     rdir: str,
     prompt: str,
@@ -350,10 +418,9 @@ async def generate_reel_cover(
     hook_line2: str = "",
     apply_hooks: bool = True,
 ) -> dict:
-    """Generate cover_bg.jpg in Google Flow and build thumb.jpg (stamping hooks if prompt has no text)."""
+    """Generate cover_bg.jpg (art-only) and thumb.jpg in Google Flow."""
     bg_path = os.path.join(rdir, "cover_bg.jpg")
     thumb_path = os.path.join(rdir, "thumb.jpg")
-    await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
 
     l1 = str(hook_line1 or "").strip()
     l2 = str(hook_line2 or "").strip()
@@ -363,15 +430,24 @@ async def generate_reel_cover(
 
     size_arg = "1920x1080" if aspect_ratio == "16:9" else "1080x1920"
     stamped = False
-    if apply_hooks and not prompt_has_text and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
-        subprocess.run(
-            [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path, size_arg],
-            check=True,
-            timeout=60,
-        )
-        stamped = True
+    if prompt_has_text:
+        # Render thumb.jpg directly from the text-bearing prompt, and render cover_bg.jpg as its own clean art-only image
+        await generate_flow_image(prompt, thumb_path, aspect_ratio=aspect_ratio)
+        bg_prompt = _strip_text_clauses_for_bg(prompt)
+        await generate_flow_image(bg_prompt, bg_path, aspect_ratio=aspect_ratio)
     else:
-        shutil.copy2(bg_path, thumb_path)
+        await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
+        if apply_hooks and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
+            subprocess.run(
+                [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path, size_arg],
+                check=True,
+                timeout=60,
+            )
+            stamped = True
+        else:
+            # Re-encode thumb.jpg separately if no hooks
+            _ensure_min_resolution(bg_path, aspect_ratio)
+            shutil.copy2(bg_path, thumb_path)
 
     w, h = _probe_image_size(thumb_path)
     return {
@@ -601,24 +677,23 @@ def resolve_scene_media_type(
 
     Rule:
     1. Explicit scene['media_type'] ('image' or 'video') wins.
-    2. Otherwise, if the scene's framing/prompt/description is under a lens,
-       inside a liquid, in motion, or a process happening, generate video.
-    3. Otherwise fall back to default_media_type if provided, else 'image'.
+    2. Otherwise, explicit batch default_media_type ('image' or 'video') wins.
+    3. Otherwise (when neither is specified), infer 'video' if the scene's
+       framing/prompt/description is under a lens, inside a liquid, in motion,
+       or a process happening; else 'image'.
     """
     explicit = str(scene.get("media_type") or "").strip().lower()
+    batch_default = str(default_media_type or "").strip().lower()
     if explicit in ("image", "video"):
         resolved_type = explicit
+    elif batch_default in ("image", "video"):
+        resolved_type = batch_default
     else:
         haystack = " ".join(
             str(scene.get(k) or "")
             for k in ("framing", "motion", "action", "camera", "description", "scene_type", "prompt")
         )
-        if _MOTION_SCENE_RE.search(haystack):
-            resolved_type = "video"
-        elif str(default_media_type or "").strip().lower() in ("image", "video"):
-            resolved_type = str(default_media_type).strip().lower()
-        else:
-            resolved_type = "image"
+        resolved_type = "video" if _MOTION_SCENE_RE.search(haystack) else "image"
 
     raw_dur = scene.get("duration_sec")
     if resolved_type == "video":
