@@ -236,6 +236,9 @@ export async function renderSkiaProject(
   ];
 
   const audioInputs: Array<{ path: string; startSec: number; volume: number }> = [];
+  if (!plan.voiceover && !plan.audioTrack) {
+    throw new Error("Render failed: edit_plan has neither voiceover nor audioTrack.");
+  }
   if (plan.voiceover) {
     const p = resolveAssetFile(plan.voiceover.asset, paths.rootDir, ["work", "audio", "sfx"]);
     if (!p) {

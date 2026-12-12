@@ -34,6 +34,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 import auto_plan
 import flow_media
 import job_queue
+import overlay_renderer
+import overlay_templates
 import publish_all
 import rate_limit
 import reel_review
@@ -237,6 +239,163 @@ def _plan_unsupported_snippets_error(plan_obj: Dict[str, Any]) -> Optional[Dict[
     }
 
 
+def _snippet_has_text_rect_card(snippet: Dict[str, Any]) -> bool:
+    """Return True if a snippet draws a text-rect card (e.g. skia-canvas-draw rect + text)."""
+    if not isinstance(snippet, dict):
+        return False
+    props = snippet.get("props") if isinstance(snippet.get("props"), dict) else {}
+    if snippet.get("explicitCard") is True or snippet.get("allowCardOverAsset") is True or props.get("explicitCard") is True:
+        return False
+    commands = props.get("commands")
+    if isinstance(commands, list) and commands:
+        has_rect = False
+        has_text = False
+        for cmd in commands:
+            if not isinstance(cmd, dict):
+                continue
+            kind = str(cmd.get("type") or cmd.get("op") or cmd.get("kind") or "").strip().lower()
+            if kind == "rect":
+                has_rect = True
+            elif kind == "text":
+                has_text = True
+        if has_rect and has_text:
+            return True
+    return False
+
+
+def _plan_card_over_asset_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Reject plans where any scene with a visual asset also carries a text-rect card snippet."""
+    if not isinstance(plan_obj, dict):
+        return None
+    asset_intervals: List[Tuple[float, float, str]] = []
+    for b in plan_obj.get("brolls") or []:
+        if isinstance(b, dict) and str(b.get("asset") or "").strip():
+            asset_intervals.append((float(b.get("startSec") or 0), float(b.get("endSec") or 0), str(b.get("asset"))))
+    for h in plan_obj.get("hyperframes") or []:
+        if isinstance(h, dict) and (h.get("sceneId") or h.get("renderedPath") or h.get("htmlPath")):
+            asset_intervals.append((float(h.get("startSec") or 0), float(h.get("endSec") or 0), str(h.get("sceneId") or "hyperframe")))
+    if not asset_intervals:
+        return None
+
+    violations: List[Dict[str, Any]] = []
+    for idx, s in enumerate(plan_obj.get("snippets") or []):
+        if not _snippet_has_text_rect_card(s):
+            continue
+        s_start = float(s.get("startSec") or 0)
+        s_end = float(s.get("endSec") or 0)
+        overlapping = [
+            asset for a_start, a_end, asset in asset_intervals
+            if s_start < a_end and s_end > a_start
+        ]
+        if overlapping:
+            violations.append({
+                "snippet_index": idx,
+                "snippetId": s.get("snippetId"),
+                "startSec": s_start,
+                "endSec": s_end,
+                "overlapping_assets": overlapping[:4],
+            })
+    if not violations:
+        return None
+    return {
+        "error": (
+            f"edit_plan.json emits {len(violations)} text-rect card snippet(s) over scenes that already have visual assets. "
+            "Remove card snippets from scenes with assets (unless explicitCard=true is set explicitly)."
+        ),
+        "reason_code": "CARD_OVER_VISUAL_ASSET",
+        "violations": violations,
+    }
+
+
+def _plan_scene_overlay_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Reject plans where any scene in scenes[] lacks a valid overlay or has duration mismatch."""
+    if not isinstance(plan_obj, dict):
+        return None
+    scenes = plan_obj.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        return None
+
+    try:
+        fps = float(plan_obj.get("fps") or 30.0)
+    except Exception:
+        fps = 30.0
+    if fps <= 0:
+        fps = 30.0
+    one_frame_tol = (1.0 / fps) + 1e-4
+
+    for idx, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            return {
+                "error": f"Scene {idx} must be a JSON object with background and overlay.",
+                "reason_code": "OVERLAY_MISSING",
+                "scene_index": idx,
+            }
+        sid = str(sc.get("id") or f"scene_{idx + 1}")
+        try:
+            start_sec = float(sc["start_sec"])
+            end_sec = float(sc["end_sec"])
+        except Exception:
+            return {
+                "error": f"Scene '{sid}' is missing numeric start_sec / end_sec.",
+                "reason_code": "OVERLAY_DURATION_MISMATCH",
+                "scene_id": sid,
+            }
+        shot_dur = end_sec - start_sec
+        if shot_dur <= 0:
+            return {
+                "error": f"Scene '{sid}' has non-positive shot duration ({shot_dur:.3f}s).",
+                "reason_code": "OVERLAY_DURATION_MISMATCH",
+                "scene_id": sid,
+            }
+
+        ov = sc.get("overlay")
+        if not isinstance(ov, dict) or not ov:
+            return {
+                "error": f"Scene '{sid}' has no overlay. Every scene requires an EffectCraft overlay.",
+                "reason_code": "OVERLAY_MISSING",
+                "scene_id": sid,
+            }
+
+        tpl = str(ov.get("template") or "").strip().lower()
+        is_custom = bool(
+            ov.get("jsx")
+            or ov.get("commands")
+            or tpl == "custom"
+            or (str(ov.get("renderer") or "").strip().lower() == "effectcraft" and str(ov.get("asset") or "").strip())
+        )
+        if not is_custom and tpl not in overlay_templates.OVERLAY_TEMPLATES:
+            return {
+                "error": (
+                    f"Scene '{sid}' has unknown overlay template '{tpl}'. "
+                    f"Provide custom 'jsx'/'commands' (or template='custom' with rendered asset) "
+                    f"or one of: {', '.join(overlay_templates.OVERLAY_TEMPLATES)}."
+                ),
+                "reason_code": "OVERLAY_TEMPLATE_INVALID",
+                "scene_id": sid,
+            }
+
+        try:
+            ov_dur = float(ov["duration_sec"])
+        except Exception:
+            return {
+                "error": f"Scene '{sid}' overlay is missing numeric duration_sec.",
+                "reason_code": "OVERLAY_DURATION_MISMATCH",
+                "scene_id": sid,
+            }
+        if abs(ov_dur - shot_dur) > one_frame_tol:
+            return {
+                "error": (
+                    f"Scene '{sid}' overlay.duration_sec ({ov_dur:.3f}s) does not match shot duration "
+                    f"({shot_dur:.3f}s) within 1 frame ({one_frame_tol:.4f}s)."
+                ),
+                "reason_code": "OVERLAY_DURATION_MISMATCH",
+                "scene_id": sid,
+                "overlay_duration_sec": ov_dur,
+                "shot_duration_sec": round(shot_dur, 4),
+            }
+    return None
+
+
 def _plan_aspect_error(plan_obj: Dict[str, Any], fmt: str) -> Optional[Dict[str, Any]]:
     """Return a structured rejection when snippets[] don't match the format."""
     if not isinstance(plan_obj, dict):
@@ -360,6 +519,9 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "updated_at": meta.get("updated_at") or _now_iso(),
         "render_job": _overlay_live_job(meta.get("render_job")),
         "publish_job": _overlay_live_job(meta.get("publish_job")),
+        "prompt_version": int(meta.get("prompt_version") or 1),
+        "prompt_dirty": bool(meta.get("prompt_dirty", False)),
+        "scenes": list(meta.get("scenes") or []) if isinstance(meta.get("scenes"), list) else [],
         "assets": assets,
     }
 
@@ -523,9 +685,9 @@ async def reels_catalog_page():
     return _render_page("catalog.html")
 
 
-@router.get("/reels/settings")
-async def reels_settings_removed():
-    return Response(content='{"error":"Settings page removed (zero-token mode)"}', status_code=404, media_type="application/json")
+@router.get("/reels/settings", response_class=HTMLResponse)
+async def reels_settings_page():
+    return _render_page("settings.html")
 
 
 @router.get("/reels/copy-motion")
@@ -892,8 +1054,8 @@ TEMPLATES_CATALOG = [
         "agent_recipe": (
             "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
             "2) Design N scenes with explicit Skia placement (top/center/bottom/fullscreen) -> "
-            "3) Generate N images via POST /reels/api/{reel_id}/generate-scenes (media_type='image') with prompts that reserve clean negative space in each scene's Skia placement -> "
-            "4) Layer Skia snippets[] with transparent: true and matching placement -> "
+            "3) Generate N scenes via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type resolved automatically; do NOT emit skia-canvas-draw text-rect cards over scenes with visual assets unless explicitCard=true) -> "
+            "4) Layer optional transparent: true Skia data/diagram snippets[] (no text cards) -> "
             "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
@@ -924,8 +1086,8 @@ TEMPLATES_CATALOG = [
         "agent_recipe": (
             "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
             "2) Design N scenes (each 3s-4s) -> "
-            "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (media_type='video') -> "
-            "4) Optionally layer transparent: true Skia snippets[] on top if needed -> "
+            "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type='video' or auto-resolved from motion/lens/liquid framing; do NOT emit skia-canvas-draw text-rect cards over scenes) -> "
+            "4) Optionally layer transparent: true Skia data/diagram snippets[] on top if needed (no text cards) -> "
             "5) Use Pop Captions (lalezar_pop, playpen_pop, or ibm_plex_pop ONLY) -> review -> render."
         ),
         "preview_url": "/reels/templates-assets/cinematic-flow.png",
@@ -939,6 +1101,14 @@ SERVER_CAPABILITIES = {
     "version": STUDIO_VERSION,
     "smart_template": "flow-images",
     "brand_themes": ["flow-images", "flow-videos"],
+    "effectcraft_overlay": {
+        "endpoint": "POST /reels/api/{reel_id}/overlays/render",
+        "mcp_tool": "render_overlay",
+        "modes": ["jsx", "commands", "template"],
+        "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
+        "output_format": "ProRes 4444 (.mov) with verified RGBA alpha",
+        "note": "Agents can write custom EffectCraft JSX or CLI commands directly, or reuse a template.",
+    },
     "unified_visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
     "visual_aspect_policy": {
         "default_format": "reel",
@@ -1115,46 +1285,48 @@ CAPTION_TEMPLATES = list(CAPTION_FONT_VARIANTS)
 
 COVER_PROMPT_TEMPLATES = [
     {
-        "id": "tarot-parchment",
-        "name": "Tarot Card on Parchment (9:16 · flow-images)",
+        "id": "vintage-parchment",
+        "name": "Vintage Card on Parchment (9:16 · flow-images)",
         "kind": "cover",
         "aspect_ratio": "9:16",
         "recommended_template": "flow-images",
-        "desc": "كارت تاروت مرسوم بالألوان والحبر على نفس ورق البردي الدافئ (#EADBC0) بإطار مزخرف وظلال 2.5D.",
+        "desc": "كارت مرسوم بالألوان والحبر على نفس ورق البردي الدافئ (#EADBC0) بإطار مزخرف وظلال 2.5D.",
         "prompt_template": (
-            "Vertical 9:16 vintage tarot card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
-            "ornate double-line tarot border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
+            "Vertical 9:16 vintage card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
+            "ornate double-line border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
             "In the center, a symbolic, vivid colored editorial illustration representing: {title}. "
             "Top ornate parchment ribbon reading \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline, "
             "and a clean lower ribbon reading \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no watermark."
         ),
     },
     {
-        "id": "tarot-post-9x16",
-        "name": "Tarot Parchment Post (9:16 · Reel Teaser)",
+        "id": "editorial-post-9x16",
+        "name": "Editorial Parchment Post (9:16 · Reel Teaser)",
         "kind": "post",
         "aspect_ratio": "9:16",
         "recommended_template": "flow-images",
-        "desc": "بوست تشويقي رأسي 9:16 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0) للريلز والشورتس.",
+        "desc": "بوست تشويقي رأسي 9:16 بأسلوب الكروت الملونة على ورق البردي (#EADBC0) للريلز والشورتس.",
         "prompt_template": (
-            "Vertical 9:16 editorial tarot-card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
-            "with a classic double-line tarot frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Vertical 9:16 editorial card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
+            "with a classic double-line border frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
             "Bold Arabic headline in the upper third: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
-            "High contrast, archival paper grain, no watermark, no clutter."
+            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
+            "no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
         ),
     },
     {
-        "id": "tarot-post-16x9",
-        "name": "Tarot Parchment Post (16:9 · Teaser)",
+        "id": "editorial-post-16x9",
+        "name": "Editorial Parchment Post (16:9 · Teaser)",
         "kind": "post",
         "aspect_ratio": "16:9",
         "recommended_template": "flow-images",
-        "desc": "بوست تشويقي أفقي 16:9 بأسلوب كروت التاروت الملونة على ورق البردي (#EADBC0).",
+        "desc": "بوست تشويقي أفقي 16:9 بأسلوب الكروت الملونة على ورق البردي (#EADBC0).",
         "prompt_template": (
-            "Landscape 16:9 editorial tarot-card diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
-            "with a classic double-line tarot frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Landscape 16:9 editorial card diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
+            "with a classic double-line border frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
             "Bold Arabic headline on the left: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
-            "High contrast, archival paper grain, no watermark, no clutter."
+            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
+            "no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
         ),
     },
     {
@@ -1299,6 +1471,105 @@ async def api_delete_custom_snippet(snippet_id: str):
             media_type="application/json",
         )
     return {"ok": True, "deleted": snippet_id}
+
+
+DEFAULT_THUMB_PROMPT_PREFIX = (
+    "Vertical 9:16 vintage card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
+    "ornate double-line border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
+    "In the center, a symbolic, vivid colored editorial illustration representing:"
+)
+DEFAULT_POST_PROMPT_PREFIX = (
+    "Vertical 9:16 editorial card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
+    "with a classic double-line border frame and soft 2.5D paper-cut drop shadows. "
+    "Both Arabic lines must be rendered in the exact same style without tashkeel (both lines without diacritics/vocalisation), "
+    "with no empty decorative banners or ribbons. Depicting:"
+)
+
+
+def _prompt_settings_path() -> str:
+    return os.path.join(os.path.dirname(REELS_BASE), "prompt_settings.json")
+
+
+def _load_prompt_settings() -> Dict[str, str]:
+    defaults = {
+        "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
+        "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+    }
+    path = _prompt_settings_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            if isinstance(data, dict):
+                return {
+                    "thumb_prompt_prefix": str(data.get("thumb_prompt_prefix", defaults["thumb_prompt_prefix"])),
+                    "post_prompt_prefix": str(data.get("post_prompt_prefix", defaults["post_prompt_prefix"])),
+                }
+        except Exception:
+            pass
+    return defaults
+
+
+def _save_prompt_settings(data: Dict[str, Any]) -> Dict[str, str]:
+    cur = _load_prompt_settings()
+    if "thumb_prompt_prefix" in data and data["thumb_prompt_prefix"] is not None:
+        cur["thumb_prompt_prefix"] = str(data["thumb_prompt_prefix"]).strip()
+    if "post_prompt_prefix" in data and data["post_prompt_prefix"] is not None:
+        cur["post_prompt_prefix"] = str(data["post_prompt_prefix"]).strip()
+    path = _prompt_settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cur, f, ensure_ascii=False, indent=2)
+    return cur
+
+
+def _apply_prompt_prefix(prompt: str, prefix: str, aspect: str) -> Tuple[str, bool]:
+    """Prepend the configured style prefix to prompt for Flow generation without mutating saved prompt."""
+    clean = str(prompt or "").strip()
+    pref = str(prefix or "").strip()
+    if pref and clean:
+        head = pref[:40].lower()
+        if not clean.lower().startswith(head):
+            clean = f"{pref} {clean}"
+    elif pref and not clean:
+        clean = pref
+    return _align_prompt_aspect(clean, aspect)
+
+
+@router.get("/reels/api/settings/prompts")
+async def api_get_prompt_settings():
+    return {
+        **_load_prompt_settings(),
+        "defaults": {
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+        },
+    }
+
+
+@router.post("/reels/api/settings/prompts")
+async def api_save_prompt_settings(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"JSON object required"}', status_code=400, media_type="application/json")
+    if body.get("reset"):
+        saved = _save_prompt_settings({
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+        })
+    else:
+        saved = _save_prompt_settings(body)
+    return {
+        "status": "ok",
+        **saved,
+        "defaults": {
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+        },
+    }
 
 
 @router.get("/reels/api/templates")
@@ -1492,6 +1763,71 @@ def _rate_limited(request: Request, bucket: str, limit: int, window: int = 600):
     )
 
 
+def _scan_available_scene_assets(slug: str) -> Dict[str, List[str]]:
+    """List existing generated scene images and videos available for reuse."""
+    rdir = _reel_dir(slug)
+    work_brolls = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "brolls")
+    videos: List[str] = []
+    images: List[str] = []
+    seen: set[str] = set()
+
+    for base_dir, prefix, exts, bucket in (
+        (work_brolls, "brolls", (".mp4", ".mov", ".webm", ".mkv"), videos),
+        (os.path.join(rdir, "brolls"), "brolls", (".mp4", ".mov", ".webm", ".mkv"), videos),
+        (os.path.join(rdir, "scenes"), "scenes", (".jpg", ".jpeg", ".png", ".webp"), images),
+    ):
+        if not os.path.isdir(base_dir):
+            continue
+        for fname in sorted(os.listdir(base_dir)):
+            stem, ext = os.path.splitext(fname)
+            if ext.lower() not in exts or stem in ("vo", "vo_bgm"):
+                continue
+            rel = f"{prefix}/{fname}"
+            if rel not in seen:
+                seen.add(rel)
+                bucket.append(rel)
+    return {"videos": videos, "images": images}
+
+
+def _upsert_reel_scenes(slug: str, new_scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Persist per-scene generation records (prompt, media_type, duration_sec, model, seed, job_id, asset) in metadata.json."""
+    meta = _load_meta(slug)
+    existing = list(meta.get("scenes") or []) if isinstance(meta.get("scenes"), list) else []
+    by_id: Dict[str, int] = {}
+    for idx, sc in enumerate(existing):
+        if isinstance(sc, dict) and sc.get("scene_id"):
+            by_id[str(sc["scene_id"])] = idx
+
+    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    for item in new_scenes:
+        if not isinstance(item, dict) or not item.get("scene_id"):
+            continue
+        sid = str(item["scene_id"])
+        rec = {
+            "scene_id": sid,
+            "prompt": item.get("prompt", ""),
+            "media_type": item.get("media_type", "image"),
+            "duration_sec": item.get("duration_sec"),
+            "model": item.get("model", ""),
+            "seed": item.get("seed"),
+            "job_id": item.get("job_id", ""),
+            "asset": item.get("reel_path") or item.get("asset") or "",
+            "broll_asset": item.get("asset", ""),
+            "placement": item.get("placement", "center"),
+            "size_bytes": item.get("size_bytes", 0),
+            "updated_at": now_str,
+        }
+        if sid in by_id:
+            existing[by_id[sid]] = rec
+        else:
+            by_id[sid] = len(existing)
+            existing.append(rec)
+
+    meta["scenes"] = existing
+    _save_meta(slug, meta)
+    return existing
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -1501,6 +1837,11 @@ async def api_get_reel(reel_id: str):
     meta = _load_meta(slug)
     meta["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
     meta["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    if not isinstance(meta.get("scenes"), list):
+        meta["scenes"] = []
+    meta["prompt_version"] = int(meta.get("prompt_version") or 1)
+    meta["prompt_dirty"] = bool(meta.get("prompt_dirty", False))
+    meta["available_scene_assets"] = _scan_available_scene_assets(slug)
     review = reel_review.latest_review(slug)
     if review:
         meta["review"] = {
@@ -1510,6 +1851,48 @@ async def api_get_reel(reel_id: str):
     return meta
 
 
+class PromptVersionConflictError(Exception):
+    """Raised when prompt_dirty is True or prompt_version does not match the reel record."""
+
+    def __init__(self, payload: Dict[str, Any]):
+        self.payload = payload
+        super().__init__(str(payload.get("error") or "Prompt version conflict"))
+
+
+def _validate_prompt_version(meta: Dict[str, Any], prompt_version: Any) -> int:
+    current_ver = int(meta.get("prompt_version") or 1)
+    if meta.get("prompt_dirty"):
+        raise PromptVersionConflictError({
+            "error": "Reel prompts are marked dirty after a failed PUT. Run a successful PUT before generating.",
+            "reason_code": "PROMPT_DIRTY",
+            "prompt_dirty": True,
+            "expected_prompt_version": current_ver,
+        })
+    if prompt_version is None or prompt_version == "":
+        raise PromptVersionConflictError({
+            "error": "prompt_version is required. Read or PUT the reel first to obtain the current prompt_version.",
+            "reason_code": "PROMPT_VERSION_REQUIRED",
+            "expected_prompt_version": current_ver,
+        })
+    try:
+        parsed = int(prompt_version)
+    except Exception:
+        raise PromptVersionConflictError({
+            "error": f"Invalid prompt_version '{prompt_version}'; expected integer {current_ver}.",
+            "reason_code": "PROMPT_VERSION_CONFLICT",
+            "expected_prompt_version": current_ver,
+            "received_prompt_version": prompt_version,
+        })
+    if parsed != current_ver:
+        raise PromptVersionConflictError({
+            "error": f"Stale prompt_version {parsed}; current record is at version {current_ver}.",
+            "reason_code": "PROMPT_VERSION_CONFLICT",
+            "expected_prompt_version": current_ver,
+            "received_prompt_version": parsed,
+        })
+    return current_ver
+
+
 @router.put("/reels/api/{reel_id}")
 async def api_update_reel(reel_id: str, request: Request):
     slug = _sanitize_reel_id(reel_id)
@@ -1517,39 +1900,59 @@ async def api_update_reel(reel_id: str, request: Request):
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
 
-    body = await request.json()
     meta = _load_meta(slug)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
 
-    for key in (
-        "title", "category", "description", "hashtags", "status",
-        "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
-        "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
-        "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
-        "art_style", "caption_style", "audience_tone", "bg_prompt",
-    ):
-        if key in body and body[key] is not None:
-            meta[key] = str(body[key])
+        for key in (
+            "title", "category", "description", "hashtags", "status",
+            "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
+            "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+            "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
+            "art_style", "caption_style", "audience_tone", "bg_prompt",
+        ):
+            if key in body and body[key] is not None:
+                meta[key] = str(body[key])
 
-    if "format" in body and body["format"] is not None:
-        meta["format"] = _normalize_format(body["format"])
-    if "background_source" in body and body["background_source"] is not None:
-        meta["background_source"] = _normalize_background_source(body["background_source"])
+        if "format" in body and body["format"] is not None:
+            meta["format"] = _normalize_format(body["format"])
+        if "background_source" in body and body["background_source"] is not None:
+            meta["background_source"] = _normalize_background_source(body["background_source"])
 
-    if "script_text" in body and body["script_text"] is not None:
-        with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
-            f.write(str(body["script_text"]))
+        if "script_text" in body and body["script_text"] is not None:
+            with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
+                f.write(str(body["script_text"]))
 
-    if "thumb_prompt_text" in body and body["thumb_prompt_text"] is not None:
-        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
-            f.write(str(body["thumb_prompt_text"]))
+        if "thumb_prompt_text" in body and body["thumb_prompt_text"] is not None:
+            with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
+                f.write(str(body["thumb_prompt_text"]))
 
-    saved = _save_meta(slug, meta)
-    if ("bgm_track" in body or "bgm_offset_sec" in body) and _find_asset(rdir, "vo", VOICE_EXTS):
-        sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
-        saved["audio_sync"] = sync_info
-    saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
-    saved["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
-    return saved
+        meta["prompt_version"] = int(meta.get("prompt_version") or 1) + 1
+        meta["prompt_dirty"] = False
+        saved = _save_meta(slug, meta)
+        if ("bgm_track" in body or "bgm_offset_sec" in body) and _find_asset(rdir, "vo", VOICE_EXTS):
+            sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
+            saved["audio_sync"] = sync_info
+        saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
+        saved["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        return saved
+    except Exception as exc:
+        meta["prompt_dirty"] = True
+        try:
+            _save_meta(slug, meta)
+        except Exception:
+            pass
+        return Response(
+            content=json.dumps({
+                "error": str(exc),
+                "prompt_dirty": True,
+                "prompt_version": int(meta.get("prompt_version") or 1),
+            }),
+            status_code=400 if isinstance(exc, ValueError) else 500,
+            media_type="application/json",
+        )
 
 
 def _set_plan_audio_track(proj_dir: str, asset_rel: str) -> bool:
@@ -2061,7 +2464,7 @@ def _list_resets_sync(slug: str) -> Dict[str, Any]:
     return {"reel_id": slug, "resets": resets, "count": len(resets)}
 
 
-def _restore_reel_sync(slug: str, reset_id: str) -> Dict[str, Any]:
+def _resolve_reset_archive_dir(slug: str, reset_id: str) -> str:
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -2071,14 +2474,134 @@ def _restore_reel_sync(slug: str, reset_id: str) -> Dict[str, Any]:
     archive_dir = os.path.join(rdir, ".trash", safe_rid)
     if not os.path.isdir(archive_dir):
         raise FileNotFoundError(f"Reset archive '{safe_rid}' not found for reel '{slug}'")
+    return archive_dir
 
-    # Cancel any active jobs before restoring
+
+def _list_reset_files_sync(slug: str, reset_id: str) -> Dict[str, Any]:
+    archive_dir = _resolve_reset_archive_dir(slug, reset_id)
+    files: List[Dict[str, Any]] = []
+    for root_p, _, fnames in os.walk(archive_dir):
+        for fn in sorted(fnames):
+            full = os.path.join(root_p, fn)
+            rel = os.path.relpath(full, archive_dir).replace("\\", "/")
+            st = os.stat(full)
+            area = rel.split("/", 1)[0] if "/" in rel else "manifest"
+            files.append({
+                "path": rel,
+                "area": area,
+                "size_bytes": st.st_size,
+                "mtime": st.st_mtime,
+            })
+    files.sort(key=lambda x: x["path"])
+    return {
+        "reel_id": slug,
+        "reset_id": reset_id,
+        "files": files,
+        "count": len(files),
+    }
+
+
+def _read_reset_file_sync(slug: str, reset_id: str, rel_path: str) -> Dict[str, Any]:
+    archive_dir = _resolve_reset_archive_dir(slug, reset_id)
+    cleaned = str(rel_path or "").strip().lstrip("/")
+    if not cleaned:
+        raise ValueError("path is required")
+    real_arch = os.path.realpath(archive_dir)
+    target = os.path.realpath(os.path.join(archive_dir, cleaned))
+    if not (target == real_arch or target.startswith(real_arch + os.sep)):
+        raise ValueError("Invalid file path")
+    if not os.path.isfile(target) and "/" not in cleaned:
+        alt = os.path.realpath(os.path.join(archive_dir, "reel", cleaned))
+        if alt.startswith(real_arch + os.sep) and os.path.isfile(alt):
+            target = alt
+            cleaned = f"reel/{cleaned}"
+    if not os.path.isfile(target):
+        raise FileNotFoundError(f"Archived file '{rel_path}' not found in '{reset_id}'")
+    size_bytes = os.path.getsize(target)
+    if size_bytes > 512 * 1024:
+        return {
+            "reel_id": slug,
+            "reset_id": reset_id,
+            "path": os.path.relpath(target, real_arch).replace("\\", "/"),
+            "size_bytes": size_bytes,
+            "is_text": False,
+            "truncated": True,
+            "message": "File exceeds 512KB inline read limit.",
+        }
+    with open(target, "rb") as f:
+        raw = f.read()
+    try:
+        text = raw.decode("utf-8")
+        return {
+            "reel_id": slug,
+            "reset_id": reset_id,
+            "path": os.path.relpath(target, real_arch).replace("\\", "/"),
+            "size_bytes": size_bytes,
+            "is_text": True,
+            "content": text,
+        }
+    except UnicodeDecodeError:
+        import base64
+        return {
+            "reel_id": slug,
+            "reset_id": reset_id,
+            "path": os.path.relpath(target, real_arch).replace("\\", "/"),
+            "size_bytes": size_bytes,
+            "is_text": False,
+            "content_base64": base64.b64encode(raw).decode("ascii"),
+        }
+
+
+def _restore_reel_sync(slug: str, reset_id: str, files: Optional[List[str]] = None) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    archive_dir = _resolve_reset_archive_dir(slug, reset_id)
+    safe_rid = os.path.basename(archive_dir)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+
+    if files:
+        real_arch = os.path.realpath(archive_dir)
+        restored_files: List[str] = []
+        for req_path in files:
+            cleaned = str(req_path or "").strip().lstrip("/")
+            if not cleaned:
+                continue
+            src = os.path.realpath(os.path.join(archive_dir, cleaned))
+            if not src.startswith(real_arch + os.sep):
+                raise ValueError(f"Invalid file path: {req_path}")
+            if not os.path.isfile(src) and "/" not in cleaned:
+                alt = os.path.realpath(os.path.join(archive_dir, "reel", cleaned))
+                if alt.startswith(real_arch + os.sep) and os.path.isfile(alt):
+                    src = alt
+            if not os.path.isfile(src):
+                raise FileNotFoundError(f"Archived file '{req_path}' not found in '{safe_rid}'")
+            rel_in_arch = os.path.relpath(src, real_arch).replace("\\", "/")
+            if rel_in_arch.startswith("reel/"):
+                sub_rel = rel_in_arch[len("reel/"):]
+                dst = os.path.join(rdir, sub_rel)
+            elif rel_in_arch.startswith("viedit/"):
+                sub_rel = rel_in_arch[len("viedit/"):]
+                dst = os.path.join(proj_dir, sub_rel)
+            else:
+                raise ValueError(f"Cannot selectively restore '{rel_in_arch}' (only reel/* and viedit/* files)")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            restored_files.append(rel_in_arch)
+        return {
+            "status": "restored_files",
+            "reel_id": slug,
+            "reset_id": safe_rid,
+            "restored_items": restored_files,
+            "restored_count": len(restored_files),
+            "archive_preserved": True,
+            "reel": _load_meta(slug),
+        }
+
+    # Cancel any active jobs before full restore
     cancelled_jobs = job_queue.queue.cancel_for_reel(slug)
 
     restored: List[str] = []
     reel_arch = os.path.join(archive_dir, "reel")
     viedit_arch = os.path.join(archive_dir, "viedit")
-    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
 
     if os.path.isdir(reel_arch):
         for entry in sorted(os.listdir(reel_arch)):
@@ -2166,11 +2689,40 @@ async def api_list_reel_resets(reel_id: str):
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
 
 
-@router.post("/reels/api/{reel_id}/restore/{reset_id}")
-async def api_restore_reel(reel_id: str, reset_id: str):
+@router.get("/reels/api/{reel_id}/resets/{reset_id}/files")
+async def api_list_reset_files(reel_id: str, reset_id: str):
     slug = _sanitize_reel_id(reel_id)
     try:
-        return await asyncio.to_thread(_restore_reel_sync, slug, reset_id)
+        return await asyncio.to_thread(_list_reset_files_sync, slug, reset_id)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+@router.get("/reels/api/{reel_id}/resets/{reset_id}/file")
+async def api_read_reset_file(reel_id: str, reset_id: str, path: str):
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        return await asyncio.to_thread(_read_reset_file_sync, slug, reset_id, path)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/restore/{reset_id}")
+async def api_restore_reel(reel_id: str, reset_id: str, request: Request):
+    slug = _sanitize_reel_id(reel_id)
+    files: Optional[List[str]] = None
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and isinstance(body.get("files"), list):
+            files = [str(x) for x in body["files"] if str(x or "").strip()]
+    except Exception:
+        pass
+    try:
+        return await asyncio.to_thread(_restore_reel_sync, slug, reset_id, files)
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except FileNotFoundError as exc:
@@ -2348,6 +2900,20 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
             status_code=409,
             media_type="application/json",
         )
+    card_error = _plan_card_over_asset_error(plan_obj)
+    if card_error:
+        return Response(
+            content=json.dumps(card_error, ensure_ascii=False),
+            status_code=409,
+            media_type="application/json",
+        )
+    overlay_error = _plan_scene_overlay_error(plan_obj)
+    if overlay_error:
+        return Response(
+            content=json.dumps(overlay_error, ensure_ascii=False),
+            status_code=409,
+            media_type="application/json",
+        )
 
     vo_bgm_file = os.path.join(work_dir, "brolls", "vo_bgm.wav")
     if os.path.isfile(vo_bgm_file) and os.path.getsize(vo_bgm_file) > 0:
@@ -2408,6 +2974,27 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
         )
     _ensure_brolls_symlink(proj_dir)
 
+    if not force:
+        try:
+            with open(edit_plan, "r", encoding="utf-8") as f:
+                plan_check_obj = json.load(f)
+            card_err = _plan_card_over_asset_error(plan_check_obj)
+            if card_err:
+                return Response(
+                    content=json.dumps(card_err, ensure_ascii=False),
+                    status_code=409,
+                    media_type="application/json",
+                )
+            ov_err = _plan_scene_overlay_error(plan_check_obj)
+            if ov_err:
+                return Response(
+                    content=json.dumps(ov_err, ensure_ascii=False),
+                    status_code=409,
+                    media_type="application/json",
+                )
+        except Exception:
+            pass
+
     review = None
     if review_mode != "skip":
         try:
@@ -2430,6 +3017,21 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                 status_code=409,
                 media_type="application/json",
             )
+
+    if _find_asset(rdir, "vo", VOICE_EXTS) and os.path.isfile(edit_plan):
+        try:
+            with open(edit_plan, "r", encoding="utf-8") as epf:
+                ep_check = json.load(epf)
+            if not (ep_check.get("audioTrack") or ep_check.get("voiceover")):
+                return Response(
+                    content=json.dumps({
+                        "error": "Render blocked: voiceover file exists in reel, but edit_plan.json has neither voiceover nor audioTrack."
+                    }),
+                    status_code=400,
+                    media_type="application/json",
+                )
+        except Exception:
+            pass
 
     async def _run_render_job(job: dict) -> str:
         jid = job["id"]
@@ -2573,6 +3175,22 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                     cur["render_job"] = {"status": "error", "job_id": jid, "message": err_msg}
                     _save_meta(slug, cur)
                     raise RuntimeError(err_msg)
+                ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+                vdet = subprocess.run(
+                    [ffmpeg_bin, "-v", "info", "-i", out_mp4, "-af", "volumedetect", "-f", "null", "-"],
+                    capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                )
+                m_vol = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", vdet.stderr or "")
+                if m_vol:
+                    try:
+                        mean_db = float(m_vol.group(1))
+                        if mean_db < -50.0:
+                            err_msg = f"Render produced effectively silent audio (mean_volume={mean_db} dB < -50 dB despite VO/audioTrack)."
+                            cur["render_job"] = {"status": "error", "job_id": jid, "message": err_msg}
+                            _save_meta(slug, cur)
+                            raise RuntimeError(err_msg)
+                    except ValueError:
+                        pass
 
             shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
@@ -2804,16 +3422,19 @@ async def api_render_all(reel_id: str, request: Request):
     meta = _load_meta(slug)
     queued_media: Dict[str, Any] = {}
 
+    prompt_cfg = _load_prompt_settings()
     thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
     if thumb_prompt:
         aspect = _derived_aspect(meta.get("format") or "reel")
-        thumb_prompt, thumb_prompt_aligned = _align_prompt_aspect(thumb_prompt, aspect)
+        flow_thumb_prompt, thumb_prompt_aligned = _apply_prompt_prefix(
+            thumb_prompt, prompt_cfg["thumb_prompt_prefix"], aspect
+        )
         h1 = str(meta.get("hook_line1") or "").strip()
         h2 = str(meta.get("hook_line2") or "").strip()
 
         async def _run_cov(job: dict) -> str:
             res = await flow_media.generate_reel_cover(
-                rdir=rdir, prompt=thumb_prompt, aspect_ratio=aspect,
+                rdir=rdir, prompt=flow_thumb_prompt, aspect_ratio=aspect,
                 hook_line1=h1, hook_line2=h2, apply_hooks=True,
             )
             note = f" (prompt aligned to {aspect})" if thumb_prompt_aligned else ""
@@ -2827,10 +3448,17 @@ async def api_render_all(reel_id: str, request: Request):
     post_prompt = str(meta.get("post_prompt") or "").strip()
     if post_prompt:
         p_aspect = _derived_aspect(meta.get("format") or "reel")
-        post_prompt, post_prompt_aligned = _align_prompt_aspect(post_prompt, p_aspect)
+        flow_post_prompt, post_prompt_aligned = _apply_prompt_prefix(
+            post_prompt, prompt_cfg["post_prompt_prefix"], p_aspect
+        )
+        ph1 = str(meta.get("hook_line1") or "").strip()
+        ph2 = str(meta.get("hook_line2") or "").strip()
 
         async def _run_pst(job: dict) -> str:
-            res = await flow_media.generate_reel_post(rdir=rdir, prompt=post_prompt, aspect_ratio=p_aspect)
+            res = await flow_media.generate_reel_post(
+                rdir=rdir, prompt=flow_post_prompt, aspect_ratio=p_aspect,
+                hook_line1=ph1, hook_line2=ph2, apply_hooks=True,
+            )
             note = f" (prompt aligned to {p_aspect})" if post_prompt_aligned else ""
             return f"Post saved ({res.get('size_bytes', 0)} bytes){note}"
 
@@ -2881,21 +3509,29 @@ async def api_get_review(reel_id: str):
 async def _enqueue_cover_generation(
     slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None,
     apply_hooks: bool = True, hook_line1: Optional[str] = None, hook_line2: Optional[str] = None,
-    wait: bool = False,
+    wait: bool = False, prompt_version: Any = None,
 ) -> dict:
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
+    _validate_prompt_version(meta, prompt_version)
     final_prompt = str(prompt or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
     if not final_prompt:
         raise ValueError("thumb_prompt.txt is empty. Write a Thumbnail prompt first.")
     aspect = _derived_aspect(meta.get("format") or "reel")
-    final_prompt, prompt_rewritten = _align_prompt_aspect(final_prompt, aspect)
+    raw_prompt = str(final_prompt).strip()
+    if prompt and str(prompt).strip():
+        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as tf:
+            tf.write(raw_prompt)
+    prompt_cfg = _load_prompt_settings()
+    flow_prompt, prompt_rewritten = _apply_prompt_prefix(
+        raw_prompt, prompt_cfg["thumb_prompt_prefix"], aspect
+    )
     hook1 = str(hook_line1 if hook_line1 is not None else meta.get("hook_line1", "")).strip()
     hook2 = str(hook_line2 if hook_line2 is not None else meta.get("hook_line2", "")).strip()
 
     async def _run_cover_job(job: dict) -> str:
         res = await flow_media.generate_reel_cover(
-            rdir=rdir, prompt=final_prompt, aspect_ratio=aspect,
+            rdir=rdir, prompt=flow_prompt, aspect_ratio=aspect,
             hook_line1=hook1, hook_line2=hook2, apply_hooks=apply_hooks,
         )
         note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
@@ -2922,19 +3558,33 @@ async def _enqueue_cover_generation(
 
 async def _enqueue_post_generation(
     slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None, wait: bool = False,
+    prompt_version: Any = None,
 ) -> dict:
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
+    _validate_prompt_version(meta, prompt_version)
     final_prompt = str(prompt or meta.get("post_prompt") or "").strip()
     if not final_prompt:
         raise ValueError("post_prompt is empty. Write a Post image prompt first.")
     # Format is the single source of truth: reel posts are 9:16, long-video
     # posts are 16:9. Never let a "16:9" string in the prompt override it.
     aspect = _derived_aspect(meta.get("format") or "reel")
-    final_prompt, prompt_rewritten = _align_prompt_aspect(final_prompt, aspect)
+    raw_prompt = str(final_prompt).strip()
+    if prompt and str(prompt).strip():
+        meta["post_prompt"] = raw_prompt
+        _save_meta(slug, meta)
+    prompt_cfg = _load_prompt_settings()
+    flow_prompt, prompt_rewritten = _apply_prompt_prefix(
+        raw_prompt, prompt_cfg["post_prompt_prefix"], aspect
+    )
+    hook1 = str(meta.get("hook_line1") or "").strip()
+    hook2 = str(meta.get("hook_line2") or "").strip()
 
     async def _run_post_job(job: dict) -> str:
-        res = await flow_media.generate_reel_post(rdir=rdir, prompt=final_prompt, aspect_ratio=aspect)
+        res = await flow_media.generate_reel_post(
+            rdir=rdir, prompt=flow_prompt, aspect_ratio=aspect,
+            hook_line1=hook1, hook_line2=hook2, apply_hooks=True,
+        )
         note = f" (prompt aligned to {aspect})" if prompt_rewritten else ""
         return f"Post image saved ({res.get('size_bytes', 0)} bytes){note}"
 
@@ -3007,17 +3657,22 @@ async def _enqueue_bg_generation(
 async def _enqueue_scenes_generation(
     slug: str,
     scenes: list[dict],
-    media_type: str = "image",
+    media_type: Optional[str] = None,
     wait: bool = False,
 ) -> dict:
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
     aspect = _derived_aspect(meta.get("format") or "reel")
+    fallback_type = str(media_type or "").strip().lower() or None
     aligned_scenes = []
     for s in scenes:
         sc = dict(s)
         p, _ = _align_prompt_aspect(str(sc.get("prompt") or ""), aspect)
         sc["prompt"] = p
+        resolved_type, resolved_dur = flow_media.resolve_scene_media_type(sc, default_media_type=fallback_type)
+        sc["media_type"] = resolved_type
+        if resolved_dur is not None:
+            sc["duration_sec"] = resolved_dur
         aligned_scenes.append(sc)
 
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
@@ -3025,7 +3680,7 @@ async def _enqueue_scenes_generation(
 
     async def _run_scenes_job(job: dict) -> str:
         res = await flow_media.generate_flow_scenes(
-            rdir=rdir, scenes=aligned_scenes, media_type=media_type, aspect_ratio=aspect
+            rdir=rdir, scenes=aligned_scenes, media_type=fallback_type, aspect_ratio=aspect
         )
         scenes_out: List[Dict[str, Any]] = []
         for idx, item in enumerate(res, start=1):
@@ -3038,17 +3693,23 @@ async def _enqueue_scenes_generation(
             entry: Dict[str, Any] = {
                 "index": idx,
                 "scene_id": item.get("scene_id"),
+                "prompt": item.get("prompt", ""),
+                "media_type": item.get("media_type", "image"),
+                "duration_sec": item.get("duration_sec"),
+                "model": item.get("model", ""),
+                "seed": item.get("seed"),
+                "job_id": job["id"],
                 "asset": f"brolls/{fname}",
                 "path": f"viedit/work/brolls/{fname}",
                 "reel_path": rel_asset,
                 "placement": item.get("placement", "center"),
                 "size_bytes": item.get("size_bytes", 0),
             }
-            if "duration_sec" in item:
-                entry["duration_sec"] = item["duration_sec"]
             scenes_out.append(entry)
 
-        msg = f"Generated {len(scenes_out)} Flow {media_type} scene(s)"
+        _upsert_reel_scenes(slug, scenes_out)
+        types_summary = ", ".join(sorted({str(s.get("media_type") or "image") for s in scenes_out}))
+        msg = f"Generated {len(scenes_out)} Flow scene(s) ({types_summary})"
         job_queue.queue.update_progress(
             job["id"], 100, message=msg, stage="done", extra={"scenes": scenes_out}
         )
@@ -3063,7 +3724,11 @@ async def _enqueue_scenes_generation(
         return {
             "status": "queued", "deduplicated": enq["deduplicated"],
             "job_id": qjob["id"], "job": qjob,
-            "reel": _load_meta(slug), "aspect": aspect, "media_type": media_type,
+            "reel": _load_meta(slug), "aspect": aspect, "media_type": fallback_type or "auto",
+            "resolved_scenes": [
+                {"scene_id": s.get("scene_id"), "media_type": s.get("media_type"), "duration_sec": s.get("duration_sec")}
+                for s in aligned_scenes
+            ],
         }
     done_job = await job_queue.queue.wait_for(qjob["id"], timeout=600.0)
     if done_job and done_job.get("status") == "error":
@@ -3074,7 +3739,7 @@ async def _enqueue_scenes_generation(
         "job_id": (done_job or {}).get("id") or qjob["id"],
         "job": done_job,
         "scenes": scenes_res,
-        "reel": _load_meta(slug), "aspect": aspect, "media_type": media_type,
+        "reel": _load_meta(slug), "aspect": aspect, "media_type": fallback_type or "auto",
     }
 
 
@@ -3298,6 +3963,102 @@ async def api_reel_audio_timing(reel_id: str):
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
 
+async def _render_overlay_impl(
+    slug: str,
+    scene_id: str,
+    duration_sec: float,
+    template: Optional[str] = None,
+    values: Optional[Dict[str, Any]] = None,
+    jsx: Optional[str] = None,
+    commands: Optional[list] = None,
+    comp: str = "Overlay",
+    fps: int = 30,
+) -> dict:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_")
+    if not safe_scene:
+        raise ValueError("scene_id is required")
+    dur = float(duration_sec)
+    if dur <= 0:
+        raise ValueError("duration_sec must be > 0")
+    if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
+        raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
+
+    meta = _load_meta(slug)
+    fmt = meta.get("format") or "reel"
+    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    overlays_dir = os.path.join(proj_dir, "work", "overlays")
+    os.makedirs(overlays_dir, exist_ok=True)
+    out_abs = os.path.join(overlays_dir, f"{safe_scene}.mov")
+
+    res = await asyncio.to_thread(
+        overlay_renderer.render_overlay,
+        template,
+        values,
+        out_abs,
+        duration_sec=dur,
+        width=width,
+        height=height,
+        fps=int(fps or 30),
+        jsx=jsx,
+        commands=commands,
+        comp=comp or "Overlay",
+    )
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "scene_id": safe_scene,
+        "asset": f"overlays/{safe_scene}.mov",
+        "renderer": "effectcraft",
+        "mode": res["mode"],
+        "template": res["template"],
+        "comp": res["comp"],
+        "duration_sec": res["duration_sec"],
+        "pix_fmt": res["pix_fmt"],
+        "alpha_verified": res["alpha_verified"],
+        "size_bytes": res["size_bytes"],
+    }
+
+
+@router.post("/reels/api/{reel_id}/overlays/render")
+async def api_render_overlay(reel_id: str, request: Request):
+    """Render a transparent EffectCraft motion overlay (ProRes 4444 with verified alpha).
+
+    Supports custom agent-authored EffectCraft JSX (`jsx`), CLI `commands[]`, or a reusable `template`.
+    """
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        raw_dur = body.get("duration_sec")
+        if raw_dur is None and body.get("end_sec") is not None and body.get("start_sec") is not None:
+            raw_dur = float(body["end_sec"]) - float(body["start_sec"])
+        return await _render_overlay_impl(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or ""),
+            duration_sec=float(raw_dur or 0),
+            template=body.get("template"),
+            values=body.get("values") if isinstance(body.get("values"), dict) else None,
+            jsx=body.get("jsx"),
+            commands=body.get("commands") if isinstance(body.get("commands"), list) else None,
+            comp=str(body.get("comp") or "Overlay"),
+            fps=int(body.get("fps") or 30),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/scenes/render")
 async def api_render_procedural_scene(reel_id: str, request: Request):
     """Render a procedural scene. Output dimensions derive from the reel format.
@@ -3357,7 +4118,10 @@ async def api_generate_cover(reel_id: str, request: Request):
             hook_line1=body.get("hook_line1"),
             hook_line2=body.get("hook_line2"),
             wait=bool(body.get("wait", False)),
+            prompt_version=body.get("prompt_version"),
         )
+    except PromptVersionConflictError as exc:
+        return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
@@ -3388,7 +4152,10 @@ async def api_generate_post(reel_id: str, request: Request):
             prompt=body.get("prompt"),
             aspect_ratio=body.get("aspect_ratio"),
             wait=bool(body.get("wait", False)),
+            prompt_version=body.get("prompt_version"),
         )
+    except PromptVersionConflictError as exc:
+        return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
@@ -3413,10 +4180,59 @@ async def api_generate_scenes(reel_id: str, request: Request):
     if not isinstance(body, dict):
         body = {}
     scenes = body.get("scenes") or []
-    media_type = str(body.get("media_type") or "image").strip().lower()
+    raw_media_type = body.get("media_type")
+    media_type = str(raw_media_type).strip().lower() if raw_media_type else None
     try:
         return await _enqueue_scenes_generation(
             slug=slug, scenes=scenes, media_type=media_type, wait=bool(body.get("wait", False))
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        msg = str(exc)
+        code = 409 if ("login" in msg.lower() or "cdp" in msg.lower() or "captcha" in msg.lower()) else 500
+        return Response(content=json.dumps({"error": msg}), status_code=code, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/regenerate-scene")
+async def api_regenerate_scene(reel_id: str, request: Request):
+    """Regenerate a single scene from its stored per-scene record alone."""
+    limited = _rate_limited(request, "flow-scenes", 60)
+    if limited:
+        return limited
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    scene_id = str(body.get("scene_id") or "").strip()
+    if not scene_id:
+        return Response(content='{"error":"scene_id is required"}', status_code=400, media_type="application/json")
+
+    meta = _load_meta(slug)
+    stored_scenes = meta.get("scenes") if isinstance(meta.get("scenes"), list) else []
+    target = next((s for s in stored_scenes if isinstance(s, dict) and str(s.get("scene_id") or "") == scene_id), None)
+    if not target:
+        return Response(
+            content=json.dumps({"error": f"Scene '{scene_id}' not found on reel '{slug}'."}),
+            status_code=404,
+            media_type="application/json",
+        )
+    scene_payload = dict(target)
+    for opt_key in ("prompt", "media_type", "duration_sec", "placement", "seed", "model"):
+        if opt_key in body and body[opt_key] is not None:
+            scene_payload[opt_key] = body[opt_key]
+    try:
+        return await _enqueue_scenes_generation(
+            slug=slug,
+            scenes=[scene_payload],
+            media_type=scene_payload.get("media_type"),
+            wait=bool(body.get("wait", False)),
         )
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
@@ -3474,6 +4290,19 @@ async def _publish_reel_impl(
             status_code=400,
             media_type="application/json",
         )
+    if not force:
+        if not _find_asset(rdir, "thumb", IMAGE_EXTS):
+            return Response(
+                content=json.dumps({"error": "No thumbnail (thumb.jpg) found. Generate or upload a cover/thumbnail before publishing (or pass force=true)."}),
+                status_code=400,
+                media_type="application/json",
+            )
+        if not _find_asset(rdir, "post", IMAGE_EXTS):
+            return Response(
+                content=json.dumps({"error": "No post image (post.jpg) found. Generate or upload a post image before publishing (or pass force=true)."}),
+                status_code=400,
+                media_type="application/json",
+            )
     meta = _load_meta(slug)
     try:
         target_platforms = publish_all.normalize_platforms(platforms_arg, meta.get("format", "reel"))
@@ -3754,6 +4583,29 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "render_overlay",
+        "description": (
+            "Render a transparent local EffectCraft motion overlay (ProRes 4444 .mov with verified RGBA alpha) "
+            "into work/overlays/{scene_id}.mov. Supports custom agent-authored EffectCraft JSX ('jsx'), "
+            "EffectCraft CLI command arrays ('commands'), or a reusable template ('template' + 'values')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "duration_sec": {"type": "number", "description": "Shot duration in seconds (must match end_sec - start_sec)."},
+                "jsx": {"type": "string", "description": "Custom EffectCraft After Effects-style JSX drawing & animation script."},
+                "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of EffectCraft CLI {command, params} objects."},
+                "template": {"type": "string", "description": "Optional reusable template id (lens, water, strata, map, timeline, number)."},
+                "values": {"type": "object", "description": "Template parameter values."},
+                "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
+                "fps": {"type": "integer", "default": 30},
+            },
+            "required": ["reel_id", "scene_id", "duration_sec"],
+        },
+    },
+    {
         "name": "render_procedural_scene",
         "description": "Render a procedural visual scene (Stickman-Studio 25 templates/59 poses/18 styles, Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json. Output dimensions are derived from the reel's format (reel 1080x1920, long 1920x1080); hyperframe_html must declare matching data-width/data-height.",
         "inputSchema": {
@@ -3780,9 +4632,10 @@ MCP_TOOLS_SPEC = [
             "properties": {
                 "reel_id": {"type": "string"},
                 "prompt": {"type": "string"},
+                "prompt_version": {"type": "integer", "description": "Required prompt_version from GET/PUT reel."},
                 "wait": {"type": "boolean"},
             },
-            "required": ["reel_id"],
+            "required": ["reel_id", "prompt_version"],
         },
     },
     {
@@ -3793,19 +4646,20 @@ MCP_TOOLS_SPEC = [
             "properties": {
                 "reel_id": {"type": "string"},
                 "prompt": {"type": "string"},
+                "prompt_version": {"type": "integer", "description": "Required prompt_version from GET/PUT reel."},
                 "wait": {"type": "boolean"},
             },
-            "required": ["reel_id"],
+            "required": ["reel_id", "prompt_version"],
         },
     },
     {
         "name": "generate_reel_scenes",
-        "description": "Generate any # of Flow scene images (with Skia placement negative space) or 3s-4s Flow scene videos via Chrome CDP 9223.",
+        "description": "Generate any # of Flow scene images or 3s-4s Flow scene videos via Chrome CDP 9223. Resolves media_type and duration_sec per scene after each scene is written (video when under a lens, inside a liquid, in motion, or a process happening; otherwise still).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string"},
-                "media_type": {"type": "string", "enum": ["image", "video"]},
+                "media_type": {"type": "string", "enum": ["image", "video"], "description": "Optional batch fallback when a scene does not specify media_type or motion framing."},
                 "scenes": {
                     "type": "array",
                     "items": {
@@ -3813,8 +4667,11 @@ MCP_TOOLS_SPEC = [
                         "properties": {
                             "scene_id": {"type": "string"},
                             "prompt": {"type": "string"},
+                            "media_type": {"type": "string", "enum": ["image", "video"]},
+                            "framing": {"type": "string"},
                             "placement": {"type": "string", "enum": ["top", "center", "bottom", "fullscreen"]},
                             "duration_sec": {"type": "number", "minimum": 3.0, "maximum": 4.0},
+                            "seed": {"type": "integer"},
                         },
                         "required": ["prompt"],
                     },
@@ -3822,6 +4679,19 @@ MCP_TOOLS_SPEC = [
                 "wait": {"type": "boolean"},
             },
             "required": ["reel_id", "scenes"],
+        },
+    },
+    {
+        "name": "regenerate_reel_scene",
+        "description": "Regenerate a single scene by scene_id from its stored per-scene record on the reel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "wait": {"type": "boolean"},
+            },
+            "required": ["reel_id", "scene_id"],
         },
     },
     {
@@ -4033,7 +4903,24 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "restore_reel",
-        "description": "Restore a reel from an archived reset snapshot (.trash/{reset_id}).",
+        "description": "Restore a reel (or specific files via `files`) from an archived reset snapshot (.trash/{reset_id}).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "reset_id": {"type": "string"},
+                "files": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of archived relative paths (e.g. ['reel/thumb_prompt.txt']) to copy back without overwriting the rest of the reel or deleting the archive.",
+                },
+            },
+            "required": ["reel_id", "reset_id"],
+        },
+    },
+    {
+        "name": "list_reset_files",
+        "description": "List all files inside an archived reset snapshot (.trash/{reset_id}) without restoring.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -4041,6 +4928,19 @@ MCP_TOOLS_SPEC = [
                 "reset_id": {"type": "string"},
             },
             "required": ["reel_id", "reset_id"],
+        },
+    },
+    {
+        "name": "read_reset_file",
+        "description": "Read a single archived file from a reset snapshot (.trash/{reset_id}) without restoring.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "reset_id": {"type": "string"},
+                "path": {"type": "string", "description": "Relative path inside the snapshot (e.g. 'reel/thumb_prompt.txt')"},
+            },
+            "required": ["reel_id", "reset_id", "path"],
         },
     },
     {
@@ -4263,6 +5163,19 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "inspect_reel_audio":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(_inspect_audio_timing_sync, _sanitize_reel_id(args["reel_id"]))
+    if name == "render_overlay":
+        _mcp_require(args, "reel_id", "scene_id", "duration_sec")
+        return await _render_overlay_impl(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            duration_sec=float(args["duration_sec"]),
+            template=args.get("template"),
+            values=args.get("values") if isinstance(args.get("values"), dict) else None,
+            jsx=args.get("jsx"),
+            commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
+            comp=str(args.get("comp") or "Overlay"),
+            fps=int(args.get("fps") or 30),
+        )
     if name == "render_procedural_scene":
         _mcp_require(args, "reel_id", "scene_id", "engine")
         return await _render_procedural_scene_impl(
@@ -4282,6 +5195,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             slug=_sanitize_reel_id(args["reel_id"]),
             prompt=args.get("prompt"),
             wait=bool(args.get("wait", False)),
+            prompt_version=args.get("prompt_version"),
         )
     if name == "generate_reel_post":
         _mcp_require(args, "reel_id")
@@ -4289,13 +5203,30 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             slug=_sanitize_reel_id(args["reel_id"]),
             prompt=args.get("prompt"),
             wait=bool(args.get("wait", False)),
+            prompt_version=args.get("prompt_version"),
         )
     if name == "generate_reel_scenes":
         _mcp_require(args, "reel_id", "scenes")
+        raw_mt = args.get("media_type")
         return await _enqueue_scenes_generation(
             slug=_sanitize_reel_id(args["reel_id"]),
             scenes=list(args.get("scenes") or []),
-            media_type=str(args.get("media_type") or "image"),
+            media_type=str(raw_mt).strip().lower() if raw_mt else None,
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "regenerate_reel_scene":
+        _mcp_require(args, "reel_id", "scene_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        scene_id = str(args["scene_id"]).strip()
+        meta = _load_meta(slug)
+        stored_scenes = meta.get("scenes") if isinstance(meta.get("scenes"), list) else []
+        target = next((s for s in stored_scenes if isinstance(s, dict) and str(s.get("scene_id") or "") == scene_id), None)
+        if not target:
+            raise FileNotFoundError(f"Scene '{scene_id}' not found on reel '{slug}'.")
+        return await _enqueue_scenes_generation(
+            slug=slug,
+            scenes=[dict(target)],
+            media_type=target.get("media_type"),
             wait=bool(args.get("wait", False)),
         )
     if name == "generate_reel_bg":
@@ -4337,6 +5268,12 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         aspect_error = _plan_aspect_error(plan, fmt)
         if aspect_error:
             return aspect_error
+        card_error = _plan_card_over_asset_error(plan)
+        if card_error:
+            return card_error
+        overlay_error = _plan_scene_overlay_error(plan)
+        if overlay_error:
+            return overlay_error
         return _save_edit_plan_obj(slug, plan)
     if name in ("upload_reel_thumb", "upload_reel_post"):
         _mcp_require(args, "reel_id", "image_base64")
@@ -4405,7 +5342,16 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "restore_reel":
         _mcp_require(args, "reel_id", "reset_id")
         slug = _sanitize_reel_id(args["reel_id"])
-        return await asyncio.to_thread(_restore_reel_sync, slug, str(args["reset_id"]))
+        files = args.get("files") if isinstance(args.get("files"), list) else None
+        return await asyncio.to_thread(_restore_reel_sync, slug, str(args["reset_id"]), files)
+    if name == "list_reset_files":
+        _mcp_require(args, "reel_id", "reset_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        return await asyncio.to_thread(_list_reset_files_sync, slug, str(args["reset_id"]))
+    if name == "read_reset_file":
+        _mcp_require(args, "reel_id", "reset_id", "path")
+        slug = _sanitize_reel_id(args["reel_id"])
+        return await asyncio.to_thread(_read_reset_file_sync, slug, str(args["reset_id"]), str(args["path"]))
     if name == "review_reel":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(

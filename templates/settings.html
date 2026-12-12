@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>Settings — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
+</head>
+<body class="shell" data-page="settings">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="detail-head">
+    <div class="detail-title">
+      <h1>Studio Prompt Settings</h1>
+      <p class="form-note">
+        Style prefixes automatically prepended before the agent's scene prompt whenever
+        <code>generate-cover</code> or <code>generate-post</code> runs. Saved reel prompts remain clean.
+      </p>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn--ghost" type="button" id="resetBtn">Reset defaults</button>
+      <button class="btn btn--primary" type="button" id="saveBtn">Save settings</button>
+    </div>
+  </header>
+
+  <section class="card" style="max-width: 860px; margin-top: var(--space-4); padding: var(--space-5); display: grid; gap: var(--space-4);">
+    <div class="field">
+      <label for="thumbPrefix">Thumbnail prompt prefix (<code>thumb_prompt.txt</code>)</label>
+      <textarea class="textarea" id="thumbPrefix" rows="5" dir="ltr"></textarea>
+      <p class="form-note">Automatically prepended before <code>thumb_prompt.txt</code> during cover generation (aspect 9:16 / 16:9 is aligned automatically).</p>
+    </div>
+
+    <div class="field">
+      <label for="postPrefix">Post image prompt prefix (<code>post_prompt</code>)</label>
+      <textarea class="textarea" id="postPrefix" rows="4" dir="ltr"></textarea>
+      <p class="form-note">Automatically prepended before <code>post_prompt</code> during post image generation.</p>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  if (window.App && window.App.initShell) window.App.initShell("settings");
+
+  function $(id) { return document.getElementById(id); }
+
+  async function loadSettings() {
+    try {
+      var res = await App.apiFetch("/reels/api/settings/prompts");
+      var d = await res.json();
+      $("thumbPrefix").value = d.thumb_prompt_prefix || "";
+      $("postPrefix").value = d.post_prompt_prefix || "";
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not load settings", "error");
+    }
+  }
+
+  async function saveSettings(reset) {
+    $("saveBtn").disabled = true;
+    $("resetBtn").disabled = true;
+    try {
+      var payload = reset
+        ? { reset: true }
+        : {
+            thumb_prompt_prefix: $("thumbPrefix").value.trim(),
+            post_prompt_prefix: $("postPrefix").value.trim()
+          };
+      var res = await App.apiFetch("/reels/api/settings/prompts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      var d = await res.json();
+      if (!res.ok) {
+        App.toast(d.error || "Save failed", "error");
+        return;
+      }
+      $("thumbPrefix").value = d.thumb_prompt_prefix || "";
+      $("postPrefix").value = d.post_prompt_prefix || "";
+      App.toast(reset ? "Reset to default prefixes" : "Prompt settings saved", "ok");
+    } catch (e) {
+      if (e.status !== 401) App.toast("Save failed", "error");
+    } finally {
+      $("saveBtn").disabled = false;
+      $("resetBtn").disabled = false;
+    }
+  }
+
+  $("saveBtn").addEventListener("click", function () { saveSettings(false); });
+  $("resetBtn").addEventListener("click", function () { saveSettings(true); });
+
+  loadSettings();
+})();
+</script>
+</body>
+</html>

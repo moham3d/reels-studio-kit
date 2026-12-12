@@ -157,6 +157,7 @@
       </p>
     </div>
     <div class="page-actions">
+      <button class="btn btn--ghost" type="button" id="editLockBtn" data-action="toggle-edit" hidden>Edit</button>
       <button class="btn" type="button" data-action="save">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-save"></use></svg>
         Save changes
@@ -389,7 +390,7 @@
             <label for="f_thumb_prompt">Thumbnail prompt (thumb_prompt.txt)</label>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <select class="select" id="f_cover_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Cover prompt template">
-                <option value="tarot-parchment">Tarot Card on Parchment (9:16)</option>
+                <option value="vintage-parchment">Vintage Card on Parchment (9:16)</option>
               </select>
               <button class="btn btn--ghost btn--sm" type="button" data-action="apply-cover-preset">Apply template</button>
               <button class="btn btn--sm" type="button" data-action="generate-cover">Generate cover (Flow)</button>
@@ -407,8 +408,8 @@
             <label for="f_post_prompt">Post image prompt</label>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <select class="select" id="f_post_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Post prompt template">
-                <option value="tarot-post-9x16">Tarot Parchment Post (9:16)</option>
-                <option value="tarot-post-16x9">Tarot Parchment Post (16:9)</option>
+                <option value="editorial-post-9x16">Editorial Parchment Post (9:16)</option>
+                <option value="editorial-post-16x9">Editorial Parchment Post (16:9)</option>
               </select>
               <button class="btn btn--ghost btn--sm" type="button" data-action="apply-post-preset">Apply template</button>
               <button class="btn btn--sm" type="button" data-action="generate-post">Generate post (Flow)</button>
@@ -1073,9 +1074,40 @@
     setVal("f_post_prompt", d.post_prompt);
     setVal("f_bg_source", d.background_source || "default");
     setVal("f_bg_prompt", d.bg_prompt);
+    state.promptVersion = Number(d.prompt_version || 1);
+    state.promptDirty = Boolean(d.prompt_dirty);
     state.filling = false;
     state.dirty = false;
     updateSaveBar();
+    applyEditLockState(d);
+  }
+
+  function applyEditLockState(d) {
+    var st = String((d && d.status) || "").toLowerCase();
+    var isLockedStatus = st === "rendered" || st === "scheduled" || st === "published";
+    var locked = isLockedStatus && !state.editUnlocked;
+    var editBtn = $("editLockBtn");
+    if (editBtn) {
+      editBtn.hidden = !isLockedStatus;
+      editBtn.textContent = state.editUnlocked ? "Lock" : "Edit";
+    }
+    var layout = $("detailLayout");
+    if (layout) {
+      layout.querySelectorAll("input, textarea, select").forEach(function (el) {
+        if (el.id === "planUploadInput") return;
+        el.disabled = locked;
+      });
+      layout.querySelectorAll(
+        '[data-action="upload-asset"], [data-action="apply-cover-preset"], [data-action="apply-post-preset"], ' +
+        '[data-action="generate-cover"], [data-action="generate-post"], [data-action="generate-bg"], [data-action="quick-status"]'
+      ).forEach(function (btn) {
+        btn.disabled = locked;
+      });
+    }
+    document.querySelectorAll('[data-action="save"]').forEach(function (btn) {
+      btn.disabled = locked;
+      btn.hidden = locked;
+    });
   }
 
   function ensureOption(select, value) {
@@ -1306,9 +1338,12 @@
       });
       var data = await res.json();
       if (!res.ok) {
+        if (typeof data.prompt_dirty === "boolean") state.promptDirty = data.prompt_dirty;
         App.toast(data.error || "Could not save changes", "error");
         return;
       }
+      if (data.prompt_version) state.promptVersion = Number(data.prompt_version);
+      state.promptDirty = Boolean(data.prompt_dirty);
       state.dirty = false;
       updateSaveBar();
       App.toast("Changes saved", "ok");
@@ -1436,9 +1471,14 @@
       .replace(/\{hook_line1\}/g, h1)
       .replace(/\{hook_line2\}/g, h2);
     var target = $(isCover ? "f_thumb_prompt" : "f_post_prompt");
-    target.value = filled;
-    markDirty();
-    App.toast("Prompt template applied — click Save or Generate", "ok");
+    var existing = (target.value || "").trim();
+    if (!existing) {
+      target.value = filled;
+      markDirty();
+      App.toast("Prompt template applied — click Save or Generate", "ok");
+    } else {
+      App.toast("Existing prompt kept (Settings prefix is auto-prepended on Generate)", "ok");
+    }
   }
 
   state.pendingFlowJobs = state.pendingFlowJobs || {};
@@ -1461,8 +1501,8 @@
     if (msgEl) msgEl.textContent = "Queuing Google Flow task…";
     try {
       var payload = isCover
-        ? { prompt: promptVal, hook_line1: $("f_hook1").value, hook_line2: $("f_hook2").value, apply_hooks: true }
-        : (promptVal ? { prompt: promptVal } : {});
+        ? { prompt: promptVal, hook_line1: $("f_hook1").value, hook_line2: $("f_hook2").value, apply_hooks: true, prompt_version: state.promptVersion || 1 }
+        : (promptVal ? { prompt: promptVal, prompt_version: state.promptVersion || 1 } : { prompt_version: state.promptVersion || 1 });
       var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2043,6 +2083,12 @@
       if (actionEl) {
         var action = actionEl.getAttribute("data-action");
         if (action === "save") { event.preventDefault(); saveReel(); return; }
+        if (action === "toggle-edit") {
+          event.preventDefault();
+          state.editUnlocked = !state.editUnlocked;
+          applyEditLockState(state.reel);
+          return;
+        }
         if (action === "render") { event.preventDefault(); renderReel(false, false); return; }
         if (action === "render-all") { event.preventDefault(); renderReel(false, true); return; }
         if (action === "render-force") { event.preventDefault(); renderReel(true, false); return; }

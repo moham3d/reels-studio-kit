@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
-from typing import Optional
+from typing import Optional, Tuple
 
 import job_queue
 
@@ -23,6 +23,93 @@ CDP_URL = os.environ.get("REELS_CDP_URL", "http://127.0.0.1:9223").rstrip("/")
 FLOW_URL = os.environ.get("REELS_FLOW_URL", "https://labs.google/fx/tools/flow")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MAKE_THUMB_SCRIPT = os.path.join(BASE_DIR, "make_reel_thumb.py")
+
+
+def _probe_image_size(path: str) -> Tuple[int, int]:
+    ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+    try:
+        res = subprocess.run(
+            [
+                ffprobe_bin, "-v", "quiet",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "csv=p=0:s=x",
+                path,
+            ],
+            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+        )
+        txt = (res.stdout or "").strip()
+        if "x" in txt:
+            w, h = txt.split("x", 1)
+            return int(w), int(h)
+    except Exception:
+        pass
+    return 0, 0
+
+
+def _ensure_min_resolution(out_path: str, aspect_ratio: str) -> Tuple[int, int]:
+    """Ensure generated Flow images meet platform minimum dimensions (1080x1920 or 1920x1080)."""
+    target_w, target_h = (1920, 1080) if aspect_ratio == "16:9" else (1080, 1920)
+    w, h = _probe_image_size(out_path)
+    if w >= target_w and h >= target_h:
+        return w, h
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    tmp_up = f"{out_path}.up.jpg"
+    vf = (
+        f"scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=increase,"
+        f"crop={target_w}:{target_h},"
+        f"unsharp=5:5:0.35:5:5:0.0"
+    )
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-i", out_path, "-vf", vf, "-q:v", "2", tmp_up],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+        )
+        os.replace(tmp_up, out_path)
+        return target_w, target_h
+    except Exception:
+        if os.path.isfile(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except Exception:
+                pass
+        return w, h
+
+
+def _derive_fallback_hooks(rdir: str) -> Tuple[str, str]:
+    """Derive 1-2 short hook lines from metadata.json or script.txt when hook_line1/2 are empty."""
+    meta_path = os.path.join(rdir, "metadata.json")
+    meta: dict = {}
+    if os.path.isfile(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f) or {}
+        except Exception:
+            meta = {}
+    h1 = str(meta.get("hook_line1") or "").strip()
+    h2 = str(meta.get("hook_line2") or "").strip()
+    if h1 or h2:
+        return h1, h2
+    title = str(meta.get("title") or "").strip()
+    if not title:
+        script_path = os.path.join(rdir, "script.txt")
+        if os.path.isfile(script_path):
+            try:
+                with open(script_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            title = line
+                            break
+            except Exception:
+                pass
+    if not title:
+        return "", ""
+    words = title.split()
+    if len(words) <= 3:
+        return title, ""
+    mid = max(2, len(words) // 2)
+    return " ".join(words[:mid]), " ".join(words[mid : mid + 4])
 
 
 class FlowAuthRequiredError(RuntimeError):
@@ -242,7 +329,17 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             with open(tmp_path, "wb") as f:
                 f.write(raw_bytes)
             os.replace(tmp_path, out_path)
+            _ensure_min_resolution(out_path, aspect_ratio)
             return out_path
+
+
+def _prompt_includes_text(prompt: str) -> bool:
+    """Return True if the prompt itself instructs Flow to render text/Arabic headline."""
+    p = str(prompt or "")
+    return bool(
+        re.search(r"[\u0600-\u06FF]", p)
+        or re.search(r"\b(arabic\s+(text|headline|title|letters|hook)|reading\s+\")", p, re.I)
+    )
 
 
 async def generate_reel_cover(
@@ -253,18 +350,22 @@ async def generate_reel_cover(
     hook_line2: str = "",
     apply_hooks: bool = True,
 ) -> dict:
-    """Generate cover_bg.jpg in Google Flow and build thumb.jpg (stamping hooks if present)."""
+    """Generate cover_bg.jpg in Google Flow and build thumb.jpg (stamping hooks if prompt has no text)."""
     bg_path = os.path.join(rdir, "cover_bg.jpg")
     thumb_path = os.path.join(rdir, "thumb.jpg")
     await generate_flow_image(prompt, bg_path, aspect_ratio=aspect_ratio)
 
     l1 = str(hook_line1 or "").strip()
     l2 = str(hook_line2 or "").strip()
-    prompt_has_text = bool(re.search(r"[\u0600-\u06FF]", prompt) or "arabic text" in prompt.lower())
+    prompt_has_text = _prompt_includes_text(prompt)
+    if apply_hooks and not prompt_has_text and not (l1 or l2):
+        l1, l2 = _derive_fallback_hooks(rdir)
+
+    size_arg = "1920x1080" if aspect_ratio == "16:9" else "1080x1920"
     stamped = False
-    if apply_hooks and not prompt_has_text and (l1 or l2) and aspect_ratio == "9:16" and os.path.isfile(MAKE_THUMB_SCRIPT):
+    if apply_hooks and not prompt_has_text and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
         subprocess.run(
-            [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path],
+            [sys.executable, MAKE_THUMB_SCRIPT, bg_path, l1, l2, thumb_path, size_arg],
             check=True,
             timeout=60,
         )
@@ -272,20 +373,61 @@ async def generate_reel_cover(
     else:
         shutil.copy2(bg_path, thumb_path)
 
+    w, h = _probe_image_size(thumb_path)
     return {
         "thumb": "thumb.jpg",
         "cover_bg": "cover_bg.jpg",
         "hooks_stamped": stamped,
+        "hooks_in_prompt": prompt_has_text,
+        "hook_line1": l1,
+        "hook_line2": l2,
+        "width": w,
+        "height": h,
         "size_bytes": os.path.getsize(thumb_path),
     }
 
 
-async def generate_reel_post(rdir: str, prompt: str, aspect_ratio: str = "16:9") -> dict:
-    """Generate post.jpg in Google Flow from post_prompt."""
+async def generate_reel_post(
+    rdir: str,
+    prompt: str,
+    aspect_ratio: str = "16:9",
+    hook_line1: str = "",
+    hook_line2: str = "",
+    apply_hooks: bool = True,
+) -> dict:
+    """Generate post_bg.jpg in Google Flow from post_prompt and composite hook text onto post.jpg if prompt has no text."""
+    post_bg_path = os.path.join(rdir, "post_bg.jpg")
     post_path = os.path.join(rdir, "post.jpg")
-    await generate_flow_image(prompt, post_path, aspect_ratio=aspect_ratio)
+    await generate_flow_image(prompt, post_bg_path, aspect_ratio=aspect_ratio)
+
+    l1 = str(hook_line1 or "").strip()
+    l2 = str(hook_line2 or "").strip()
+    prompt_has_text = _prompt_includes_text(prompt)
+    if apply_hooks and not prompt_has_text and not (l1 or l2):
+        l1, l2 = _derive_fallback_hooks(rdir)
+
+    size_arg = "1920x1080" if aspect_ratio == "16:9" else "1080x1920"
+    stamped = False
+    if apply_hooks and not prompt_has_text and (l1 or l2) and os.path.isfile(MAKE_THUMB_SCRIPT):
+        subprocess.run(
+            [sys.executable, MAKE_THUMB_SCRIPT, post_bg_path, l1, l2, post_path, size_arg],
+            check=True,
+            timeout=60,
+        )
+        stamped = True
+    else:
+        shutil.copy2(post_bg_path, post_path)
+
+    w, h = _probe_image_size(post_path)
     return {
         "post": "post.jpg",
+        "post_bg": "post_bg.jpg",
+        "hooks_stamped": stamped,
+        "hooks_in_prompt": prompt_has_text,
+        "hook_line1": l1,
+        "hook_line2": l2,
+        "width": w,
+        "height": h,
         "size_bytes": os.path.getsize(post_path),
     }
 
@@ -439,21 +581,79 @@ async def generate_flow_video(
     return out_path
 
 
+_MOTION_SCENE_RE = re.compile(
+    r"(?:"
+    r"under\s+a\s+(?:lens|microscope)|through\s+a\s+(?:lens|microscope)|microscop(?:ic|e)|magnifying|cellular|plankton|"
+    r"inside\s+a\s+liquid|underwater|in\s+(?:the\s+)?(?:water|ocean|sea|liquid)|submerged|ocean\s+floor|seabed|currents?|flowing|swirling|bubbling|waves?|"
+    r"in\s+motion|moving|eroding|erosion|forming|depositing|accumulating|drifting|rising|falling|crumbling|carving|process\s+happening|time[- ]?lapse|slowly\s+(?:blowing|moving|drifting|turning)|panning|tracking\s+shot|"
+    r"تحت\s+(?:العدسة|المجهر|الماء)|مجهر|كائنات\s+مجهرية|في\s+(?:الماء|البحر|القاع|سائل)|تحت\s+الماء|يتدفق|تيارات|"
+    r"حركة|يتحرك|تتحرك|تآكل|تترسب|تتراكم|تتشكل|ينحت|عملية"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def resolve_scene_media_type(
+    scene: dict,
+    default_media_type: Optional[str] = None,
+) -> Tuple[str, Optional[float]]:
+    """Resolve (media_type, duration_sec) per scene after the scene is written.
+
+    Rule:
+    1. Explicit scene['media_type'] ('image' or 'video') wins.
+    2. Otherwise, if the scene's framing/prompt/description is under a lens,
+       inside a liquid, in motion, or a process happening, generate video.
+    3. Otherwise fall back to default_media_type if provided, else 'image'.
+    """
+    explicit = str(scene.get("media_type") or "").strip().lower()
+    if explicit in ("image", "video"):
+        resolved_type = explicit
+    else:
+        haystack = " ".join(
+            str(scene.get(k) or "")
+            for k in ("framing", "motion", "action", "camera", "description", "scene_type", "prompt")
+        )
+        if _MOTION_SCENE_RE.search(haystack):
+            resolved_type = "video"
+        elif str(default_media_type or "").strip().lower() in ("image", "video"):
+            resolved_type = str(default_media_type).strip().lower()
+        else:
+            resolved_type = "image"
+
+    raw_dur = scene.get("duration_sec")
+    if resolved_type == "video":
+        try:
+            dur = float(raw_dur if raw_dur is not None else 4.0)
+        except Exception:
+            dur = 4.0
+        dur = round(max(3.0, min(4.0, dur)), 2)
+        return resolved_type, dur
+
+    if raw_dur is not None:
+        try:
+            return resolved_type, round(float(raw_dur), 2)
+        except Exception:
+            pass
+    return resolved_type, None
+
+
 async def generate_flow_scenes(
     rdir: str,
     scenes: list[dict],
-    media_type: str = "image",
+    media_type: Optional[str] = None,
     aspect_ratio: str = "9:16",
 ) -> list[dict]:
-    """Generate N Flow images (with optional Skia placement hint) or 3s-4s Flow videos for scenes."""
+    """Generate N Flow scenes, resolving media_type and duration_sec per scene."""
     if not scenes:
         raise ValueError("scenes[] must contain at least 1 scene.")
-    kind = str(media_type or "image").strip().lower()
-    if kind not in ("image", "video"):
+    fallback_kind = str(media_type or "").strip().lower() or None
+    if fallback_kind is not None and fallback_kind not in ("image", "video"):
         raise ValueError("media_type must be 'image' or 'video'.")
 
-    out_dir = os.path.join(rdir, "scenes" if kind == "image" else "brolls")
-    os.makedirs(out_dir, exist_ok=True)
+    scenes_dir = os.path.join(rdir, "scenes")
+    brolls_dir = os.path.join(rdir, "brolls")
+    os.makedirs(scenes_dir, exist_ok=True)
+    os.makedirs(brolls_dir, exist_ok=True)
     results: list[dict] = []
 
     for idx, scene in enumerate(scenes, start=1):
@@ -462,25 +662,55 @@ async def generate_flow_scenes(
         if not prompt:
             raise ValueError(f"Scene '{scene_id}' is missing a prompt.")
         placement = str(scene.get("placement") or "center").strip().lower()
+        kind, dur = resolve_scene_media_type(scene, default_media_type=fallback_kind)
+        seed = scene.get("seed")
+
+        # Cost rule: never call Flow for a scene that has a template overlay unless its plate is missing.
+        if scene.get("overlay"):
+            existing_rel = str(scene.get("asset") or f"scenes/{scene_id}.jpg").strip()
+            existing_abs = os.path.join(rdir, existing_rel)
+            if os.path.isfile(existing_abs) and os.path.getsize(existing_abs) > 0:
+                results.append({
+                    "scene_id": scene_id,
+                    "prompt": prompt,
+                    "media_type": "image",
+                    "duration_sec": dur,
+                    "model": str(scene.get("model") or "google-flow-image"),
+                    "seed": seed,
+                    "asset": existing_rel,
+                    "placement": placement,
+                    "size_bytes": os.path.getsize(existing_abs),
+                    "reused": True,
+                })
+                continue
 
         if kind == "image":
-            out_path = os.path.join(out_dir, f"{scene_id}.jpg")
+            out_path = os.path.join(scenes_dir, f"{scene_id}.jpg")
             await generate_flow_image(prompt, out_path, aspect_ratio=aspect_ratio)
-            results.append({
+            item: dict = {
                 "scene_id": scene_id,
+                "prompt": prompt,
+                "media_type": "image",
+                "duration_sec": dur,
+                "model": str(scene.get("model") or "google-flow-image"),
+                "seed": seed,
                 "asset": f"scenes/{scene_id}.jpg",
                 "placement": placement,
                 "size_bytes": os.path.getsize(out_path),
-            })
+            }
+            results.append(item)
         else:
-            dur = float(scene.get("duration_sec") or 4.0)
-            dur = max(3.0, min(4.0, dur))
-            out_path = os.path.join(out_dir, f"{scene_id}.mp4")
-            await generate_flow_video(prompt, out_path, aspect_ratio=aspect_ratio, duration_sec=dur)
+            video_dur = dur if dur is not None else 4.0
+            out_path = os.path.join(brolls_dir, f"{scene_id}.mp4")
+            await generate_flow_video(prompt, out_path, aspect_ratio=aspect_ratio, duration_sec=video_dur)
             results.append({
                 "scene_id": scene_id,
+                "prompt": prompt,
+                "media_type": "video",
+                "duration_sec": round(video_dur, 2),
+                "model": str(scene.get("model") or "google-flow-video"),
+                "seed": seed,
                 "asset": f"brolls/{scene_id}.mp4",
-                "duration_sec": round(dur, 2),
                 "placement": placement,
                 "size_bytes": os.path.getsize(out_path),
             })

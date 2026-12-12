@@ -19,6 +19,7 @@ import shutil
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
+import overlay_renderer
 import snippet_catalog
 import stickman_bridge
 
@@ -303,14 +304,64 @@ def build_captions(
     return cleaned
 
 
+MAX_STILL_DURATION_SEC = 5.0
+TARGET_SCENE_DURATION_SEC = 4.5
+
+
 def _default_scene_count(duration: float) -> int:
-    if duration <= 12.0:
+    if duration <= 9.0:
         return 2
-    count = int(round(duration / 14.0))
-    count = max(2, min(6, count))
-    if duration >= 20.0:
-        count = max(3, count)
-    return count
+    count = int(math.ceil(duration / TARGET_SCENE_DURATION_SEC))
+    return max(2, min(20, count))
+
+
+def _split_long_section(
+    start: float,
+    end: float,
+    captions: List[Dict[str, Any]],
+    max_sec: float = MAX_STILL_DURATION_SEC,
+) -> List[Tuple[float, float, str]]:
+    """Split any section longer than ``max_sec`` into <= max_sec shots."""
+    dur = end - start
+    if dur <= max_sec:
+        texts = [
+            c["text"] for c in captions
+            if float(c["endSec"]) > start and float(c["startSec"]) < end
+        ]
+        return [(round(start, 2), round(end, 2), " ".join(texts).strip())]
+
+    parts = max(2, int(math.ceil(dur / TARGET_SCENE_DURATION_SEC)))
+    boundaries = [start]
+    for i in range(1, parts):
+        target = start + dur * i / parts
+        best = target
+        best_delta = dur / parts * 0.35
+        for cap in captions:
+            for key in ("startSec", "endSec"):
+                candidate = float(cap.get(key) or 0.0)
+                if start + 0.8 <= candidate <= end - 0.8:
+                    delta = abs(candidate - target)
+                    if delta < best_delta:
+                        best = candidate
+                        best_delta = delta
+        if best > boundaries[-1] + 0.5 and end - best >= 0.5:
+            boundaries.append(best)
+        else:
+            boundaries.append(target)
+    boundaries.append(end)
+
+    out: List[Tuple[float, float, str]] = []
+    for i in range(len(boundaries) - 1):
+        s_t = round(boundaries[i], 2)
+        e_t = round(boundaries[i + 1], 2)
+        if e_t <= s_t + 0.2:
+            continue
+        texts = [
+            c["text"] for c in captions
+            if float(c["endSec"]) > s_t and float(c["startSec"]) < e_t
+        ]
+        out.append((s_t, e_t, " ".join(texts).strip()))
+    return out
 
 
 def build_scene_sections(
@@ -320,10 +371,10 @@ def build_scene_sections(
     scene_count: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     count = int(scene_count or _default_scene_count(duration))
-    count = max(1, min(8, count))
+    count = max(1, min(24, count))
     if duration <= 0:
         return []
-    if count == 1:
+    if count == 1 and duration <= MAX_STILL_DURATION_SEC:
         text = " ".join(c["text"] for c in captions[:3])
         return [{"startSec": 0.0, "endSec": round(duration, 2), "text": text}]
 
@@ -347,15 +398,12 @@ def build_scene_sections(
     for i in range(count):
         start = _clamp(boundaries[i], 0.0, duration)
         end = _clamp(boundaries[i + 1], start + 0.5, duration)
-        texts = [
-            c["text"] for c in captions
-            if float(c["endSec"]) > start and float(c["startSec"]) < end
-        ]
-        sections.append({
-            "startSec": round(start, 2),
-            "endSec": round(end, 2),
-            "text": " ".join(texts).strip(),
-        })
+        for s_t, e_t, seg_text in _split_long_section(start, end, captions):
+            sections.append({
+                "startSec": s_t,
+                "endSec": e_t,
+                "text": seg_text,
+            })
     return sections
 
 
@@ -443,6 +491,121 @@ def build_ken_burns_bg_clip(
     return out_mp4_path
 
 
+_TEMPLATE_RULES: List[Tuple[str, re.Pattern[str]]] = [
+    ("lens", re.compile(
+        r"microscop|lens|magnif|cell|plankton|specimen|organis|shell|fossil|"
+        r"مجهر|عدسة|كائنات|خلية|أصداف|أحافير|فحص|تفاصيل",
+        re.IGNORECASE,
+    )),
+    ("water", re.compile(
+        r"ocean|sea|water|liquid|marine|wave|current|submerged|underwater|tethys|"
+        r"بحر|محيط|ماء|مياه|بحرية|تيارات|سائل|أمواج|تيثيس|غمر",
+        re.IGNORECASE,
+    )),
+    ("strata", re.compile(
+        r"strata|layer|chalk|limestone|sediment|rock|erosion|wind|sand|carv|deposit|mushroom|"
+        r"طبقات|طباشير|صخور|رواسب|تترسب|تراكم|نحت|رياح|رمال|مشروم|تكوينات",
+        re.IGNORECASE,
+    )),
+    ("map", re.compile(
+        r"egypt|desert|oasis|farafra|map|region|coast|area|place|location|reserve|"
+        r"مصر|صحراء|واحة|الفرافرة|خريطة|منطقة|مكان|محمية|أرض|قاع|شمال|غرب",
+        re.IGNORECASE,
+    )),
+    ("timeline", re.compile(
+        r"million|year|century|era|period|cretaceous|ancient|ago|history|\b(?:19|20)\d{2}\b|"
+        r"مليون|سنة|سنين|عام|عصر|تاريخ|قرن|قديم|طباشيري|متأخر|٢٠٠٢",
+        re.IGNORECASE,
+    )),
+    ("number", re.compile(
+        r"\d+|[٠-٩]+|percent|%|stat|count|figure|نسبة|عدد|كم|متر|مليار|ألف",
+        re.IGNORECASE,
+    )),
+]
+
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+
+def select_overlay_template(text: str) -> Tuple[str, Dict[str, Any]]:
+    """Choose an EffectCraft overlay template and values for a scene line.
+
+    Fails loudly with ValueError if no template fits; never falls back to a text card.
+    """
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean:
+        raise ValueError("Cannot select overlay template for empty scene text.")
+
+    matched_tpl: Optional[str] = None
+    for tpl, pattern in _TEMPLATE_RULES:
+        if pattern.search(clean):
+            matched_tpl = tpl
+            break
+
+    if not matched_tpl:
+        raise ValueError(
+            f"No overlay template fits scene text: {clean!r}. "
+            "Cannot fall back to a text card."
+        )
+
+    short_label = clean[:48].rstrip("،,.!?؛;:")
+    norm_digits = clean.translate(_ARABIC_DIGITS)
+    num_match = re.search(r"(\d+(?:\.\d+)?)", norm_digits)
+
+    if matched_tpl == "lens":
+        return "lens", {"label": short_label, "scale_text": "×400", "accent": "#F2C759"}
+    if matched_tpl == "water":
+        return "water", {"label": short_label, "depth_text": "Tethys Sea", "accent": "#5AC8FA"}
+    if matched_tpl == "strata":
+        return "strata", {"label": short_label, "layers": 4, "accent": "#E6C79C"}
+    if matched_tpl == "map":
+        return "map", {"label": short_label, "region": short_label, "accent": "#F2C759"}
+    if matched_tpl == "timeline":
+        date_str = num_match.group(1) if num_match else "80M"
+        if "million" in clean.lower() or "مليون" in clean:
+            date_str = f"{date_str}M"
+        return "timeline", {"date": date_str, "label": short_label, "accent": "#F2C759"}
+    # number
+    val = float(num_match.group(1)) if num_match else 100.0
+    return "number", {"value": val, "label": short_label, "accent": "#F2C759"}
+
+
+def _discover_background_plates(slug: str, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Return existing background plates (Flow images) for reuse across shots."""
+    plates: List[Dict[str, Any]] = []
+    seen_assets: set[str] = set()
+    for sc in meta.get("scenes") or []:
+        if not isinstance(sc, dict):
+            continue
+        asset = str(sc.get("broll_asset") or sc.get("asset") or "").strip()
+        if not asset:
+            continue
+        if not asset.startswith("brolls/"):
+            asset = f"brolls/{os.path.basename(asset)}"
+        if asset in seen_assets:
+            continue
+        seen_assets.add(asset)
+        plates.append({
+            "asset": asset,
+            "prompt": str(sc.get("prompt") or ""),
+            "media_type": "image",
+            "job_id": str(sc.get("job_id") or ""),
+        })
+    if plates:
+        return plates
+
+    scenes_dir = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "brolls")
+    if os.path.isdir(scenes_dir):
+        for fname in sorted(os.listdir(scenes_dir)):
+            if os.path.splitext(fname)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                plates.append({
+                    "asset": f"brolls/{fname}",
+                    "prompt": "",
+                    "media_type": "image",
+                    "job_id": "",
+                })
+    return plates
+
+
 def build_plan(
     *,
     slug: str,
@@ -477,6 +640,7 @@ def build_plan(
         raise ValueError("Could not derive scene sections from the voiceover timing.")
 
     brolls: List[Dict[str, Any]] = []
+    scenes_out: List[Dict[str, Any]] = []
     sfx: List[Dict[str, Any]] = [{"asset": "whoosh-in", "atSec": 0.05, "volume": 0.4}]
 
     bg_src = str(background_source or meta.get("background_source") or "default").strip().lower()
@@ -484,45 +648,99 @@ def build_plan(
     if use_flow_bg:
         bg_mp4_path = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "reel_bg.mp4")
         build_ken_burns_bg_clip(bg_image_path, bg_mp4_path, duration, width=width, height=height, fps=30)
-        brolls.append({
-            "asset": "brolls/reel_bg.mp4",
-            "startSec": 0,
-            "endSec": round(duration, 2),
-            "mode": "fullscreen",
-            "opacity": 1,
-        })
+
+    plates = _discover_background_plates(slug, meta)
+    overlays_dir = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "overlays")
+    os.makedirs(overlays_dir, exist_ok=True)
 
     for index, section in enumerate(sections):
         start = float(section["startSec"])
         end = float(section["endSec"])
-        scene_dur = max(1.2, end - start)
+        scene_dur = max(0.5, round(end - start, 2))
         section_text = str(section.get("text") or "")
-        if index == len(sections) - 1 and CTA_RE.search(section_text):
-            template_key = "CELEBRATION_VICTORY"
-        else:
-            template_key = match_stickman_template(section_text, index, aspect)
         scene_id = f"auto_scene_{index + 1:02d}"
-        result = stickman_bridge.render_stickman_studio_scene(
-            slug,
-            scene_id,
-            template_key,
-            scene_dur,
-            style_pack=style_pack,
+
+        # 1) Select overlay template & values (fails loudly if no template fits; never falls back to a card)
+        tpl, tpl_values = select_overlay_template(section_text)
+
+        # 2) Render transparent local EffectCraft overlay (CPU only, never calls Flow)
+        overlay_rel = f"overlays/{scene_id}.mov"
+        overlay_abs = os.path.join(overlays_dir, f"{scene_id}.mov")
+        ov_res = overlay_renderer.render_overlay(
+            tpl,
+            tpl_values,
+            overlay_abs,
+            duration_sec=scene_dur,
             width=width,
             height=height,
             fps=30,
-            transparent=use_flow_bg,
-            params={"title": str(section.get("text") or "")[:160]},
         )
-        asset = str(result.get("asset") or "").replace("work/", "", 1)
-        if not asset:
-            raise ValueError(f"Stickman scene render did not return an asset for {scene_id}")
+
+        # 3) Reuse existing background plate across shots (zero extra Flow calls)
+        if plates:
+            plate = plates[min(len(plates) - 1, int(index * len(plates) / max(1, len(sections))))]
+            plate_asset = plate["asset"]
+            plate_prompt = plate["prompt"]
+            plate_job_id = plate["job_id"]
+        elif use_flow_bg:
+            plate_asset = "brolls/reel_bg.mp4"
+            plate_prompt = str(meta.get("bg_prompt") or "")
+            plate_job_id = ""
+        else:
+            if index == len(sections) - 1 and CTA_RE.search(section_text):
+                template_key = "CELEBRATION_VICTORY"
+            else:
+                template_key = match_stickman_template(section_text, index, aspect)
+            result = stickman_bridge.render_stickman_studio_scene(
+                slug,
+                scene_id,
+                template_key,
+                scene_dur,
+                style_pack=style_pack,
+                width=width,
+                height=height,
+                fps=30,
+                transparent=False,
+                params={"title": section_text[:160]},
+            )
+            plate_asset = str(result.get("asset") or "").replace("work/", "", 1)
+            if not plate_asset:
+                raise ValueError(f"Scene render did not return an asset for {scene_id}")
+            plate_prompt = section_text[:160]
+            plate_job_id = ""
+
+        # Composition order: plate -> overlay with alpha -> captions on top
         brolls.append({
-            "asset": asset,
+            "asset": plate_asset,
             "startSec": round(start, 2),
             "endSec": round(end, 2),
-            "mode": "overlay" if use_flow_bg else "fullscreen",
+            "mode": "fullscreen",
             "opacity": 1,
+        })
+        brolls.append({
+            "asset": overlay_rel,
+            "startSec": round(start, 2),
+            "endSec": round(end, 2),
+            "mode": "overlay",
+            "opacity": 1,
+        })
+        scenes_out.append({
+            "id": scene_id,
+            "start_sec": round(start, 2),
+            "end_sec": round(end, 2),
+            "background": {
+                "asset": plate_asset,
+                "prompt": plate_prompt,
+                "media_type": "image",
+                "job_id": plate_job_id,
+            },
+            "overlay": {
+                "template": tpl,
+                "values": tpl_values,
+                "renderer": "effectcraft",
+                "asset": overlay_rel,
+                "duration_sec": ov_res["duration_sec"],
+            },
         })
         if start > 0.1:
             sfx.append({"asset": "paper-turn", "atSec": round(start, 2), "volume": 0.42})
@@ -561,6 +779,7 @@ def build_plan(
         },
         "motionOverlays": [],
         "brolls": brolls,
+        "scenes": scenes_out,
         "hyperframes": [],
         "snippets": [],
     }
