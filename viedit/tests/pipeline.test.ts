@@ -718,16 +718,24 @@ describe("Viedit core pipeline", () => {
     ).toBe(true);
 
     const raw = await canvas.toBuffer("raw");
-    const artCenterAlpha = raw[(800 * 1080 + 540) * 4 + 3];
-    const aboveScrimAlpha = raw[(1440 * 1080 + 540) * 4 + 3];
-    const captionEdgeAlpha = raw[(1799 * 1080 + 100) * 4 + 3];
-    const bottomMarginAlpha = raw[(1919 * 1080 + 100) * 4 + 3];
-    expect(artCenterAlpha).toBe(0);
-    expect(aboveScrimAlpha).toBe(0);
-    expect(captionEdgeAlpha).toBeGreaterThan(180);
-    // The last gradient stop must land on the frame edge; anything else is the
-    // "pasted-on bar with stranded artwork underneath" defect.
-    expect(bottomMarginAlpha).toBeGreaterThan(200);
+    const alphaAt = (px: number, py: number) => raw[(py * 1080 + px) * 4 + 3];
+    expect(alphaAt(540, 800)).toBe(0); // art band untouched
+    expect(alphaAt(540, 1380)).toBeLessThan(3); // pocket starts from nothing
+    // Captions sit centred in 1450-1800, so that is where the backing must be.
+    expect(alphaAt(540, 1625)).toBeGreaterThan(90);
+    // Feathered back to nothing before the decorative bottom border.
+    expect(alphaAt(540, 1919)).toBeLessThan(3);
+    // Clipped: the side ornaments and scroll banner keep their own colour.
+    expect(alphaAt(10, 1625)).toBeLessThan(3);
+    // Monotonic rise up to the pocket peak => no hard seam anywhere.
+    const pocket = scrimRects(1080, 1920).bottom;
+    const peakY = Math.floor((pocket.y0 + pocket.y1) / 2);
+    let prevAlpha = -1;
+    for (let y = pocket.y0 + 10; y <= peakY; y += 20) {
+      const v = alphaAt(540, y);
+      expect(v).toBeGreaterThanOrEqual(prevAlpha);
+      prevAlpha = v;
+    }
 
     // Captions alone must never paint glyphs into the reserved bottom margin.
     const capOnly = new Canvas(1080, 1920);
@@ -807,20 +815,25 @@ describe("Viedit core pipeline", () => {
     expect(maxLine).toBe(PLATE_BANDS.maxLineWidth);
   });
 
-  it("anchors both scrim gradients to the frame edge", () => {
+  it("draws eased, clipped pocket scrims instead of edge-anchored slabs", () => {
     const W = 1080;
     const H = 1920;
     const r = scrimRects(W, H);
     const bands = getScaledBands(W, H);
 
-    // A gradient whose final stop is not at an edge always reads as a
-    // pasted-on bar with untouched artwork stranded beneath it.
-    expect(r.bottom.y1).toBe(H); // reaches the bottom edge
-    expect(r.top.y0).toBe(0); // reaches the top edge
-    expect(r.top.y1).toBe(bands.title.yMax);
-    // starts exactly at the caption band, so the art band is never dimmed
-    expect(r.bottom.y0).toBe(bands.caption.yMin);
-    expect(bands.art.yMax).toBeLessThanOrEqual(r.bottom.y0);
+    // A slab anchored to a band edge starts at full strength (visible seam) and
+    // runs edge to edge over the ornate border. A pocket must do neither.
+    expect(r.bottom.y0).toBeLessThan(bands.caption.yMin);
+    expect(r.bottom.y1).toBeLessThan(H); // back to zero before the frame
+    expect(r.top.y0).toBeGreaterThan(0); // never smears the top border
+    expect(r.top.y1).toBeGreaterThan(bands.title.yMax * 0.5);
+    // clipped horizontally inside the ornate border
+    expect(r.bottom.insetX).toBeGreaterThan(0);
+    expect(r.bottom.insetX).toBeLessThan(W * 0.1);
+    // the pocket peak must land inside the caption band, where captions live
+    const mid = (r.bottom.y0 + r.bottom.y1) / 2;
+    expect(mid).toBeGreaterThan(bands.caption.yMin);
+    expect(mid).toBeLessThan(bands.caption.yMax);
   });
 });
 

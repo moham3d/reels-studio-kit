@@ -282,17 +282,74 @@ export function fitTextToWidth(
  * mid-air and reads as a pasted-on bar with untouched artwork stranded beneath
  * it. Both scrims therefore run to their frame edge (top: y=0, bottom: y=h).
  */
-export function scrimRects(
-  w: number,
-  h: number
-): { top: { y0: number; y1: number }; bottom: { y0: number; y1: number } } {
+export interface ScrimPocket {
+  y0: number;
+  y1: number;
+  insetX: number;
+  peak: number;
+}
+
+/**
+ * Pocket scrim geometry: zero at both ends, peaking under the text it supports.
+ *
+ * A scrim anchored to a band edge is a slab: it starts at full strength on the
+ * first pixel (a visible horizontal seam), runs edge to edge over the ornate
+ * border, and lands near-opaque on the bottom frame. A pocket instead fades in
+ * from nothing, peaks inside the caption/headline band, and returns to nothing
+ * before the decorative border - and it is clipped horizontally so the side
+ * ornaments and scroll banner keep their own colour.
+ */
+export function scrimRects(w: number, h: number): { top: ScrimPocket; bottom: ScrimPocket } {
   const bands = getScaledBands(w, h);
+  const insetX = Math.round(w * 0.055);
   return {
-    top: { y0: 0, y1: bands.title.yMax },
-    // Starts at the caption band top so the art band stays clean, and runs to
-    // the frame edge so the fade has somewhere to land.
-    bottom: { y0: bands.caption.yMin, y1: h },
+    top: {
+      y0: Math.round(h * 0.02),
+      y1: Math.round(bands.title.yMax + h * 0.02),
+      insetX,
+      peak: 0.3,
+    },
+    bottom: {
+      y0: Math.round(bands.caption.yMin - h * 0.03),
+      y1: Math.min(h, Math.round(bands.bottomMargin.yMin + h * 0.02)),
+      insetX,
+      peak: 0.5,
+    },
   };
+}
+
+const smoothstep01 = (p: number): number => p * p * (3 - 2 * p);
+
+/** Strictly increasing offsets; a duplicate offset lets the later stop win. */
+const SCRIM_STOPS = [0, 0.2, 0.45, 0.7, 0.9, 1] as const;
+
+/** Warm sepia, never neutral black over ochre parchment. */
+const SCRIM_TINT = "45, 30, 15";
+
+export function drawPocketScrim(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  rect: ScrimPocket,
+  tint: string = SCRIM_TINT
+): void {
+  const span = rect.y1 - rect.y0;
+  if (span <= 0) return;
+  const g = ctx.createLinearGradient(0, rect.y0, 0, rect.y1);
+  let prev = -1;
+  for (const stop of SCRIM_STOPS) {
+    if (stop <= prev) continue;
+    prev = stop;
+    // sin() over a smoothstep gives zero at both ends and a single interior peak.
+    const alpha = (rect.peak * Math.sin(Math.PI * smoothstep01(stop))).toFixed(3);
+    g.addColorStop(stop, `rgba(${tint}, ${alpha})`);
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.insetX, rect.y0, Math.max(0, w - rect.insetX * 2), span);
+  ctx.clip();
+  ctx.fillStyle = g;
+  ctx.fillRect(0, rect.y0, w, span);
+  ctx.restore();
 }
 
 export function drawBandScrims(
@@ -301,30 +358,9 @@ export function drawBandScrims(
   h: number,
   options?: { title?: boolean; caption?: boolean }
 ): void {
-  const bands = getScaledBands(w, h);
   const rects = scrimRects(w, h);
-  // Warm umber, not neutral black: a cold black wash over parchment reads muddy
-  // and flattens the hand-inked border it covers.
-  if (options?.title) {
-    const gTop = ctx.createLinearGradient(0, rects.top.y0, 0, rects.top.y1);
-    gTop.addColorStop(0, "rgba(58, 38, 18, 0.55)");
-    gTop.addColorStop(0.6, "rgba(58, 38, 18, 0.22)");
-    gTop.addColorStop(1, "rgba(58, 38, 18, 0)");
-    ctx.fillStyle = gTop;
-    ctx.fillRect(0, rects.top.y0, w, rects.top.y1 - rects.top.y0);
-  }
-  if (options?.caption) {
-    const span = Math.max(1, rects.bottom.y1 - rects.bottom.y0);
-    const atBandTop = Math.min(0.95, Math.max(0, (bands.caption.yMin - rects.bottom.y0) / span));
-    const atBandBottom = Math.min(0.98, Math.max(0, (bands.caption.yMax - rects.bottom.y0) / span));
-    const gBot = ctx.createLinearGradient(0, rects.bottom.y0, 0, rects.bottom.y1);
-    gBot.addColorStop(0, "rgba(46, 30, 14, 0)");
-    gBot.addColorStop(atBandTop, "rgba(46, 30, 14, 0.38)");
-    gBot.addColorStop(atBandBottom, "rgba(46, 30, 14, 0.8)");
-    gBot.addColorStop(1, "rgba(46, 30, 14, 0.94)"); // at y = h, the frame edge
-    ctx.fillStyle = gBot;
-    ctx.fillRect(0, rects.bottom.y0, w, rects.bottom.y1 - rects.bottom.y0);
-  }
+  if (options?.title) drawPocketScrim(ctx, w, rects.top);
+  if (options?.caption) drawPocketScrim(ctx, w, rects.bottom);
 }
 
 export function drawBackground(
