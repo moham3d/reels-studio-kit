@@ -278,6 +278,12 @@ export function drawSkiaLayers(
     const renderer = resolveSnippetRenderer(layer.kind);
     ctx.save();
     ctx.globalAlpha = clamp01(env);
+    if (layer.transparent) {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 2;
+    }
     renderer({
       ctx,
       props: layer.props,

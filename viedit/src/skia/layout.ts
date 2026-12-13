@@ -327,40 +327,23 @@ const SCRIM_STOPS = [0, 0.2, 0.45, 0.7, 0.9, 1] as const;
 const SCRIM_TINT = "45, 30, 15";
 
 export function drawPocketScrim(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  rect: ScrimPocket,
-  tint: string = SCRIM_TINT
+  _ctx: CanvasRenderingContext2D,
+  _w: number,
+  _rect: ScrimPocket,
+  _tint: string = SCRIM_TINT
 ): void {
-  const span = rect.y1 - rect.y0;
-  if (span <= 0) return;
-  const g = ctx.createLinearGradient(0, rect.y0, 0, rect.y1);
-  let prev = -1;
-  for (const stop of SCRIM_STOPS) {
-    if (stop <= prev) continue;
-    prev = stop;
-    // sin() over a smoothstep gives zero at both ends and a single interior peak.
-    const alpha = (rect.peak * Math.sin(Math.PI * smoothstep01(stop))).toFixed(3);
-    g.addColorStop(stop, `rgba(${tint}, ${alpha})`);
-  }
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(rect.insetX, rect.y0, Math.max(0, w - rect.insetX * 2), span);
-  ctx.clip();
-  ctx.fillStyle = g;
-  ctx.fillRect(0, rect.y0, w, span);
-  ctx.restore();
+  // Scrims disabled globally per design policy.
+  return;
 }
 
 export function drawBandScrims(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  options?: { title?: boolean; caption?: boolean }
+  _ctx: CanvasRenderingContext2D,
+  _w: number,
+  _h: number,
+  _options?: { title?: boolean; caption?: boolean }
 ): void {
-  const rects = scrimRects(w, h);
-  if (options?.title) drawPocketScrim(ctx, w, rects.top);
-  if (options?.caption) drawPocketScrim(ctx, w, rects.bottom);
+  // Scrims disabled globally per design policy.
+  return;
 }
 
 export function drawBackground(

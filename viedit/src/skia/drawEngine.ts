@@ -117,6 +117,47 @@ export const PALETTES: Record<string, SnippetPalette> = {
   minimal: { ink: "#18181B", paper: "#FFFFFF", accent: "#2563EB", accent2: "#059669", muted: "#71717A" },
 };
 
+function _parseHexRgb(hex: string): [number, number, number] | null {
+  const m = String(hex || "").trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+export function getLuminance(hex: string): number | null {
+  const rgb = _parseHexRgb(hex);
+  if (!rgb) return null;
+  const [r, g, b] = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrastRatio(hex1: string, hex2: string): number | null {
+  const l1 = getLuminance(hex1);
+  const l2 = getLuminance(hex2);
+  if (l1 === null || l2 === null) return null;
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+export function getContrastTextColor(hexBg: string): string {
+  const lum = getLuminance(hexBg);
+  if (lum === null) return "#FFFFFF";
+  return lum > 0.35 ? "#111827" : "#F8FAFC";
+}
+
+export function ensureContrast(fgHex: string, bgHex: string, minRatio: number = 4.5): string {
+  const ratio = contrastRatio(fgHex, bgHex);
+  if (ratio !== null && ratio < minRatio) {
+    return getContrastTextColor(bgHex);
+  }
+  return fgHex;
+}
+
 export function resolveSnippetPalette(
   name: string | undefined,
   brand: BrandKit,
@@ -134,15 +175,33 @@ export function resolveSnippetPalette(
         muted: brand.colors.textMuted,
       };
 
+  if (props?.palette && typeof props.palette === "object" && !Array.isArray(props.palette)) {
+    const po = props.palette as Record<string, unknown>;
+    if (typeof po.ink === "string" && po.ink.trim()) base.ink = po.ink.trim();
+    if (typeof po.text === "string" && po.text.trim()) base.ink = po.text.trim();
+    if (typeof po.paper === "string" && po.paper.trim()) base.paper = po.paper.trim();
+    if (typeof po.bg === "string" && po.bg.trim()) base.paper = po.bg.trim();
+    if (typeof po.accent === "string" && po.accent.trim()) base.accent = po.accent.trim();
+    if (typeof po.accent2 === "string" && po.accent2.trim()) base.accent2 = po.accent2.trim();
+    if (typeof po.muted === "string" && po.muted.trim()) base.muted = po.muted.trim();
+  }
+
   if (props) {
     if (typeof props.ink === "string" && props.ink.trim()) base.ink = props.ink.trim();
+    if (typeof props.text === "string" && props.text.trim()) base.ink = props.text.trim();
+    if (typeof props.textColor === "string" && props.textColor.trim()) base.ink = props.textColor.trim();
     if (typeof props.paper === "string" && props.paper.trim()) base.paper = props.paper.trim();
+    if (typeof props.bg === "string" && props.bg.trim()) base.paper = props.bg.trim();
     if (typeof props.bgColor === "string" && props.bgColor.trim()) base.paper = props.bgColor.trim();
     if (typeof props.accent === "string" && props.accent.trim()) base.accent = props.accent.trim();
     if (typeof props.accentColor === "string" && props.accentColor.trim()) base.accent = props.accentColor.trim();
     if (typeof props.accent2 === "string" && props.accent2.trim()) base.accent2 = props.accent2.trim();
     if (typeof props.muted === "string" && props.muted.trim()) base.muted = props.muted.trim();
   }
+
+  // Enforce readable contrast between foreground text and card background
+  base.ink = ensureContrast(base.ink, base.paper, 4.5);
+  base.muted = ensureContrast(base.muted, base.paper, 3.0);
   return base;
 }
 
