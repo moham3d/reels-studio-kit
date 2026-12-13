@@ -312,5 +312,236 @@ class PlatePromptAndReviewTests(unittest.TestCase):
         self.assertNotIn("INVALID_CAPTION_FONT", codes)
 
 
+    def test_prose_prompt_with_no_text_clause_satisfies_contract(self):
+        prose = (
+            "Vertical 9:16 editorial plate on parchment: a chalk mushroom rock, sepia ink "
+            "hatching, ornate border. No text, no letters, no words anywhere in the image."
+        )
+        plan = {
+            "width": 1080, "height": 1920, "fps": 30,
+            "title": "عنوان",
+            "titleStyle": {"fontSize": 64},
+            "captionStyle": {"font": "lalezar", "preset": "word-pill", "animation": "pop",
+                             "position": "bottom", "fontSize": 52},
+            "captions": [{"startSec": 0.0, "endSec": 3.0, "text": "أهلاً بكم"}],
+            "brolls": [{"asset": "brolls/p1.jpg", "startSec": 0.0, "endSec": 3.0, "mode": "fullscreen"}],
+            "scenes": [{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                        "background": {"asset": "brolls/p1.jpg", "prompt": prose}}],
+            "snippets": [],
+        }
+        codes = set(self._run_review_on_plan(plan).get("reason_codes") or [])
+        self.assertIn("PLATE_PROMPTS_OK", codes)
+        self.assertNotIn("PLATE_PROMPT_LACKS_NO_TEXT", codes)
+
+    def test_prose_prompt_without_no_text_clause_still_fails(self):
+        prose = "Vertical 9:16 plate: a chalk mushroom rock, sepia ink hatching, ornate border."
+        plan = {
+            "width": 1080, "height": 1920, "fps": 30,
+            "title": "عنوان",
+            "titleStyle": {"fontSize": 64},
+            "captionStyle": {"font": "lalezar", "preset": "word-pill", "animation": "pop",
+                             "position": "bottom", "fontSize": 52},
+            "captions": [{"startSec": 0.0, "endSec": 3.0, "text": "أهلاً بكم"}],
+            "brolls": [{"asset": "brolls/p1.jpg", "startSec": 0.0, "endSec": 3.0, "mode": "fullscreen"}],
+            "scenes": [{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                        "background": {"asset": "brolls/p1.jpg", "prompt": prose}}],
+            "snippets": [],
+        }
+        codes = set(self._run_review_on_plan(plan).get("reason_codes") or [])
+        self.assertIn("PLATE_PROMPT_LACKS_NO_TEXT", codes)
+
+    def test_absent_overlay_layer_warns_but_declared_broken_overlay_fails(self):
+        prose = "A chalk rock. No text, no letters."
+        base = {
+            "width": 1080, "height": 1920, "fps": 30,
+            "title": "عنوان",
+            "titleStyle": {"fontSize": 64},
+            "captionStyle": {"font": "lalezar", "preset": "word-pill", "animation": "pop",
+                             "position": "bottom", "fontSize": 52},
+            "captions": [{"startSec": 0.0, "endSec": 3.0, "text": "أهلاً بكم"}],
+            "brolls": [{"asset": "brolls/p1.jpg", "startSec": 0.0, "endSec": 3.0, "mode": "fullscreen"}],
+            "snippets": [],
+        }
+        # no overlay declared anywhere -> warning, not a failure
+        absent = dict(base, scenes=[{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                                     "background": {"asset": "brolls/p1.jpg", "prompt": prose}}])
+        r_absent = self._run_review_on_plan(absent)
+        self.assertIn("OVERLAYS_ABSENT", set(r_absent.get("reason_codes") or []))
+        self.assertNotIn("OVERLAY_MISSING", set(r_absent.get("reason_codes") or []))
+
+        # overlay declared but its asset is missing -> still a hard failure
+        broken = dict(base, scenes=[{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                                     "background": {"asset": "brolls/p1.jpg", "prompt": prose},
+                                     "overlay": {"asset": "brolls/nope.mov", "duration_sec": 3.0}}])
+        r_broken = self._run_review_on_plan(broken)
+        self.assertIn("OVERLAY_MISSING", set(r_broken.get("reason_codes") or []))
+
+
+    def test_flow_json_schema_b_validates_and_box_is_centre_anchored(self):
+        import flow_json_prompt as fj
+        prompt = {
+            "task": "image_generation",
+            "aspect_ratio": "9:16",
+            "coordinate_system": dict(fj.COORDINATE_SYSTEM),
+            "elements": [
+                {"id": "border", "box": {"x": 0.5, "y": 0.5, "width": 0.96, "height": 0.98},
+                 "description": "ornate frame on all four edges"},
+                {"id": "headline", "box": {"x": 0.5, "y": 0.08, "width": 0.8, "height": 0.06},
+                 "text": "الصحراء البيضاء في مصر... كانت قاع بحر من ٨٠ مليون سنة!",
+                 "styling": "bold Arabic, dark sepia ink"},
+            ],
+            "negative_prompt": ["black gradient bar"],
+        }
+        res = fj.validate_flow_json_prompt(prompt)
+        self.assertTrue(res["valid"], res["errors"])
+        self.assertEqual(res["schema"], "B")
+        self.assertTrue(res["has_text"])
+        self.assertTrue(res["has_no_text"])
+        # x,y is the CENTRE: y=0.08 h=0.06 -> 0.05..0.11 (1920px: 96..211)
+        span = fj.box_span(prompt["elements"][1]["box"])
+        self.assertAlmostEqual(span[1], 0.05, places=6)
+        self.assertAlmostEqual(span[3], 0.11, places=6)
+        # and it is inside the title band
+        self.assertLessEqual(span[3], fj.BANDS["title"]["yMax"])
+
+    def test_flow_json_rejects_text_out_of_band(self):
+        import flow_json_prompt as fj
+        prompt = {
+            "task": "image_generation", "aspect_ratio": "9:16",
+            "coordinate_system": dict(fj.COORDINATE_SYSTEM),
+            "elements": [
+                {"id": "headline", "box": {"x": 0.5, "y": 0.5, "width": 0.8, "height": 0.06},
+                 "text": "عنوان", "styling": "bold"},
+            ],
+            "negative_prompt": [],
+        }
+        res = fj.validate_flow_json_prompt(prompt)
+        self.assertFalse(res["valid"])
+        self.assertTrue(res["text_out_of_band"])
+
+    def test_flow_json_rejects_empty_typography_and_missing_coordinate_system(self):
+        import flow_json_prompt as fj
+        empty_text = {
+            "task": "image_generation", "aspect_ratio": "9:16",
+            "coordinate_system": dict(fj.COORDINATE_SYSTEM),
+            "elements": [
+                {"id": "banner", "box": {"x": 0.5, "y": 0.08, "width": 0.8, "height": 0.06},
+                 "text": "", "styling": "ornate scroll"},
+            ],
+            "negative_prompt": [],
+        }
+        r1 = fj.validate_flow_json_prompt(empty_text)
+        self.assertTrue(r1["typography_empty"])
+        self.assertFalse(r1["has_no_text"])
+
+        no_cs = {
+            "task": "image_generation", "aspect_ratio": "9:16",
+            "elements": [{"id": "x", "box": {"x": 0.5, "y": 0.5, "width": 0.5, "height": 0.5},
+                          "description": "something"}],
+        }
+        r2 = fj.validate_flow_json_prompt(no_cs)
+        self.assertTrue(r2["missing_coordinate_system"])
+        self.assertFalse(r2["valid"])
+
+    def test_mcp_exposes_flow_json_tools(self):
+        import reels_routes as R
+        names = {t.get("name") for t in R.MCP_TOOLS_SPEC}
+        for name in ("get_flow_json_prompt_guide", "build_flow_json_prompt", "validate_flow_json_prompt"):
+            self.assertIn(name, names)
+
+    def test_review_accepts_declared_typography_on_a_plate(self):
+        import flow_json_prompt as fj
+        prompt = fj.build_flow_json_prompt(
+            "B",
+            title="الصحراء البيضاء في مصر",
+            cta="تحب الحلقة الجاية عن مكان غريب تاني في مصر؟",
+            subject="wind-eroded white chalk mushroom rock on a desert plain",
+            ground="rippled sand dunes",
+            sky="clean hand-sketched clouds",
+        )
+        plan = {
+            "width": 1080, "height": 1920, "fps": 30,
+            "title": "الصحراء البيضاء في مصر",
+            "titleStyle": {"fontSize": 64},
+            "captionStyle": {"font": "lalezar", "preset": "word-pill", "animation": "pop",
+                             "position": "bottom", "fontSize": 52},
+            "captions": [{"startSec": 0.0, "endSec": 3.0, "text": "أهلاً بكم"}],
+            "brolls": [{"asset": "brolls/p1.jpg", "startSec": 0.0, "endSec": 3.0, "mode": "fullscreen"}],
+            "scenes": [{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                        "background": {"asset": "brolls/p1.jpg", "prompt": prompt}}],
+            "snippets": [],
+        }
+        codes = set(self._run_review_on_plan(plan).get("reason_codes") or [])
+        self.assertIn("PLATE_TYPOGRAPHY_OK", codes)
+        self.assertNotIn("PLATE_PROMPT_LACKS_NO_TEXT", codes)
+        self.assertNotIn("FLOW_JSON_TEXT_OUT_OF_BAND", codes)
+
+
+    def test_flow_json_task_types_are_validated(self):
+        import flow_json_prompt as fj
+        base = {
+            "aspect_ratio": "9:16",
+            "coordinate_system": dict(fj.COORDINATE_SYSTEM),
+            "elements": [{"id": "b", "box": {"x": 0.5, "y": 0.5, "width": 0.9, "height": 0.9},
+                          "description": "frame"}],
+        }
+        # unknown task must not silently fall through to generation
+        bad = dict(base, task="image_edit_and_restorationn")
+        r_bad = fj.validate_flow_json_prompt(bad)
+        self.assertFalse(r_bad["valid"])
+        self.assertIn("Unknown task", " ".join(r_bad["errors"]))
+
+        # edit task without a source image is rejected on purpose
+        no_src = dict(base, task="image_edit_and_restoration")
+        r_src = fj.validate_flow_json_prompt(no_src)
+        self.assertTrue(r_src["edit_task"])
+        self.assertFalse(r_src["edit_source_declared"])
+        self.assertFalse(r_src["valid"])
+
+        # edit task WITH a source image is accepted
+        with_src = dict(base, task="image_edit_and_restoration", source_image="scenes/scene_09.jpg")
+        r_ok = fj.validate_flow_json_prompt(with_src)
+        self.assertTrue(r_ok["edit_source_declared"])
+        self.assertTrue(r_ok["valid"], r_ok["errors"])
+        # ...but this server cannot execute it, and says so instead of silently
+        # generating a fresh take over an approved plate.
+        self.assertFalse(r_ok["executable"])
+        self.assertIn("image-upload", r_ok["execution_blocker"])
+        caps = fj.guide_payload()["server_capabilities"]
+        self.assertFalse(caps["edit_task_executable"])
+
+        # generation needs no source
+        gen = dict(base, task="image_generation")
+        self.assertTrue(fj.validate_flow_json_prompt(gen)["valid"])
+
+
+    def test_review_flags_baked_headline_unless_title_suppressed(self):
+        import flow_json_prompt as fj
+        prompt = fj.build_flow_json_prompt("B", title="الصحراء البيضاء في مصر",
+                                           subject="white chalk mushroom rock")
+        base = {
+            "width": 1080, "height": 1920, "fps": 30,
+            "title": "الصحراء البيضاء في مصر",
+            "titleStyle": {"fontSize": 64},
+            "captionStyle": {"font": "lalezar", "preset": "word-pill", "animation": "pop",
+                             "position": "bottom", "fontSize": 52},
+            "captions": [{"startSec": 0.0, "endSec": 3.0, "text": "أهلاً بكم"}],
+            "brolls": [{"asset": "brolls/p1.jpg", "startSec": 0.0, "endSec": 3.0, "mode": "fullscreen"}],
+            "scenes": [{"id": "s1", "start_sec": 0.0, "end_sec": 3.0,
+                        "background": {"asset": "brolls/p1.jpg", "prompt": prompt}}],
+            "snippets": [],
+        }
+        # default titleMode=auto -> the renderer would print the title twice
+        r_auto = self._run_review_on_plan(base)
+        self.assertIn("TITLE_DOUBLE_PRINT", set(r_auto.get("reason_codes") or []))
+
+        # titleMode='plate' -> suppressed, and the builder told us to do exactly this
+        self.assertEqual((prompt.get("plan_hints") or {}).get("titleMode"), "plate")
+        r_plate = self._run_review_on_plan(dict(base, titleMode="plate"))
+        codes = set(r_plate.get("reason_codes") or [])
+        self.assertIn("TITLE_SUPPRESSED_OK", codes)
+        self.assertNotIn("TITLE_DOUBLE_PRINT", codes)
+
+
 if __name__ == "__main__":
     unittest.main()

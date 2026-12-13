@@ -37,12 +37,12 @@ import flow_media
 import job_queue
 import overlay_renderer
 import overlay_templates
+import plate_prompt
 import publish_all
 import rate_limit
 import reel_review
 import reels_session
 import snippet_catalog
-import stickman_bridge
 
 UPLOADS_BASE = os.path.abspath(
     os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
@@ -1119,6 +1119,16 @@ STUDIO_VERSION = "4.0"
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
+    "flow_json_prompts": {
+        "supported": True,
+        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
+        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
+                              "box_format": "center_x, center_y, width, height"},
+        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
+        "skill": "skills/flow-json-prompts/SKILL.md",
+        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
+        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
+    },
     "smart_template": "flow-images",
     "brand_themes": ["flow-images", "flow-videos"],
     "effectcraft_overlay": {
@@ -1155,7 +1165,7 @@ SERVER_CAPABILITIES = {
             "POST /reels/api/{reel_id}/edit-plan and MCP upload_edit_plan reject opposite-aspect snippets (409).",
             "POST /reels/api/{reel_id}/render runs review first; snippet_aspect / hyperframe_aspect fail with WIDE_SNIPPET_IN_VERTICAL, VERTICAL_SNIPPET_IN_WIDE, WIDE_HYPERFRAME_IN_VERTICAL or VERTICAL_HYPERFRAME_IN_WIDE.",
             "viedit render hard-fails opposite-aspect snippets even with review:'skip' or force:true.",
-            "render_procedural_scene derives output dimensions from the reel format (Stickman / Motion-Copy / VFX); hyperframe_html must declare matching data-width/data-height.",
+            "render_procedural_scene derives output dimensions from the reel format (Motion-Copy / VFX); hyperframe_html must declare matching data-width/data-height.",
             "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
         ],
     },
@@ -1182,13 +1192,26 @@ SERVER_CAPABILITIES = {
         "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
         "ui_catalog": "/reels/catalog",
     },
+    "flow_json_prompts": {
+        "supported": True,
+        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
+        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
+                              "box_format": "center_x, center_y, width, height"},
+        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
+        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
+        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
+        "skill": "skills/flow-json-prompts/SKILL.md",
+        "bands_fraction": {"title": [0.0, 0.135417], "art": [0.135417, 0.755208],
+                           "caption": [0.755208, 0.9375], "margin": [0.9375, 1.0]},
+        "rule": "baked text must sit inside title, caption or margin; caption-band text is flagged because the renderer draws VO captions there",
+    },
     "recommended_workflow": [
         "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
-        "3. Build a plan automatically with POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) from script + VO + presets — or compose/edit_plan.json manually for custom art direction. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
+        "3. Design the plan: GET /reels/api/{reel_id}/brief (MCP get_reel_brief) returns script, VO speech phrases, recommended scene windows, bands/limits and per-code hints. Author edit_plan.json, then POST /reels/api/{reel_id}/plan/validate (MCP validate_reel_plan) until ok=true, then save with POST /reels/api/{reel_id}/edit-plan (MCP upload_edit_plan). POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) is only a timings scaffold. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
         "4. Optional: refine the plan and upload it via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
         "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
-        "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}.",
+        "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}. auto_plan is false by default: if no plan exists the API returns 400 with design guidance; pass {\"auto_plan\": true} only to accept the heuristic scaffold.",
     ],
     "aspect_presets": {
         "9:16": {"width": 1080, "height": 1920, "use": "Reels / Shorts / TikTok"},
@@ -1238,14 +1261,17 @@ SERVER_CAPABILITIES = {
     },
     "other_viedit_engines": {
         "hyperframes": "Custom HTML/CSS/SVG + GSAP scenes via `viedit hyperframe`",
-        "stickman_broll": "3-beat transparent Stickman explainer via `viedit stickman-broll`",
         "motion_copy_recipes": ["whip-blur", "morph-orbit", "node-journey", "blobs-reveal", "glass-card", "word-bars", "liquid-shape", "scramble-title", "end-card", "manifesto-reel"],
         "vfx_overlay": ["rgb-glitch", "holo-pixel", "crt-retro"],
     },
     "edit_plan_endpoints": {
         "get_plan": "GET /reels/api/{reel_id}/edit-plan",
+        "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — script, VO beats, windows, constraints, plan/review state, reason-code hints in one call)",
+        "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — validates a candidate plan with zero side effects; returns failures[] with hint plus non-blocking pending_assets[])",
         "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
-        "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool})",
+        "plan_versions": "work/plans/plan_vN.json (previous plan archived on every save)",
+        "auto_plan_scaffold": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold only, NOT the creative path)",
+        "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool, auto_plan: bool}). auto_plan defaults to false: a missing plan returns 400 with design guidance instead of silently scaffolding.",
     },
     "pre_render_review": {
         "rest": "POST/GET /reels/api/{reel_id}/review",
@@ -1571,6 +1597,15 @@ def _prompt_self_described(text: str) -> bool:
     Those prompts are hand-authored in the house style; prepending the style
     prefix (or the ink suffix) adds a second, conflicting art direction.
     """
+    if str(text or "").lstrip().startswith("{"):
+        try:
+            import flow_json_prompt as _fj
+            if _fj.is_flow_json(text):
+                # A Flow JSON prompt declares its own medium, palette and
+                # placement; prepending a style prefix corrupts the schema.
+                return True
+        except Exception:
+            pass
     lower = " ".join(str(text or "").lower().split())
     if flow_media._declares_own_style(lower):
         return True
@@ -1618,6 +1653,217 @@ def _flow_prompt_payload(rdir: str, meta: Dict[str, Any], prompt_cfg: Optional[D
     if post_prompt:
         payload["post"] = _entry(post_prompt)
     return payload
+
+
+_REASON_CODE_HINTS: Dict[str, str] = {
+    "FLOW_JSON_INVALID_TASK": "task must be exactly 'image_generation' or 'image_edit_and_restoration'. Use generation when the composition is wrong; use edit when the art is approved and something is missing or wrong ON it. Edit additionally requires a source image field, which the generation surface does not expose yet.",
+    "FLOW_JSON_INVALID_BOX": "A Flow JSON element has a malformed box. box = {x, y, width, height} with x,y as the CENTRE in 0..1 and width/height > 0. From a pixel rect: cx=(x0+x1)/2/1080, cy=(y0+y1)/2/1920, w=(x1-x0)/1080, h=(y1-y0)/1920. See MCP get_flow_json_prompt_guide.",
+    "FLOW_JSON_TEXT_OUT_OF_BAND": "Baked text must lie ENTIRELY inside the title band (0.000-0.135) or the caption band (0.755-0.938). Never place text in the art band (0.135-0.755).",
+    "FLOW_JSON_TYPOGRAPHY_EMPTY": "A text element carries an empty string - exactly how a blank scroll banner is produced. Put the real Arabic string (verbatim from script.txt / metadata) or remove the element.",
+    "FLOW_JSON_MISSING_COORDINATE_SYSTEM": "Schema B requires coordinate_system with origin top_left, range 0.0_to_1.0 and box_format stating x,y is the box CENTRE. Add it or switch to schema A.",
+    "PLATE_TEXT_IN_CAPTION_BAND": "The plate bakes text inside 1450-1800 where the renderer draws VO captions, so the two collide. Drop that shot's caption, move the text to the title band, or remove the typography.",
+    "PLATE_TYPOGRAPHY_OK": "Pass: typography is declared with non-empty text and every text box sits in a text band. If the plate bakes the headline, set titleMode='plate' in edit_plan.json (build_flow_json_prompt returns it as plan_hints.titleMode) so the renderer does not draw the plan title over it.",
+    "TEXT_OVERFLOW": "Caption needs more than 2 lines even at the minimum font size: shorten the text or split it into two captions.",
+    "TEXT_OUT_OF_BAND": "Caption text falls outside the caption band (y 1450-1800): reduce fontSize or shorten the line.",
+    "TEXT_WIDTH_OK": "Caption width is within the 940px safe margin.",
+    "PLATE_PROMPT_LACKS_NO_TEXT": "Scene/plate prompt must include the no-text clause so Flow never draws letters: append DEFAULT_NO_TEXT_CLAUSE.",
+    "PLATE_PROMPT_INVALID_BANDS": "Scene prompt does not declare the canonical bands (title 0-260, art 260-1450, caption 1450-1800, bottom margin 1800-1920).",
+    "INVALID_CAPTION_FONT": "Only the bundled lalezar face is allowed for captions.",
+    "INVALID_CAPTION_PRESET": "Use preset 'word-pill' (or 'none' to disable captions).",
+    "UNKNOWN_CAPTION_STYLE": "Use caption_style lalezar_pop or none.",
+    "INVALID_TEMPLATE_PROFILE": "template_id must be flow-images or flow-videos.",
+    "UNKNOWN_SNIPPET_ID": "Snippet id is not in the engine registry: search the catalog first and copy the id exactly.",
+    "WIDE_SNIPPET_IN_VERTICAL": "This snippet is 16:9-native and cannot render in a 9:16 reel: pick a 1080x1920-native or responsive snippet.",
+    "WIDE_HYPERFRAME_IN_VERTICAL": "hyperframe html must declare data-width=1080 data-height=1920 for reels.",
+    "NON_TRANSPARENT_SNIPPET": "Overlay snippets must have a transparent background.",
+    "BROKEN_BROLL_REF": "brolls[].asset does not exist: generate or upload the asset, or fix the path.",
+    "BROKEN_HYPERFRAME_REF": "hyperframes[].htmlPath does not exist.",
+    "MISSING_BROLLS": "The plan has no brolls: the timeline would be empty.",
+    "EMPTY_EDIT_PLAN": "The plan contains no visual elements.",
+    "VISUAL_GAP_TOO_LONG": "No visual change for too long: add a cut, overlay or plate change.",
+    "STILL_DURATION_TOO_LONG": "A single still image holds too long: add motion (camera move, overlay) or cut earlier.",
+    "CAPTION_TIMING_INVALID": "caption endSec must be greater than startSec and inside the VO duration.",
+    "PLAN_LONGER_THAN_VO": "Plan runs past the voiceover: trim the last scene.",
+    "PLAN_SHORTER_THAN_VO": "Plan ends before the voiceover: extend the final scene or the audio track.",
+    "INVALID_MOTION_OVERLAY": "motionOverlays[] has an unknown template or endSec <= startSec.",
+    "AUDIO_LEAD_IN": "VO starts abruptly: keep the first caption after the speech start, or add a short BGM lead-in.",
+    "OVERLAY_MISSING": "A plate shot has no overlay: add scenes[].overlay or a motionOverlay.",
+    "OVERLAY_DURATION_MISMATCH": "overlay.duration_sec does not match the shot duration.",
+}
+
+# Codes that describe assets not produced yet (expected while the agent is still designing).
+_ASSET_PHASE_CODES = {
+    "MISSING_THUMBNAIL", "MISSING_POST_IMAGE", "MISSING_FINAL_VIDEO", "MISSING_VO",
+    "MISSING_VO_DRAFT", "NO_FINAL_VIDEO_YET", "EMPTY_RENDERED_VIDEO", "NEAR_EMPTY_RENDERED_VIDEO",
+    "MISSING_PUBLISH_URLS", "BGM_FILE_MISSING", "MISSING_METADATA",
+}
+
+
+def _plan_versions_dir(slug: str) -> str:
+    return os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "plans")
+
+
+def _archive_plan_version(slug: str) -> str:
+    """Copy the current edit_plan.json to work/plans/plan_vN.json before it is replaced."""
+    work = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work")
+    plan_path = os.path.join(work, "edit_plan.json")
+    if not os.path.isfile(plan_path):
+        return ""
+    versions = _plan_versions_dir(slug)
+    os.makedirs(versions, exist_ok=True)
+    nums = []
+    for name in os.listdir(versions):
+        m = re.match(r"^plan_v(\d+)\.json$", name)
+        if m:
+            nums.append(int(m.group(1)))
+    dest = os.path.join(versions, f"plan_v{(max(nums) if nums else 0) + 1}.json")
+    shutil.copy2(plan_path, dest)
+    return dest
+
+
+def _read_saved_plan(slug: str) -> Optional[Dict[str, Any]]:
+    path = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "edit_plan.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _brief_payload(slug: str) -> Dict[str, Any]:
+    """One call with everything an agent needs to design the reel."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    meta = _load_meta(slug)
+    script = _read_text_safe(os.path.join(rdir, "script.txt")).strip()
+    try:
+        timing = _inspect_audio_timing_sync(slug)
+    except Exception as exc:
+        timing = {"error": str(exc), "speech_phrases": [], "recommended_scene_windows": [], "duration_sec": 0}
+    fmt = meta.get("format") or "reel"
+    plan = _read_saved_plan(slug)
+    review = reel_review.latest_review(slug) or {}
+    versions = _plan_versions_dir(slug)
+    version_count = len([n for n in os.listdir(versions)]) if os.path.isdir(versions) else 0
+    assets = meta.get("assets") or {}
+    constraints = {
+        "aspect": _derived_aspect(fmt),
+        "width": 1920 if fmt == "long" else 1080,
+        "height": 1080 if fmt == "long" else 1920,
+        "fps": 30,
+        "bands": {
+            "title": list(reel_review.TITLE_BAND_Y),
+            "art": list(reel_review.ART_BAND_Y),
+            "caption": list(reel_review.CAPTION_BAND_Y),
+            "bottom_margin": list(reel_review.BOTTOM_MARGIN_Y),
+        },
+        "caption_max_line_px": reel_review.MAX_LINE_WIDTH_PX,
+        "caption_max_lines": 2,
+        "caption_min_font_px": reel_review.CAPTION_MIN_FONT_PX,
+        "title_min_font_px": reel_review.TITLE_MIN_FONT_PX,
+        "fonts": sorted(reel_review.VALID_FONTS),
+        "caption_styles": sorted(reel_review.VALID_CAPTION_STYLES),
+        "plate_no_text_clause": plate_prompt.DEFAULT_NO_TEXT_CLAUSE,
+        "review_version": reel_review.REVIEW_VERSION,
+    }
+    return {
+        "reel_id": slug,
+        "reel": {
+            "title": meta.get("title") or "",
+            "format": fmt,
+            "template_id": _normalize_template_id(meta.get("template_id")),
+            "caption_style": _normalize_caption_style(meta.get("caption_style")),
+            "status": meta.get("status") or "",
+            "assets": sorted(assets.keys()),
+        },
+        "script": {"text": script, "chars": len(script)},
+        "vo": {
+            "duration_sec": timing.get("duration_sec", 0),
+            "speech_start_sec": timing.get("speech_start_sec", 0),
+            "speech_end_sec": timing.get("speech_end_sec", 0),
+            "pause_count": timing.get("pause_count", 0),
+            "speech_phrases": timing.get("speech_phrases") or [],
+            "recommended_scene_windows": timing.get("recommended_scene_windows") or [],
+            "error": timing.get("error"),
+        },
+        "constraints": constraints,
+        "plan_state": {
+            "has_plan": plan is not None,
+            "plan_versions_saved": version_count,
+            "last_review": ({
+                "verdict": review.get("verdict"),
+                "score": review.get("score"),
+                "reason_codes": review.get("reason_codes") or [],
+                "review_version": review.get("review_version"),
+            } if review else None),
+        },
+        "reason_code_hints": _REASON_CODE_HINTS,
+        "workflow": [
+            "1. Read vo.speech_phrases + recommended_scene_windows and design the story arc yourself.",
+            "2. Search the catalog with /reels/mcp search_snippets and read get_snippet_recipe before using a snippet id.",
+            "3. Author the full edit_plan.json (scenes, brolls, captions, motionOverlays, sfx, visualEffects).",
+            "4. POST /reels/api/{reel_id}/plan/validate and fix every blocking reason code.",
+            "5. POST /reels/api/{reel_id}/edit-plan to save, then /render.",
+        ],
+        "tools": {
+            "catalog": ["search_snippets", "get_snippet_recipe", "browse_snippet_catalog"],
+            "media": ["generate_reel_scenes", "render_procedural_scene", "render_overlay", "generate_reel_cover", "generate_reel_post"],
+            "plan": ["validate_reel_plan", "upload_edit_plan", "get_edit_plan", "review_reel", "render_reel"],
+        },
+    }
+
+
+def _validate_plan_payload(slug: str, plan_obj: Any) -> Dict[str, Any]:
+    """Validate a candidate plan without saving or rendering it."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    if not isinstance(plan_obj, dict):
+        raise ValueError("plan must be a JSON object")
+    fmt = _load_meta(slug).get("format") or "reel"
+    precheck = (
+        _plan_aspect_error(plan_obj, fmt)
+        or _plan_unsupported_snippets_error(plan_obj)
+        or _plan_card_over_asset_error(plan_obj)
+    )
+    review = reel_review.deterministic_review(slug, plan_override=plan_obj, persist=False)
+
+    def _entry(check: Dict[str, Any]) -> Dict[str, Any]:
+        code = check.get("reason_code") or str(check.get("id") or "").upper()
+        return {
+            "check": check.get("id"),
+            "code": code,
+            "detail": check.get("detail"),
+            "phase": "asset" if code in _ASSET_PHASE_CODES else "plan",
+            "hint": _REASON_CODE_HINTS.get(code) or f"No documented hint for {code}: read the check detail, fix the offending field, and validate again.",
+        }
+
+    plan_failures = [_entry(c) for c in review["checks"] if c["status"] == "fail" and (_entry(c)["phase"] == "plan")]
+    asset_pending = [_entry(c) for c in review["checks"] if c["status"] == "fail" and _entry(c)["phase"] == "asset"]
+    warnings = [_entry(c) for c in review["checks"] if c["status"] == "warn"]
+    blocking = bool(precheck) or bool(plan_failures)
+    return {
+        "reel_id": slug,
+        "ok": not blocking,
+        "blocking": blocking,
+        "verdict": "needs_changes" if blocking else "ok",
+        "score": review.get("score"),
+        "review_version": review.get("review_version"),
+        "schema_precheck": precheck,
+        "failures": plan_failures,
+        "pending_assets": asset_pending,
+        "warnings": warnings,
+        "reason_codes": sorted({f["code"] for f in plan_failures}),
+        "next": (
+            "Fix the failures[].code entries and validate again."
+            if blocking else
+            "Plan passes the gate. Save it with POST /reels/api/{reel_id}/edit-plan, then render."
+        ),
+    }
 
 
 @router.get("/reels/api/settings/prompts")
@@ -1703,7 +1949,10 @@ async def api_system_manifest():
             "list_reel_files": "GET /reels/api/{reel_id}/files (lists reel_files and viedit work_files with broll_asset paths and sizes)",
             "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
             "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
-            "auto_plan": "POST /reels/api/{reel_id}/auto-plan (script + VO + presets -> complete plan)",
+            "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — design context in one call)",
+            "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — no side effects)",
+            "plan_versions": "work/plans/plan_vN.json (archived on every edit-plan save)",
+            "auto_plan": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold, NOT the creative path)",
             "reset_reel": "POST /reels/api/{reel_id}/reset (dry-run without confirm=true; resets to script + VO, archives removed files)",
             "restore_reel": "POST /reels/api/{reel_id}/restore/{reset_id} (restores archived snapshot)",
             "list_resets": "GET /reels/api/{reel_id}/resets (lists available restore snapshots)",
@@ -3042,6 +3291,186 @@ async def api_get_edit_plan(reel_id: str):
         return json.load(f)
 
 
+def _resolve_preview_times(duration: float, frames: Optional[List[str]] = None,
+                           at: Optional[List[Any]] = None) -> List[float]:
+    """Pick preview timestamps: explicit `at` wins, else hook/mid/cta landmarks."""
+    dur = max(0.0, float(duration or 0.0))
+    if at:
+        out = []
+        for raw in at:
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            out.append(round(min(max(0.0, val), max(0.0, dur - 0.05)), 3))
+        return sorted({v for v in out})
+    wanted = [str(f).strip().lower() for f in (frames or ["hook", "mid", "cta"]) if str(f).strip()]
+    marks = {
+        "hook": min(1.0, dur * 0.1),
+        "mid": dur / 2.0,
+        "cta": max(dur - 1.0, 0.0),
+    }
+    picked = [marks.get(name, dur / 2.0) for name in wanted]
+    return sorted({round(min(v, max(0.0, dur - 0.05)), 3) for v in picked})
+
+
+def _plan_duration_sec(plan_obj: Optional[Dict[str, Any]]) -> float:
+    ends: List[float] = []
+    if isinstance(plan_obj, dict):
+        for key in ("brolls", "hyperframes", "motionOverlays", "captions", "snippets", "scenes"):
+            for item in plan_obj.get(key) or []:
+                if isinstance(item, dict):
+                    try:
+                        ends.append(float(item.get("endSec") or item.get("end_sec") or 0))
+                    except (TypeError, ValueError):
+                        continue
+    return max(ends) if ends else 0.0
+
+
+async def _preview_payload(slug: str, plan_obj: Optional[Dict[str, Any]] = None,
+                           at: Optional[List[Any]] = None,
+                           frames: Optional[List[str]] = None,
+                           scale: float = 0.5) -> Dict[str, Any]:
+    """Render preview stills from the saved plan or a candidate plan (no side effects)."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    saved_plan = _read_saved_plan(slug)
+    candidate = plan_obj if isinstance(plan_obj, dict) else None
+    if not candidate and not saved_plan:
+        raise ValueError("No plan to preview: pass a plan body or save work/edit_plan.json first.")
+
+    validation = None
+    if candidate is not None:
+        validation = _validate_plan_payload(slug, candidate)
+
+    duration = _plan_duration_sec(candidate or saved_plan)
+    times = _resolve_preview_times(duration, frames=frames, at=at)
+    if not times:
+        raise ValueError("No valid preview timestamps resolved.")
+    scale = max(0.1, min(1.0, float(scale or 0.5)))
+
+    env = dict(os.environ)
+    temp_plan = os.path.join(proj_dir, "work", ".preview_plan.json")
+    cli_parts = shlex.split(VIEDIT_CLI)
+    cmd = [*cli_parts, "still", proj_dir, "--at", ",".join(str(t) for t in times),
+           "--out", "work/preview", "--scale", str(scale)]
+    try:
+        if candidate is not None:
+            os.makedirs(os.path.dirname(temp_plan), exist_ok=True)
+            with open(temp_plan, "w", encoding="utf-8") as f:
+                json.dump(candidate, f, ensure_ascii=False)
+            cmd.extend(["--plan", "work/.preview_plan.json"])
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, text=True, timeout=180,
+            cwd=proj_dir, env=env, stdin=subprocess.DEVNULL,
+        )
+    finally:
+        if os.path.isfile(temp_plan):
+            try:
+                os.remove(temp_plan)
+            except OSError:
+                pass
+
+    if proc.returncode != 0:
+        raise RuntimeError(f"Preview render failed: {(proc.stderr or proc.stdout or '')[-700:]}")
+    stdout = proc.stdout or ""
+    start, end = stdout.find("{"), stdout.rfind("}")
+    if start < 0 or end <= start:
+        raise RuntimeError(f"Preview render produced no JSON output: {stdout[-400:]}")
+    payload = json.loads(stdout[start:end + 1])
+
+    out_frames: List[Dict[str, Any]] = []
+    for frame in payload.get("frames") or []:
+        path = frame.get("path") or ""
+        data_uri = ""
+        if path and os.path.isfile(path):
+            with open(path, "rb") as fh:
+                data_uri = "data:image/png;base64," + base64.b64encode(fh.read()).decode("ascii")
+        out_frames.append({
+            "atSec": frame.get("atSec"),
+            "path": path,
+            "width": frame.get("width"),
+            "height": frame.get("height"),
+            "data_uri": data_uri,
+        })
+    return {
+        "reel_id": slug,
+        "ok": validation.get("ok") if validation else None,
+        "validation": validation,
+        "duration_sec": payload.get("durationSec", duration),
+        "plan_source": payload.get("planSource"),
+        "times": times,
+        "scale": scale,
+        "frames": out_frames,
+    }
+
+
+@router.post("/reels/api/{reel_id}/preview")
+async def api_preview_reel(reel_id: str, request: Request):
+    """Render preview stills (hook/mid/cta or explicit timestamps) without saving or rendering."""
+    limited = _rate_limited(request, "preview", 30)
+    if limited:
+        return limited
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    plan_obj = body.get("plan") if isinstance(body.get("plan"), dict) else None
+    raw_at = body.get("at")
+    at = raw_at if isinstance(raw_at, list) else None
+    raw_frames = body.get("frames")
+    frames = raw_frames if isinstance(raw_frames, list) else (str(raw_frames).split(",") if raw_frames else None)
+    try:
+        scale = float(body.get("scale") or 0.5)
+    except (TypeError, ValueError):
+        scale = 0.5
+    try:
+        return await _preview_payload(_sanitize_reel_id(reel_id), plan_obj, at, frames, scale)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/{reel_id}/brief")
+async def api_reel_brief(reel_id: str, request: Request):
+    """One-call design context: script, VO beats, constraints, plan/review state."""
+    limited = _rate_limited(request, "brief", 120)
+    if limited:
+        return limited
+    try:
+        return _brief_payload(_sanitize_reel_id(reel_id))
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/plan/validate")
+async def api_validate_reel_plan(reel_id: str, request: Request):
+    """Validate a candidate edit_plan.json without saving or rendering it."""
+    limited = _rate_limited(request, "plan-validate", 120)
+    if limited:
+        return limited
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    plan_obj = body.get("plan") if isinstance(body, dict) and "plan" in body else body
+    try:
+        return _validate_plan_payload(_sanitize_reel_id(reel_id), plan_obj)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
 def _ensure_brolls_symlink(proj_dir: str) -> str:
     work_dir = os.path.join(proj_dir, "work")
     brolls_dir = os.path.join(work_dir, "brolls")
@@ -3141,6 +3570,7 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     plan_path = os.path.join(work_dir, "edit_plan.json")
     if os.path.isfile(plan_path):
         shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
+        _archive_plan_version(slug)
     with open(plan_path, "w", encoding="utf-8") as f:
         json.dump(plan_obj, f, ensure_ascii=False, indent=2)
 
@@ -3153,7 +3583,7 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
 
 
 async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False,
-                            auto_plan: bool = True):
+                            auto_plan: bool = False):
     slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
@@ -3183,8 +3613,10 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
     if not os.path.isfile(edit_plan):
         return Response(
             content=json.dumps({
-                "error": f"No Viedit edit_plan.json found at {edit_plan}. "
-                         "POST /reels/api/{reel_id}/auto-plan or upload a plan first."
+                "error": f"No Viedit edit_plan.json found at {edit_plan}. Design one: "
+                         "GET /reels/api/{reel_id}/brief -> author the plan -> POST /plan/validate "
+                         "-> POST /edit-plan. Or pass {\"auto_plan\": true} to use the heuristic scaffold.",
+                "hint": "GET /reels/api/{reel_id}/brief returns script, VO beats, windows and constraints.",
             }),
             status_code=400,
             media_type="application/json",
@@ -3281,6 +3713,12 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             k: v for k, v in os.environ.items()
             if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
         }
+        # The renderer streams an 8 MB RGBA frame per frame; without an explicit
+        # gc() those readback buffers pile up as RSS until the kernel OOM-kills
+        # the process. --expose-gc makes the renderer's periodic gc() real.
+        node_opts = env.get("NODE_OPTIONS", "")
+        if "--expose-gc" not in node_opts:
+            env["NODE_OPTIONS"] = (node_opts + " --expose-gc").strip()
         proc = await asyncio.create_subprocess_exec(
             *shlex.split(VIEDIT_CLI), "render", proj_dir, "--json-progress",
             cwd=os.path.dirname(os.path.abspath(__file__)),
@@ -3527,6 +3965,7 @@ async def _enqueue_auto_plan(
             "status": "queued",
             "deduplicated": enq["deduplicated"],
             "job_id": qjob["id"],
+            "warning": "Heuristic scaffold (keyword-matched scenes/plates). Prefer an agent-authored plan: GET /reels/api/{reel_id}/brief -> validate -> edit-plan.",
             "job": qjob,
             "reel": _load_meta(slug),
         }
@@ -3598,7 +4037,7 @@ async def api_render_reel(reel_id: str, request: Request):
         return limited
     review_mode = "require"
     force = False
-    auto_plan = True
+    auto_plan = False
     dry_run = request.query_params.get("dry_run", "").strip().lower() in ("1", "true", "yes")
     try:
         body = await request.json()
@@ -3607,7 +4046,7 @@ async def api_render_reel(reel_id: str, request: Request):
             if requested in ("require", "skip"):
                 review_mode = requested
             force = bool(body.get("force", False))
-            auto_plan = bool(body.get("auto_plan", True))
+            auto_plan = bool(body.get("auto_plan", False))
             dry_run = dry_run or bool(body.get("dry_run", False))
     except Exception:
         pass
@@ -4043,25 +4482,11 @@ async def _render_procedural_scene_impl(
     eng = str(engine or "").strip().lower()
     dur = max(1.0, float(duration_sec or 5.0))
 
-    if eng == "stickman_studio":
-        style_pack = str(
-            params.get("style_pack")
-            or ("s12_cinematic_noir" if meta.get("template_id") == "flow-cinematic" else "parchment_ink")
+    if eng not in ("motion_copy", "vfx_webgl", "hyperframe_html"):
+        raise ValueError(
+            f"Unsupported engine '{eng}'. Author scenes in edit_plan.json (scenes[]/brolls[]) or use "
+            "engine 'motion_copy', 'vfx_webgl', or 'hyperframe_html'."
         )
-        res = await asyncio.to_thread(
-            stickman_bridge.render_stickman_studio_scene,
-            slug, safe_scene, preset_or_template or "HOOK_QUESTION", dur,
-            style_pack=style_pack, width=width, height=height,
-            fps=30, transparent=bool(params.get("transparent", False)), params=params,
-        )
-        plan_entry = {
-            "target_array": "hyperframes" if params.get("transparent") else "brolls",
-            "entry": (
-                {"sceneId": safe_scene, "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "layer": "below-captions"}
-                if params.get("transparent")
-                else {"asset": res["asset"].replace("work/", ""), "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "mode": "fullscreen", "opacity": 1}
-            ),
-        }
     else:
         env = {k: v for k, v in os.environ.items() if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")}
         cli_parts = shlex.split(VIEDIT_CLI)
@@ -4309,8 +4734,8 @@ async def api_render_overlay(reel_id: str, request: Request):
 async def api_render_procedural_scene(reel_id: str, request: Request):
     """Render a procedural scene. Output dimensions derive from the reel format.
 
-    Stickman, Motion-Copy, and VFX use 1080x1920 for reels and 1920x1080 for
-    long videos. hyperframe_html must declare matching data-width/data-height.
+    Motion-Copy and VFX use 1080x1920 for reels and 1920x1080 for long videos.
+    hyperframe_html must declare matching data-width/data-height.
     """
     slug = _sanitize_reel_id(reel_id)
     try:
@@ -4323,7 +4748,7 @@ async def api_render_procedural_scene(reel_id: str, request: Request):
         return await _render_procedural_scene_impl(
             slug=slug,
             scene_id=str(body.get("scene_id") or "scene"),
-            engine=str(body.get("engine") or "stickman_studio"),
+            engine=str(body.get("engine") or "motion_copy"),
             preset_or_template=str(body.get("preset_or_template") or ""),
             duration_sec=float(body.get("duration_sec") or 5.0),
             params=body.get("params") if isinstance(body.get("params"), dict) else {},
@@ -4743,6 +5168,36 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
 
 MCP_TOOLS_SPEC = [
     {
+        "name": "get_flow_json_prompt_guide",
+        "description": "Canonical guide for writing Flow JSON plate prompts (schema A 'typography_and_layout' and schema B 'coordinate_system'+'elements[]'). Returns the guide text, the coordinate system, the reserved bands in fractions, and ready templates. Read this before hand-authoring a plate prompt with baked Arabic typography or explicit placement.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "build_flow_json_prompt",
+        "description": "Build a valid Flow JSON plate prompt from a subject/title/CTA. schema='B' (default) emits coordinate-controlled elements; schema='A' emits the sectioned shape. Placement is chosen to satisfy the band contract automatically.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "schema": {"type": "string", "enum": ["A", "B"]},
+                "title": {"type": "string"},
+                "cta": {"type": "string"},
+                "subject": {"type": "string"},
+                "ground": {"type": "string"},
+                "sky": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "validate_flow_json_prompt",
+        "description": "Validate a Flow JSON prompt against the placement contract before spending a generation. Returns valid/errors plus reason codes FLOW_JSON_INVALID_BOX, FLOW_JSON_TEXT_OUT_OF_BAND, FLOW_JSON_TYPOGRAPHY_EMPTY, FLOW_JSON_MISSING_COORDINATE_SYSTEM.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"prompt": {"type": ["object", "string"]}},
+            "required": ["prompt"],
+        },
+    },
+    {
         "name": "get_capabilities",
         "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar), cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -4763,7 +5218,7 @@ MCP_TOOLS_SPEC = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Arabic or English concept query (e.g. 'تثاؤب مخ خلايا', 'timeline history', 'area chart', 'confused stickman')"},
+                "query": {"type": "string", "description": "Arabic or English concept query (e.g. 'تثاؤب مخ خلايا', 'timeline history', 'area chart', 'confused character')"},
                 "category": {"type": "string", "description": "Optional category slug filter"},
                 "library": {"type": "string", "description": "Optional library filter"},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -4853,13 +5308,13 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "render_procedural_scene",
-        "description": "Render a procedural visual scene (Stickman-Studio 25 templates/59 poses/18 styles, Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json. Output dimensions are derived from the reel's format (reel 1080x1920, long 1920x1080); hyperframe_html must declare matching data-width/data-height.",
+        "description": "Render a procedural visual scene (Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json. Output dimensions are derived from the reel's format (reel 1080x1920, long 1920x1080); hyperframe_html must declare matching data-width/data-height.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string"},
                 "scene_id": {"type": "string"},
-                "engine": {"type": "string", "enum": ["stickman_studio", "motion_copy", "vfx_webgl", "hyperframe_html"]},
+                "engine": {"type": "string", "enum": ["motion_copy", "vfx_webgl", "hyperframe_html"]},
                 "preset_or_template": {"type": "string", "description": "Template/preset ID (e.g. 'HOOK_QUESTION', 'MIRROR_REFLECTION', 'whip-blur', 'rgb-glitch')"},
                 "duration_sec": {"type": "number"},
                 "params": {"type": "object", "description": "Optional engine params (narration, style_pack, title, subtitle, html, transparent, etc.)"},
@@ -4900,7 +5355,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "generate_reel_scenes",
-        "description": "Generate any # of Flow scene images or 3s-4s Flow scene videos via Chrome CDP 9223. Resolves media_type and duration_sec per scene after each scene is written (video when under a lens, inside a liquid, in motion, or a process happening; otherwise still).",
+        "description": "Generate any # of Flow scene images or 3s-4s Flow scene videos via Chrome CDP 9223. Resolves media_type and duration_sec per scene after each scene is written (video when under a lens, inside a liquid, in motion, or a process happening; otherwise still). Accepts prose OR Flow JSON prompts; for JSON call MCP get_flow_json_prompt_guide (or GET /reels/api/flow-json/guide) and validate_flow_json_prompt first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -4997,7 +5452,7 @@ MCP_TOOLS_SPEC = [
                 "script_text": {"type": "string", "description": "Narration script (written to script.txt)"},
                 "thumb_prompt": {"type": "string", "description": "Thumbnail prompt (written to thumb_prompt.txt)"},
                 "post_prompt": {"type": "string"},
-                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Use 'flow' to animate reel_bg.jpg via Ken Burns in brolls[] with transparent Stickman/snippet overlays"},
+                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Use 'flow' to animate reel_bg.jpg via Ken Burns in brolls[] with transparent snippet overlays"},
                 "bg_prompt": {"type": "string", "description": "Prompt for generating reel_bg.jpg via Google Flow"},
                 "art_style": {"type": "string"},
                 "caption_style": {"type": "string"},
@@ -5024,6 +5479,55 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {"reel_id": {"type": "string"}},
             "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "get_reel_brief",
+        "description": (
+            "One call with everything needed to DESIGN a reel: script, VO speech phrases and "
+            "recommended scene windows, format/aspect, caption bands and limits, allowed fonts/styles, "
+            "the plate no-text clause, current plan/review state, per-reason-code fix hints, and the "
+            "workflow. Use this instead of assembling context from several tools."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"reel_id": {"type": "string"}},
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "preview_reel_plan",
+        "description": (
+            "Render preview PNG stills of a plan (hook/mid/cta by default) using the exact encoder "
+            "drawing path, so you can SEE the design before rendering. Pass plan to preview a candidate "
+            "without saving it; validation results are returned alongside. Frames come back as data_uri."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "plan": {"type": "object", "description": "Optional candidate plan; omitted = preview the saved plan."},
+                "at": {"type": "array", "items": {"type": "number"}, "description": "Explicit timestamps in seconds (wins over frames)."},
+                "frames": {"type": "array", "items": {"type": "string"}, "enum": ["hook", "mid", "cta"]},
+                "scale": {"type": "number", "description": "0.1-1, default 0.5"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "validate_reel_plan",
+        "description": (
+            "Validate a candidate edit_plan.json WITHOUT saving or rendering. Returns blocking "
+            "failures (schema precheck + review reason codes) with per-code fix hints, plan-independent "
+            "pending asset checks, and warnings. Iterate here until ok=true, then upload_edit_plan."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "plan": {"type": "object", "description": "The full edit_plan.json object to validate."},
+            },
+            "required": ["reel_id", "plan"],
         },
     },
     {
@@ -5075,16 +5579,32 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "build_reel_plan",
-        "description": "Build a complete edit_plan.json from the reel's script + VO + style presets for flow-images or flow-videos, using Pop Captions (lalezar ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
+        "description": "DEPRECATED alias of build_reel_scaffold. Heuristic timings scaffold only (keyword-matched scenes/plates): prefer get_reel_brief + authoring edit_plan.json + validate_reel_plan. Builds edit_plan.json from script + VO + presets with Pop Captions (lalezar ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string"},
                 "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
-                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background and renders transparent Stickman overlays"},
+                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background with transparent snippet overlays"},
                 "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
                 "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
                 "wait": {"type": "boolean", "description": "Wait synchronously for completion (default false; returns job_id immediately)"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "build_reel_scaffold",
+        "description": "Heuristic timings scaffold: builds a renderable edit_plan.json from script + VO + presets (keyword-matched scenes/plates, VO-synced lalezar captions). NOT the creative path — prefer get_reel_brief + authoring edit_plan.json + validate_reel_plan. Pass force=true to overwrite an existing plan.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
+                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background"},
+                "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
+                "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
+                "wait": {"type": "boolean", "description": "Wait synchronously for completion (default false)"},
             },
             "required": ["reel_id"],
         },
@@ -5372,6 +5892,27 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name in ("render_reel", "review_reel", "build_reel_plan"):
         if not rate_limit.allow("mcp:" + name, "global", 120, 600):
             return {"error": "Too many requests. Try again later."}
+    if name == "get_flow_json_prompt_guide":
+        import flow_json_prompt as _fj
+        return {"ok": True, **_fj.guide_payload()}
+
+    if name == "build_flow_json_prompt":
+        import flow_json_prompt as _fj
+        plan = _fj.build_flow_json_prompt(
+            str(arguments.get("schema") or "B"),
+            title=str(arguments.get("title") or ""),
+            cta=str(arguments.get("cta") or ""),
+            subject=str(arguments.get("subject") or ""),
+            ground=str(arguments.get("ground") or ""),
+            sky=str(arguments.get("sky") or ""),
+        )
+        return {"ok": True, "prompt": plan, "validation": _fj.validate_flow_json_prompt(plan)}
+
+    if name == "validate_flow_json_prompt":
+        import flow_json_prompt as _fj
+        res = _fj.validate_flow_json_prompt(arguments.get("prompt"))
+        return {"ok": bool(res.get("valid")), **res}
+
     if name == "get_capabilities":
         return await api_server_capabilities()
     if name == "browse_snippet_catalog":
@@ -5498,6 +6039,25 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "get_reel":
         _mcp_require(args, "reel_id")
         return await api_get_reel(args["reel_id"])
+    if name == "get_reel_brief":
+        _mcp_require(args, "reel_id")
+        return _brief_payload(_sanitize_reel_id(args["reel_id"]))
+    if name == "preview_reel_plan":
+        _mcp_require(args, "reel_id")
+        plan_obj = args.get("plan")
+        return await _preview_payload(
+            _sanitize_reel_id(args["reel_id"]),
+            plan_obj if isinstance(plan_obj, dict) else None,
+            args.get("at") if isinstance(args.get("at"), list) else None,
+            args.get("frames") if isinstance(args.get("frames"), list) else None,
+            float(args.get("scale") or 0.5),
+        )
+    if name == "validate_reel_plan":
+        _mcp_require(args, "reel_id")
+        plan = args.get("plan")
+        if not isinstance(plan, dict):
+            raise ValueError("plan must be a JSON object")
+        return _validate_plan_payload(_sanitize_reel_id(args["reel_id"]), plan)
     if name == "get_edit_plan":
         _mcp_require(args, "reel_id")
         return await api_get_edit_plan(args["reel_id"])
@@ -5530,7 +6090,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             kind,
             str(args["image_base64"]),
         )
-    if name == "build_reel_plan":
+    if name in ("build_reel_plan", "build_reel_scaffold"):
         _mcp_require(args, "reel_id")
         slug = _sanitize_reel_id(args["reel_id"])
         raw_count = args.get("scene_count")
@@ -5810,3 +6370,45 @@ async def mcp_jsonrpc_endpoint(request: Request):
     if out is None:
         return Response(status_code=202)
     return Response(content=json.dumps(out, ensure_ascii=False), media_type="application/json")
+
+
+# ---------------------------------------------------------------- Flow JSON
+@router.get("/reels/api/flow-json/guide")
+async def flow_json_guide():
+    """Canonical Flow JSON prompt guide (same payload as the MCP tool)."""
+    import flow_json_prompt as _fj
+    return JSONResponse(_fj.guide_payload())
+
+
+@router.post("/reels/api/flow-json/validate")
+async def flow_json_validate(request: Request):
+    """Validate a Flow JSON prompt before spending a generation."""
+    import flow_json_prompt as _fj
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    prompt = body.get("prompt") if isinstance(body, dict) else None
+    res = _fj.validate_flow_json_prompt(prompt)
+    return JSONResponse({"ok": bool(res.get("valid")), **res})
+
+
+@router.post("/reels/api/flow-json/build")
+async def flow_json_build(request: Request):
+    """Build a band-compliant Flow JSON plate prompt."""
+    import flow_json_prompt as _fj
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    prompt = _fj.build_flow_json_prompt(
+        str(body.get("schema") or "B"),
+        title=str(body.get("title") or ""),
+        cta=str(body.get("cta") or ""),
+        subject=str(body.get("subject") or ""),
+        ground=str(body.get("ground") or ""),
+        sky=str(body.get("sky") or ""),
+    )
+    return JSONResponse({"ok": True, "prompt": prompt,
+                         "validation": _fj.validate_flow_json_prompt(prompt)})

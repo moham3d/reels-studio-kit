@@ -346,6 +346,23 @@ def _check(checks: List[Dict[str, Any]], check_id: str, status: str, detail: str
     })
 
 
+_NO_TEXT_RE = re.compile(
+    r"\bno\s+(?:text|lettering|letters|words?|captions?|labels?|signage|writing|typography)\b"
+    r"|\bwithout\s+(?:any\s+)?(?:text|lettering|words?|captions?|labels?)\b",
+    re.IGNORECASE,
+)
+
+
+def _prose_has_no_text_clause(prompt: str) -> bool:
+    """A prose plate brief satisfies the no-text contract by saying so in words.
+
+    The JSON contract exists so Flow doesn't bake lettering into plates. Requiring
+    JSON syntax from an authored prose brief enforced the letter and missed the
+    point: a brief that explicitly forbids text is the same guarantee.
+    """
+    return bool(_NO_TEXT_RE.search(str(prompt or "")))
+
+
 def _extract_style_override(plan: Optional[Dict[str, Any]]) -> Optional[Any]:
     if not isinstance(plan, dict):
         return None
@@ -914,10 +931,20 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         ov_alpha_missing = []
         ov_dur_mismatch = []
         checked_ov_count = 0
+        overlays_absent = ""
 
         if isinstance(plan_scenes, list) and plan_scenes:
             checked_ov_count = len(plan_scenes)
-            for idx, sc in enumerate(plan_scenes):
+            declared_overlays = sum(
+                1 for sc in plan_scenes
+                if isinstance(sc, dict) and isinstance(sc.get("overlay"), dict)
+                and str((sc.get("overlay") or {}).get("asset") or "").strip()
+            )
+            if declared_overlays == 0:
+                overlays_absent = f"{len(plan_scenes)} scene(s) with no overlay layer"
+            # Iterate nothing when no overlay is declared: absence is handled
+            # above, and plan_scenes must stay intact for the plate-prompt pass.
+            for idx, sc in enumerate(plan_scenes if declared_overlays else []):
                 if not isinstance(sc, dict):
                     ov_missing.append(f"scene_{idx + 1}")
                     continue
@@ -955,7 +982,9 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             plate_brolls = [b for b in (plan.get("brolls") or []) if isinstance(b, dict) and b.get("mode") != "overlay"]
             overlay_brolls = [b for b in (plan.get("brolls") or []) if isinstance(b, dict) and b.get("mode") == "overlay"]
             if not overlay_brolls:
-                ov_missing.append(f"{len(plate_brolls)} shot(s) have no overlay in edit_plan.json")
+                # Declaring no overlay layer is a design choice (illustrated
+                # plates + captions). Only a declared-but-broken overlay fails.
+                overlays_absent = overlays_absent or f"{len(plate_brolls)} shot(s) with no overlay layer"
             else:
                 checked_ov_count = len(overlay_brolls)
                 for idx, ovb in enumerate(overlay_brolls):
@@ -1001,7 +1030,14 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 {"mismatches": ov_dur_mismatch},
                 reason_code="OVERLAY_DURATION_MISMATCH",
             )
-        if not (ov_missing or ov_alpha_missing or ov_dur_mismatch):
+        if overlays_absent and not (ov_missing or ov_alpha_missing or ov_dur_mismatch):
+            _check(
+                checks, "overlays", "warn",
+                f"No overlay layer declared ({overlays_absent}); plates render bare and the captions carry the design.",
+                {"scene_count": checked_ov_count},
+                reason_code="OVERLAYS_ABSENT",
+            )
+        elif not (ov_missing or ov_alpha_missing or ov_dur_mismatch):
             _check(
                 checks, "overlays", "pass",
                 f"All {checked_ov_count} scene overlay(s) have verified alpha and matching shot durations.",
@@ -1036,12 +1072,81 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         if prompt_entries:
             lacking_no_text = []
             prompt_schema_issues = []
+            flow_json_issues: Dict[str, List[str]] = {}
+            flow_json_ok: List[str] = []
+            flow_json_caption_hits: List[str] = []
+            flow_json_title_hits: List[str] = []
             for sid, p_val in prompt_entries:
                 res = plate_prompt.validate_plate_prompt(p_val)
+                if res.get("flow_json"):
+                    # Declared typography is intentional; judge placement instead
+                    # of demanding a blanket no-text instruction.
+                    if res.get("text_in_caption_band"):
+                        flow_json_caption_hits.append(sid)
+                    if res.get("text_in_title_band"):
+                        flow_json_title_hits.append(sid)
+                    if res.get("typography_empty"):
+                        flow_json_issues.setdefault("FLOW_JSON_TYPOGRAPHY_EMPTY", []).append(sid)
+                    elif res.get("missing_coordinate_system"):
+                        flow_json_issues.setdefault("FLOW_JSON_MISSING_COORDINATE_SYSTEM", []).append(sid)
+                    elif res.get("text_out_of_band"):
+                        flow_json_issues.setdefault("FLOW_JSON_TEXT_OUT_OF_BAND", []).append(sid)
+                    elif not res.get("valid"):
+                        flow_json_issues.setdefault("FLOW_JSON_INVALID_BOX", []).append(sid)
+                    else:
+                        flow_json_ok.append(sid)
+                    continue
+                if not res.get("is_json"):
+                    # Prose brief: the contract is the intent (no baked text).
+                    if not _prose_has_no_text_clause(str(p_val)):
+                        lacking_no_text.append(
+                            {"scene_id": sid, "errors": ["prose brief has no explicit no-text clause"]}
+                        )
+                    continue
                 if not res["has_no_text"]:
                     lacking_no_text.append({"scene_id": sid, "errors": res["errors"]})
                 elif not res["valid"]:
                     prompt_schema_issues.append({"scene_id": sid, "errors": res["errors"]})
+            for code, sids in flow_json_issues.items():
+                _check(
+                    checks, "flow_json_prompts", "fail",
+                    f"{len(sids)} Flow JSON prompt(s) failed {code}: " + ", ".join(sids[:6]),
+                    {"violations": sids},
+                    reason_code=code,
+                )
+            title_mode = str((plan or {}).get("titleMode") or "auto")
+            if flow_json_title_hits and title_mode != "plate":
+                _check(
+                    checks, "title_double_print", "fail",
+                    f"{len(flow_json_title_hits)} plate(s) bake a headline while titleMode='{title_mode}': "
+                    f"{', '.join(flow_json_title_hits[:6])}. The renderer would draw the plan title over the "
+                    "baked text. Set titleMode='plate' to suppress it.",
+                    {"scenes": flow_json_title_hits},
+                    reason_code="TITLE_DOUBLE_PRINT",
+                )
+            elif flow_json_title_hits and title_mode == "plate":
+                _check(
+                    checks, "title_double_print", "pass",
+                    f"{len(flow_json_title_hits)} baked headline plate(s) suppressed the plan title (titleMode='plate').",
+                    {"scenes": flow_json_title_hits},
+                    reason_code="TITLE_SUPPRESSED_OK",
+                )
+            if flow_json_caption_hits:
+                _check(
+                    checks, "flow_json_typography_band", "warn",
+                    f"{len(flow_json_caption_hits)} plate(s) bake text inside the caption band "
+                    f"(1450-1800): {', '.join(flow_json_caption_hits[:6])}. The renderer draws VO "
+                    "captions there - drop that shot's caption or move the text to the title band.",
+                    {"scenes": flow_json_caption_hits},
+                    reason_code="PLATE_TEXT_IN_CAPTION_BAND",
+                )
+            if flow_json_ok and not flow_json_issues:
+                _check(
+                    checks, "flow_json_prompts", "pass",
+                    f"{len(flow_json_ok)} Flow JSON prompt(s) carry in-band declared typography.",
+                    {"scene_count": len(flow_json_ok)},
+                    reason_code="PLATE_TYPOGRAPHY_OK",
+                )
             if lacking_no_text:
                 _check(
                     checks, "plate_prompts", "fail",
@@ -1661,10 +1766,18 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------- Deterministic review
 
 
-def run_review(slug: str, strict: bool = False) -> Dict[str, Any]:
+def deterministic_review(
+    slug: str, plan_override: Optional[Dict[str, Any]] = None, persist: bool = True
+) -> Dict[str, Any]:
+    """Run the deterministic gate on the saved plan, or on a candidate plan when
+    ``plan_override`` is given. ``persist=False`` never writes review.json, so an
+    agent can iterate on a draft plan without side effects.
+    """
     rr = _rr()
     slug = rr._sanitize_reel_id(slug)
     ctx = build_context(slug)
+    if plan_override is not None:
+        ctx["plan"] = plan_override
     checks = deterministic_checks(ctx)
 
     fails = [c for c in checks if c["status"] == "fail"]
@@ -1699,15 +1812,21 @@ def run_review(slug: str, strict: bool = False) -> Dict[str, Any]:
         "generated_at_ts": time.time(),
     }
     rdir = ctx["dir"]
-    with _lock:
-        path = os.path.join(rdir, "review.json")
-        if os.path.isfile(path):
-            try:
-                shutil.copy2(path, os.path.join(rdir, "review_prev.json"))
-            except Exception:
-                pass
-        _write_json(path, result, mode=0o600)
+    if persist:
+        with _lock:
+            path = os.path.join(rdir, "review.json")
+            if os.path.isfile(path):
+                try:
+                    shutil.copy2(path, os.path.join(rdir, "review_prev.json"))
+                except Exception:
+                    pass
+            _write_json(path, result, mode=0o600)
     return result
+
+
+def run_review(slug: str, strict: bool = False) -> Dict[str, Any]:
+    """Review the saved plan and persist the verdict to review.json."""
+    return deterministic_review(slug, persist=True)
 
 
 def latest_review(slug: str) -> Optional[Dict[str, Any]]:

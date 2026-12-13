@@ -103,7 +103,34 @@ def has_no_text_clause(obj: Dict[str, Any]) -> bool:
 
 
 def validate_plate_prompt(prompt: Any) -> Dict[str, Any]:
-    """Validate a scene plate prompt against the JSON + bands + no-text contract."""
+    """Validate a scene plate prompt against the JSON + bands + no-text contract.
+
+    Two contracts are accepted:
+      * legacy band schema: canvas 1080x1920 + reserved bands + no_text field
+      * Flow JSON (schema A sectioned / schema B coordinates): placement is
+        explicit and typography is a declared field, so "no_text" is not
+        required - intentional lettering satisfies the intent.
+    """
+    import flow_json_prompt as _fj
+
+    fj = _fj.validate_flow_json_prompt(prompt)
+    if fj.get("flow_json"):
+        return {
+            "valid": fj["valid"],
+            "is_json": True,
+            "has_no_text": fj["has_no_text"],
+            "has_canvas": True,
+            "has_bands": fj["text_boxes_in_bands"],
+            "errors": fj["errors"],
+            "flow_json": True,
+            "flow_schema": fj["schema"],
+            "text_out_of_band": fj["text_out_of_band"],
+            "text_in_title_band": fj.get("text_in_title_band", False),
+            "text_in_caption_band": fj.get("text_in_caption_band", False),
+            "typography_empty": fj["typography_empty"],
+            "missing_coordinate_system": fj["missing_coordinate_system"],
+        }
+
     obj = parse_plate_prompt(prompt)
     if obj is None:
         return {

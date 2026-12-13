@@ -1,0 +1,46 @@
+{
+  "_comment": "Flow JSON plate template. Proven structure: typography is a declared field with the exact string, and there is NO blanket no-text clause competing with it. Placeholders use {{double_braces}}.",
+  "task": "image_edit_and_restoration",
+  "aspect_ratio": "9:16",
+  "style": {
+    "medium": "vintage parchment illustration, fine ink line art with warm sepia and ochre watercolor washes",
+    "palette": "warm aged parchment, creamy chalk white, soft desert tan, muted terracotta, dark sepia ink",
+    "lighting": "soft, even natural daylight across the entire parchment with no dark vignettes or artificial black overlays"
+  },
+  "framing_and_border": {
+    "border_style": "continuous, symmetrical ornate vintage frame with delicate scrollwork corners along all four edges",
+    "fixes": [
+      "completely remove any heavy black gradient bar",
+      "completely remove any dark muddy shadow vignette",
+      "ensure the parchment background flows seamlessly to the edges inside the ornate border"
+    ]
+  },
+  "scene_and_subjects": {
+    "centerpiece": "{{subject_description}}",
+    "foreground_and_ground": "{{ground_description}}",
+    "sky": "clean vintage hand-sketched sky on aged parchment, no stray dashed lines or map-path artifacts"
+  },
+  "typography_and_layout": {
+    "top_headline": {
+      "text": "{{headline_text}}",
+      "placement": "centered near the top, well inside the inner border with generous left and right margins so no characters touch the frame or corner flourishes",
+      "styling": "bold, clean Arabic typography in dark sepia-brown ink with a subtle cream outline for crisp legibility against the clean parchment, no black background bar"
+    },
+    "bottom_banner": {
+      "element": "ornate vintage parchment scroll ribbon centered neatly above the bottom border",
+      "text": "{{banner_text}}",
+      "placement": "perfectly centered inside the scroll ribbon with balanced padding, not overlapping the banner edges or side borders",
+      "styling": "matching bold Arabic typography in dark sepia-brown ink, consistent styling across the entire sentence"
+    }
+  },
+  "negative_prompt": [
+    "black gradient bar",
+    "dark vignette",
+    "empty scroll banner",
+    "misplaced text",
+    "text overlapping border",
+    "dashed lines in sky",
+    "dotted map trail",
+    "broken frame"
+  ]
+}
