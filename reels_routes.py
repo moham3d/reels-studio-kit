@@ -3191,6 +3191,19 @@ async def api_serve_template_asset(file_name: str):
 
 
 
+@router.api_route("/reels/public-tmp/{fname}", methods=["GET", "HEAD"])
+async def api_serve_public_tmp(fname: str):
+    """Serve temporary unguessable MP4 files for Instagram Graph API ingestion."""
+    clean = os.path.basename(str(fname or "").strip())
+    if not re.fullmatch(r"ig_[0-9a-f]{8,32}\.mp4", clean):
+        return Response(content='{"error":"Not found"}', status_code=404, media_type="application/json")
+    tmp_dir = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "public_tmp"))
+    target = os.path.realpath(os.path.join(tmp_dir, clean))
+    if not target.startswith(tmp_dir + os.sep) or not os.path.isfile(target):
+        return Response(content='{"error":"Not found"}', status_code=404, media_type="application/json")
+    return FileResponse(target, media_type="video/mp4")
+
+
 @router.get("/reels/files/{reel_id}/{file_name:path}")
 async def api_serve_reel_file(reel_id: str, file_name: str):
     slug = _sanitize_reel_id(reel_id)

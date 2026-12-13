@@ -137,7 +137,7 @@ def verify_publish_keys() -> dict:
     yt_ok = bool(youtube_upload.has_credentials())
     meta_ok = False
     try:
-        creds = meta_upload.load_credentials() if hasattr(meta_upload, "load_credentials") else {}
+        creds = meta_upload.load_creds() if hasattr(meta_upload, "load_creds") else {}
         meta_ok = bool(
             (creds and (creds.get("page_access_token") or creds.get("access_token")))
             or os.environ.get("META_PAGE_ACCESS_TOKEN")
@@ -171,6 +171,32 @@ def _open_youtube_studio_cdp() -> dict:
         return asyncio.run(_run())
 
 
+async def _cdp_set_file_input(pg: Any, file_path: str, selector: str = "input[type=file]") -> None:
+    """Set <input type=file> via native CDP DOM.setFileInputFiles to bypass Playwright's 50MB RPC limit."""
+    abs_path = os.path.abspath(file_path)
+    loc = pg.locator(selector).first
+    await loc.wait_for(state="attached", timeout=30000)
+    if os.path.getsize(abs_path) < 45 * 1024 * 1024:
+        await loc.set_input_files(abs_path, timeout=180000)
+        return
+    cdp = await pg.context.new_cdp_session(pg)
+    try:
+        doc = await cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})
+        res = await cdp.send(
+            "DOM.querySelector",
+            {"nodeId": doc["root"]["nodeId"], "selector": selector},
+        )
+        node_id = res.get("nodeId") or 0
+        if not node_id:
+            raise RuntimeError(f"CDP DOM.querySelector could not find '{selector}'")
+        await cdp.send("DOM.setFileInputFiles", {"files": [abs_path], "nodeId": node_id})
+    finally:
+        try:
+            await cdp.detach()
+        except Exception:
+            pass
+
+
 def _should_meta_cdp_fallback(err: Exception) -> bool:
     msg = str(err or "").lower()
     if "missing final.mp4" in msg:
@@ -201,7 +227,7 @@ def _publish_tiktok(mp4_path: str, caption: str) -> dict:
                 await pg.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60000)
                 await pg.wait_for_timeout(4000)
                 await _check_cdp_auth(pg, "TikTok")
-                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await _cdp_set_file_input(pg, mp4_path)
                 await pg.locator("div[contenteditable=true]").first.wait_for(state="visible", timeout=60000)
                 await pg.wait_for_timeout(4000)
 
@@ -280,7 +306,7 @@ def _publish_facebook_cdp(mp4_path: str, caption: str) -> dict:
                 await pg.wait_for_timeout(3500)
                 await _check_cdp_auth(pg, "Facebook")
 
-                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await _cdp_set_file_input(pg, mp4_path)
                 await pg.wait_for_timeout(4000)
 
                 for _ in range(3):
@@ -394,8 +420,7 @@ def _publish_instagram_cdp(mp4_path: str, caption: str, fmt: str = "reel") -> di
                     )
                     await pg.wait_for_timeout(2000)
 
-                await pg.locator("input[type=file]").first.wait_for(state="attached", timeout=15000)
-                await pg.locator("input[type=file]").first.set_input_files(mp4_path, timeout=180000)
+                await _cdp_set_file_input(pg, mp4_path)
                 await pg.wait_for_timeout(4000)
 
                 ok_btn = pg.locator("button:text-is('OK')").first

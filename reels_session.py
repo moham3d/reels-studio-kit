@@ -62,7 +62,7 @@ def cookie_secure(request) -> bool:
         return True
     # Apache does not set X-Forwarded-Proto for every vhost, so fall back to
     # the configured public origin (mirrors reels_oauth's default).
-    public = (os.environ.get("REELS_PUBLIC_BASE_URL") or "https://app.digitexc.com").strip()
+    public = (os.environ.get("REELS_PUBLIC_BASE_URL") or "https://co.undo.it").strip()
     return public.startswith("https")
 
 

@@ -27,8 +27,8 @@ import uuid
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 META_TOKEN_PATH = os.path.join(SCRIPT_DIR, "credentials", "meta_token.json")
 REELS_DIR = os.path.join(SCRIPT_DIR, "data", "reels")
-PUBLIC_UPLOAD_DIR = "/var/www/html/uploads"
-PUBLIC_BASE_URL = "https://digitexc.com/uploads"
+PUBLIC_UPLOAD_DIR = os.path.join(SCRIPT_DIR, "data", "public_tmp")
+PUBLIC_BASE_URL = (os.environ.get("REELS_PUBLIC_BASE_URL") or "https://co.undo.it").rstrip("/") + "/reels/public-tmp"
 GRAPH_VER = "v21.0"
 
 

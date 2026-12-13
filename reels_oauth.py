@@ -31,7 +31,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 PUBLIC_BASE_URL = (
-    os.environ.get("REELS_PUBLIC_BASE_URL") or "https://app.digitexc.com"
+    os.environ.get("REELS_PUBLIC_BASE_URL") or "https://co.undo.it"
 ).strip().rstrip("/")
 MCP_RESOURCE_URL = f"{PUBLIC_BASE_URL}/reels/mcp"
 STORE_PATH = os.path.abspath(
