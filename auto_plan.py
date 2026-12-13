@@ -4,10 +4,9 @@ The goal is to remove the need for an agent to hand-author edit_plan.json:
 given a script, a voiceover, and the reel's style presets, build a complete
 plan with full-timeline vertical procedural scenes + synced captions.
 
-Visuals come from Stickman-Studio (parchment_ink for paper-3d-motion,
-s12_cinematic_noir for flow-cinematic). Scene templates are selected from the
-script text through the existing semantic snippet catalog, so the result is
-content-aware without any manual drawing or external image generation.
+Visuals come from existing background plates (Flow-generated images/videos) and
+local EffectCraft overlays. No procedural scenes are generated: without a plate
+the scaffold fails loudly and asks for an agent-authored plan.
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import overlay_renderer
 import plate_prompt
 import snippet_catalog
-import stickman_bridge
 
 TIMED_BEAT_RE = re.compile(
     r"\[\s*(\d+):(\d+(?:\.\d+)?)\s*-\s*(\d+):(\d+(?:\.\d+)?)\s*\|\s*([^\]]*)\]\s*(.+)"
@@ -48,10 +46,10 @@ CTA_RE = re.compile(
     re.IGNORECASE,
 )
 
-STICKMAN_STYLE_BY_THEME = {
-    "flow-images": "s12_cinematic_noir",
-    "flow-videos": "s12_cinematic_noir",
-}
+VIEDIT_PROJECTS_DIR = os.path.abspath(
+    os.environ.get("VIEDIT_PROJECTS_DIR")
+    or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "viedit_projects")
+)
 
 STRICT_POP_FONTS = ("lalezar",)
 
@@ -408,28 +406,6 @@ def build_scene_sections(
     return sections
 
 
-def match_stickman_template(text: str, position: int, aspect: str) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).strip()
-    if text:
-        try:
-            result = snippet_catalog.search_snippets(
-                q=text[:260],
-                library="stickman_studio",
-                aspect=aspect,
-                limit=3,
-            )
-            for item in result.get("results") or []:
-                snippet = snippet_catalog.get_snippet(item.get("id") or "")
-                props = (snippet or {}).get("defaultProps") or {}
-                template_key = str(props.get("template_key") or "").strip().upper()
-                if template_key:
-                    return template_key
-        except Exception:
-            pass
-    index = min(len(FALLBACK_TEMPLATES) - 1, max(0, position))
-    return FALLBACK_TEMPLATES[index]
-
-
 def _probe_video_duration(path: str) -> float:
     ffprobe = shutil.which("ffprobe") or "ffprobe"
     try:
@@ -616,7 +592,7 @@ def _discover_background_plates(slug: str, meta: Dict[str, Any]) -> List[Dict[st
     if plates:
         return plates
 
-    scenes_dir = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "brolls")
+    scenes_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "brolls")
     if os.path.isdir(scenes_dir):
         for fname in sorted(os.listdir(scenes_dir)):
             if os.path.splitext(fname)[1].lower() in (".jpg", ".jpeg", ".png", ".webp"):
@@ -653,7 +629,6 @@ def build_plan(
     if theme not in ("flow-images", "flow-videos"):
         theme = "flow-images"
     aspect = "16:9" if fmt == "long" else "9:16"
-    style_pack = STICKMAN_STYLE_BY_THEME.get(theme, "s12_cinematic_noir")
     captions = build_captions(script_text, audio_timing, rtl=True)
     if not captions:
         raise ValueError("Could not derive captions from script.txt; provide narration text.")
@@ -669,11 +644,11 @@ def build_plan(
     bg_src = str(background_source or meta.get("background_source") or "default").strip().lower()
     use_flow_bg = bg_src == "flow" and bool(bg_image_path and os.path.isfile(bg_image_path))
     if use_flow_bg:
-        bg_mp4_path = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "reel_bg.mp4")
+        bg_mp4_path = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "reel_bg.mp4")
         build_ken_burns_bg_clip(bg_image_path, bg_mp4_path, duration, width=width, height=height, fps=30)
 
     plates = _discover_background_plates(slug, meta)
-    overlays_dir = os.path.join(stickman_bridge.VIEDIT_PROJECTS_DIR, slug, "work", "overlays")
+    overlays_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "overlays")
     os.makedirs(overlays_dir, exist_ok=True)
 
     for index, section in enumerate(sections):
@@ -711,27 +686,14 @@ def build_plan(
             plate_prompt_val = _as_plate_prompt(raw_bg_p, section_text[:120])
             plate_job_id = ""
         else:
-            if index == len(sections) - 1 and CTA_RE.search(section_text):
-                template_key = "CELEBRATION_VICTORY"
-            else:
-                template_key = match_stickman_template(section_text, index, aspect)
-            result = stickman_bridge.render_stickman_studio_scene(
-                slug,
-                scene_id,
-                template_key,
-                scene_dur,
-                style_pack=style_pack,
-                width=width,
-                height=height,
-                fps=30,
-                transparent=False,
-                params={"title": section_text[:160]},
+            # No plate means nothing legitimate to put on screen: fail loudly
+            # instead of inventing a procedural scene.
+            raise ValueError(
+                "No background plate for this shot. Procedural scenes are not generated: "
+                "generate Flow plates (POST /reels/api/{reel_id}/generate-scenes) and keep scenes[] with a "
+                "background asset, or set background_source='flow' with a reel_bg image, or author brolls[] "
+                "in edit_plan.json yourself."
             )
-            plate_asset = str(result.get("asset") or "").replace("work/", "", 1)
-            if not plate_asset:
-                raise ValueError(f"Scene render did not return an asset for {scene_id}")
-            plate_prompt_val = plate_prompt.build_plate_prompt(section_text[:120])
-            plate_job_id = ""
 
         # Composition order: plate -> overlay with alpha -> captions on top
         brolls.append({
@@ -819,7 +781,8 @@ def build_plan(
             "scene_count": len(sections),
             "background_source": "flow" if use_flow_bg else "default",
             "caption_count": len(captions),
-            "style_pack": style_pack,
+            "generator": "heuristic_scaffold",
+            "creative": False,
             "templates": [b.get("asset") for b in brolls],
         },
     }

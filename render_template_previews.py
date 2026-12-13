@@ -84,30 +84,6 @@ TEMPLATES = {
   صور ثابتة تتحول لفيديو حي بتكلفة أقل وسرعة أعلى
 </div></body></html>""",
 
-    "stickman-dark": COMMON_HEAD + """<body style="background:#080d1a;color:#fff;padding:28px;display:flex;flex-direction:column;justify-content:space-between;">
-<div style="background:#111827;border:2px solid #22d3ee;border-radius:18px;padding:18px 20px;text-align:center;">
-  <div style="font-size:14px;color:#22d3ee;font-weight:800;">⚡ بدون صور AI — سريع جداً</div>
-  <div style="font-size:28px;font-weight:900;margin-top:4px;">ستيك مان + موشن كوبي</div>
-</div>
-<div style="background:#0f172a;border:1.5px solid #1e293b;border-radius:20px;padding:28px 20px;text-align:center;">
-  <svg width="160" height="160" viewBox="0 0 160 160" fill="none">
-    <circle cx="80" cy="36" r="18" stroke="#22d3ee" stroke-width="5"/>
-    <line x1="80" y1="54" x2="80" y2="108" stroke="#22d3ee" stroke-width="5" stroke-linecap="round"/>
-    <line x1="80" y1="70" x2="48" y2="92" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
-    <line x1="80" y1="70" x2="114" y2="56" stroke="#fbbf24" stroke-width="5" stroke-linecap="round"/>
-    <line x1="80" y1="108" x2="56" y2="145" stroke="#22d3ee" stroke-width="5" stroke-linecap="round"/>
-    <line x1="80" y1="108" x2="106" y2="145" stroke="#22d3ee" stroke-width="5" stroke-linecap="round"/>
-  </svg>
-  <div style="display:flex;justify-content:space-around;margin-top:18px;font-size:15px;font-weight:800;">
-    <span style="background:#1e293b;padding:6px 12px;border-radius:10px;color:#38bdf8;">1. الفكرة</span>
-    <span style="background:#1e293b;padding:6px 12px;border-radius:10px;color:#fbbf24;">2. التفسير</span>
-    <span style="background:#1e293b;padding:6px 12px;border-radius:10px;color:#4ade80;">3. الخلاصة</span>
-  </div>
-</div>
-<div style="background:rgba(15,23,42,0.9);border:1.5px solid #334155;border-radius:16px;padding:16px;text-align:center;font-size:24px;font-weight:800;">
-  شرح سريع بـ Stickman وكروت زجاجية متحركة
-</div></body></html>""",
-
     "split-compare": COMMON_HEAD + """<body style="background:#0b0f19;color:#fff;padding:28px;display:flex;flex-direction:column;justify-content:space-between;">
 <div style="text-align:center;font-size:28px;font-weight:900;color:#f8fafc;">مقارنة بصرية <span style="color:#f59e0b;">VS</span></div>
 <div style="display:flex;flex-direction:column;gap:18px;">

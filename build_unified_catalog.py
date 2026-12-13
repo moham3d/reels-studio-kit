@@ -4,7 +4,6 @@ Builds /home/ubuntu/reels-studio-kit/catalog/agent-catalog.json containing 1,135
 across all integrated libraries:
   - remotion_families (1,000 templates across 100 modular files / 61 categories)
   - rve_templates (81 ReactVideoEditor modular .tsx components)
-  - stickman_studio (25 story templates + 59 poses + 18 style packs)
   - motion_copy (10 GSAP/SVG recipes)
   - vfx_webgl (3 @vfx-js/core shaders)
   - viedit_core (16 native Remotion motionOverlays[])
@@ -23,7 +22,6 @@ GUIDANCE_PATH = os.path.join(CAT_DIR, "remotion_category_guidance.json")
 OUT_PATH = os.path.join(CAT_DIR, "agent-catalog.json")
 
 sys.path.insert(0, BASE_DIR)
-import stickman_bridge
 
 
 def _humanize(val: str) -> str:
@@ -156,7 +154,7 @@ def build_catalog() -> dict:
             "visual_role": desc,
             "best_uses": [f"{subcat} beat inside reels or long-form videos", "transparent overlay or standalone visual plate"],
             "sequence": "Animates deterministically from frame 0 via Remotion spring/interpolate; supports `transparent:true`.",
-            "composability": ["remotion_families", "stickman_studio", "captions"],
+            "composability": ["remotion_families", "captions"],
             "constraints": ["Pass `transparent: true` when layering above parchment paper or Google Flow B-rolls."],
             "defaultProps": {"transparent": True},
             "modifiable_props": mod_props,
@@ -164,38 +162,7 @@ def build_catalog() -> dict:
             "recommended_stage_modes": ["cutout-floating", "fullscreen", "parchment-card", "dark-card"],
         })
 
-    # 3. 25 Stickman-Studio story templates + pose/style reference
-    stk = stickman_bridge.list_stickman_catalog()
-    for t in stk["templates"]:
-        tkey = t["template_key"]
-        kws = [str(k) for k in t.get("keywords") or []]
-        actions = [str(a) for a in t.get("actions") or []]
-        objs = [str(o) for o in t.get("objects") or []]
-        desc = (
-            f"Multi-character procedural stickman vector animation ({t['background']} scene, {t['camera']} camera, "
-            f"emotion {t['emotion']}). Actions: {', '.join(actions) or 'expressive acting'}; Props: {', '.join(objs) or 'none'}."
-        )
-        snippets.append({
-            "id": t["id"],
-            "library": "stickman_studio",
-            "render_mode": "procedural_scene",
-            "engine": "stickman_studio",
-            "title": f"Stickman: {_humanize(tkey)}",
-            "category": "stickman-storytelling",
-            "tags": list(dict.fromkeys(["stickman", "character", "story", tkey.lower(), *kws, *[a.lower() for a in actions], *[o.lower() for o in objs]])),
-            "description": desc,
-            "visual_role": f"Illustrated stickman storytelling scene matching beats about: {', '.join(kws[:6]) or _humanize(tkey)}.",
-            "best_uses": [f"Visualizing '{k}'" for k in kws[:4]] or ["Human behavior / psychology / everyday reaction beat"],
-            "sequence": "Render first via POST /reels/api/{reel_id}/scenes/render (or MCP render_procedural_scene) -> outputs MP4 into work/brolls/ and attach in brolls[].",
-            "composability": ["remotion_families", "rve_templates"],
-            "constraints": [f"Supports style_pack='parchment_ink' + 17 other styles and 59 actions ({', '.join(stk['poses'][:10])}...)."],
-            "defaultProps": {"template_key": tkey, "style_pack": "parchment_ink", "narration": "", "camera": t["camera"], "background": t["background"]},
-            "modifiable_props": ["narration", "style_pack", "background", "camera", "emotion", "characters", "objects"],
-            "native_resolution": "1080x1920 or 1920x1080",
-            "recommended_stage_modes": ["brolls[] fullscreen"],
-        })
-
-    # 4. 10 Viedit Motion-Copy recipes & 3 VFX WebGL Shaders
+    # 3. 10 Viedit Motion-Copy recipes & 3 VFX WebGL Shaders
     mc_recipes = [
         ("mc-whip-blur", "Motion-Copy: Whip Directional Blur", "High-velocity horizontal whip-in headline with wide SVG feGaussianBlur trail.", ["hook", "kinetic", "fast", "whip", "headline"]),
         ("mc-morph-orbit", "Motion-Copy: Orbital Shape Morph", "Circle -> Squircle -> Star smooth 4-cubic Bezier morphing behind orbital hero copy.", ["morph", "concept", "transform", "abstract"]),
@@ -283,7 +250,7 @@ def build_catalog() -> dict:
             "best_uses": [f"Lightweight inline Arabic {subcat} overlay placed directly in motionOverlays[]"],
             "sequence": f"Place directly in motionOverlays[] with template='{tname}', theme='editorial'|'dark'.",
             "composability": ["remotion_families", "rve_templates"],
-            "constraints": ["Prefer remotion_families/rve_templates/stickman_studio alongside core-grid-bg for rich illustrated scenes."],
+            "constraints": ["Prefer remotion_families/rve_templates alongside core-grid-bg for rich illustrated scenes."],
             "defaultProps": {"template": tname, "theme": "editorial", "rtl": True},
             "modifiable_props": mprops,
         })
@@ -312,10 +279,6 @@ def build_catalog() -> dict:
         "total_snippets": len(snippets),
         "libraries": libraries,
         "categories": sorted(categories.values(), key=lambda x: (-x["count"], x["category"])),
-        "stickman_meta": {
-            "poses": stk["poses"],
-            "style_packs": stk["style_packs"],
-        },
         "snippets": snippets,
     }
     with open(OUT_PATH, "w", encoding="utf-8") as f:

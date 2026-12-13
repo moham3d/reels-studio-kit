@@ -424,7 +424,7 @@
           <div class="field">
             <label for="f_bg_source">Video background source</label>
             <select class="select" id="f_bg_source">
-              <option value="default">Default (template / Stickman backdrop)</option>
+ <option value="default">Default (template / backdrop)</option>
               <option value="flow">Google Flow (reel_bg.jpg Ken Burns + transparent overlays)</option>
             </select>
           </div>
@@ -1617,7 +1617,7 @@
       var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ review: "require", force: !!force })
+        body: JSON.stringify({ review: "require", force: !!force, auto_plan: true })
       });
       var data = await res.json();
       if (res.status === 409) {
