@@ -314,11 +314,11 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             page = await _find_or_open_flow_page(browser)
             await _check_auth_gate(page)
 
-            # Snapshot existing media images so we detect the newly generated output
+            # Snapshot ALL existing image srcs (including lazy/offscreen) so we only detect newly generated output
             existing_srcs = set(
                 await page.evaluate(
                     """() => Array.from(document.querySelectorAll('img'))
-                        .filter(i => Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
+                        .filter(i => i.src)
                         .map(i => i.src)"""
                 )
             )
@@ -369,6 +369,15 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             await page.keyboard.press("Backspace")
             await box.fill(prompt)
             await asyncio.sleep(0.35)
+            try:
+                filled_txt = (await box.inner_text() or "").strip()
+                if len(filled_txt) < min(20, len(prompt.strip())):
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.press("Backspace")
+                    await page.keyboard.insert_text(prompt)
+                    await asyncio.sleep(0.35)
+            except Exception:
+                pass
 
             # Click Flow's Start generation button (or fallback submit)
             submit = page.locator(
@@ -379,9 +388,10 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             else:
                 await box.press("Enter")
 
-            # Wait up to 120s for a new image to finish rendering
+            # Wait up to 120s for a new image to finish rendering (Flow prepends newest at top -> index 0)
             target_src: Optional[str] = None
-            for _ in range(60):
+            await asyncio.sleep(4.0)
+            for _ in range(58):
                 await asyncio.sleep(2.0)
                 await _check_auth_gate(page)
                 srcs = await page.evaluate(
@@ -391,7 +401,6 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
                 )
                 new_srcs = [s for s in srcs if s not in existing_srcs]
                 if new_srcs:
-                    # Wait briefly for any sibling variation from the same batch, then pick the newest
                     await asyncio.sleep(0.8)
                     srcs2 = await page.evaluate(
                         """() => Array.from(document.querySelectorAll('img'))
@@ -399,7 +408,7 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
                             .map(i => i.src)"""
                     )
                     new_srcs2 = [s for s in srcs2 if s not in existing_srcs]
-                    target_src = (new_srcs2 or new_srcs)[-1]
+                    target_src = (new_srcs2 or new_srcs)[0]
                     break
 
             if not target_src:
@@ -597,6 +606,15 @@ async def generate_flow_video(
             await page.keyboard.press("Backspace")
             await box.fill(prompt)
             await asyncio.sleep(0.35)
+            try:
+                filled_txt = (await box.inner_text() or "").strip()
+                if len(filled_txt) < min(20, len(prompt.strip())):
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.press("Backspace")
+                    await page.keyboard.insert_text(prompt)
+                    await asyncio.sleep(0.35)
+            except Exception:
+                pass
 
             submit = page.locator(
                 "button[aria-label='Start generation'], button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
