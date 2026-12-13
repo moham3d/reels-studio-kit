@@ -1174,11 +1174,11 @@ SERVER_CAPABILITIES = {
         "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=thumb|post",
     },
     "snippet_catalog_endpoints": {
-        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 40),
+        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 52),
         "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
         "drawing_guidance": snippet_catalog.DRAWING_GUIDANCE,
         "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
-        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
+        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&narrative_role=<role>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
         "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
         "list_custom": "GET /reels/api/catalog/custom (MCP: list_custom_snippets — list all custom agent-registered presets)",
         "register_custom": "POST /reels/api/catalog/custom (MCP: register_custom_snippet — save reusable skia-canvas-draw presets + auto PNG preview)",
@@ -1648,6 +1648,8 @@ def _flow_prompt_payload(rdir: str, meta: Dict[str, Any], prompt_cfg: Optional[D
 
 
 _REASON_CODE_HINTS: Dict[str, str] = {
+    "VISUAL_BEAT_BACK_TO_BACK_REPEAT": "Two consecutive foreground snippets use the same snippetId. Swap one for a different visual element matching the story beat (search by narrative_role in /reels/api/catalog/search).",
+    "VISUAL_BEAT_TIGHT_SPACING": "Foreground visual elements are spaced closer than 2.0s. Leave >= 2.0s breathing room between overlays so viewers can read captions and absorb the plate.",
     "FLOW_JSON_INVALID_TASK": "task must be exactly 'image_generation' or 'image_edit_and_restoration'. Use generation when the composition is wrong; use edit when the art is approved and something is missing or wrong ON it. Edit additionally requires a source image field, which the generation surface does not expose yet.",
     "FLOW_JSON_INVALID_BOX": "A Flow JSON element has a malformed box. box = {x, y, width, height} with x,y as the CENTRE in 0..1 and width/height > 0. From a pixel rect: cx=(x0+x1)/2/1080, cy=(y0+y1)/2/1920, w=(x1-x0)/1080, h=(y1-y0)/1920. See MCP get_flow_json_prompt_guide.",
     "FLOW_JSON_TEXT_OUT_OF_BAND": "Baked text must lie ENTIRELY inside the title band (0.000-0.135) or the caption band (0.755-0.938). Never place text in the art band (0.135-0.755).",
@@ -5050,18 +5052,18 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "search_snippets",
-        "description": "Search across the 40 Skia-rendered modular visual snippets (including skia-canvas-draw, mind maps, Venn diagrams, gauges, cycles, anatomy callouts, and D3 charts) by concept, category, library, or id.",
+        "description": "Search across the 52 Skia-rendered modular visual snippets (Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, data-viz, diagrams, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Arabic or English concept query (e.g. 'تثاؤب مخ خلايا', 'timeline history', 'area chart', 'confused character')"},
-                "category": {"type": "string", "description": "Optional category slug filter"},
+                "query": {"type": "string", "description": "Optional Arabic or English concept query (e.g. 'timeline history', 'map pin', 'before after', 'fact check')"},
+                "narrative_role": {"type": "string", "enum": ["hook", "time-jump", "location", "proof", "compare", "reveal", "data", "atmosphere", "cta"], "description": "Filter by storytelling beat role"},
+                "category": {"type": "string", "description": "Optional category slug filter (e.g. editorial, compositing, ui, charts, diagrams)"},
                 "library": {"type": "string", "description": "Optional library filter"},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
                 "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
             },
-            "required": ["query"],
         },
     },
     {
@@ -5735,7 +5737,6 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "browse_snippet_catalog":
         return snippet_catalog.get_categories_summary(library=args.get("library"))
     if name == "search_snippets":
-        _mcp_require(args, "query")
         return snippet_catalog.search_snippets(
             q=str(args.get("query") or ""),
             category=str(args.get("category") or ""),

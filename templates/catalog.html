@@ -22,7 +22,7 @@
     .cat-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
     .cat-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); }
     .cat-controls {
-      display: grid; grid-template-columns: minmax(220px, 1fr) 220px 140px;
+      display: grid; grid-template-columns: minmax(200px, 1fr) 190px 170px 130px;
       gap: 10px; margin-bottom: var(--space-4);
     }
     @media (max-width: 780px) { .cat-controls { grid-template-columns: 1fr; } }
@@ -70,7 +70,7 @@
   <header class="cat-head">
     <div>
       <h1>Modular Snippet Catalog <span id="catTotal" class="muted" style="font-weight:400;font-size:0.8em;"></span></h1>
-      <p>Browse the 40 Skia-rendered snippets (including the declarative <code>skia-canvas-draw</code> engine, mind maps, Venn diagrams, gauges, D3 trends, Rough.js callouts, Lucide icons, Simplex starfields &amp; QR CTAs) with live PNG previews.</p>
+      <p>Browse the 52 Skia-rendered snippets (Editorial &amp; Documentary overlays, Multi-Visual PiP &amp; Split-Frame, Diegetic UI &amp; viral hooks, data-viz, diagrams, and the declarative <code>skia-canvas-draw</code> engine) with live PNG previews and storytelling intent tags.</p>
     </div>
     <div style="display:flex;gap:8px;align-items:center;">
       <select class="input" id="themeSelect" aria-label="Brand theme" style="width:auto;">
@@ -87,6 +87,18 @@
   <div class="cat-controls">
  <input class="input" id="searchInput" type="search" dir="auto" placeholder="Search concepts in Arabic or English (e.g. تثاؤب مخ, network, chart, procedural)...">
     <select class="input" id="categorySelect"><option value="">All categories</option></select>
+    <select class="input" id="roleSelect">
+      <option value="">All narrative roles</option>
+      <option value="hook">hook</option>
+      <option value="time-jump">time-jump</option>
+      <option value="location">location</option>
+      <option value="proof">proof</option>
+      <option value="compare">compare</option>
+      <option value="reveal">reveal</option>
+      <option value="data">data</option>
+      <option value="atmosphere">atmosphere</option>
+      <option value="cta">cta</option>
+    </select>
     <select class="input" id="aspectSelect" aria-label="Target aspect">
       <option value="">Any aspect</option>
       <option value="9:16">9:16 (reels)</option>
@@ -185,8 +197,9 @@
   async function runSearch() {
     const q = qs("#searchInput").value.trim();
     const cat = qs("#categorySelect").value;
+    const role = qs("#roleSelect") ? qs("#roleSelect").value : "";
     const aspect = qs("#aspectSelect") ? qs("#aspectSelect").value : "";
-    const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&library=${encodeURIComponent(activeLib)}&aspect=${encodeURIComponent(aspect)}&limit=60`;
+    const url = `/reels/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&narrative_role=${encodeURIComponent(role)}&library=${encodeURIComponent(activeLib)}&aspect=${encodeURIComponent(aspect)}&limit=100`;
     try {
       const resp = await App.apiFetch(url);
       const res = await resp.json();
@@ -213,6 +226,7 @@
           <div class="snip-meta">
             <span class="snip-badge">${App.esc(item.library)}</span>
             <span class="snip-badge">${App.esc(item.category)}</span>
+            ${(item.narrative_role || []).map(r => `<span class="snip-badge">${App.esc(r)}</span>`).join("")}
             <span class="snip-badge">${App.esc(item.render_mode)}</span>
             ${item.aspect_class ? `<span class="snip-badge">${App.esc(item.aspect_class)}${item.native_resolution ? " · " + App.esc(item.native_resolution) : ""}</span>` : ""}
           </div>
@@ -252,6 +266,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     qs("#searchBtn").addEventListener("click", runSearch);
     qs("#categorySelect").addEventListener("change", runSearch);
+    qs("#roleSelect").addEventListener("change", runSearch);
     if (qs("#aspectSelect")) qs("#aspectSelect").addEventListener("change", runSearch);
     qs("#searchInput").addEventListener("input", () => {
       clearTimeout(timer);

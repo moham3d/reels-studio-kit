@@ -15,6 +15,7 @@ import {
   transcribeElevenlabsAudio,
 } from "./elevenlabs.js";
 import { extractFrameSheet } from "./ffmpeg.js";
+import { STORY_ICON_NAMES } from "./skia/drawEngine.js";
 import { SUPPORTED_SNIPPET_IDS } from "./skia/supportedSnippets.js";
 import {
   indexBrolls,
@@ -80,8 +81,14 @@ export function createVieditMcpServer(): McpServer {
           filmGrain: "boolean | { enabled, amount }",
           lightLeak: "boolean | { enabled, seed, hueShift, opacity, atSec, durationSec }",
           scanlines: "boolean | { enabled, opacity }",
-          particles: ["none", "snow", "rain", "starburst"],
+          paperTexture: "boolean | { enabled, opacity }",
+          lensStreak: "boolean | { enabled, opacity, color, atSec, durationSec }",
+          vignettePulse: "boolean | { enabled, bpm, amount, color }",
+          particles: ["none", "snow", "rain", "starburst", "dust", "embers"],
         },
+        supportedSnippets: SUPPORTED_SNIPPET_IDS,
+        subjectAnchoring: "Normalized anchorX / anchorY (0..1) on snippets[], clamped above caption lift zone (y <= 0.76)",
+        storyIconAliases: STORY_ICON_NAMES,
         colorPresets: ColorPresetSchema.options,
         captionFonts: ["lalezar"],
         captionPresets: ["word-pill"],
