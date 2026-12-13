@@ -604,7 +604,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         try:
             import caption_sync
 
-            score = caption_sync.caption_audio_score(captions, vo_for_sync)
+            segs = caption_sync.speech_segments(vo_for_sync)
+            score = caption_sync.caption_audio_score(captions, vo_for_sync, segments=segs)
             ratio = float(score.get("ratio") or 0.0)
             need = caption_sync.MIN_ON_SPEECH_RATIO
             off = score["checked"] - score["on_speech"]
@@ -621,6 +622,80 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 score,
                 reason_code="CAPTION_VO_SYNC" if ratio >= need else "CAPTION_VO_DRIFT",
             )
+
+            # Strict governance: catch captions starting ahead of actual VO speech onset
+            if segs:
+                first_speech = float(segs[0].start)
+                first_cap = float(captions[0].get("startSec") or 0.0)
+                lead_ahead = first_speech - first_cap
+                if lead_ahead > 0.12:
+                    _check(
+                        checks,
+                        "caption_lead_in",
+                        "fail",
+                        f"First caption starts {lead_ahead:.2f}s ahead of VO speech onset "
+                        f"(caption={first_cap:.2f}s, speech={first_speech:.2f}s). Re-align captions with caption_asr.py.",
+                        {"first_caption_sec": round(first_cap, 3), "first_speech_sec": round(first_speech, 3), "lead_ahead_sec": round(lead_ahead, 3)},
+                        reason_code="CAPTION_AHEAD_OF_VO",
+                    )
+                else:
+                    _check(
+                        checks,
+                        "caption_lead_in",
+                        "pass",
+                        f"First caption aligns with VO onset (caption={first_cap:.2f}s, speech={first_speech:.2f}s).",
+                        {"first_caption_sec": round(first_cap, 3), "first_speech_sec": round(first_speech, 3)},
+                        reason_code="CAPTION_LEAD_IN_OK",
+                    )
+
+            # Strict governance: if ASR word timings exist (work/asr.json or reel/asr.json),
+            # verify every caption's startSec stays within ±0.45s of its first spoken word.
+            asr_candidates = [
+                os.path.join(ctx.get("work_dir") or "", "asr.json"),
+                os.path.join(ctx.get("reel_dir") or "", "asr.json"),
+            ]
+            asr_path = next((p for p in asr_candidates if p and os.path.isfile(p)), None)
+            if asr_path and script:
+                try:
+                    import caption_asr
+                    script_words = script.split()
+                    asr_words = caption_asr.load_asr_words(asr_path, max_time=vo.get("duration") or None)
+                    if asr_words and script_words:
+                        times = caption_asr.align(script_words, asr_words)
+                        max_ahead = 0.0
+                        worst_idx = -1
+                        word_cursor = 0
+                        for ci, cap in enumerate(captions):
+                            c_words = str(cap.get("text") or "").split()
+                            if word_cursor < len(times):
+                                spoken_t = times[word_cursor][0]
+                                cap_t = float(cap.get("startSec") or 0.0)
+                                ahead = spoken_t - cap_t  # positive means caption is ahead of voice
+                                if ahead > max_ahead:
+                                    max_ahead = ahead
+                                    worst_idx = ci
+                            word_cursor += len(c_words)
+                        if max_ahead > 0.45:
+                            _check(
+                                checks,
+                                "caption_asr_sync",
+                                "fail",
+                                f"Caption #{worst_idx + 1} is {max_ahead:.2f}s ahead of ASR spoken word (limit 0.45s). Re-run caption_asr.py.",
+                                {"max_ahead_sec": round(max_ahead, 3), "worst_caption_index": worst_idx, "asr_path": asr_path},
+                                reason_code="CAPTION_ASR_DRIFT",
+                            )
+                        else:
+                            _check(
+                                checks,
+                                "caption_asr_sync",
+                                "pass",
+                                f"Captions verified against ASR word timings (max lead ahead of voice: {max_ahead:.2f}s).",
+                                {"max_ahead_sec": round(max_ahead, 3)},
+                                reason_code="CAPTION_ASR_SYNC_OK",
+                            )
+                except Exception as asr_exc:
+                    _check(checks, "caption_asr_sync", "warn", f"ASR sync check skipped: {asr_exc}",
+                           reason_code="CAPTION_ASR_UNCHECKED")
         except Exception as exc:  # never let the sync probe break review
             _check(checks, "caption_sync", "warn",
                    f"Caption sync check skipped: {exc}",

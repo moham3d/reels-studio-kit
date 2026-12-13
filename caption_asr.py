@@ -1,16 +1,13 @@
-"""Build captions from real ASR word timings.
+"""Build captions from real ASR word timings (e.g. VRAM Gateway Whisper verbose_json).
 
 The captions shipped "faster than the voice" because their pacing came from a
 capacity heuristic (fill each window with as many characters as it can legally
 hold) rather than from when words are actually spoken. This module anchors every
 script word to a measured time.
 
-whisper.cpp runs locally at /home/mohamed/whisper-ammiya with an Egyptian-Ammiya
-model and emits token offsets in milliseconds. Its transcript is imperfect - the
-Ammiya model produced 72 words for a 111-word script, with spellings like
-"البيضال" for "البيضاء" - so text is taken from the verified script and only the
-*times* come from ASR. Words are aligned by fuzzy character matching and anything
-unmatched is interpolated between its neighbours.
+Text is taken from the verified script and only the *times* come from ASR.
+Words are aligned by fuzzy character matching and anything unmatched is
+interpolated between its neighbours.
 """
 
 from __future__ import annotations
