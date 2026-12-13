@@ -162,62 +162,7 @@ def build_catalog() -> dict:
             "recommended_stage_modes": ["cutout-floating", "fullscreen", "parchment-card", "dark-card"],
         })
 
-    # 3. 10 Viedit Motion-Copy recipes & 3 VFX WebGL Shaders
-    mc_recipes = [
-        ("mc-whip-blur", "Motion-Copy: Whip Directional Blur", "High-velocity horizontal whip-in headline with wide SVG feGaussianBlur trail.", ["hook", "kinetic", "fast", "whip", "headline"]),
-        ("mc-morph-orbit", "Motion-Copy: Orbital Shape Morph", "Circle -> Squircle -> Star smooth 4-cubic Bezier morphing behind orbital hero copy.", ["morph", "concept", "transform", "abstract"]),
-        ("mc-node-journey", "Motion-Copy: Camera Ride Node Journey", "Virtual camera pans across connected dotted waypoints along a cause-and-effect path.", ["journey", "pathway", "brain", "signal", "steps", "map"]),
-        ("mc-blobs-reveal", "Motion-Copy: Arabic Blobs Clip Reveal", "Ink/paint blobs sweep aside revealing Arabic headline without breaking cursive ligatures.", ["arabic", "reveal", "editorial", "paint"]),
-        ("mc-glass-card", "Motion-Copy: Frosted Glass KPI Card", "Conic-gradient luminous rim glass card displaying an animated metric and progress bar.", ["stat", "kpi", "metric", "card"]),
-        ("mc-word-bars", "Motion-Copy: Kinetic Word Bars", "Sequential highlighted typographic bars punching each concept word on beat.", ["words", "punch", "concept", "list"]),
-        ("mc-liquid-shape", "Motion-Copy: Liquid Elastic Morph", "8-segment liquid puddle morphing organically into card/pill shapes with elastic settle.", ["liquid", "water", "fluid", "morph"]),
-        ("mc-scramble-title", "Motion-Copy: Deterministic Cipher Scramble", "Frame-deterministic cipher glyph scramble resolving onto crisp Arabic title.", ["tech", "mystery", "secret", "code"]),
-        ("mc-end-card", "Motion-Copy: Motion-Copy End Card", "Clean handle/CTA lockup closing the narrative loop.", ["cta", "outro", "follow"]),
-        ("mc-manifesto-reel", "Motion-Copy: Multi-Beat Manifesto Sequence", "Full sequence cycling bullet statements smoothly across long segments.", ["manifesto", "rules", "list"]),
-    ]
-    for sid, title, desc, tags in mc_recipes:
-        snippets.append({
-            "id": sid,
-            "library": "motion_copy",
-            "render_mode": "procedural_scene",
-            "engine": "motion_copy",
-            "title": title,
-            "category": "motion-copy-recipes",
-            "tags": ["motion-copy", "gsap", *tags],
-            "description": desc,
-            "visual_role": desc,
-            "best_uses": ["High-craft kinetic typographic/pathway beat rendered as transparent VP9 alpha WebM"],
-            "sequence": "Render via render_procedural_scene (engine='motion_copy', preset_or_template='<preset>') -> adds work/overlays/<scene>.webm into hyperframes[].",
-            "composability": ["paper-3d-motion", "flow-cinematic"],
-            "constraints": ["Supports bgColor='#EADBC0' / accentColor='#8B3A2B' / inkColor='#1F1812' or transparent=true."],
-            "defaultProps": {"title": "", "subtitle": "", "transparent": True},
-            "modifiable_props": ["title", "subtitle", "kicker", "items", "metric", "progress", "transparent", "bgColor", "accentColor"],
-        })
-
-    for eff, desc in [
-        ("vfx-rgb-glitch", "Real-time @vfx-js WebGL RGB chromatic split shader card for shocking facts."),
-        ("vfx-holo-pixel", "Real-time @vfx-js WebGL holographic pixel dissolve shader banner."),
-        ("vfx-crt-retro", "Real-time @vfx-js WebGL CRT phosphor scanline distortion badge."),
-    ]:
-        snippets.append({
-            "id": eff,
-            "library": "vfx_webgl",
-            "render_mode": "procedural_scene",
-            "engine": "vfx_webgl",
-            "title": f"VFX Shader: {_humanize(eff[4:])}",
-            "category": "webgl-shaders",
-            "tags": ["vfx", "webgl", "shader", eff[4:]],
-            "description": desc,
-            "visual_role": desc,
-            "best_uses": ["Shocking hook or glitch transition overlay"],
-            "sequence": "Render via render_procedural_scene (engine='vfx_webgl') -> adds transparent .webm into hyperframes[].",
-            "composability": ["flow-cinematic", "paper-3d-motion"],
-            "constraints": ["Keep under 4.5s for punchy impact."],
-            "defaultProps": {"title": "", "kicker": "", "style": "unboxed"},
-            "modifiable_props": ["title", "kicker", "subtitle", "icon", "style", "placement"],
-        })
-
-    # 5. 16 Viedit Core motionOverlays[]
+    # 3. 16 Viedit Core motionOverlays[]
     core_overlays = [
         ("core-editorial-cover", "Editorial", "Newspaper/magazine masthead cover with animated rules on parchment or dark theme.", ["kicker", "metric", "title", "subtitle"]),
         ("core-chapter-title", "Editorial", "Section divider with kicker badge and expanding ink hairline.", ["kicker", "title", "subtitle"]),

@@ -15,11 +15,6 @@ import {
   parseFps,
   parseSilenceDetectOutput,
 } from "../src/ffmpeg.js";
-import {
-  buildMotionBrollHtml,
-  buildStarterHyperframeHtml,
-  buildVfxOverlayHtml,
-} from "../src/hyperframes.js";
 import { Canvas } from "skia-canvas";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import { OCTOPUS_BRAND_KIT } from "../src/skia/brandKit.js";
@@ -42,11 +37,6 @@ import {
 import { drawSkiaLayers, inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
 import { resolveSnippetRenderer } from "../src/skia/snippets.js";
 import { SUPPORTED_SNIPPET_IDS } from "../src/skia/supportedSnippets.js";
-import {
-  buildMotionCopySceneHtml,
-  MOTION_COPY_MOVES,
-  type MotionCopyPreset,
-} from "../src/motionCopy.js";
 import {
   computeMinReadableSec,
   resolveProjectPaths,
@@ -124,60 +114,10 @@ describe("Viedit core pipeline", () => {
     expect(computeTotalFrames(plan)).toBe(150);
   });
 
-  it("generates valid starter HyperFrames HTML with GSAP and timing attributes", () => {
-    const html = buildStarterHyperframeHtml("intro-badge", {
-      width: 1080,
-      height: 1920,
-      fps: 30,
-      durationSec: 4,
-    });
-    expect(html).toContain('data-fps="30"');
-    expect(html).toContain('data-duration="4"');
-    expect(html).toContain("gsap.min.js");
-    expect(html).toContain("intro-badge");
-  });
-
-  it("generates transparent vfx-js overlays in boxed and unboxed framing", () => {
-    const unboxed = buildVfxOverlayHtml("vfx_glitch", {
-      title: "معلومة سريعة",
-      effect: "rgb-glitch",
-      style: "unboxed",
-      icon: "spark",
-      durationSec: 3.5,
-    });
-    expect(unboxed).toContain('data-composition-id="vfx_glitch"');
-    expect(unboxed).toContain("./assets/vendor/vfx-core/index.js");
-    expect(unboxed).toContain("uGlitch");
-    expect(unboxed).toContain("background: transparent;");
-    expect(unboxed).toContain('dir="rtl"');
-
-    const crt = buildVfxOverlayHtml("vfx_crt", {
-      title: "Retro CRT",
-      effect: "crt-retro",
-      style: "unboxed",
-    });
-    expect(crt).toContain("uCrt");
-
-    const boxed = buildVfxOverlayHtml("vfx_holo", {
-      title: "Shader Reveal",
-      effect: "holo-pixel",
-      style: "boxed",
-      placement: "bottom-above-captions",
-      icon: "chart",
-      durationSec: 3.2,
-    });
-    expect(boxed).toContain('data-composition-id="vfx_holo"');
-    expect(boxed).toContain("uPixel");
-    expect(boxed).toContain("bottom: 380px;");
-    expect(boxed).toContain("border-radius: 26px;");
-  });
-
-  it("includes overlay framing and vfx-js shader options in creator Q&A checklist", () => {
+  it("includes overlay framing options in creator Q&A checklist", () => {
     const joined = CREATOR_QA_CHECKLIST.join("\n");
     expect(joined).toContain("boxed");
     expect(joined).toContain("unboxed");
-    expect(joined).toContain("rgb-glitch");
-    expect(joined).toContain("holo-pixel");
   });
 
   it("classifies short fragments and marks the last take in each retake cluster", () => {
@@ -216,7 +156,7 @@ describe("Viedit core pipeline", () => {
   it("supports create-from-scratch plans without cuts and computes overlay duration", () => {
     const plan = EditPlanSchema.parse({
       backgroundColor: "#0f172a",
-      hyperframes: [{ sceneId: "intro_stat", startSec: 0, endSec: 4.5 }],
+      brolls: [{ asset: "brolls/s1.jpg", startSec: 0, endSec: 4.5 }],
       captions: [{ startSec: 0.5, endSec: 4.0, text: "أهلا بكم", rtl: true }],
     });
     expect(plan.cuts).toEqual([]);
@@ -224,38 +164,7 @@ describe("Viedit core pipeline", () => {
     expect(() => EditPlanSchema.parse({})).toThrow();
   });
 
-  it("generates documentary motion B-rolls and computes reading-time minimums", () => {
-    const stat = buildMotionBrollHtml("stat_90", {
-      kind: "stat-counter",
-      title: "نسبة القطن المطلوبة",
-      value: 90,
-      suffix: "%",
-      sourceTag: "نصيحة طبية",
-      placement: "center",
-    });
-    expect(stat).toContain('data-composition-id="stat_90"');
-    expect(stat).toContain("statNum");
-    expect(stat).toContain('dir="rtl"');
-
-    const split = buildMotionBrollHtml("cmp_1", {
-      kind: "split-compare",
-      title: "Comparison",
-      leftLabel: "Polyester",
-      leftValue: "High Heat",
-      rightLabel: "Cotton",
-      rightValue: "Breathable",
-    });
-    expect(split).toContain("halfBad");
-    expect(split).toContain("halfGood");
-
-    const quote = buildMotionBrollHtml("qt_1", {
-      kind: "quote-highlight",
-      title: "Study",
-      quote: "Fine particles reach deep into the lungs",
-      highlightText: "deep into the lungs",
-    });
-    expect(quote).toContain("hlBar");
-
+  it("computes reading-time minimums", () => {
     expect(computeMinReadableSec("Hello world")).toBeGreaterThanOrEqual(1.2);
     expect(computeMinReadableSec("这是一个长一点的中文字幕测试句子")).toBeGreaterThan(3.0);
   });
@@ -298,39 +207,7 @@ describe("Viedit core pipeline", () => {
     expect(computeTotalFrames(landscapePlan)).toBe(165);
   });
 
-  it("builds deterministic Motion-Copy scenes for every preset and exposes move cookbook", () => {
-    const presets: MotionCopyPreset[] = [
-      "whip-blur",
-      "morph-orbit",
-      "node-journey",
-      "blobs-reveal",
-      "glass-card",
-      "word-bars",
-      "liquid-shape",
-      "scramble-title",
-      "end-card",
-      "manifesto-reel",
-    ];
-
-    for (const preset of presets) {
-      const html = buildMotionCopySceneHtml(`mc_${preset}`, {
-        preset,
-        title: "فكرة بتتحرك",
-        subtitle: "بنظام واضح",
-        items: ["ابدأ بالهيكل", "اعمل إيقاع", "ادّي معنى"],
-        url: "example.com",
-        metric: "98%",
-        progressPct: 92,
-      });
-      expect(html).toContain(`data-composition-id="mc_${preset}"`);
-      expect(html).toContain("window.__timelines");
-      expect(html).toContain('dir="rtl"');
-    }
-
-    expect(MOTION_COPY_MOVES.length).toBeGreaterThanOrEqual(10);
-  });
-
-  it("includes transitions, Remotion effects, Motion-Copy, and finishing kit in Q&A checklist", () => {
+  it("includes transitions, effects, and finishing kit in Q&A checklist", () => {
     const joined = CREATOR_QA_CHECKLIST.join("\n");
     expect(joined).toContain("cutTransition");
     expect(joined).toContain("whip-blur");
@@ -396,7 +273,7 @@ describe("Viedit core pipeline", () => {
     expect(captions[1].text).toBe("Build fast.");
 
     const scratchVoPlan = EditPlanSchema.parse({
-      hyperframes: [{ sceneId: "hero", startSec: 0, endSec: 4 }],
+      brolls: [{ asset: "brolls/hero.jpg", startSec: 0, endSec: 4 }],
       voiceover: { asset: "audio/voiceover.mp3", startSec: 0, volume: 1, durationSec: 4.5 },
       audioTrack: {
         asset: "audio/music.mp3",

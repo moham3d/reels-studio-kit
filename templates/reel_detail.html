@@ -857,7 +857,7 @@
 
     if (isActive || status === "done") {
       var order = ["preparing", "bundling", "rendering", "muxing", "done"];
-      var curStage = status === "done" ? "done" : (job.stage === "hyperframes" ? "preparing" : (job.stage === "composing" ? "bundling" : (job.stage || "preparing")));
+      var curStage = status === "done" ? "done" : (job.stage === "composing" ? "bundling" : (job.stage || "preparing"));
       var curIdx = order.indexOf(curStage);
       if (curIdx < 0) curIdx = 0;
       var steps = make("div", "render-stage-steps");
@@ -1029,7 +1029,6 @@
       ["Aspect", p.aspectPreset || ((p.width || "?") + "×" + (p.height || "?"))],
       ["FPS", String(p.fps || "—")],
       ["B-rolls", String((p.brolls || []).length)],
-      ["HyperFrames", String((p.hyperframes || []).length)],
       ["Motion", String((p.motionOverlays || []).length)],
       ["Captions", String((p.captions || []).length)]
     ];

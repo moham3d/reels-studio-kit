@@ -5,7 +5,6 @@ export const REMOTION_SFX_PRESETS: Record<string, string> = {};
 
 export type RenderStage =
   | "preparing"
-  | "hyperframes"
   | "bundling"
   | "composing"
   | "rendering"

@@ -58,7 +58,7 @@ function loadCustomSnippetsMap(): Map<string, CustomSnippetEntry> {
 /** A visual layer derived from the plan, drawn by a registry renderer. */
 export interface SkiaLayerSpec {
   id: string;
-  source: "snippet" | "motion" | "hyperframe" | "cta";
+  source: "snippet" | "motion" | "cta";
   kind: string;
   startSec: number;
   endSec: number;
@@ -136,7 +136,6 @@ export function inferSkiaLayersFromPlan(
   plan: {
     snippets?: SnippetScene[];
     motionOverlays?: MotionOverlay[];
-    hyperframes?: Array<{ sceneId: string; startSec: number; endSec: number; layer?: string }>;
     ctaEndCard?: { title: string; subtitle?: string; handle?: string; durationSec: number };
   }
 ): SkiaLayerSpec[] {
@@ -195,27 +194,6 @@ export function inferSkiaLayersFromPlan(
       paletteName: s.palette ?? custom?.palette,
       placement,
       transparent: isTransparent,
-    });
-  });
-
-  (plan.hyperframes ?? []).forEach((hf, i) => {
-    const id = hf.sceneId.toLowerCase();
-    let kind = "rve-animated-text";
-    if (id.includes("stat") || id.includes("math") || id.includes("heat") || id.includes("pressure")) kind = "core-stat-counter";
-    else if (id.includes("split") || id.includes("compare") || id.includes("vs")) kind = "rve-comparison-chart";
-    else if (id.includes("cta") || id.includes("end") || id.includes("outro")) kind = "rve-end-card";
-    else if (id.includes("recap") || id.includes("list")) kind = "core-progress-steps";
-    else if (id.includes("quote")) kind = "rve-quote-card";
-    else if (id.includes("donut") || id.includes("chart")) kind = "core-donut-chart";
-    layers.push({
-      id: `hyperframe_${i}_${hf.sceneId}`,
-      source: "hyperframe",
-      kind,
-      startSec: hf.startSec,
-      endSec: hf.endSec,
-      layer: hf.layer === "above" ? "above-captions" : "below-captions",
-      props: { title: hf.sceneId.replace(/[_-]+/g, " ") },
-      fontFamily: resolveSkiaFontFamily(undefined),
     });
   });
 

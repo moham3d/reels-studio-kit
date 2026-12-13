@@ -14,18 +14,7 @@ import {
   transcribeElevenlabsAudio,
 } from "./elevenlabs.js";
 import { extractFrameSheet } from "./ffmpeg.js";
-import {
-  buildMotionBrollHtml,
-  buildVfxOverlayHtml,
-  renderHyperframeScene,
-  scaffoldHyperframeScene,
-} from "./hyperframes.js";
 import { startMcpServer } from "./mcp.js";
-import {
-  buildMotionCopySceneHtml,
-  MOTION_COPY_MOVES,
-  type MotionCopyPreset,
-} from "./motionCopy.js";
 import {
   indexBrolls,
   prepareHybridPack,
@@ -49,23 +38,12 @@ import {
 } from "./types.js";
 import { z } from "zod";
 
-async function scaffoldAndRenderCli(
-  projectDir: string,
-  sceneId: string,
-  html: string,
-  durationSec: number
-): Promise<void> {
-  await scaffoldHyperframeScene(projectDir, sceneId, { html, durationSec });
-  const res = await renderHyperframeScene(projectDir, sceneId);
-  console.log(JSON.stringify(res, null, 2));
-}
-
 const program = new Command();
 
 program
   .name("viedit")
   .description(
-    "High-quality video editing & rendering pipeline from raw takes (Node.js + Remotion + HyperFrames)"
+    "High-quality video editing & rendering pipeline (Node.js + Skia + FFmpeg)"
   )
   .version("0.1.0");
 
@@ -104,219 +82,8 @@ program
   });
 
 program
-  .command("hyperframe <projectDir> <sceneId>")
-  .description("Scaffold or render a HyperFrames HTML/CSS/GSAP overlay scene")
-  .option("--html <path>", "Path to custom HTML file for the scene")
-  .option("--scaffold-only", "Only write the starter HTML without rendering", false)
-  .action(
-    async (
-      projectDir: string,
-      sceneId: string,
-      opts: { html?: string; scaffoldOnly: boolean }
-    ) => {
-      if (opts.scaffoldOnly) {
-        const htmlContent = opts.html
-          ? await fs.promises.readFile(path.resolve(opts.html), "utf8")
-          : undefined;
-        const res = await scaffoldHyperframeScene(projectDir, sceneId, {
-          html: htmlContent,
-        });
-        console.log(JSON.stringify(res, null, 2));
-        return;
-      }
-      const res = await renderHyperframeScene(projectDir, sceneId, {
-        htmlPath: opts.html,
-      });
-      console.log(JSON.stringify(res, null, 2));
-    }
-  );
-
-program
-  .command("vfx-overlay <projectDir> <sceneId>")
-  .description("Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed)")
-  .requiredOption("--title <title>", "Headline text")
-  .option("--kicker <text>", "Optional eyebrow label")
-  .option("--subtitle <text>", "Optional subtitle text")
-  .option("--icon <name>", "Icon name (bottle,shredder,pot,shorts,chart,check,alert,spark)", "spark")
-  .option("--effect <preset>", "rgb-glitch, holo-pixel, or crt-retro", "rgb-glitch")
-  .option("--style <framing>", "boxed or unboxed", "unboxed")
-  .option("--placement <pos>", "top or bottom-above-captions", "top")
-  .option("--duration <sec>", "Duration in seconds", "3.5")
-  .option("--width <px>", "Output width in pixels", "1080")
-  .option("--height <px>", "Output height in pixels", "1920")
-  .action(
-    async (
-      projectDir: string,
-      sceneId: string,
-      opts: {
-        title: string;
-        kicker?: string;
-        subtitle?: string;
-        icon: string;
-        effect: "rgb-glitch" | "holo-pixel" | "crt-retro";
-        style: "boxed" | "unboxed";
-        placement: "top" | "bottom-above-captions";
-        duration: string;
-        width: string;
-        height: string;
-      }
-    ) => {
-      const durationSec = Number(opts.duration) || 3.5;
-      const html = buildVfxOverlayHtml(sceneId, {
-        title: opts.title,
-        kicker: opts.kicker,
-        subtitle: opts.subtitle,
-        icon: opts.icon as any,
-        effect: opts.effect,
-        style: opts.style,
-        placement: opts.placement,
-        durationSec,
-        width: Number(opts.width) || 1080,
-        height: Number(opts.height) || 1920,
-      });
-      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
-    }
-  );
-
-program
-  .command("motion-broll <projectDir> <sceneId>")
-  .description("Generate and render documentary motion B-rolls (stat-counter, split-compare, quote-highlight)")
-  .requiredOption("--kind <kind>", "stat-counter, split-compare, or quote-highlight")
-  .requiredOption("--title <title>", "Headline or stat description")
-  .option("--style <framing>", "boxed or unboxed", "boxed")
-  .option("--placement <pos>", "top, center, or bottom-above-captions", "top")
-  .option("--duration <sec>", "Duration in seconds", "4.0")
-  .option("--width <px>", "Output width in pixels", "1080")
-  .option("--height <px>", "Output height in pixels", "1920")
-  .option("--source <tag>", "Optional source chip")
-  .option("--value <num>", "Target number for stat-counter")
-  .option("--prefix <text>", "Stat prefix")
-  .option("--suffix <text>", "Stat suffix (e.g. %)")
-  .option("--left-label <text>", "Left label for split-compare")
-  .option("--left-value <text>", "Left value for split-compare")
-  .option("--right-label <text>", "Right label for split-compare")
-  .option("--right-value <text>", "Right value for split-compare")
-  .option("--quote <text>", "Quote text for quote-highlight")
-  .option("--highlight <text>", "Phrase inside quote to sweep highlight")
-  .action(
-    async (
-      projectDir: string,
-      sceneId: string,
-      opts: {
-        kind: "stat-counter" | "split-compare" | "quote-highlight";
-        title: string;
-        style: "boxed" | "unboxed";
-        placement: "top" | "center" | "bottom-above-captions";
-        duration: string;
-        width: string;
-        height: string;
-        source?: string;
-        value?: string;
-        prefix?: string;
-        suffix?: string;
-        leftLabel?: string;
-        leftValue?: string;
-        rightLabel?: string;
-        rightValue?: string;
-        quote?: string;
-        highlight?: string;
-      }
-    ) => {
-      const durationSec = Number(opts.duration) || 4.0;
-      const html = buildMotionBrollHtml(sceneId, {
-        kind: opts.kind,
-        title: opts.title,
-        style: opts.style,
-        placement: opts.placement,
-        durationSec,
-        width: Number(opts.width) || 1080,
-        height: Number(opts.height) || 1920,
-        sourceTag: opts.source,
-        value: opts.value !== undefined ? Number(opts.value) : undefined,
-        prefix: opts.prefix,
-        suffix: opts.suffix,
-        leftLabel: opts.leftLabel,
-        leftValue: opts.leftValue,
-        rightLabel: opts.rightLabel,
-        rightValue: opts.rightValue,
-        quote: opts.quote,
-        highlightText: opts.highlight,
-      });
-      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
-    }
-  );
-
-program
-  .command("motion-copy <projectDir> <sceneId>")
-  .description("Generate and render Motion-Copy scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)")
-  .requiredOption("--preset <preset>", "Motion-Copy preset name")
-  .requiredOption("--title <title>", "Main headline or brand title")
-  .option("--subtitle <text>", "Optional subtitle")
-  .option("--kicker <text>", "Optional kicker/eyebrow")
-  .option("--items <items>", "Comma-separated steps/words")
-  .option("--url <url>", "URL or handle for end-card")
-  .option("--metric <text>", "Metric text for glass-card")
-  .option("--progress <pct>", "Progress percentage (0-100) for glass-card")
-  .option("--solid", "Use solid background instead of transparent overlay", false)
-  .option("--placement <pos>", "top, center, or bottom-above-captions", "center")
-  .option("--duration <sec>", "Duration in seconds", "4.0")
-  .option("--width <px>", "Output width in pixels", "1080")
-  .option("--height <px>", "Output height in pixels", "1920")
-  .option("--accent <hex>", "Accent color hex")
-  .option("--bg <hex>", "Background color hex (when --solid)")
-  .option("--ink <hex>", "Ink/text color hex")
-  .action(
-    async (
-      projectDir: string,
-      sceneId: string,
-      opts: {
-        preset: MotionCopyPreset;
-        title: string;
-        subtitle?: string;
-        kicker?: string;
-        items?: string;
-        url?: string;
-        metric?: string;
-        progress?: string;
-        solid: boolean;
-        placement: "top" | "center" | "bottom-above-captions";
-        duration: string;
-        width: string;
-        height: string;
-        accent?: string;
-        bg?: string;
-        ink?: string;
-      }
-    ) => {
-      const durationSec = Number(opts.duration) || 4.0;
-      const items = opts.items
-        ? opts.items.split(",").map((s) => s.trim()).filter(Boolean)
-        : undefined;
-      const html = buildMotionCopySceneHtml(sceneId, {
-        preset: opts.preset,
-        title: opts.title,
-        subtitle: opts.subtitle,
-        kicker: opts.kicker,
-        items,
-        url: opts.url,
-        metric: opts.metric,
-        progressPct: opts.progress ? Number(opts.progress) : undefined,
-        transparent: opts.solid ? false : undefined,
-        placement: opts.placement,
-        durationSec,
-        width: Number(opts.width) || 1080,
-        height: Number(opts.height) || 1920,
-        accentColor: opts.accent,
-        bgColor: opts.bg,
-        inkColor: opts.ink,
-      });
-      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
-    }
-  );
-
-program
   .command("frame-sheet <videoPath> <outPath>")
-  .description("Extract a timestamped contact sheet grid from a video (from motion-copy)")
+  .description("Extract a timestamped contact sheet grid from a video")
   .option("--start <sec>", "Start timestamp in seconds", "0")
   .option("--step <sec>", "Interval between frames in seconds", "0.2")
   .option("--cols <n>", "Grid columns", "4")
@@ -351,7 +118,7 @@ program
 
 program
   .command("capabilities")
-  .description("Print all available Remotion transitions, effects, captions, SFX, and Motion-Copy moves")
+  .description("Print all available transitions, effects, captions, and SFX")
   .action(() => {
     console.log(
       JSON.stringify(
@@ -366,7 +133,6 @@ program
           captionAnimations: CaptionAnimationSchema.options,
           remotionSfx: Object.keys(REMOTION_SFX_PRESETS).map((k) => `remotion:${k}`),
           elevenlabsVoices: POPULAR_ELEVENLABS_VOICES,
-          motionCopyMoves: MOTION_COPY_MOVES.map((m) => m.id),
         },
         null,
         2
@@ -409,7 +175,7 @@ program
 
 program
   .command("render <projectDir>")
-  .description("Render the final video using Remotion + HyperFrames overlays")
+  .description("Render the final video using Skia + FFmpeg")
   .option("--out <path>", "Custom output MP4 path")
   .option("--engine <engine>", "Render engine: remotion (default) or skia")
   .option("--json-progress", "Emit newline-delimited VIEDIT_PROGRESS JSON lines", false)

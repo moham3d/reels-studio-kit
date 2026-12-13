@@ -766,7 +766,6 @@ def build_plan(
         "motionOverlays": [],
         "brolls": brolls,
         "scenes": scenes_out,
-        "hyperframes": [],
         "snippets": [],
     }
     # Burn the reel's own title into the reserved title band (Arabic title from metadata).

@@ -17,17 +17,6 @@ import {
 import { extractFrameSheet } from "./ffmpeg.js";
 import { SUPPORTED_SNIPPET_IDS } from "./skia/supportedSnippets.js";
 import {
-  buildMotionBrollHtml,
-  buildVfxOverlayHtml,
-  renderHyperframeScene,
-  scaffoldHyperframeScene,
-} from "./hyperframes.js";
-import {
-  BROWSER_FRAME_SHEET_SNIPPET,
-  buildMotionCopySceneHtml,
-  MOTION_COPY_MOVES,
-} from "./motionCopy.js";
-import {
   indexBrolls,
   prepareHybridPack,
   prepareProject,
@@ -51,62 +40,17 @@ import {
   VideoEffectTypeSchema,
 } from "./types.js";
 
-const GLYPH_ICON_VALUES = [
-  "bottle",
-  "shredder",
-  "pot",
-  "shorts",
-  "chart",
-  "check",
-  "alert",
-  "spark",
-] as const;
-
-const MOTION_COPY_PRESETS = [
-  "whip-blur",
-  "morph-orbit",
-  "node-journey",
-  "blobs-reveal",
-  "glass-card",
-  "word-bars",
-  "liquid-shape",
-  "scramble-title",
-  "end-card",
-  "manifesto-reel",
-] as const;
-
 export const CREATOR_QA_CHECKLIST = [
-  "Mode: edit recorded takes, create a motion video from scratch, Motion-Copy remake (render_motion_copy_scene), or combine both?",
+  "Mode: edit recorded takes, create a motion video from scratch, or combine both?",
   "Aspect ratio: 9:16 (Reels/Shorts/TikTok), 16:9 (YouTube), 4:5 (IG Feed), or 1:1 (Square)? Aspect is enforced: 9:16 renders accept only 1080x1920-native/responsive snippets; 16:9 renders accept only 1920x1080-native/responsive snippets.",
   "Hook / overlay position & framing: top safe zone, bottom (above captions), center, or none — framed boxed (dark glass), unboxed (borderless), or both?",
   "Cut transitions (cutTransition): none, fade, slide-*, wipe-*, flip-*, cube-*, clock-wipe, iris, push-cut, whip-blur, zoom-crossfade, or flash-cut?",
-  "Camera motion & Remotion effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
-  "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
+  "Camera motion & effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
   "Captions: font (lalezar ONLY — bundled face, no fallbacks), preset (boxed, clean-shadow, word-pill, neon, editorial), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
   "Color preset: clean, warm, cinematic, crisp, vibrant, moody, teal-orange, vintage, bw, or none?",
-  "Audio & SFX (autoSfx / sfx / voiceover / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, background music with auto-ducking, or ElevenLabs voiceover / custom SFX / generated music / voice isolation / Scribe captions?",
+  "Audio & SFX (autoSfx / sfx / voiceover / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), transition SFX, background music with auto-ducking, or ElevenLabs voiceover / custom SFX / generated music / voice isolation / Scribe captions?",
   "Retention & finishing kit: top/bottom progressBar, brandBadge handle/watermark, ctaEndCard, scannable qrUrl overlay, or extra callout moments?",
 ];
-
-async function scaffoldAndRenderMcp(
-  projectDir: string,
-  sceneId: string,
-  html: string,
-  options?: {
-    durationSec?: number;
-    width?: number;
-    height?: number;
-    fps?: number;
-    format?: "webm" | "mp4";
-  }
-) {
-  const { format, ...scaffoldOpts } = options ?? {};
-  await scaffoldHyperframeScene(projectDir, sceneId, { html, ...scaffoldOpts });
-  const rendered = await renderHyperframeScene(projectDir, sceneId, { format });
-  return {
-    content: [{ type: "text" as const, text: JSON.stringify(rendered, null, 2) }],
-  };
-}
 
 export function createVieditMcpServer(): McpServer {
   const server = new McpServer(
@@ -116,7 +60,7 @@ export function createVieditMcpServer(): McpServer {
     },
     {
       instructions:
-        "Viedit Creator Mega Suite: (1) For recorded footage, run prepare_hybrid_pack, inspect [START | ZOOM | END] contactSheets, prefer cluster-final takes (* / isLastInCluster), and reject phone/script-reading or off-camera takes. For scratch or Motion-Copy reels, cuts[] may be empty when hyperframes[], brolls[], or ctaEndCard are supplied. For exact reel recreations, call extract_frame_sheet on a reference video and list_viedit_capabilities for Motion-Copy move recipes and Remotion options. (2) Run a concise one-shot Q&A covering mode, aspect ratio, hook position/framing, Remotion cutTransition/cameraMotion/visualEffects, B-roll/Motion-Copy presets, captions (font/preset/animation), colorPreset, SFX/music ducking, and retention finishing kit (progressBar, brandBadge, ctaEndCard, qrUrl). (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan when cuts[] exist, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
+        "Viedit Creator Suite: (1) For recorded footage, run prepare_hybrid_pack, inspect [START | ZOOM | END] contactSheets, prefer cluster-final takes (* / isLastInCluster), and reject phone/script-reading or off-camera takes. For scratch reels, cuts[] may be empty when brolls[], snippets[], or ctaEndCard are supplied. (2) Run a concise one-shot Q&A covering mode, aspect ratio, hook position/framing, cutTransition/cameraMotion/visualEffects, captions (font/preset/animation), colorPreset, SFX/music ducking, and retention finishing kit (progressBar, brandBadge, ctaEndCard, qrUrl). (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan when cuts[] exist, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
     }
   );
 
@@ -240,9 +184,6 @@ export function createVieditMcpServer(): McpServer {
           "elevenlabs_change_voice",
         ],
         popularElevenlabsVoices: POPULAR_ELEVENLABS_VOICES,
-        motionCopyPresets: MOTION_COPY_PRESETS,
-        motionCopyMoves: MOTION_COPY_MOVES,
-        browserFrameSheetSnippet: BROWSER_FRAME_SHEET_SNIPPET,
         creatorQuestions: CREATOR_QA_CHECKLIST,
       };
       return {
@@ -362,189 +303,6 @@ export function createVieditMcpServer(): McpServer {
       return {
         content: [{ type: "text", text: JSON.stringify(assets, null, 2) }],
       };
-    }
-  );
-
-  server.tool(
-    "render_hyperframe_scene",
-    "Write (optional) HTML/CSS/GSAP and render a transparent WebM HyperFrames overlay scene into work/overlays/<sceneId>.webm. HTML must declare data-width/data-height matching the target canvas (1080x1920 reels, 1920x1080 long videos).",
-    {
-      projectDir: z.string().describe("Path to the video project directory"),
-      sceneId: z.string().describe("Unique identifier for the overlay scene"),
-      html: z
-        .string()
-        .optional()
-        .describe("Complete HTML/CSS/GSAP document for HyperFrames"),
-      durationSec: z.number().positive().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      fps: z.number().int().positive().optional(),
-      format: z
-        .enum(["webm", "mp4"])
-        .optional()
-        .describe("Output format: webm (VP9 alpha overlay) or mp4 (fast solid H.264 scene)"),
-    },
-    async ({ projectDir, sceneId, html, durationSec, width, height, fps, format }) => {
-      if (html) {
-        await scaffoldHyperframeScene(projectDir, sceneId, {
-          html,
-          durationSec,
-          width,
-          height,
-          fps,
-        });
-      }
-      const rendered = await renderHyperframeScene(projectDir, sceneId, { format });
-      return {
-        content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
-      };
-    }
-  );
-
-  server.tool(
-    "render_vfx_overlay",
-    "Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
-    {
-      projectDir: z.string().describe("Path to the video project directory"),
-      sceneId: z.string().describe("Unique identifier for the overlay scene"),
-      title: z.string().describe("Headline text on the overlay"),
-      kicker: z.string().optional().describe("Short uppercase/eyebrow label"),
-      subtitle: z.string().optional().describe("Optional subtitle text"),
-      icon: z.enum(GLYPH_ICON_VALUES).optional(),
-      effect: z
-        .enum(["rgb-glitch", "holo-pixel", "crt-retro"])
-        .optional()
-        .describe("WebGL shader preset: rgb-glitch, holo-pixel, or crt-retro"),
-      style: z
-        .enum(["boxed", "unboxed"])
-        .optional()
-        .describe("Container framing: boxed (dark glass card) or unboxed (borderless floating)"),
-      placement: z
-        .enum(["top", "bottom-above-captions"])
-        .optional()
-        .describe("Overlay placement over the talking-head video"),
-      durationSec: z.number().positive().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      rtl: z.boolean().optional(),
-      accentColor: z.string().optional(),
-    },
-    async ({
-      projectDir,
-      sceneId,
-      title,
-      kicker,
-      subtitle,
-      icon,
-      effect,
-      style,
-      placement,
-      durationSec,
-      width,
-      height,
-      rtl,
-      accentColor,
-    }) => {
-      const html = buildVfxOverlayHtml(sceneId, {
-        title,
-        kicker,
-        subtitle,
-        icon,
-        effect,
-        style,
-        placement,
-        durationSec,
-        width,
-        height,
-        rtl,
-        accentColor,
-      });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
-    }
-  );
-
-  server.tool(
-    "render_motion_broll",
-    "Generate and render documentary-style motion B-roll / scratch scenes (stat-counter, split-compare, quote-highlight) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
-    {
-      projectDir: z.string().describe("Path to the video project directory"),
-      sceneId: z.string().describe("Unique identifier for the overlay scene"),
-      kind: z
-        .enum(["stat-counter", "split-compare", "quote-highlight"])
-        .describe("Motion B-roll template"),
-      title: z.string().describe("Primary label or card title"),
-      style: z.enum(["boxed", "unboxed"]).optional(),
-      placement: z.enum(["top", "center", "bottom-above-captions"]).optional(),
-      durationSec: z.number().positive().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      rtl: z.boolean().optional(),
-      accentColor: z.string().optional(),
-      sourceTag: z.string().optional().describe("Optional source chip (e.g. study or report)"),
-      value: z.number().optional().describe("Target number for stat-counter"),
-      prefix: z.string().optional(),
-      suffix: z.string().optional(),
-      decimals: z.number().int().min(0).max(4).optional(),
-      leftLabel: z.string().optional(),
-      leftValue: z.string().optional(),
-      rightLabel: z.string().optional(),
-      rightValue: z.string().optional(),
-      quote: z.string().optional(),
-      highlightText: z.string().optional(),
-    },
-    async (args) => {
-      const { projectDir, sceneId, durationSec, width, height, ...opts } = args;
-      const html = buildMotionBrollHtml(sceneId, { ...opts, durationSec, width, height });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
-    }
-  );
-
-  server.tool(
-    "render_motion_copy_scene",
-    "Generate and render high-craft Motion-Copy / system-project scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
-    {
-      projectDir: z.string().describe("Path to the video project directory"),
-      sceneId: z.string().describe("Unique identifier for the scene"),
-      preset: z.enum(MOTION_COPY_PRESETS).describe("Motion-Copy preset template"),
-      title: z.string().describe("Main headline or brand title"),
-      subtitle: z.string().optional(),
-      kicker: z.string().optional(),
-      items: z
-        .array(z.string())
-        .optional()
-        .describe("List of words/steps for node-journey, word-bars, or manifesto-reel"),
-      url: z.string().optional().describe("URL or handle for end-card"),
-      metric: z.string().optional().describe("Metric display for glass-card"),
-      progressPct: z.number().min(0).max(100).optional(),
-      transparent: z
-        .boolean()
-        .optional()
-        .describe("True for transparent talking-head overlay, false for full-canvas solid scene"),
-      placement: z.enum(["top", "center", "bottom-above-captions"]).optional(),
-      durationSec: z.number().positive().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      fps: z.number().int().positive().optional(),
-      rtl: z.boolean().optional(),
-      accentColor: z.string().optional(),
-      bgColor: z.string().optional(),
-      inkColor: z.string().optional(),
-    },
-    async (args) => {
-      const { projectDir, sceneId, durationSec, width, height, fps, ...rest } = args;
-      const html = buildMotionCopySceneHtml(sceneId, {
-        ...rest,
-        durationSec,
-        width,
-        height,
-        fps,
-      });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, {
-        durationSec,
-        width,
-        height,
-        fps,
-      });
     }
   );
 
@@ -751,7 +509,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_video",
-    "Render the final video using Remotion (transitions, effects, captions, progressBar, ctaEndCard, SFX) + HyperFrames overlays into output/final.mp4. Aborts before rendering on opposite-aspect snippets or HyperFrame overlays.",
+    "Render the final video using Skia + FFmpeg into output/final.mp4.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       outputPath: z.string().optional().describe("Optional custom output MP4 path"),

@@ -42,7 +42,6 @@ export function resolveProjectPaths(projectDir: string): ProjectPaths {
     scriptPath: path.join(rootDir, "script.txt"),
     workDir,
     overlaysDir: path.join(workDir, "overlays"),
-    hyperframesDir: path.join(workDir, "hyperframes"),
     thumbsDir: path.join(workDir, "thumbs"),
     normalizedDir: path.join(workDir, "normalized"),
     editPlanPath: path.join(workDir, "edit_plan.json"),

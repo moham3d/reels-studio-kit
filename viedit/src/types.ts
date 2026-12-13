@@ -175,17 +175,6 @@ export const BrollOverlaySchema = z.object({
 
 export type BrollOverlay = z.infer<typeof BrollOverlaySchema>;
 
-export const HyperframeOverlaySchema = z.object({
-  sceneId: z.string().min(1),
-  htmlPath: z.string().optional(),
-  renderedPath: z.string().optional(),
-  startSec: z.number().nonnegative(),
-  endSec: z.number().positive(),
-  layer: z.enum(["above", "below-captions"]).default("below-captions"),
-});
-
-export type HyperframeOverlay = z.infer<typeof HyperframeOverlaySchema>;
-
 export const BuiltInCaptionFontSchema = z.enum(["lalezar"]);
 
 export const STRICT_POP_FONTS = ["lalezar"] as const;
@@ -404,7 +393,6 @@ const EditPlanBaseSchema = z.object({
   visualEffects: VisualEffectsSchema.optional(),
   cuts: z.array(TakeCutSchema).default([]),
   brolls: z.array(BrollOverlaySchema).default([]),
-  hyperframes: z.array(HyperframeOverlaySchema).default([]),
   motionOverlays: z.array(MotionOverlaySchema).default([]),
   snippets: z.array(SnippetSceneSchema).default([]),
   title: z.string().optional(),
@@ -435,14 +423,13 @@ export const EditPlanSchema = EditPlanBaseSchema.refine(
   (p) =>
     p.cuts.length > 0 ||
     p.brolls.length > 0 ||
-    p.hyperframes.length > 0 ||
     p.motionOverlays.length > 0 ||
     p.snippets.length > 0 ||
     Boolean(p.skiaScenes?.length) ||
     Boolean(p.ctaEndCard),
   {
     message:
-      "EditPlan must include at least one cut, broll, hyperframe scene, motionOverlay, snippet, or ctaEndCard.",
+      "EditPlan must include at least one cut, broll, motionOverlay, snippet, or ctaEndCard.",
   }
 ).transform((p) => {
   const presetDims = p.aspectPreset
@@ -521,7 +508,6 @@ export interface ProjectPaths {
   scriptPath: string;
   workDir: string;
   overlaysDir: string;
-  hyperframesDir: string;
   thumbsDir: string;
   normalizedDir: string;
   editPlanPath: string;

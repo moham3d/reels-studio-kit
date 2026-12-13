@@ -88,7 +88,6 @@ export function computeCutTimeline(plan: EditPlan): CutTimelineInfo {
   const maxOverlaySec = Math.max(
     0,
     ...plan.brolls.map((b) => b.endSec),
-    ...plan.hyperframes.map((h) => h.endSec),
     ...plan.motionOverlays.map((m) => m.endSec),
     ...(plan.snippets ?? []).map((s) => s.endSec),
     ...plan.captions.map((c) => c.endSec),

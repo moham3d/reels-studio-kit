@@ -162,12 +162,6 @@ export function runBinary(
       ...process.env,
       [pathKey]: [...extraDirs, currentPath].filter(Boolean).join(path.delimiter),
     };
-    if (!env.HYPERFRAMES_FFMPEG_PATH && fs.existsSync(ffmpegPath)) {
-      env.HYPERFRAMES_FFMPEG_PATH = ffmpegPath;
-    }
-    if (!env.HYPERFRAMES_FFPROBE_PATH && fs.existsSync(ffprobePath)) {
-      env.HYPERFRAMES_FFPROBE_PATH = ffprobePath;
-    }
     const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
     const child = spawn(bin, args, {
       cwd,

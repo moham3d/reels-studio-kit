@@ -291,9 +291,6 @@ def _plan_card_over_asset_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, 
     for b in plan_obj.get("brolls") or []:
         if isinstance(b, dict) and str(b.get("asset") or "").strip():
             asset_intervals.append((float(b.get("startSec") or 0), float(b.get("endSec") or 0), str(b.get("asset"))))
-    for h in plan_obj.get("hyperframes") or []:
-        if isinstance(h, dict) and (h.get("sceneId") or h.get("renderedPath") or h.get("htmlPath")):
-            asset_intervals.append((float(h.get("startSec") or 0), float(h.get("endSec") or 0), str(h.get("sceneId") or "hyperframe")))
     if not asset_intervals:
         return None
 
@@ -1163,9 +1160,8 @@ SERVER_CAPABILITIES = {
         },
         "enforcement": [
             "POST /reels/api/{reel_id}/edit-plan and MCP upload_edit_plan reject opposite-aspect snippets (409).",
-            "POST /reels/api/{reel_id}/render runs review first; snippet_aspect / hyperframe_aspect fail with WIDE_SNIPPET_IN_VERTICAL, VERTICAL_SNIPPET_IN_WIDE, WIDE_HYPERFRAME_IN_VERTICAL or VERTICAL_HYPERFRAME_IN_WIDE.",
+            "POST /reels/api/{reel_id}/render runs review first; snippet_aspect fails with WIDE_SNIPPET_IN_VERTICAL or VERTICAL_SNIPPET_IN_WIDE.",
             "viedit render hard-fails opposite-aspect snippets even with review:'skip' or force:true.",
-            "render_procedural_scene derives output dimensions from the reel format (Motion-Copy / VFX); hyperframe_html must declare matching data-width/data-height.",
             "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
         ],
     },
@@ -1189,7 +1185,6 @@ SERVER_CAPABILITIES = {
         "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
         "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
         "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
-        "render_procedural_scene": "POST /reels/api/{reel_id}/scenes/render (MCP: render_procedural_scene)",
         "ui_catalog": "/reels/catalog",
     },
     "flow_json_prompts": {
@@ -1258,11 +1253,6 @@ SERVER_CAPABILITIES = {
         "lightLeak": {"enabled": "boolean", "seed": "number", "hueShift": "0..360", "opacity": "0..1", "atSec": "number", "durationSec": "number"},
         "scanlines": {"enabled": "boolean", "opacity": "0..1"},
         "particles": ["none", "snow", "rain", "starburst"],
-    },
-    "other_viedit_engines": {
-        "hyperframes": "Custom HTML/CSS/SVG + GSAP scenes via `viedit hyperframe`",
-        "motion_copy_recipes": ["whip-blur", "morph-orbit", "node-journey", "blobs-reveal", "glass-card", "word-bars", "liquid-shape", "scramble-title", "end-card", "manifesto-reel"],
-        "vfx_overlay": ["rgb-glitch", "holo-pixel", "crt-retro"],
     },
     "edit_plan_endpoints": {
         "get_plan": "GET /reels/api/{reel_id}/edit-plan",
@@ -1674,10 +1664,8 @@ _REASON_CODE_HINTS: Dict[str, str] = {
     "INVALID_TEMPLATE_PROFILE": "template_id must be flow-images or flow-videos.",
     "UNKNOWN_SNIPPET_ID": "Snippet id is not in the engine registry: search the catalog first and copy the id exactly.",
     "WIDE_SNIPPET_IN_VERTICAL": "This snippet is 16:9-native and cannot render in a 9:16 reel: pick a 1080x1920-native or responsive snippet.",
-    "WIDE_HYPERFRAME_IN_VERTICAL": "hyperframe html must declare data-width=1080 data-height=1920 for reels.",
     "NON_TRANSPARENT_SNIPPET": "Overlay snippets must have a transparent background.",
     "BROKEN_BROLL_REF": "brolls[].asset does not exist: generate or upload the asset, or fix the path.",
-    "BROKEN_HYPERFRAME_REF": "hyperframes[].htmlPath does not exist.",
     "MISSING_BROLLS": "The plan has no brolls: the timeline would be empty.",
     "EMPTY_EDIT_PLAN": "The plan contains no visual elements.",
     "VISUAL_GAP_TOO_LONG": "No visual change for too long: add a cut, overlay or plate change.",
@@ -1811,7 +1799,7 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
         ],
         "tools": {
             "catalog": ["search_snippets", "get_snippet_recipe", "browse_snippet_catalog"],
-            "media": ["generate_reel_scenes", "render_procedural_scene", "render_overlay", "generate_reel_cover", "generate_reel_post"],
+            "media": ["generate_reel_scenes", "render_overlay", "generate_reel_cover", "generate_reel_post"],
             "plan": ["validate_reel_plan", "upload_edit_plan", "get_edit_plan", "review_reel", "render_reel"],
         },
     }
@@ -1974,7 +1962,6 @@ async def api_system_manifest():
             "register_custom_snippet": "POST /reels/api/catalog/custom",
             "delete_custom_snippet": "DELETE /reels/api/catalog/custom/{snippet_id}",
             "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
-            "render_scene": "POST /reels/api/{reel_id}/scenes/render (dimensions derive from format; hyperframe_html requires matching data-width/data-height)",
             "capabilities": "GET /reels/api/capabilities",
             "list_bgm": "GET /reels/api/bgm",
             "upload_bgm": "POST /reels/api/bgm/upload",
@@ -3317,7 +3304,7 @@ def _resolve_preview_times(duration: float, frames: Optional[List[str]] = None,
 def _plan_duration_sec(plan_obj: Optional[Dict[str, Any]]) -> float:
     ends: List[float] = []
     if isinstance(plan_obj, dict):
-        for key in ("brolls", "hyperframes", "motionOverlays", "captions", "snippets", "scenes"):
+        for key in ("brolls", "motionOverlays", "captions", "snippets", "scenes"):
             for item in plan_obj.get(key) or []:
                 if isinstance(item, dict):
                     try:
@@ -4029,7 +4016,7 @@ async def api_auto_plan(reel_id: str, request: Request):
 async def api_render_reel(reel_id: str, request: Request):
     """Run the pre-render review (default) and then start a background Viedit render.
 
-    The review gate rejects snippet/HyperFrame aspect mismatches with 409; the
+    The review gate rejects snippet aspect mismatches with 409; the
     viedit renderer independently hard-fails them even with review='skip'.
     """
     limited = _rate_limited(request, "render", 60)
@@ -4464,125 +4451,6 @@ def _inspect_audio_timing_sync(slug: str) -> dict:
     }
 
 
-async def _render_procedural_scene_impl(
-    slug: str, scene_id: str, engine: str, preset_or_template: str = "",
-    duration_sec: float = 5.0, params: Optional[Dict[str, Any]] = None,
-    start_sec: Optional[float] = None, end_sec: Optional[float] = None, update_plan: bool = False,
-) -> dict:
-    rdir = _reel_dir(slug)
-    if not os.path.isdir(rdir):
-        raise FileNotFoundError(f"Reel not found: {slug}")
-    meta = _load_meta(slug)
-    fmt = meta.get("format") or "reel"
-    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
-    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
-    _ensure_brolls_symlink(proj_dir)
-    safe_scene = re.sub(r"[^a-zA-Z0-9_-]", "_", str(scene_id or "scene")).strip("_") or "scene"
-    params = dict(params or {})
-    eng = str(engine or "").strip().lower()
-    dur = max(1.0, float(duration_sec or 5.0))
-
-    if eng not in ("motion_copy", "vfx_webgl", "hyperframe_html"):
-        raise ValueError(
-            f"Unsupported engine '{eng}'. Author scenes in edit_plan.json (scenes[]/brolls[]) or use "
-            "engine 'motion_copy', 'vfx_webgl', or 'hyperframe_html'."
-        )
-    else:
-        env = {k: v for k, v in os.environ.items() if k not in ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")}
-        cli_parts = shlex.split(VIEDIT_CLI)
-        if eng == "motion_copy":
-            raw_preset = str(preset_or_template or "whip-blur").strip()
-            preset = raw_preset[3:] if raw_preset.startswith("mc-") else raw_preset
-            cmd = [*cli_parts, "motion-copy", proj_dir, safe_scene, "--preset", preset, "--title", str(params.get("title") or safe_scene), "--duration", str(dur), "--width", str(width), "--height", str(height)]
-            if params.get("subtitle"):
-                cmd += ["--subtitle", str(params["subtitle"])]
-            if params.get("kicker"):
-                cmd += ["--kicker", str(params["kicker"])]
-            if params.get("items"):
-                cmd += ["--items", ",".join(params["items"]) if isinstance(params["items"], list) else str(params["items"])]
-            if params.get("accentColor"):
-                cmd += ["--accent", str(params["accentColor"])]
-            if params.get("bgColor"):
-                cmd += ["--bg", str(params["bgColor"])]
-            if params.get("inkColor"):
-                cmd += ["--ink", str(params["inkColor"])]
-            if params.get("transparent") is False:
-                cmd += ["--solid"]
-            if params.get("placement"):
-                cmd += ["--placement", str(params["placement"])]
-        elif eng == "vfx_webgl":
-            eff = str(preset_or_template or "rgb-glitch")
-            if eff.startswith("vfx-"):
-                eff = eff[4:]
-            cmd = [*cli_parts, "vfx-overlay", proj_dir, safe_scene, "--effect", eff, "--title", str(params.get("title") or safe_scene), "--duration", str(dur), "--width", str(width), "--height", str(height)]
-            if params.get("kicker"):
-                cmd += ["--kicker", str(params["kicker"])]
-            if params.get("subtitle"):
-                cmd += ["--subtitle", str(params["subtitle"])]
-            if params.get("style"):
-                cmd += ["--style", str(params["style"])]
-            if params.get("placement"):
-                cmd += ["--placement", str(params["placement"])]
-        elif eng == "hyperframe_html":
-            html_str = str(params.get("html") or "")
-            if not html_str.strip():
-                raise ValueError("params.html is required for engine='hyperframe_html'")
-            # The canvas is part of the HTML; refuse an overlay authored for the
-            # opposite format instead of compositing a wide scene into a reel.
-            m_w = re.search(r'data-width\s*=\s*["\'](\d+)["\']', html_str)
-            m_h = re.search(r'data-height\s*=\s*["\'](\d+)["\']', html_str)
-            if not (m_w and m_h):
-                raise ValueError(
-                    f"hyperframe_html must declare data-width='{width}' and "
-                    f"data-height='{height}' on its composition element for a "
-                    f"{fmt} render."
-                )
-            hf_w, hf_h = int(m_w.group(1)), int(m_h.group(1))
-            if hf_w != width or hf_h != height:
-                raise ValueError(
-                    f"hyperframe_html is {hf_w}x{hf_h} but this {fmt} render requires "
-                    f"{width}x{height}. Author the scene at the reel's format aspect."
-                )
-            hf_dir = os.path.join(proj_dir, "work", "hyperframes", safe_scene)
-            os.makedirs(hf_dir, exist_ok=True)
-            rel_html = os.path.join("work", "hyperframes", safe_scene, "index.html")
-            with open(os.path.join(proj_dir, rel_html), "w", encoding="utf-8") as f:
-                f.write(html_str)
-            cmd = [*cli_parts, "hyperframe", proj_dir, safe_scene, "--html", rel_html]
-        else:
-            raise ValueError(f"Unsupported procedural engine: {engine}")
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
-        )
-        stdout_b, stderr_b = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"{eng} failed: {(stderr_b or stdout_b or b'').decode('utf-8', 'replace')[-400:]}")
-        webm_rel = f"work/overlays/{safe_scene}.webm"
-        res = {"status": "ok", "engine": eng, "scene_id": safe_scene, "asset": webm_rel, "duration_sec": dur}
-        plan_entry = {
-            "target_array": "hyperframes",
-            "entry": {"sceneId": safe_scene, "startSec": round(float(start_sec or 0), 2), "endSec": round(float(end_sec or dur), 2), "layer": str(params.get("layer") or "below-captions")},
-        }
-
-    if update_plan and start_sec is not None and end_sec is not None:
-        plan_path = os.path.join(proj_dir, "work", "edit_plan.json")
-        if os.path.isfile(plan_path):
-            with open(plan_path, "r", encoding="utf-8") as f:
-                plan_obj = json.load(f)
-            arr_key = plan_entry["target_array"]
-            lst = [x for x in (plan_obj.get(arr_key) or []) if isinstance(x, dict)]
-            if arr_key == "hyperframes":
-                lst = [x for x in lst if x.get("sceneId") != safe_scene]
-            else:
-                lst = [x for x in lst if x.get("asset") != plan_entry["entry"]["asset"]]
-            lst.append(plan_entry["entry"])
-            plan_obj[arr_key] = lst
-            _save_edit_plan_obj(slug, plan_obj)
-
-    return {**res, "plan_entry": plan_entry}
-
-
 @router.get("/reels/api/{reel_id}/audio-timing")
 async def api_reel_audio_timing(reel_id: str):
     slug = _sanitize_reel_id(reel_id)
@@ -4721,40 +4589,6 @@ async def api_render_overlay(reel_id: str, request: Request):
             commands=body.get("commands") if isinstance(body.get("commands"), list) else None,
             comp=str(body.get("comp") or "Overlay"),
             fps=int(body.get("fps") or 30),
-        )
-    except FileNotFoundError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
-    except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-    except Exception as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
-
-
-@router.post("/reels/api/{reel_id}/scenes/render")
-async def api_render_procedural_scene(reel_id: str, request: Request):
-    """Render a procedural scene. Output dimensions derive from the reel format.
-
-    Motion-Copy and VFX use 1080x1920 for reels and 1920x1080 for long videos.
-    hyperframe_html must declare matching data-width/data-height.
-    """
-    slug = _sanitize_reel_id(reel_id)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
-    try:
-        return await _render_procedural_scene_impl(
-            slug=slug,
-            scene_id=str(body.get("scene_id") or "scene"),
-            engine=str(body.get("engine") or "motion_copy"),
-            preset_or_template=str(body.get("preset_or_template") or ""),
-            duration_sec=float(body.get("duration_sec") or 5.0),
-            params=body.get("params") if isinstance(body.get("params"), dict) else {},
-            start_sec=body.get("start_sec"),
-            end_sec=body.get("end_sec"),
-            update_plan=bool(body.get("update_plan", False)),
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
@@ -5304,25 +5138,6 @@ MCP_TOOLS_SPEC = [
                 "fps": {"type": "integer", "default": 30},
             },
             "required": ["reel_id", "scene_id", "duration_sec"],
-        },
-    },
-    {
-        "name": "render_procedural_scene",
-        "description": "Render a procedural visual scene (Motion-Copy 10 recipes, VFX WebGL shader, or custom HTML+GSAP HyperFrame) into work/brolls/ or work/overlays/ and optionally attach to edit_plan.json. Output dimensions are derived from the reel's format (reel 1080x1920, long 1920x1080); hyperframe_html must declare matching data-width/data-height.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "engine": {"type": "string", "enum": ["motion_copy", "vfx_webgl", "hyperframe_html"]},
-                "preset_or_template": {"type": "string", "description": "Template/preset ID (e.g. 'HOOK_QUESTION', 'MIRROR_REFLECTION', 'whip-blur', 'rgb-glitch')"},
-                "duration_sec": {"type": "number"},
-                "params": {"type": "object", "description": "Optional engine params (narration, style_pack, title, subtitle, html, transparent, etc.)"},
-                "start_sec": {"type": "number"},
-                "end_sec": {"type": "number"},
-                "update_plan": {"type": "boolean"},
-            },
-            "required": ["reel_id", "scene_id", "engine"],
         },
     },
     {
@@ -5962,19 +5777,6 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
             comp=str(args.get("comp") or "Overlay"),
             fps=int(args.get("fps") or 30),
-        )
-    if name == "render_procedural_scene":
-        _mcp_require(args, "reel_id", "scene_id", "engine")
-        return await _render_procedural_scene_impl(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scene_id=str(args["scene_id"]),
-            engine=str(args["engine"]),
-            preset_or_template=str(args.get("preset_or_template") or ""),
-            duration_sec=float(args.get("duration_sec") or 5.0),
-            params=args.get("params") if isinstance(args.get("params"), dict) else {},
-            start_sec=args.get("start_sec"),
-            end_sec=args.get("end_sec"),
-            update_plan=bool(args.get("update_plan", False)),
         )
     if name == "generate_reel_cover":
         _mcp_require(args, "reel_id")

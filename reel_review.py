@@ -388,12 +388,6 @@ def _max_visual_gap(plan: Dict[str, Any], vo_dur: float, *, vo_silence: Optional
         return 0.0, {"span_start": 0.0, "span_end": 0.0, "max_gap_sec": 0.0, "interval_count": 0}
 
     raw_intervals: List[Tuple[float, float]] = []
-    for item in (plan.get("hyperframes") or []):
-        if isinstance(item, dict):
-            s = max(span_start, float(item.get("startSec") or 0))
-            e = min(span_end, float(item.get("endSec") or 0))
-            if e > s:
-                raw_intervals.append((s, e))
     if include_brolls:
         for item in (plan.get("brolls") or []):
             if isinstance(item, dict):
@@ -476,7 +470,7 @@ def build_context(slug: str) -> Dict[str, Any]:
         duration = float(vo_probe.get("duration") or (plan or {}).get("durationSec") or 0)
     if plan and not duration:
         ends = []
-        for key in ("brolls", "hyperframes", "motionOverlays", "captions"):
+        for key in ("brolls", "motionOverlays", "captions"):
             for item in plan.get(key) or []:
                 if isinstance(item, dict) and item.get("endSec"):
                     ends.append(float(item.get("endSec")))
@@ -641,7 +635,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         # A green plan review is not evidence that anything drew: measure the
         # encoded pixels themselves.
         requested_visuals = bool(
-            plan and any(plan.get(k) for k in ("snippets", "motionOverlays", "hyperframes", "brolls"))
+            plan and any(plan.get(k) for k in ("snippets", "motionOverlays", "brolls"))
         )
         _empty_frame_check(checks, ctx.get("final_path"), float(final.get("duration") or 0), requested_visuals)
     else:
@@ -666,9 +660,9 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                "No work/edit_plan.json found.", reason_code="MISSING_EDIT_PLAN")
     else:
         _check(checks, "edit_plan", "pass", "edit_plan.json is valid JSON.", reason_code="EDIT_PLAN_OK")
-        sources = [k for k in ("cuts", "brolls", "hyperframes", "motionOverlays", "snippets") if plan.get(k)]
+        sources = [k for k in ("cuts", "brolls", "motionOverlays", "snippets") if plan.get(k)]
         if not sources and not plan.get("ctaEndCard"):
-            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, HyperFrames, snippets, motionOverlays, or CTA end card.",
+            _check(checks, "plan_source", "fail", "The plan has no cuts, Brolls, snippets, motionOverlays, or CTA end card.",
                    reason_code="EMPTY_EDIT_PLAN")
         else:
             _check(checks, "plan_source", "pass", "Visual sources: " + ", ".join(sources or ["ctaEndCard"]),
@@ -702,55 +696,6 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                        "All snippets match the output aspect ratio.",
                        {"target_aspect": target_label},
                        reason_code="SNIPPET_ASPECT_OK")
-
-        # HyperFrames are transparent plates; a wrong-aspect overlay cannot be
-        # cover-cropped safely, so it is a hard failure.
-        hf_mismatches = []
-        for hf in (plan.get("hyperframes") or []):
-            if not isinstance(hf, dict):
-                continue
-            sid = str(hf.get("sceneId") or "").strip()
-            path: Optional[str] = None
-            rendered = str(hf.get("renderedPath") or "").strip()
-            if rendered:
-                candidate = rendered if os.path.isabs(rendered) else os.path.join(ctx["project_dir"], rendered)
-                if os.path.isfile(candidate):
-                    path = candidate
-            if not path and sid:
-                for ext in ("webm", "mp4"):
-                    candidate = os.path.join(ctx["work_dir"], "overlays", f"{sid}.{ext}")
-                    if os.path.isfile(candidate):
-                        path = candidate
-                        break
-            if not path:
-                continue
-            probe = _probe_safe(path)
-            w = int(probe.get("width") or 0)
-            h = int(probe.get("height") or 0)
-            if not w or not h or w == h:
-                continue
-            asset_aspect = "vertical" if h > w else "wide"
-            if asset_aspect != target_aspect:
-                hf_mismatches.append({
-                    "sceneId": sid,
-                    "width": w,
-                    "height": h,
-                    "aspect_class": asset_aspect,
-                })
-        hyperframes_list = plan.get("hyperframes") if isinstance(plan.get("hyperframes"), list) else []
-        if hf_mismatches:
-            ids = ", ".join(m["sceneId"] for m in hf_mismatches[:8])
-            _check(
-                checks, "hyperframe_aspect", "fail",
-                f"{len(hf_mismatches)} HyperFrame overlay(s) are authored for the opposite aspect and cannot be composited in a {target_label} render: {ids}.",
-                {"target_aspect": target_label, "mismatches": hf_mismatches},
-                reason_code="WIDE_HYPERFRAME_IN_VERTICAL" if target_aspect == "vertical" else "VERTICAL_HYPERFRAME_IN_WIDE",
-            )
-        elif hyperframes_list:
-            _check(checks, "hyperframe_aspect", "pass",
-                   "All HyperFrame overlays match the output aspect ratio.",
-                   {"target_aspect": target_label},
-                   reason_code="HYPERFRAME_ASPECT_OK")
 
         # B-rolls are cover-cropped, so a mismatch is a quality warning rather
         # than a hard block.
@@ -804,15 +749,6 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     referenced_assets.add(bname)
                     if os.path.splitext(bname)[1].lower() in video_exts:
                         referenced_videos.add(bname)
-        for hf in plan.get("hyperframes") or []:
-            if isinstance(hf, dict):
-                sid = str(hf.get("sceneId") or "").strip()
-                if sid:
-                    referenced_assets.add(f"{sid}.webm")
-                    referenced_assets.add(f"{sid}.mp4")
-                    referenced_videos.add(f"{sid}.webm")
-                    referenced_videos.add(f"{sid}.mp4")
-
         unused_assets = []
         unused_videos = []
         seen_unused = set()
@@ -932,11 +868,11 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         card_sec = sum(ce - cs for cs, ce in merged_cards)
         card_coverage_pct = round((card_sec / plan_total_dur) * 100.0, 1) if plan_total_dur > 0 else 0.0
 
-        has_visual_assets = bool(plan.get("brolls") or plan.get("hyperframes"))
+        has_visual_assets = bool(plan.get("brolls"))
         if not has_visual_assets:
             _check(
                 checks, "visual_richness", "fail",
-                f"Plan has no B-rolls or HyperFrames (100.0% text-only visuals; card coverage {card_coverage_pct}%).",
+                f"Plan has no B-rolls (100.0% text-only visuals; card coverage {card_coverage_pct}%).",
                 {"card_coverage_pct": 100.0, "card_sec": round(card_sec, 2), "total_sec": round(plan_total_dur, 2)},
                 reason_code="TEXT_ONLY_VISUALS",
             )
@@ -1407,7 +1343,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         vo_dur = float(vo.get("duration") or 0)
         if plan and vo_dur > 0:
             plan_end = 0.0
-            for grp in ("captions", "motionOverlays", "hyperframes", "brolls", "snippets"):
+            for grp in ("captions", "motionOverlays", "brolls", "snippets"):
                 for item in plan.get(grp) or []:
                     if isinstance(item, dict):
                         try:
@@ -1551,30 +1487,6 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                "; ".join(issues[:6]) if issues else "Broll references look valid.",
                reason_code="BROKEN_BROLL_REF" if issues else "BROLL_REFS_OK")
         issues = []
-        overlay_names = {item["name"] for item in ctx.get("overlay_files") or []}
-        for index, item in enumerate(plan.get("hyperframes") or []):
-            if not isinstance(item, dict):
-                continue
-            scene = str(item.get("sceneId") or "")
-            rendered = str(item.get("renderedPath") or "")
-            html_path = str(item.get("htmlPath") or "")
-            exists = (
-                (rendered and os.path.isfile(os.path.join(project, rendered)))
-                or (html_path and os.path.isfile(os.path.join(project, html_path)))
-                or (scene and (scene + ".webm") in overlay_names)
-            )
-            if not exists:
-                issues.append(f"hyperframe {index} has no rendered/html scene ({scene or '?'})")
-            start = float(item.get("startSec") or 0)
-            end = float(item.get("endSec") or 0)
-            if end <= start:
-                issues.append(f"hyperframe {index} has end <= start")
-            if duration and end > duration + 0.5:
-                issues.append(f"hyperframe {index} ends after the video")
-        _check(checks, "hyperframe_refs", "fail" if issues else "pass",
-               "; ".join(issues[:6]) if issues else "HyperFrame references look valid.",
-               reason_code="BROKEN_HYPERFRAME_REF" if issues else "HYPERFRAME_REFS_OK")
-        issues = []
         for index, item in enumerate(plan.get("motionOverlays") or []):
             if not isinstance(item, dict):
                 continue
@@ -1622,7 +1534,6 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         style_override = _extract_style_override(plan)
         style_fail = "warn" if style_override else "fail"
         override_note = " (downgraded via style_override)" if style_override else ""
-        hyperframes_list = [x for x in (plan.get("hyperframes") or []) if isinstance(x, dict)]
         fg_snippets = [x for x in snippets_list if str(x.get("layer") or "below-captions") != "background"]
         brolls_list = [x for x in (plan.get("brolls") or []) if isinstance(x, dict)]
         vo_dur_for_gap = float((vo or {}).get("duration") or duration or 0)
