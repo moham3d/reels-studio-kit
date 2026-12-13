@@ -2184,6 +2184,22 @@ class PromptVersionConflictError(Exception):
         super().__init__(str(payload.get("error") or "Prompt version conflict"))
 
 
+class FlowPromptValidationError(Exception):
+    """Raised when a Flow prompt is not valid Flow JSON or lacks required Arabic text."""
+
+    def __init__(self, check: Dict[str, Any]):
+        self.payload = {
+            "error": check.get("detail") or "Invalid Flow prompt",
+            "code": check.get("code") or "FLOW_JSON_INVALID",
+            "role": check.get("role") or "scene",
+            "detail": check.get("detail") or "",
+            "hint": check.get("hint") or "",
+            "guide_url": check.get("guide_url") or "/reels/api/flow-json/guide",
+            "validation": check.get("validation"),
+        }
+        super().__init__(self.payload["error"])
+
+
 def _validate_prompt_version(meta: Dict[str, Any], prompt_version: Any) -> int:
     current_ver = int(meta.get("prompt_version") or 1)
     if meta.get("prompt_dirty"):
@@ -4162,6 +4178,10 @@ async def _enqueue_cover_generation(
         raise ValueError("thumb_prompt.txt is empty. Write a Thumbnail prompt first.")
     aspect = _derived_aspect(meta.get("format") or "reel")
     raw_prompt = str(final_prompt).strip()
+    import flow_json_prompt as _fj
+    check = _fj.validate_strict_flow_json(raw_prompt, require_arabic_text=True, role="cover")
+    if not check["ok"]:
+        raise FlowPromptValidationError(check)
     if prompt and str(prompt).strip():
         with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as tf:
             tf.write(raw_prompt)
@@ -4203,6 +4223,10 @@ async def _enqueue_post_generation(
     # posts are 16:9. Never let a "16:9" string in the prompt override it.
     aspect = _derived_aspect(meta.get("format") or "reel")
     raw_prompt = str(final_prompt).strip()
+    import flow_json_prompt as _fj
+    check = _fj.validate_strict_flow_json(raw_prompt, require_arabic_text=True, role="post")
+    if not check["ok"]:
+        raise FlowPromptValidationError(check)
     if prompt and str(prompt).strip():
         meta["post_prompt"] = raw_prompt
         _save_meta(slug, meta)
@@ -4307,6 +4331,13 @@ async def _enqueue_scenes_generation(
                 sc["prompt"] = p
         resolved_type, resolved_dur = flow_media.resolve_scene_media_type(sc, default_media_type=fallback_type)
         sc["media_type"] = resolved_type
+        if resolved_type == "image":
+            import flow_json_prompt as _fj
+            check = _fj.validate_strict_flow_json(
+                sc.get("prompt"), require_arabic_text=False, role=f"scene[{len(aligned_scenes) + 1}]"
+            )
+            if not check["ok"]:
+                raise FlowPromptValidationError(check)
         if resolved_dur is not None:
             sc["duration_sec"] = resolved_dur
         aligned_scenes.append(sc)
@@ -4631,6 +4662,8 @@ async def api_generate_cover(reel_id: str, request: Request):
         )
     except PromptVersionConflictError as exc:
         return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
+    except FlowPromptValidationError as exc:
+        return Response(content=json.dumps(exc.payload, ensure_ascii=False), status_code=422, media_type="application/json")
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
@@ -4665,6 +4698,8 @@ async def api_generate_post(reel_id: str, request: Request):
         )
     except PromptVersionConflictError as exc:
         return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
+    except FlowPromptValidationError as exc:
+        return Response(content=json.dumps(exc.payload, ensure_ascii=False), status_code=422, media_type="application/json")
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
@@ -4695,6 +4730,8 @@ async def api_generate_scenes(reel_id: str, request: Request):
         return await _enqueue_scenes_generation(
             slug=slug, scenes=scenes, media_type=media_type, wait=bool(body.get("wait", False))
         )
+    except FlowPromptValidationError as exc:
+        return Response(content=json.dumps(exc.payload, ensure_ascii=False), status_code=422, media_type="application/json")
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:

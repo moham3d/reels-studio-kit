@@ -132,14 +132,50 @@ async def _check_cdp_auth(pg: Any, platform_name: str) -> None:
             )
 
 
+def verify_publish_keys() -> dict:
+    """Pre-flight check for publishing API keys/credentials before attempting uploads."""
+    yt_ok = bool(youtube_upload.has_credentials())
+    meta_ok = False
+    try:
+        creds = meta_upload.load_credentials() if hasattr(meta_upload, "load_credentials") else {}
+        meta_ok = bool(
+            (creds and (creds.get("page_access_token") or creds.get("access_token")))
+            or os.environ.get("META_PAGE_ACCESS_TOKEN")
+        )
+    except Exception:
+        meta_ok = bool(os.environ.get("META_PAGE_ACCESS_TOKEN"))
+    return {
+        "youtube": {"configured": yt_ok, "via": "api" if yt_ok else "cdp_fallback"},
+        "facebook": {"configured": meta_ok, "via": "api" if meta_ok else "cdp_fallback"},
+        "instagram": {"configured": meta_ok, "via": "api" if meta_ok else "cdp_fallback"},
+        "tiktok": {"configured": True, "via": "cdp"},
+    }
+
+
+def _open_youtube_studio_cdp() -> dict:
+    """Open YouTube Studio in shared Chrome CDP (:9223) when YouTube API upload fails or lacks keys."""
+    async def _run():
+        from playwright.async_api import async_playwright
+        ws_url = _cdp_ws_url()
+        async with async_playwright() as p:
+            b = await p.chromium.connect_over_cdp(ws_url, timeout=30000)
+            ctx = b.contexts[0]
+            pg = next((x for x in ctx.pages if "studio.youtube.com" in x.url), None)
+            if not pg:
+                pg = await ctx.new_page()
+            await pg.goto("https://studio.youtube.com/", wait_until="domcontentloaded", timeout=30000)
+            await pg.bring_to_front()
+            return {"status": "browser_opened", "via": "cdp", "url": pg.url}
+
+    with job_queue.cdp_lock:
+        return asyncio.run(_run())
+
+
 def _should_meta_cdp_fallback(err: Exception) -> bool:
     msg = str(err or "").lower()
     if "missing final.mp4" in msg:
         return False
-    return any(
-        token in msg
-        for token in ("graph api", "appsecret_proof", "oauthexception", "missing ")
-    )
+    return True
 
 
 def _normalize_reel_href(base_origin: str, href: str) -> str:
@@ -503,6 +539,8 @@ def publish_unified(
             json.dump(cur_meta, f, ensure_ascii=False, indent=2)
         os.replace(tmp_path, mpath)
 
+    results: Dict[str, Any] = {"_keys": verify_publish_keys()}
+
     for idx, plat in enumerate(target_platforms):
         label = PLATFORM_LABELS.get(plat, plat)
         url_field = PLATFORM_URL_FIELD[plat]
@@ -516,7 +554,16 @@ def publish_unified(
 
         if plat == "youtube":
             if not youtube_upload.has_credentials():
-                results["youtube"] = {"error": "Missing YouTube credentials"}
+                try:
+                    cdp_res = _open_youtube_studio_cdp()
+                    results["youtube"] = {
+                        "error": "Missing YouTube credentials; opened YouTube Studio in Chrome CDP (:9223).",
+                        "via": "cdp",
+                        "browser_opened": True,
+                        "studio_url": cdp_res.get("url"),
+                    }
+                except Exception as cdp_e:
+                    results["youtube"] = {"error": f"Missing YouTube credentials | CDP open failed: {cdp_e}"}
             else:
                 raw_thumb = _find_thumb(rdir)
                 yt_thumb = _prepare_yt_thumb(raw_thumb)
@@ -532,11 +579,21 @@ def publish_unified(
                         "privacy": privacy,
                     }
                     res = youtube_upload.upload_video(mp4, yt_meta, thumbnail=yt_thumb)
+                    res["via"] = "api"
                     if res.get("url"):
                         _persist_platform_url("youtube_url", res["url"])
                     results["youtube"] = res
                 except Exception as e:
-                    results["youtube"] = {"error": str(e)}
+                    try:
+                        cdp_res = _open_youtube_studio_cdp()
+                        results["youtube"] = {
+                            "error": f"{e} | Opened YouTube Studio in Chrome CDP (:9223).",
+                            "via": "cdp",
+                            "browser_opened": True,
+                            "studio_url": cdp_res.get("url"),
+                        }
+                    except Exception as cdp_e:
+                        results["youtube"] = {"error": f"{e} | CDP open failed: {cdp_e}"}
                 finally:
                     if yt_thumb and yt_thumb != raw_thumb and os.path.exists(yt_thumb):
                         os.remove(yt_thumb)
@@ -547,6 +604,7 @@ def publish_unified(
                     res = meta_upload.upload_facebook_video(mp4, title, full_caption)
                 else:
                     res = meta_upload.upload_facebook_reel(mp4, full_caption)
+                res["via"] = "api"
                 if res.get("url"):
                     _persist_platform_url("facebook_url", res["url"])
                 results["facebook"] = res
@@ -565,6 +623,7 @@ def publish_unified(
         elif plat == "instagram":
             try:
                 res = meta_upload.upload_instagram_reel(mp4, full_caption)
+                res["via"] = "api"
                 if res.get("url"):
                     _persist_platform_url("instagram_url", res["url"])
                 results["instagram"] = res

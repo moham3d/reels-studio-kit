@@ -328,6 +328,85 @@ def validate_flow_json_prompt(prompt: Any) -> Dict[str, Any]:
     return result
 
 
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+def validate_strict_flow_json(
+    prompt: Any,
+    *,
+    require_arabic_text: bool = False,
+    role: str = "scene",
+) -> Dict[str, Any]:
+    """Strict gate for Flow image prompts with actionable, reasoned errors for creative agents."""
+    res = validate_flow_json_prompt(prompt)
+    guide_url = "/reels/api/flow-json/guide"
+
+    if not res["is_json"] or not res["flow_json"]:
+        raw_preview = str(prompt or "").strip()[:120]
+        return {
+            "ok": False,
+            "code": "FLOW_PROMPT_NOT_JSON",
+            "role": role,
+            "detail": (
+                f"{role} prompt must be a valid Flow JSON object (Schema A 'typography_and_layout' "
+                f"or Schema B 'coordinate_system' + 'elements[]'), got plain text: {raw_preview!r}"
+            ),
+            "hint": (
+                "Convert the prose prompt into Flow JSON via MCP `build_flow_json_prompt` "
+                "(or POST /reels/api/flow-json/build) and include exact normalized coordinates (0.0-1.0)."
+            ),
+            "guide_url": guide_url,
+            "validation": res,
+        }
+
+    if not res["valid"]:
+        err_text = "; ".join(res["errors"])
+        code = "FLOW_JSON_INVALID_BOX" if res.get("text_out_of_band") else "FLOW_JSON_INVALID"
+        return {
+            "ok": False,
+            "code": code,
+            "role": role,
+            "detail": f"{role} Flow JSON failed validation: {err_text}",
+            "hint": (
+                "Fix the listed schema/coordinate errors. All text elements must have non-empty text "
+                "and normalized boxes inside title (y 0.0-0.135), caption (0.755-0.938), or margin (0.938-1.0)."
+            ),
+            "guide_url": guide_url,
+            "validation": res,
+        }
+
+    if require_arabic_text:
+        obj = _as_object(prompt) or {}
+        texts = iter_text_elements(obj)
+        has_arabic = any(_ARABIC_RE.search(str(item.get("text") or "")) for item in texts)
+        if not texts or not has_arabic:
+            code = "COVER_TEXT_MISSING" if role == "cover" else "POST_TEXT_MISSING"
+            return {
+                "ok": False,
+                "code": code,
+                "role": role,
+                "detail": (
+                    f"{role} Flow JSON has no Arabic hook/headline text in its declared text elements."
+                ),
+                "hint": (
+                    f"Add an Arabic text element (e.g. hook_line1 / headline) inside 'typography_and_layout' "
+                    f"(Schema A) or 'elements[]' (Schema B, placed in the title band center_y=0.075, height=0.11)."
+                ),
+                "guide_url": guide_url,
+                "validation": res,
+            }
+
+    return {
+        "ok": True,
+        "code": "FLOW_JSON_OK",
+        "role": role,
+        "detail": f"{role} Flow JSON is valid.",
+        "hint": "",
+        "guide_url": guide_url,
+        "validation": res,
+    }
+
+
 # ---------------------------------------------------------------- builder
 
 

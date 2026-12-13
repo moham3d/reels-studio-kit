@@ -642,17 +642,59 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         _check(checks, "asset_video", "warn", "No final video yet.", reason_code="NO_FINAL_VIDEO_YET")
 
     if not assets.get("thumb"):
-        _check(checks, "asset_thumb", "fail" if status in ("rendered", "scheduled", "published") else "warn",
-               "Thumbnail (thumb.jpg) is missing; generate or upload a cover before publishing.", reason_code="MISSING_THUMBNAIL")
+        _check(checks, "asset_thumb", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
+               "Thumbnail (thumb.jpg) is missing; generate a Flow JSON cover with Arabic hook text before rendering.",
+               reason_code="MISSING_THUMBNAIL")
     else:
         _check(checks, "asset_thumb", "pass", f"Thumbnail present ({thumb.get('width', 0)}×{thumb.get('height', 0)}).",
                reason_code="THUMBNAIL_PRESENT")
 
+    thumb_prompt_path = os.path.join(rdir, "thumb_prompt.txt")
+    thumb_prompt_txt = ""
+    if os.path.isfile(thumb_prompt_path):
+        try:
+            thumb_prompt_txt = open(thumb_prompt_path, encoding="utf-8", errors="replace").read().strip()
+        except Exception:
+            thumb_prompt_txt = ""
+    if thumb_prompt_txt:
+        import flow_json_prompt as _fj
+        cov_chk = _fj.validate_strict_flow_json(thumb_prompt_txt, require_arabic_text=True, role="cover")
+        if not cov_chk["ok"]:
+            _check(checks, "cover_prompt", "fail", cov_chk["detail"],
+                   {"hint": cov_chk["hint"], "guide_url": cov_chk["guide_url"]},
+                   reason_code=cov_chk["code"])
+        else:
+            _check(checks, "cover_prompt", "pass", "Cover Flow JSON prompt includes Arabic hook text.",
+                   reason_code="COVER_PROMPT_OK")
+    elif plan or status in ("rendered", "scheduled", "published"):
+        _check(checks, "cover_prompt", "fail",
+               "thumb_prompt.txt is missing; cover must be generated from Flow JSON with Arabic hook text.",
+               {"hint": "Write a Flow JSON cover prompt with Arabic hook text and regenerate thumb.jpg."},
+               reason_code="COVER_TEXT_MISSING")
+
     if not assets.get("post"):
-        _check(checks, "asset_post", "fail" if status in ("rendered", "scheduled", "published") else "warn",
-               "Post image (post.jpg) is missing; generate or upload a post image before publishing.", reason_code="MISSING_POST_IMAGE")
+        _check(checks, "asset_post", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
+               "Post image (post.jpg) is missing; generate a Flow JSON post image with Arabic text before rendering.",
+               reason_code="MISSING_POST_IMAGE")
     else:
         _check(checks, "asset_post", "pass", "Post image present.", reason_code="POST_IMAGE_PRESENT")
+
+    post_prompt_txt = str(meta.get("post_prompt") or "").strip()
+    if post_prompt_txt:
+        import flow_json_prompt as _fj
+        post_chk = _fj.validate_strict_flow_json(post_prompt_txt, require_arabic_text=True, role="post")
+        if not post_chk["ok"]:
+            _check(checks, "post_prompt", "fail", post_chk["detail"],
+                   {"hint": post_chk["hint"], "guide_url": post_chk["guide_url"]},
+                   reason_code=post_chk["code"])
+        else:
+            _check(checks, "post_prompt", "pass", "Post Flow JSON prompt includes Arabic text.",
+                   reason_code="POST_PROMPT_OK")
+    elif plan or status in ("rendered", "scheduled", "published"):
+        _check(checks, "post_prompt", "fail",
+               "post_prompt is missing; post image must be generated from Flow JSON with Arabic text.",
+               {"hint": "Provide a Flow JSON post_prompt with Arabic text and generate post.jpg."},
+               reason_code="POST_TEXT_MISSING")
 
     # Plan existence / shape
     if not plan:
@@ -1064,9 +1106,10 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     else:
                         flow_json_ok.append(sid)
                     continue
-                if not res.get("is_json"):
-                    # Prose brief: the contract is the intent (no baked text).
-                    if not _prose_has_no_text_clause(str(p_val)):
+                if not res.get("is_json") or not res.get("flow_json"):
+                    if str(sc.get("media_type") or "image").lower() == "image":
+                        flow_json_issues.setdefault("FLOW_PROMPT_NOT_JSON", []).append(sid)
+                    elif not _prose_has_no_text_clause(str(p_val)):
                         lacking_no_text.append(
                             {"scene_id": sid, "errors": ["prose brief has no explicit no-text clause"]}
                         )
