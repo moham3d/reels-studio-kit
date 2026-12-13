@@ -16,6 +16,7 @@ import {
   drawCaptions,
   drawProgressBar,
   drawTitle,
+  getScaledBands,
   registerBundledSkiaFonts,
   resolveSkiaFontFamily,
 } from "./layout.js";
@@ -143,9 +144,12 @@ class VideoFrameStream {
     const codecArgs = alpha
       ? ["-vcodec", "png", "-pix_fmt", "rgba"]
       : ["-vcodec", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"];
+    // NVDEC decode when available: decode was the last big CPU cost. Verified on
+    // every broll, and VIEDIT_HWACCEL=0 falls back to software decode.
+    const hwaccel = process.env.VIEDIT_HWACCEL === "0" ? [] : ["-hwaccel", "cuda"];
     this.proc = spawn(
       ffmpegBin,
-      [...inputArgs, "-vf", filter, "-f", "image2pipe", ...codecArgs, "-"],
+      [...hwaccel, ...inputArgs, "-vf", filter, "-f", "image2pipe", ...codecArgs, "-"],
       { stdio: ["ignore", "pipe", "ignore"] }
     );
     this.proc.stdout?.on("data", (chunk: Buffer) => {
@@ -178,8 +182,20 @@ class VideoFrameStream {
   }
 
   async nextFrame(): Promise<Buffer | null> {
+    // Bounded wait: a stalled decoder (NVDEC exhausting surfaces on a long
+    // -stream_loop input) must not block the render forever.
+    const deadline = Date.now() + 30000;
     while (this.frames.length === 0 && !this.ended) {
-      await new Promise<void>((resolve) => this.waiters.push(resolve));
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        console.error("[viedit] decoder stalled; closing frame stream");
+        this.close();
+        return null;
+      }
+      await Promise.race([
+        new Promise<void>((resolve) => this.waiters.push(resolve)),
+        new Promise<void>((resolve) => setTimeout(resolve, Math.min(left, 500))),
+      ]);
     }
     if (this.frames.length === 0) return null;
     const frame = this.frames.shift() as Buffer;
@@ -350,9 +366,16 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
       if (plan.titleMode !== "plate") {
         drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
       }
+      // Plates may bake their own caption text at y 0.815-0.875, so the Skia
+      // caption block is lifted to clear it. Computed from band geometry rather
+      // than a plan field, because captionStyle is a strict() schema and an
+      // unknown key would be stripped silently.
+      const captionBands = getScaledBands(w, h);
+      const autoLift = Math.max(0, Math.round(captionBands.caption.yMax - h * 0.80));
       drawCaptions(ctx, t, plan.captions, w, h, brand, {
         style: plan.captionStyle,
         fontFamily: captionFontFamily,
+        offsetY: autoLift,
       });
       drawProgressBar(ctx, frame / Math.max(1, deps.totalFrames - 1), w, h, brand, plan.progressBar);
       drawVisualEffects(ctx, plan.visualEffects, w, h, t, frame);

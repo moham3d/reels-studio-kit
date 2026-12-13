@@ -404,7 +404,12 @@ export function drawBackground(
     ctx.drawImage(img, dx, dy, dw, dh);
     ctx.restore();
 
-    drawBandScrims(ctx, w, h, scrimBands ?? { title: true, caption: true });
+    // Scrims exist only to make Skia-drawn text legible. With typography baked
+    // into the plate (Flow JSON) there is no Skia text, so a scrim has nothing
+    // to back and only muddies the illustration. Opt in via scrimBands.
+    if (scrimBands && (scrimBands.title || scrimBands.caption)) {
+      drawBandScrims(ctx, w, h, scrimBands);
+    }
   } else {
     // Subtle Octopus-style radial cyan ambient glow
     const pulse = 0.9 + 0.1 * Math.sin(t * 1.4);
@@ -551,6 +556,8 @@ export function drawProgressBar(
 export interface CaptionDrawOptions {
   style?: CaptionStyle;
   fontFamily?: string;
+  /** Pixels to lift the caption block above its band baseline. */
+  offsetY?: number;
 }
 
 /**
@@ -620,7 +627,7 @@ export function drawCaptions(
   const bottomPad = Math.round(45 * (h / PLATE_BANDS.height));
   const minBaseY = bands.caption.yMin + lineH / 2 + 8;
   const maxBaseY = bands.caption.yMax - totalBlockH + lineH / 2 - bottomPad;
-  const baseY = Math.max(minBaseY, maxBaseY + slideY);
+  const baseY = Math.max(minBaseY, maxBaseY + slideY) - (options?.offsetY ?? 0);
 
   if (popScale !== 1) {
     const centerY = baseY + ((lines.length - 1) * lineH) / 2;
