@@ -16,7 +16,6 @@ import {
 import { extractFrameSheet } from "./ffmpeg.js";
 import {
   buildMotionBrollHtml,
-  buildStickmanBrollHtml,
   buildVfxOverlayHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
@@ -36,6 +35,7 @@ import {
 } from "./project.js";
 import { REMOTION_SFX_PRESETS, renderProject } from "./render.js";
 import { supportedSnippetIds } from "./skia/snippets.js";
+import { renderStills } from "./skia/still.js";
 import {
   AspectPresetSchema,
   CameraMotionTypeSchema,
@@ -128,55 +128,6 @@ program
         htmlPath: opts.html,
       });
       console.log(JSON.stringify(res, null, 2));
-    }
-  );
-
-program
-  .command("stickman-broll <projectDir> <sceneId>")
-  .description("Generate and render a 3-step transparent animated stickman B-roll overlay")
-  .requiredOption("--title <title>", "Header badge title")
-  .requiredOption("--beats <items>", "Comma-separated labels (up to 3, e.g. 'Step 1,Step 2,Step 3')")
-  .option("--icons <items>", "Comma-separated icons (bottle,shredder,pot,shorts,chart,check,alert,spark)")
-  .option("--placement <pos>", "top or bottom-above-captions", "top")
-  .option("--duration <sec>", "Duration in seconds", "4.5")
-  .option("--width <px>", "Output width in pixels", "1080")
-  .option("--height <px>", "Output height in pixels", "1920")
-  .action(
-    async (
-      projectDir: string,
-      sceneId: string,
-      opts: {
-        title: string;
-        beats: string;
-        icons?: string;
-        placement: "top" | "bottom-above-captions";
-        duration: string;
-        width: string;
-        height: string;
-      }
-    ) => {
-      const labels = opts.beats
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 3);
-      const iconList = (opts.icons ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const durationSec = Number(opts.duration) || 4.5;
-      const html = buildStickmanBrollHtml(sceneId, {
-        title: opts.title,
-        beats: labels.map((label, i) => ({
-          label,
-          icon: (iconList[i] as any) ?? undefined,
-        })),
-        placement: opts.placement,
-        durationSec,
-        width: Number(opts.width) || 1080,
-        height: Number(opts.height) || 1920,
-      });
-      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }
   );
 
@@ -497,6 +448,32 @@ program
         process.stdout.write("\n");
       }
       console.log(`Rendered video: ${res.outputPath}`);
+    }
+  );
+
+program
+  .command("still <projectDir>")
+  .description("Render preview PNG stills at given timestamps using the same drawing path as the encoder")
+  .option("--at <seconds>", "Comma-separated timestamps in seconds", "0.5")
+  .option("--out <dir>", "Output directory (inside the project)", "work/preview")
+  .option("--plan <path>", "Render a candidate plan file instead of work/edit_plan.json")
+  .option("--scale <n>", "Scale factor 0.1-1 (default 1)", "1")
+  .action(
+    async (
+      projectDir: string,
+      opts: { at: string; out: string; plan?: string; scale: string }
+    ) => {
+      const at = String(opts.at)
+        .split(",")
+        .map((v) => Number.parseFloat(v.trim()))
+        .filter((v) => Number.isFinite(v));
+      const res = await renderStills(projectDir, {
+        at: at.length ? at : [0.5],
+        outDir: opts.out,
+        planPath: opts.plan,
+        scale: Number.parseFloat(opts.scale) || 1,
+      });
+      console.log(JSON.stringify(res, null, 2));
     }
   );
 

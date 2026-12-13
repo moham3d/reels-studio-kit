@@ -408,6 +408,9 @@ const EditPlanBaseSchema = z.object({
   motionOverlays: z.array(MotionOverlaySchema).default([]),
   snippets: z.array(SnippetSceneSchema).default([]),
   title: z.string().optional(),
+  // "plate": the background plate already carries the headline (baked Flow JSON
+  // typography), so the renderer must not draw the plan title over it.
+  titleMode: z.enum(["auto", "plate"]).optional().default("auto"),
   titleStyle: z
     .object({
       fontSize: z.number().positive().optional(),

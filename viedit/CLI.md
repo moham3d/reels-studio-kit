@@ -18,7 +18,7 @@ Reels are **9:16** (`1080×1920`); long videos are **16:9** (`1920×1080`). The 
 
 - A 9:16 render accepts only snippets whose `native_resolution` is `1080x1920` or responsive; a 16:9 render accepts only `1920x1080` or responsive. `render` aborts before rendering on a mismatch.
 - HyperFrame overlay `.webm`/`.mp4` files are probed; a wide overlay in a 9:16 render (or a vertical overlay in 16:9) aborts.
-- Pass `--width 1920 --height 1080` to `motion-copy`, `vfx-overlay`, `stickman-broll`, or `motion-broll` when rendering for a long video. Defaults are `1080×1920`.
+- Pass `--width 1920 --height 1080` to `motion-copy`, `vfx-overlay`, or `motion-broll` when rendering for a long video. Defaults are `1080×1920`.
 - `hyperframe` HTML must declare `data-width` / `data-height` matching the target canvas; the API's `hyperframe_html` engine validates this.
 - `npm run build` regenerates `src/remotion/snippets/snippetAspectMap.ts` from `../catalog/agent-catalog.json` via `prebuild` before `tsc`.
 
@@ -56,21 +56,6 @@ The HTML composition element must declare `data-width` / `data-height` matching 
 ```bash
 npx viedit hyperframe "./my-video" intro_hook --html "./intro.html"
 npx viedit hyperframe "./my-video" intro_hook --scaffold-only
-```
-
-### `stickman-broll <projectDir> <sceneId>`
-Generate and render a 3-step transparent animated stickman explainer B-roll overlay into `work/overlays/<sceneId>.webm`.
-
-- `--title <title>` — Header badge title (required)
-- `--beats <items>` — Comma-separated labels, up to 3 (required)
-- `--icons <items>` — Comma-separated icons (`bottle,shredder,pot,shorts,chart,check,alert,spark`)
-- `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
-- `--duration <sec>` — Duration in seconds (default: `4.5`)
-- `--width <px>` — Output width in pixels (default: `1080`)
-- `--height <px>` — Output height in pixels (default: `1920`)
-
-```bash
-npx viedit stickman-broll "./my-video" stickman_broll --title "How It Works" --beats "Step 1,Step 2,Step 3" --icons "bottle,pot,shorts"
 ```
 
 ### `vfx-overlay <projectDir> <sceneId>`

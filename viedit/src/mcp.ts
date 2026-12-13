@@ -18,7 +18,6 @@ import { extractFrameSheet } from "./ffmpeg.js";
 import { SUPPORTED_SNIPPET_IDS } from "./skia/supportedSnippets.js";
 import {
   buildMotionBrollHtml,
-  buildStickmanBrollHtml,
   buildVfxOverlayHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
@@ -52,7 +51,7 @@ import {
   VideoEffectTypeSchema,
 } from "./types.js";
 
-const STICKMAN_ICON_VALUES = [
+const GLYPH_ICON_VALUES = [
   "bottle",
   "shredder",
   "pot",
@@ -82,7 +81,7 @@ export const CREATOR_QA_CHECKLIST = [
   "Hook / overlay position & framing: top safe zone, bottom (above captions), center, or none — framed boxed (dark glass), unboxed (borderless), or both?",
   "Cut transitions (cutTransition): none, fade, slide-*, wipe-*, flip-*, cube-*, clock-wipe, iris, push-cut, whip-blur, zoom-crossfade, or flash-cut?",
   "Camera motion & Remotion effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
-  "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, stickman, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
+  "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
   "Captions: font (lalezar ONLY — bundled face, no fallbacks), preset (boxed, clean-shadow, word-pill, neon, editorial), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
   "Color preset: clean, warm, cinematic, crisp, vibrant, moody, teal-orange, vintage, bw, or none?",
   "Audio & SFX (autoSfx / sfx / voiceover / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, background music with auto-ducking, or ElevenLabs voiceover / custom SFX / generated music / voice isolation / Scribe captions?",
@@ -403,60 +402,6 @@ export function createVieditMcpServer(): McpServer {
   );
 
   server.tool(
-    "render_stickman_broll",
-    "Generate and render a 3-step transparent animated stickman explainer B-roll overlay into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
-    {
-      projectDir: z.string().describe("Path to the video project directory"),
-      sceneId: z.string().describe("Unique identifier for the B-roll scene"),
-      title: z.string().describe("Header badge title on the B-roll card"),
-      beats: z
-        .array(
-          z.object({
-            label: z.string(),
-            stepText: z.string().optional(),
-            icon: z.enum(STICKMAN_ICON_VALUES).optional(),
-          })
-        )
-        .min(1)
-        .max(3)
-        .describe("Up to 3 sequential visual beats with labels and icons"),
-      placement: z
-        .enum(["top", "bottom-above-captions"])
-        .optional()
-        .describe("Card placement over the talking-head video"),
-      durationSec: z.number().positive().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      rtl: z.boolean().optional(),
-      accentColor: z.string().optional(),
-    },
-    async ({
-      projectDir,
-      sceneId,
-      title,
-      beats,
-      placement,
-      durationSec,
-      width,
-      height,
-      rtl,
-      accentColor,
-    }) => {
-      const html = buildStickmanBrollHtml(sceneId, {
-        title,
-        beats,
-        placement,
-        durationSec,
-        width,
-        height,
-        rtl,
-        accentColor,
-      });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec, width, height });
-    }
-  );
-
-  server.tool(
     "render_vfx_overlay",
     "Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed) into work/overlays/<sceneId>.webm. width/height default to 1080x1920; use 1920x1080 for long videos.",
     {
@@ -465,7 +410,7 @@ export function createVieditMcpServer(): McpServer {
       title: z.string().describe("Headline text on the overlay"),
       kicker: z.string().optional().describe("Short uppercase/eyebrow label"),
       subtitle: z.string().optional().describe("Optional subtitle text"),
-      icon: z.enum(STICKMAN_ICON_VALUES).optional(),
+      icon: z.enum(GLYPH_ICON_VALUES).optional(),
       effect: z
         .enum(["rgb-glitch", "holo-pixel", "crt-retro"])
         .optional()

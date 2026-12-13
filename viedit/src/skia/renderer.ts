@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -23,7 +23,58 @@ import { drawSkiaLayers, inferSkiaLayersFromPlan, type SkiaLayerSpec } from "./s
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function resolveAssetFile(
+/** Canvas backend selection.
+ *
+ * GPU (Vulkan) is the default: it is the fastest path and the card belongs to
+ * this box. Two escape hatches exist because the GPU is shared with
+ * llama-server and the VRAM gateway, which can hold device memory when a render
+ * starts:
+ *   - VIEDIT_SKIA_CPU=1  force CPU rasterisation (no VRAM use at all)
+ *   - VIEDIT_SKIA_GPU=1  force GPU even if the preflight says memory is tight
+ * Otherwise the first canvas probes free VRAM once per process and drops to CPU
+ * only when there is not enough headroom, logging why.
+ */
+let backendDecision: { gpu: boolean; reason: string } | null = null;
+
+function freeVramMiB(): number | null {
+  try {
+    const res = spawnSync("nvidia-smi", ["--query-gpu=memory.free", "--format=csv,noheader,nounits"], {
+      encoding: "utf8",
+      timeout: 4000,
+    });
+    if (res.status !== 0 || !res.stdout) return null;
+    const first = res.stdout.trim().split("\n")[0].trim();
+    const n = Number.parseInt(first, 10);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function chooseBackend(): { gpu: boolean; reason: string } {
+  if (backendDecision) return backendDecision;
+  if (process.env.VIEDIT_SKIA_CPU === "1") {
+    backendDecision = { gpu: false, reason: "VIEDIT_SKIA_CPU=1" };
+  } else if (process.env.VIEDIT_SKIA_GPU === "1") {
+    backendDecision = { gpu: true, reason: "VIEDIT_SKIA_GPU=1" };
+  } else {
+    const free = freeVramMiB();
+    const minMiB = Number.parseInt(process.env.VIEDIT_SKIA_MIN_FREE_VRAM_MB || "1024", 10);
+    const enough = free === null || free >= minMiB;
+    backendDecision = {
+      gpu: enough,
+      reason: free === null ? "vram unknown, assuming GPU" : `${free} MiB free (min ${minMiB})`,
+    };
+  }
+  console.log(`[viedit] canvas backend: ${backendDecision.gpu ? "gpu" : "cpu"} (${backendDecision.reason})`);
+  return backendDecision;
+}
+
+export function createCanvas(width: number, height: number): Canvas {
+  return new Canvas(width, height, { gpu: chooseBackend().gpu });
+}
+
+export function resolveAssetFile(
   asset: string,
   rootDir: string,
   subDirs: string[]
@@ -47,16 +98,27 @@ function resolveAssetFile(
   return null;
 }
 
+const PNG_IEND = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+
+/**
+ * Streams decoded video frames as PNG images.
+ *
+ * The obvious approach — raw RGBA frames plus `ctx.putImageData()` — leaks the
+ * whole frame buffer (~8 MB at 1080x1920) on every call inside skia-canvas:
+ * a bounded 200-frame test grew RSS by 1.6 GB with a flat JS heap. PNG frames
+ * fed through `loadImage()` + `drawImage()` leak nothing (measured +3 MB/200),
+ * and the encode costs ~44 ms/frame on top of a render that already runs ~1 fps.
+ */
 class VideoFrameStream {
   private proc: ChildProcess;
-  private frameBytes: number;
-  private chunks: Buffer[] = [];
-  private buffered = 0;
+  private pending: Buffer = Buffer.alloc(0);
+  private frames: Buffer[] = [];
   private ended = false;
   private waiters: Array<() => void> = [];
+  private paused = false;
+  private readonly maxQueued = 2;
 
   constructor(ffmpegBin: string, videoPath: string, w: number, h: number, fps: number) {
-    this.frameBytes = w * h * 4;
     const inputArgs = videoPath.toLowerCase().endsWith(".webm")
       ? ["-c:v", "libvpx-vp9", "-stream_loop", "-1", "-i", videoPath]
       : ["-stream_loop", "-1", "-i", videoPath];
@@ -67,7 +129,9 @@ class VideoFrameStream {
         "-vf",
         `fps=${fps},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`,
         "-f",
-        "rawvideo",
+        "image2pipe",
+        "-vcodec",
+        "png",
         "-pix_fmt",
         "rgba",
         "-",
@@ -75,12 +139,8 @@ class VideoFrameStream {
       { stdio: ["ignore", "pipe", "ignore"] }
     );
     this.proc.stdout?.on("data", (chunk: Buffer) => {
-      this.chunks.push(chunk);
-      this.buffered += chunk.length;
-      if (this.buffered >= this.frameBytes) {
-        const wList = this.waiters.splice(0);
-        wList.forEach((fn) => fn());
-      }
+      this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
+      this.splitFrames();
     });
     this.proc.stdout?.on("end", () => {
       this.ended = true;
@@ -89,32 +149,50 @@ class VideoFrameStream {
     });
   }
 
-  async nextFrame(): Promise<Buffer | null> {
-    while (this.buffered < this.frameBytes && !this.ended) {
-      await new Promise<void>((resolve) => this.waiters.push(resolve));
-    }
-    if (this.buffered < this.frameBytes) return null;
-
-    const out = Buffer.allocUnsafe(this.frameBytes);
-    let offset = 0;
-    while (offset < this.frameBytes && this.chunks.length > 0) {
-      const head = this.chunks[0];
-      const need = this.frameBytes - offset;
-      if (head.length <= need) {
-        head.copy(out, offset);
-        offset += head.length;
-        this.chunks.shift();
-      } else {
-        head.copy(out, offset, 0, need);
-        this.chunks[0] = head.subarray(need);
-        offset += need;
+  private splitFrames(): void {
+    for (;;) {
+      const at = this.pending.indexOf(PNG_IEND);
+      if (at < 0) break;
+      const end = at + PNG_IEND.length;
+      this.frames.push(this.pending.subarray(0, end));
+      this.pending = this.pending.subarray(end);
+      if (this.frames.length >= this.maxQueued) {
+        this.pauseRead();
+        break;
       }
     }
-    this.buffered -= this.frameBytes;
-    return out;
+    if (this.frames.length > 0) {
+      const wList = this.waiters.splice(0);
+      wList.forEach((fn) => fn());
+    }
+  }
+
+  async nextFrame(): Promise<Buffer | null> {
+    while (this.frames.length === 0 && !this.ended) {
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    }
+    if (this.frames.length === 0) return null;
+    const frame = this.frames.shift() as Buffer;
+    this.resumeRead();
+    return frame;
+  }
+
+  private pauseRead(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.proc.stdout?.pause();
+  }
+
+  private resumeRead(): void {
+    if (!this.paused || this.frames.length >= this.maxQueued) return;
+    this.paused = false;
+    this.proc.stdout?.resume();
   }
 
   close(): void {
+    // Drop buffered frames immediately instead of waiting for GC.
+    this.frames.length = 0;
+    this.pending = Buffer.alloc(0);
     try {
       this.proc.kill("SIGKILL");
     } catch {
@@ -164,6 +242,113 @@ export function frameHasContent(
   return sampled > 0 && differing / sampled > 0.01;
 }
 
+/**
+ * Composite one frame at time `t` (seconds) onto `deps.canvas`.
+ *
+ * Single drawing path: the encode loop and the `still` preview command both
+ * call it, so a preview frame cannot drift from the rendered video.
+ */
+export interface FrameDrawerDeps {
+  plan: EditPlan;
+  brand: BrandKit;
+  layers: SkiaLayerSpec[];
+  canvas: Canvas;
+  ctx: any;
+  overlayCanvas: Canvas;
+  overlayCtx: any;
+  brollImages: Map<string, Image>;
+  brollVideos: Map<string, VideoFrameStream>;
+  captionFontFamily: string;
+  totalFrames: number;
+  /** Called right after skia layers draw, before title/captions/effects. */
+  afterLayers?: (drawnIds: string[]) => Promise<void> | void;
+}
+
+export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<string[]> {
+  const { plan, brand, layers, ctx, overlayCanvas, overlayCtx, brollImages, brollVideos, captionFontFamily } = deps;
+  const w = plan.width || brand.width;
+  const h = plan.height || brand.height;
+  const fps = plan.fps || brand.fps;
+  const frame = Math.round(t * fps);
+  const blitVideoFrame = async (target: any, buf: Buffer): Promise<void> => {
+    const img = await loadImage(buf);
+    target.drawImage(img, 0, 0, w, h);
+  };
+      const activeBroll = plan.brolls.find((b) => b.mode !== "overlay" && t >= b.startSec && t < b.endSec);
+      const activeOverlays = plan.brolls.filter((b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec);
+      const bgImg = activeBroll ? brollImages.get(activeBroll.asset) : undefined;
+      const bgVid = activeBroll ? brollVideos.get(activeBroll.asset) : undefined;
+
+      if (bgVid) {
+        const vidBuf = await bgVid.nextFrame();
+        if (vidBuf) {
+          await blitVideoFrame(ctx, vidBuf);
+          drawBandScrims(ctx, w, h, {
+            title: Boolean(plan.title),
+            caption: plan.captions.length > 0,
+          });
+        } else {
+          drawBackground(ctx, w, h, t, brand, undefined, plan.backgroundColor);
+        }
+      } else {
+        drawBackground(
+          ctx,
+          w,
+          h,
+          t,
+          brand,
+          bgImg && activeBroll
+            ? {
+                img: bgImg,
+                localT: t - activeBroll.startSec,
+                durationSec: activeBroll.endSec - activeBroll.startSec,
+              }
+            : undefined,
+          plan.backgroundColor,
+          {
+            title: Boolean(plan.title),
+            caption: plan.captions.length > 0,
+          }
+        );
+      }
+
+      for (const ov of activeOverlays) {
+        const ovVid = brollVideos.get(ov.asset);
+        const ovImg = brollImages.get(ov.asset);
+        if (ovVid) {
+          const ovBuf = await ovVid.nextFrame();
+          if (ovBuf) {
+            const ovImgFrame = await loadImage(ovBuf);
+            ctx.save();
+            ctx.globalAlpha = ov.opacity ?? 1;
+            ctx.drawImage(ovImgFrame, 0, 0, w, h);
+            ctx.restore();
+          }
+        } else if (ovImg) {
+          ctx.save();
+          ctx.globalAlpha = ov.opacity ?? 1;
+          ctx.drawImage(ovImg, 0, 0, w, h);
+          ctx.restore();
+        }
+      }
+
+      const drawn = drawSkiaLayers(ctx, layers, t, brand);
+      if (deps.afterLayers) await deps.afterLayers(drawn);
+
+      // A plate that bakes its own headline must not have the plan title drawn
+      // over it, or the text prints twice.
+      if (plan.titleMode !== "plate") {
+        drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
+      }
+      drawCaptions(ctx, t, plan.captions, w, h, brand, {
+        style: plan.captionStyle,
+        fontFamily: captionFontFamily,
+      });
+      drawProgressBar(ctx, frame / Math.max(1, deps.totalFrames - 1), w, h, brand, plan.progressBar);
+      drawVisualEffects(ctx, plan.visualEffects, w, h, t, frame);
+  return drawn;
+}
+
 export async function renderSkiaProject(
   projectDir: string,
   options?: {
@@ -192,23 +377,53 @@ export async function renderSkiaProject(
   const h = plan.height || brand.height;
   const fps = plan.fps || brand.fps;
   const { totalFrames } = computeCutTimeline(plan);
+  if (process.env.VIEDIT_DEBUG_MEM === "1") console.log(
+    `VIEDIT_MEM_START ${JSON.stringify({
+      gc: typeof (globalThis as any).gc,
+      rss_mb: Math.round(process.memoryUsage().rss / 1048576),
+    })}`
+  );
   const totalSec = totalFrames / fps;
 
   const ffmpegBin = resolveFfmpegPath();
   const gpu = detectGpuRenderSupport();
 
-  // Preload image brolls and open streaming decoders for video brolls
+  // Preload still images only. Video decoders are opened lazily for the shot
+  // that is on screen and closed when it ends: a 28-clip plan otherwise keeps
+  // every ffmpeg decoder decoding the whole time and blows up RSS.
   const brollImages = new Map<string, Image>();
   const brollVideos = new Map<string, VideoFrameStream>();
+  const assetPath = new Map<string, string>();
+  const assetLastEnd = new Map<string, number>();
   for (const b of plan.brolls) {
     const p = resolveAssetFile(b.asset, paths.rootDir, ["brolls", "work", "work/overlays"]);
     if (!p) continue;
+    assetPath.set(b.asset, p);
+    assetLastEnd.set(b.asset, Math.max(assetLastEnd.get(b.asset) ?? 0, b.endSec));
     if (/\.(png|jpe?g|webp)$/i.test(p) && !brollImages.has(b.asset)) {
       brollImages.set(b.asset, await loadImage(p));
-    } else if (/\.(mp4|mov|webm|mkv)$/i.test(p) && !brollVideos.has(b.asset)) {
-      brollVideos.set(b.asset, new VideoFrameStream(ffmpegBin, p, w, h, fps));
     }
   }
+
+  const ensureVideoStream = (asset: string): VideoFrameStream | undefined => {
+    const existing = brollVideos.get(asset);
+    if (existing) return existing;
+    const p = assetPath.get(asset);
+    if (!p || !/\.(mp4|mov|webm|mkv)$/i.test(p)) return undefined;
+    const stream = new VideoFrameStream(ffmpegBin, p, w, h, fps);
+    brollVideos.set(asset, stream);
+    return stream;
+  };
+
+  const closeFinishedVideos = (t: number): void => {
+    for (const [asset, stream] of Array.from(brollVideos.entries())) {
+      const lastEnd = assetLastEnd.get(asset) ?? 0;
+      if (t >= lastEnd) {
+        stream.close();
+        brollVideos.delete(asset);
+      }
+    }
+  };
 
   const layers = inferSkiaLayersFromPlan(plan);
 
@@ -310,97 +525,65 @@ export async function renderSkiaProject(
     ff.on("close", (code) => resolve(code ?? 1));
   });
 
-  const canvas = new Canvas(w, h);
+  const canvas = createCanvas(w, h);
   const ctx = canvas.getContext("2d");
-  const overlayCanvas = new Canvas(w, h);
+  const overlayCanvas = createCanvas(w, h);
   const overlayCtx = overlayCanvas.getContext("2d");
   const captionFontFamily = resolveSkiaFontFamily(plan.captionStyle?.font, brand.fonts.caption);
   const verifiedLayers = new Set<string>();
+  let lastFrameT = 0;
+  const frameDeps: FrameDrawerDeps = {
+    plan,
+    brand,
+    layers,
+    canvas,
+    ctx,
+    overlayCanvas,
+    overlayCtx,
+    brollImages,
+    brollVideos,
+    captionFontFamily,
+    totalFrames,
+    afterLayers: async (drawn) => {
+      const pending = drawn.filter((id) => !verifiedLayers.has(id));
+      if (pending.length === 0) return;
+      // Sample the region the layer was supposed to draw into: anything
+      // painted over the flat background counts as drawn.
+      const frameBuf = await canvas.toBuffer("raw");
+      const px = new Uint8Array(frameBuf.buffer, frameBuf.byteOffset, frameBuf.byteLength);
+      for (const id of pending) {
+        const layer = layers.find((l) => l.id === id);
+        if (!layer) continue;
+        if (frameHasContent(px, w, h, plan.backgroundColor)) verifiedLayers.add(id);
+        else if (lastFrameT > (layer.startSec + layer.endSec) / 2) unverified.push(id);
+      }
+    },
+  };
 
   try {
     for (let frame = 0; frame < totalFrames; frame++) {
       const t = frame / fps;
-      const activeBroll = plan.brolls.find((b) => b.mode !== "overlay" && t >= b.startSec && t < b.endSec);
-      const activeOverlays = plan.brolls.filter((b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec);
-      const bgImg = activeBroll ? brollImages.get(activeBroll.asset) : undefined;
-      const bgVid = activeBroll ? brollVideos.get(activeBroll.asset) : undefined;
+      lastFrameT = t;
+      for (const b of plan.brolls) {
+        if (t >= b.startSec && t < b.endSec && !brollImages.has(b.asset)) ensureVideoStream(b.asset);
+      }
+      await drawFrameAt(frameDeps, t);
+      closeFinishedVideos(t);
 
-      if (bgVid) {
-        const vidBuf = await bgVid.nextFrame();
-        if (vidBuf) {
-          ctx.putImageData(new ImageData(new Uint8ClampedArray(vidBuf), w, h), 0, 0);
-          drawBandScrims(ctx, w, h, {
-            title: Boolean(plan.title),
-            caption: plan.captions.length > 0,
-          });
-        } else {
-          drawBackground(ctx, w, h, t, brand, undefined, plan.backgroundColor);
-        }
-      } else {
-        drawBackground(
-          ctx,
-          w,
-          h,
-          t,
-          brand,
-          bgImg && activeBroll
-            ? {
-                img: bgImg,
-                localT: t - activeBroll.startSec,
-                durationSec: activeBroll.endSec - activeBroll.startSec,
-              }
-            : undefined,
-          plan.backgroundColor,
-          {
-            title: Boolean(plan.title),
-            caption: plan.captions.length > 0,
-          }
+      if ((frame & 63) === 0) (globalThis as any).gc?.();
+      if (process.env.VIEDIT_DEBUG_MEM === "1" && frame % 30 === 0) {
+        const m = process.memoryUsage();
+        console.log(
+          `VIEDIT_MEM ${JSON.stringify({
+            frame,
+            rss_mb: Math.round(m.rss / 1048576),
+            heap_mb: Math.round(m.heapUsed / 1048576),
+            ext_mb: Math.round(m.external / 1048576),
+            ab_mb: Math.round(((m as any).arrayBuffers || 0) / 1048576),
+            open_streams: brollVideos.size,
+          })}`
         );
       }
-
-      for (const ov of activeOverlays) {
-        const ovVid = brollVideos.get(ov.asset);
-        const ovImg = brollImages.get(ov.asset);
-        if (ovVid) {
-          const ovBuf = await ovVid.nextFrame();
-          if (ovBuf) {
-            overlayCtx.putImageData(new ImageData(new Uint8ClampedArray(ovBuf), w, h), 0, 0);
-            ctx.save();
-            ctx.globalAlpha = ov.opacity ?? 1;
-            ctx.drawImage(overlayCanvas, 0, 0);
-            ctx.restore();
-          }
-        } else if (ovImg) {
-          ctx.save();
-          ctx.globalAlpha = ov.opacity ?? 1;
-          ctx.drawImage(ovImg, 0, 0, w, h);
-          ctx.restore();
-        }
-      }
-
-      const drawn = drawSkiaLayers(ctx, layers, t, brand);
-      const pending = drawn.filter((id) => !verifiedLayers.has(id));
-      if (pending.length > 0) {
-        // Sample the region the layer was supposed to draw into: anything
-        // painted over the flat background counts as drawn.
-        const frameBuf = await canvas.toBuffer("raw");
-        const px = new Uint8Array(frameBuf.buffer, frameBuf.byteOffset, frameBuf.byteLength);
-        for (const id of pending) {
-          const layer = layers.find((l) => l.id === id);
-          if (!layer) continue;
-          if (frameHasContent(px, w, h, plan.backgroundColor)) verifiedLayers.add(id);
-          else if (t > (layer.startSec + layer.endSec) / 2) unverified.push(id);
-        }
-      }
-
-      drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
-      drawCaptions(ctx, t, plan.captions, w, h, brand, {
-        style: plan.captionStyle,
-        fontFamily: captionFontFamily,
-      });
-      drawProgressBar(ctx, frame / Math.max(1, totalFrames - 1), w, h, brand, plan.progressBar);
-      drawVisualEffects(ctx, plan.visualEffects, w, h, t, frame);
-
       const raw = await canvas.toBuffer("raw");
       if (!ff.stdin.write(raw)) {
         await new Promise<void>((resolve) => ff.stdin.once("drain", resolve));

@@ -274,6 +274,27 @@ export function fitTextToWidth(
  * fully transparent at the text/inner edge, darkening toward the frame edge.
  * Leaves the art band (260..1450) and the bottom margin (1800..1920) untouched.
  */
+/**
+ * Geometry for the caption/header scrims, exported so tests can assert it.
+ *
+ * Bands govern where *text* may sit. A gradient is not text: if its last colour
+ * stop lands on a band edge instead of the frame edge, the fade terminates in
+ * mid-air and reads as a pasted-on bar with untouched artwork stranded beneath
+ * it. Both scrims therefore run to their frame edge (top: y=0, bottom: y=h).
+ */
+export function scrimRects(
+  w: number,
+  h: number
+): { top: { y0: number; y1: number }; bottom: { y0: number; y1: number } } {
+  const bands = getScaledBands(w, h);
+  return {
+    top: { y0: 0, y1: bands.title.yMax },
+    // Starts at the caption band top so the art band stays clean, and runs to
+    // the frame edge so the fade has somewhere to land.
+    bottom: { y0: bands.caption.yMin, y1: h },
+  };
+}
+
 export function drawBandScrims(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -281,22 +302,28 @@ export function drawBandScrims(
   options?: { title?: boolean; caption?: boolean }
 ): void {
   const bands = getScaledBands(w, h);
+  const rects = scrimRects(w, h);
+  // Warm umber, not neutral black: a cold black wash over parchment reads muddy
+  // and flattens the hand-inked border it covers.
   if (options?.title) {
-    const gTop = ctx.createLinearGradient(0, bands.title.yMin, 0, bands.title.yMax);
-    gTop.addColorStop(0, "rgba(0, 0, 0, 0.72)");
-    gTop.addColorStop(0.55, "rgba(0, 0, 0, 0.25)");
-    gTop.addColorStop(1, "rgba(0, 0, 0, 0)");
+    const gTop = ctx.createLinearGradient(0, rects.top.y0, 0, rects.top.y1);
+    gTop.addColorStop(0, "rgba(58, 38, 18, 0.55)");
+    gTop.addColorStop(0.6, "rgba(58, 38, 18, 0.22)");
+    gTop.addColorStop(1, "rgba(58, 38, 18, 0)");
     ctx.fillStyle = gTop;
-    ctx.fillRect(0, bands.title.yMin, w, bands.title.yMax - bands.title.yMin);
+    ctx.fillRect(0, rects.top.y0, w, rects.top.y1 - rects.top.y0);
   }
   if (options?.caption) {
-    const gBot = ctx.createLinearGradient(0, bands.caption.yMin, 0, bands.caption.yMax);
-    gBot.addColorStop(0, "rgba(0, 0, 0, 0)");
-    gBot.addColorStop(0.45, "rgba(0, 0, 0, 0.25)");
-    gBot.addColorStop(0.75, "rgba(0, 0, 0, 0.55)");
-    gBot.addColorStop(1, "rgba(0, 0, 0, 0.95)");
+    const span = Math.max(1, rects.bottom.y1 - rects.bottom.y0);
+    const atBandTop = Math.min(0.95, Math.max(0, (bands.caption.yMin - rects.bottom.y0) / span));
+    const atBandBottom = Math.min(0.98, Math.max(0, (bands.caption.yMax - rects.bottom.y0) / span));
+    const gBot = ctx.createLinearGradient(0, rects.bottom.y0, 0, rects.bottom.y1);
+    gBot.addColorStop(0, "rgba(46, 30, 14, 0)");
+    gBot.addColorStop(atBandTop, "rgba(46, 30, 14, 0.38)");
+    gBot.addColorStop(atBandBottom, "rgba(46, 30, 14, 0.8)");
+    gBot.addColorStop(1, "rgba(46, 30, 14, 0.94)"); // at y = h, the frame edge
     ctx.fillStyle = gBot;
-    ctx.fillRect(0, bands.caption.yMin, w, bands.caption.yMax - bands.caption.yMin);
+    ctx.fillRect(0, rects.bottom.y0, w, rects.bottom.y1 - rects.bottom.y0);
   }
 }
 

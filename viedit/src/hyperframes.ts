@@ -71,7 +71,7 @@ export function buildStarterHyperframeHtml(
 `;
 }
 
-export type StickmanIcon =
+export type GlyphIcon =
   | "bottle"
   | "shredder"
   | "pot"
@@ -81,33 +81,7 @@ export type StickmanIcon =
   | "alert"
   | "spark";
 
-export interface StickmanBeat {
-  label: string;
-  stepText?: string;
-  icon?: StickmanIcon;
-}
-
-export interface StickmanBrollOptions {
-  title: string;
-  beats: StickmanBeat[];
-  placement?: "top" | "bottom-above-captions";
-  durationSec?: number;
-  width?: number;
-  height?: number;
-  fps?: number;
-  rtl?: boolean;
-  accentColor?: string;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function renderBeatGlyph(icon: StickmanIcon, cx: number, accent: string): string {
+function renderGlyphIcon(icon: GlyphIcon, cx: number, accent: string): string {
   switch (icon) {
     case "bottle":
       return `<g transform="translate(${cx - 14}, 72)">
@@ -153,154 +127,12 @@ function renderBeatGlyph(icon: StickmanIcon, cx: number, accent: string): string
   }
 }
 
-export function buildStickmanBrollHtml(
-  sceneId: string,
-  options: StickmanBrollOptions
-): string {
-  const width = options.width ?? 1080;
-  const height = options.height ?? 1920;
-  const fps = options.fps ?? 30;
-  const durationSec = Math.max(1.5, options.durationSec ?? 4.5);
-  const accent = options.accentColor ?? "#FACC15";
-  const isRtl = options.rtl ?? /[\u0600-\u06FF]/.test(options.title);
-  const beats = options.beats.slice(0, 3);
-  while (beats.length < 3) {
-    beats.push(beats[beats.length - 1] ?? { label: options.title, icon: "spark" });
-  }
-  const posCss =
-    options.placement === "bottom-above-captions" ? "bottom: 380px;" : "top: 90px;";
-
-  const centers = isRtl ? [720, 440, 165] : [180, 460, 735];
-  const stickX1 = isRtl ? 808 : 92;
-  const stickX2 = isRtl ? 78 : 822;
-  const arrow1 = isRtl
-    ? "M 625 135 L 555 135 M 570 123 L 555 135 L 570 147"
-    : "M 275 135 L 345 135 M 330 123 L 345 135 L 330 147";
-  const arrow2 = isRtl
-    ? "M 345 135 L 275 135 M 290 123 L 275 135 L 290 147"
-    : "M 555 135 L 625 135 M 610 123 L 625 135 L 610 147";
-
-  const t1 = +(durationSec * 0.3).toFixed(2);
-  const t2 = +(durationSec * 0.62).toFixed(2);
-  const tOut = +Math.max(0.5, durationSec - 0.36).toFixed(2);
-
-  return `<!DOCTYPE html>
-<html lang="${isRtl ? "ar" : "en"}" dir="${isRtl ? "rtl" : "ltr"}">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=${width}, initial-scale=1.0" />
-<title>${escapeHtml(sceneId)}</title>
-<style>
-  @font-face {
-    font-family: "Cairo";
-    src: url("assets/fonts/cairo-arabic.woff2") format("woff2");
-    font-weight: 200 1000;
-    unicode-range: U+0600-06FF, U+FE70-FEFF, U+200C-200F;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: ${width}px;
-    height: ${height}px;
-    background: transparent;
-    overflow: hidden;
-    font-family: "Cairo", "Segoe UI", system-ui, sans-serif;
-  }
-  .comp { position: relative; width: ${width}px; height: ${height}px; }
-  .broll-card {
-    position: absolute;
-    left: 90px;
-    ${posCss}
-    width: 900px;
-    height: 310px;
-    border-radius: 28px;
-    background: linear-gradient(155deg, rgba(16, 15, 13, 0.92), rgba(28, 22, 14, 0.90));
-    border: 2.5px solid ${accent};
-    box-shadow: 0 24px 55px rgba(0, 0, 0, 0.55), 0 0 32px rgba(245, 158, 11, 0.22);
-    overflow: hidden;
-    opacity: 0;
-    transform: translateY(-28px) scale(0.93);
-  }
-  .header {
-    position: absolute;
-    top: 16px;
-    right: 26px;
-    left: 26px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .pill {
-    padding: 5px 18px;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #F59E0B, ${accent});
-    color: #1A1205;
-    font-size: 22px;
-    font-weight: 800;
-  }
-  .step-label { color: #FDE68A; font-size: 26px; font-weight: 800; }
-  .scene-svg { position: absolute; left: 0; top: 48px; width: 900px; height: 256px; }
-</style>
-<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
-</head>
-<body data-fps="${fps}" data-duration="${durationSec}">
-  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-width="${width}" data-height="${height}" data-duration="${durationSec}" data-motion-blur="on" data-motion-blur-shutter="180">
-    <div class="broll-card" id="card" data-start="0" data-duration="${durationSec}">
-      <div class="header">
-        <div class="pill">${escapeHtml(options.title)}</div>
-        <div class="step-label" id="stepText">${escapeHtml(beats[0].stepText ?? beats[0].label)}</div>
-      </div>
-      <svg class="scene-svg" viewBox="0 0 900 256">
-        <path d="M 35 224 Q 450 220 865 224" fill="none" stroke="rgba(255,251,235,0.28)" stroke-width="3" stroke-linecap="round" />
-        <path id="arr1" d="${arrow1}" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pathLength="1000" stroke-dasharray="1000 1500" stroke-dashoffset="1250" />
-        <path id="arr2" d="${arrow2}" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pathLength="1000" stroke-dasharray="1000 1500" stroke-dashoffset="1250" />
-        <g id="stage1">
-          <g stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
-            <circle cx="${stickX1}" cy="78" r="20" fill="#181410" />
-            <line x1="${stickX1}" y1="98" x2="${stickX1}" y2="162" />
-            <line x1="${stickX1}" y1="162" x2="${stickX1 - 18}" y2="218" />
-            <line x1="${stickX1}" y1="162" x2="${stickX1 + 20}" y2="218" />
-            <path d="M ${stickX1} 118 L ${isRtl ? stickX1 - 42 : stickX1 + 42} 106" />
-            <path d="M ${stickX1} 118 L ${isRtl ? stickX1 + 26 : stickX1 - 26} 146" />
-          </g>
-          ${renderBeatGlyph(beats[0].icon ?? "bottle", centers[0], accent)}
-          <text x="${centers[0]}" y="246" text-anchor="middle" fill="#D6D3D1" font-size="22" font-weight="700">${escapeHtml(beats[0].label)}</text>
-        </g>
-        <g id="stage2" opacity="0">
-          ${renderBeatGlyph(beats[1].icon ?? "pot", centers[1], accent)}
-          <text x="${centers[1]}" y="246" text-anchor="middle" fill="#FDE68A" font-size="22" font-weight="700">${escapeHtml(beats[1].label)}</text>
-        </g>
-        <g id="stage3" opacity="0">
-          ${renderBeatGlyph(beats[2].icon ?? "shorts", centers[2] + (isRtl ? 52 : -52), accent)}
-          <g id="stick2" stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
-            <circle cx="${stickX2}" cy="84" r="20" fill="#181410" />
-            <line x1="${stickX2}" y1="104" x2="${stickX2}" y2="164" />
-            <line x1="${stickX2}" y1="164" x2="${stickX2 - 18}" y2="218" />
-            <line x1="${stickX2}" y1="164" x2="${stickX2 + 20}" y2="218" />
-            <path d="M ${stickX2} 122 L ${stickX2 - 30} 88" />
-            <path d="M ${stickX2} 122 L ${stickX2 + 30} 88" />
-          </g>
-          <text x="${centers[2]}" y="246" text-anchor="middle" fill="#FEF08A" font-size="22" font-weight="700">${escapeHtml(beats[2].label)}</text>
-        </g>
-      </svg>
-    </div>
-  </div>
-  <script>
-    const tl = gsap.timeline();
-    tl.to("#card", { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "back.out(1.4)" }, 0)
-      .to("#arr1", { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, ${Math.max(0.2, +(t1 - 0.2).toFixed(2))})
-      .set("#stepText", { textContent: ${JSON.stringify(beats[1].stepText ?? beats[1].label)} }, ${t1})
-      .to("#stage2", { opacity: 1, duration: 0.35, ease: "power2.out" }, ${t1})
-      .to("#arr2", { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, ${Math.max(0.4, +(t2 - 0.2).toFixed(2))})
-      .set("#stepText", { textContent: ${JSON.stringify(beats[2].stepText ?? beats[2].label)} }, ${t2})
-      .to("#stage3", { opacity: 1, duration: 0.35, ease: "back.out(1.5)" }, ${t2})
-      .from("#stick2", { y: 24, duration: 0.35, ease: "back.out(1.8)" }, ${t2})
-      .to("#card", { opacity: 0, y: -24, scale: 0.94, duration: 0.34, ease: "power2.in" }, ${tOut});
-    window.__timelines = window.__timelines || {};
-    window.__timelines[${JSON.stringify(sceneId)}] = tl;
-  </script>
-</body>
-</html>
-`;
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export type VfxOverlayEffect = "rgb-glitch" | "holo-pixel" | "crt-retro";
@@ -310,7 +142,7 @@ export interface VfxOverlayOptions {
   title: string;
   kicker?: string;
   subtitle?: string;
-  icon?: StickmanIcon;
+  icon?: GlyphIcon;
   effect?: VfxOverlayEffect;
   style?: VfxOverlayStyle;
   placement?: "top" | "bottom-above-captions";
@@ -561,7 +393,7 @@ export function buildVfxOverlayHtml(
     <div class="overlay-wrap" id="wrap" data-start="0" data-duration="${durationSec}">
       <svg id="vfx-target" viewBox="20 55 180 175" xmlns="http://www.w3.org/2000/svg">
         <circle cx="110" cy="142" r="78" fill="${effect === "holo-pixel" ? "rgba(56,189,248,0.18)" : "rgba(250,204,21,0.18)"}" stroke="${accent}" stroke-width="3.5" stroke-dasharray="12 7" />
-        ${renderBeatGlyph(options.icon ?? "spark", 110, accent)}
+        ${renderGlyphIcon(options.icon ?? "spark", 110, accent)}
       </svg>
       <div class="meta">
         <div class="kicker">${escapeHtml(kickerText)}</div>

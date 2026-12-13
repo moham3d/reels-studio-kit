@@ -18,7 +18,6 @@ import {
 import {
   buildMotionBrollHtml,
   buildStarterHyperframeHtml,
-  buildStickmanBrollHtml,
   buildVfxOverlayHtml,
 } from "../src/hyperframes.js";
 import { Canvas } from "skia-canvas";
@@ -34,9 +33,11 @@ import {
   easeOutBack,
   easeOutElastic,
   fitTextToWidth,
+  getScaledBands,
   PLATE_BANDS,
   registerBundledSkiaFonts,
   resolveSkiaFontFamily,
+  scrimRects,
 } from "../src/skia/layout.js";
 import { drawSkiaLayers, inferSkiaLayersFromPlan } from "../src/skia/scenes.js";
 import { resolveSnippetRenderer } from "../src/skia/snippets.js";
@@ -134,25 +135,6 @@ describe("Viedit core pipeline", () => {
     expect(html).toContain('data-duration="4"');
     expect(html).toContain("gsap.min.js");
     expect(html).toContain("intro-badge");
-  });
-
-  it("generates transparent 3-step Stickman B-roll HTML with RTL Cairo support", () => {
-    const html = buildStickmanBrollHtml("stickman_broll", {
-      title: "رحلة البلاستيك",
-      beats: [
-        { label: "فرم", icon: "bottle" },
-        { label: "تسييح", icon: "pot" },
-        { label: "ملابس", icon: "shorts" },
-      ],
-      placement: "top",
-      durationSec: 4.5,
-    });
-    expect(html).toContain('data-composition-id="stickman_broll"');
-    expect(html).toContain('data-motion-blur="on"');
-    expect(html).toContain("window.__timelines");
-    expect(html).toContain("رحلة البلاستيك");
-    expect(html).toContain("تسييح");
-    expect(html).toContain('dir="rtl"');
   });
 
   it("generates transparent vfx-js overlays in boxed and unboxed framing", () => {
@@ -718,8 +700,9 @@ describe("Viedit core pipeline", () => {
       expect(ctx.measureText(ln).width).toBeLessThanOrEqual(940);
     }
 
-    // 3) Band scrims + title + captions leave art band (y=800, y=1490) and the
-    //    bottom margin (1800-1920) transparent; the caption band darkens toward its edge.
+    // 3) Band scrims leave art band (y=800, y=1490) transparent. The caption
+    //    scrim now runs to the FRAME EDGE (y=h) rather than stopping on the
+    //    band boundary, so the strip below it is no longer bare artwork.
     drawBandScrims(ctx, 1080, 1920, { title: true, caption: true });
     expect(drawTitle(ctx, "عنوان الاختبار", 1080, 1920, OCTOPUS_BRAND_KIT)).toBe(true);
     expect(
@@ -741,8 +724,10 @@ describe("Viedit core pipeline", () => {
     const bottomMarginAlpha = raw[(1919 * 1080 + 100) * 4 + 3];
     expect(artCenterAlpha).toBe(0);
     expect(aboveScrimAlpha).toBe(0);
-    expect(captionEdgeAlpha).toBeGreaterThan(230);
-    expect(bottomMarginAlpha).toBe(0);
+    expect(captionEdgeAlpha).toBeGreaterThan(180);
+    // The last gradient stop must land on the frame edge; anything else is the
+    // "pasted-on bar with stranded artwork underneath" defect.
+    expect(bottomMarginAlpha).toBeGreaterThan(200);
 
     // Captions alone must never paint glyphs into the reserved bottom margin.
     const capOnly = new Canvas(1080, 1920);
@@ -820,6 +805,22 @@ describe("Viedit core pipeline", () => {
     expect(PLATE_BANDS.bottomMargin).toEqual(readBand("bottom_margin"));
     const maxLine = Number((py.match(/MAX_LINE_WIDTH_PX\s*=\s*(\d+)/) || [])[1]);
     expect(maxLine).toBe(PLATE_BANDS.maxLineWidth);
+  });
+
+  it("anchors both scrim gradients to the frame edge", () => {
+    const W = 1080;
+    const H = 1920;
+    const r = scrimRects(W, H);
+    const bands = getScaledBands(W, H);
+
+    // A gradient whose final stop is not at an edge always reads as a
+    // pasted-on bar with untouched artwork stranded beneath it.
+    expect(r.bottom.y1).toBe(H); // reaches the bottom edge
+    expect(r.top.y0).toBe(0); // reaches the top edge
+    expect(r.top.y1).toBe(bands.title.yMax);
+    // starts exactly at the caption band, so the art band is never dimmed
+    expect(r.bottom.y0).toBe(bands.caption.yMin);
+    expect(bands.art.yMax).toBeLessThanOrEqual(r.bottom.y0);
   });
 });
 

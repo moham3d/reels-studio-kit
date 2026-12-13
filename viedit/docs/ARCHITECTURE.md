@@ -17,7 +17,7 @@ Raw Takes (MP4/MOV) + B-rolls + script.txt
    ▼  One-Shot Creator Q&A (MCP / Agent)
    ├─ Hook placement, overlay framing (boxed/unboxed), vfx-js FX, captions, color, SFX
    │
-   ▼  render_hyperframe_scene / render_stickman_broll / render_vfx_overlay
+ ▼ render_hyperframe_scene / / render_vfx_overlay
    └─ work/overlays/<sceneId>.webm (VP9 + alpha transparency)
    │
    ▼  save_edit_plan
@@ -136,7 +136,7 @@ HyperFrames scenes are rendered via `node_modules/hyperframes/bin/hyperframes.mj
 - `renderProject()` resolves the output aspect from `width`/`height` (then `aspectPreset`, defaulting to vertical), validates every `snippets[]` entry, and aborts with `Aspect-ratio mismatch in edit_plan.json snippets` before rendering.
 - After resolving HyperFrame overlays, `renderProject()` probes each file with `probeMedia()`; a wide overlay in a 9:16 render (or a vertical overlay in 16:9) aborts with `Aspect-ratio mismatch in HyperFrame overlays`.
 - `SnippetStageAdapter.tsx` stages vertical/responsive snippets fullscreen in 9:16 and wide/responsive snippets fullscreen in 16:9; it never scales a compatible snippet into a 16:9 card.
-- Motion-Copy, VFX, Stickman-broll, and Motion-broll CLI commands accept `--width`/`--height`; `hyperframe_html` must declare matching `data-width`/`data-height` (validated server-side).
+- Motion-Copy, VFX, procedural-broll, and Motion-broll CLI commands accept `--width`/`--height`; `hyperframe_html` must declare matching `data-width`/`data-height` (validated server-side).
 
 ### Authoring Rules for Determinism & Transparency
 1. **Transparent canvas:** Set `html, body { background: transparent; }` so the talking-head video shows underneath.
@@ -174,7 +174,7 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `extract_frame_sheet` | Extract a timestamped `cols × rows` contact sheet grid from a reference reel or render |
 | `index_brolls` | List and probe B-roll videos and images in a directory |
 | `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm`; HTML must declare `data-width`/`data-height` matching the target canvas |
-| `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
+| | Generate and render a animated explainer B-roll into `work/overlays/<sceneId>.webm` |
 | `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay; accepts width/height (default `1080×1920`) |
 | `render_motion_broll` | Generate and render documentary motion B-rolls (`stat-counter`, `split-compare`, `quote-highlight`) into `work/overlays/<sceneId>.webm` |
 | `render_motion_copy_scene` | Generate and render Motion-Copy scenes; accepts width/height (default `1080×1920`, use `1920×1080` for long videos) |
