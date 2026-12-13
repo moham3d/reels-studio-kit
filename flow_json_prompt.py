@@ -319,8 +319,9 @@ def validate_flow_json_prompt(prompt: Any) -> Dict[str, Any]:
             result["text_out_of_band"] = True
             errors.append(
                 f"text element '{item['id']}' spans y {span[1]:.3f}-{span[3]:.3f}, "
-                f"outside the title ({BANDS['title']['yMin']:.3f}-{BANDS['title']['yMax']:.3f}) "
-                f"and caption ({BANDS['caption']['yMin']:.3f}-{BANDS['caption']['yMax']:.3f}) bands."
+                f"outside the title ({BANDS['title']['yMin']:.3f}-{BANDS['title']['yMax']:.3f}), "
+                f"caption ({BANDS['caption']['yMin']:.3f}-{BANDS['caption']['yMax']:.3f}), "
+                f"and margin ({BANDS['margin']['yMin']:.3f}-{BANDS['margin']['yMax']:.3f}) bands."
             )
 
     # Sectioned schema keeps text in its own sections; only art must stay clear.
@@ -615,11 +616,11 @@ From a pixel rect `(x0,y0,x1,y1)` on 1080x1920:
 | title   | 0-260     | 0.000-0.135   | yes          |
 | art     | 260-1450  | 0.135-0.755   | no           |
 | caption | 1450-1800 | 0.755-0.938   | yes          |
-| margin  | 1800-1920 | 0.938-1.000   | no (frame)   |
+| margin  | 1800-1920 | 0.938-1.000   | yes (CTA)    |
 
-A text box must lie entirely inside `title` or `caption`. The renderer draws VO
+A text box must lie entirely inside `title`, `caption`, or `margin`. The renderer draws VO
 captions into 1450-1800, so baked text there collides unless that shot has no
-caption.
+caption; place a static closing CTA in `margin` (1800-1920, e.g. `y=0.965`) instead.
 
 ## Choosing the task
 
