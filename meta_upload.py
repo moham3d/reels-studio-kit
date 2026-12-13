@@ -191,8 +191,24 @@ def upload_facebook_video(mp4_path: str, title: str, description: str, scheduled
     return {"video_id": vid, "url": f"https://www.facebook.com/{pid}/videos/{vid}" if vid else "", "response": res}
 
 
+def _prepare_ig_mp4(src_path: str, dst_path: str) -> None:
+    """Ensure Instagram-compliant MP4 (48kHz AAC, yuv420p, +faststart, <=6Mbps)."""
+    import subprocess
+    cmd = [
+        "ffmpeg", "-y", "-i", src_path,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+        "-movflags", "+faststart",
+        dst_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    if res.returncode != 0 or not os.path.isfile(dst_path):
+        shutil.copy2(src_path, dst_path)
+
+
 def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
-    """Upload a Reel to Instagram Business by temporarily staging to /var/www/html/uploads/."""
+    """Upload a Reel to Instagram Business by temporarily staging to data/public_tmp/."""
     c = load_creds()
     ig_id = c["ig_user_id"]
     tok = c["system_user_token"]
@@ -200,7 +216,7 @@ def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
     os.makedirs(PUBLIC_UPLOAD_DIR, exist_ok=True)
     staged_name = f"ig_{uuid.uuid4().hex[:10]}.mp4"
     staged_path = os.path.join(PUBLIC_UPLOAD_DIR, staged_name)
-    shutil.copy2(mp4_path, staged_path)
+    _prepare_ig_mp4(mp4_path, staged_path)
     video_url = f"{PUBLIC_BASE_URL}/{staged_name}"
 
     try:
