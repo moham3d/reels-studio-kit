@@ -358,7 +358,7 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
         }
       }
 
-      const drawn = drawSkiaLayers(ctx, layers, t, brand);
+      const drawn = drawSkiaLayers(ctx, layers, t, brand, brollImages);
       if (deps.afterLayers) await deps.afterLayers(drawn);
 
       // A plate that bakes its own headline must not have the plan title drawn
@@ -435,6 +435,18 @@ export async function renderSkiaProject(
     assetLastEnd.set(b.asset, Math.max(assetLastEnd.get(b.asset) ?? 0, b.endSec));
     if (/\.(png|jpe?g|webp)$/i.test(p) && !brollImages.has(b.asset)) {
       brollImages.set(b.asset, await loadImage(p));
+    }
+  }
+  // Preload any secondary image assets referenced by PiP, split-frame, or sticker snippets.
+  for (const s of plan.snippets) {
+    const sp = s.props ?? {};
+    for (const key of ["image", "beforeImage", "afterImage", "stickerImage"]) {
+      const val = sp[key];
+      if (typeof val !== "string" || !val.trim() || brollImages.has(val)) continue;
+      const p = resolveAssetFile(val, paths.rootDir, ["brolls", "work", "work/overlays", "assets"]);
+      if (p && /\.(png|jpe?g|webp)$/i.test(p)) {
+        brollImages.set(val, await loadImage(p));
+      }
     }
   }
 

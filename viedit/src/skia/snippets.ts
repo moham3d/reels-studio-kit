@@ -10,6 +10,7 @@ import {
   drawLucideIcon,
   fillRoundedRect,
   PALETTES,
+  resolveAnchorPoint,
   resolveMotionTone,
   resolvePlacementBox,
   resolveSnippetPalette,
@@ -1089,7 +1090,1057 @@ function pyramidTiers(c: SnippetDrawContext): void {
   });
 }
 
-const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: { width: number; height: number },
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  const iw = Math.max(1, img.width);
+  const ih = Math.max(1, img.height);
+  const scale = Math.max(dw / iw, dh / ih);
+  const sw = dw / scale;
+  const sh = dh / scale;
+  const sx = (iw - sw) / 2;
+  const sy = (ih - sh) / 2;
+  ctx.drawImage(img as any, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+/** Pack A1: Spotlight / Magnifier Loupe */
+const spotlightLoupe: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, durationSec } = c;
+  const w = brand.width;
+  const h = brand.height;
+  const target = resolveAnchorPoint(brand, c.anchor, 0.5, 0.46);
+  const hasFrom = typeof props.fromX === "number" || typeof props.fromY === "number";
+  const startPt = hasFrom
+    ? resolveAnchorPoint(
+        brand,
+        {
+          x: typeof props.fromX === "number" ? props.fromX : target.x / w,
+          y: typeof props.fromY === "number" ? props.fromY : target.y / h,
+        },
+        target.x / w,
+        target.y / h
+      )
+    : target;
+
+  const moveP = easeOutCubic(localT / Math.min(1.0, Math.max(0.35, durationSec * 0.45)));
+  const cx = startPt.x + (target.x - startPt.x) * moveP;
+  const cy = startPt.y + (target.y - startPt.y) * moveP;
+  const baseRadius = Math.max(80, Math.min(340, Number(props.radius) || 175));
+  const openP = easeOutBack(localT / 0.45);
+  const r = baseRadius * (0.65 + 0.35 * openP);
+  const dimOpacity = clamp01(Number(props.dimOpacity ?? 0.64)) * easeOutCubic(localT / 0.3);
+  const shape = str(props.shape, "circle");
+
+  // Full-frame dimming with even-odd spotlight cutout.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  if (shape === "rounded") {
+    const rw = r * 2.1;
+    const rh = r * 1.55;
+    ctx.roundRect(cx - rw / 2, cy - rh / 2, rw, rh, 36);
+  } else {
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  }
+  ctx.fillStyle = `rgba(6, 9, 16, ${dimOpacity.toFixed(3)})`;
+  ctx.fill("evenodd");
+  ctx.restore();
+
+  // Animated glowing reticle ring around the spotlight.
+  const pulse = 1 + 0.025 * Math.sin(localT * 4.2);
+  ctx.save();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 5;
+  ctx.shadowColor = palette.accent;
+  ctx.shadowBlur = 22;
+  ctx.beginPath();
+  if (shape === "rounded") {
+    const rw = r * 2.1 * pulse;
+    const rh = r * 1.55 * pulse;
+    ctx.roundRect(cx - rw / 2, cy - rh / 2, rw, rh, 36);
+  } else {
+    ctx.arc(cx, cy, r * pulse, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+
+  // Outer dashed calibration ring for circle loupe.
+  if (shape !== "rounded") {
+    ctx.shadowBlur = 0;
+    ctx.setLineDash([12, 14]);
+    ctx.lineDashOffset = -localT * 28;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = `${palette.ink}99`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 subtle cardinal ticks.
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * (r - 10), cy + Math.sin(ang) * (r - 10));
+      ctx.lineTo(cx + Math.cos(ang) * (r + 12), cy + Math.sin(ang) * (r + 12));
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  const kicker = str(props.kicker);
+  const label = str(props.title ?? props.label);
+  const placeBelow = cy < h * 0.45;
+  const textY = placeBelow ? Math.min(h * 0.72, cy + r + 52) : Math.max(220, cy - r - 96);
+  if (kicker) {
+    drawKicker(ctx, kicker, cx, textY - 26, brand);
+  }
+  if (label) {
+    drawWrappedBlock(ctx, label, cx, textY, w - 180, 44, c.fontFamily, "#FFFFFF", 1.2);
+  }
+};
+
+/** Pack A2: Archival Date / Era Flip Counter */
+const dateStamp: SnippetRenderer = (c) => {
+  const { ctx, props, palette, localT, durationSec } = c;
+  const box = drawStageCard(c, 340);
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+
+  const fromDate = str(props.fromDate ?? props.fromYear, "");
+  const toDate = str(props.toDate ?? props.date ?? props.title, "1332 BC");
+  const era = str(props.era ?? props.kicker, "ARCHIVE");
+  const subtitle = str(props.subtitle, "");
+
+  const flipWindow = Math.min(1.1, Math.max(0.45, durationSec * 0.45));
+  const p = clamp01(localT / flipWindow);
+  const eased = easeOutExpo(p);
+
+  // If both fromDate and toDate contain leading integers, interpolate smoothly; otherwise roll-flip.
+  let displayText = toDate;
+  if (fromDate && fromDate !== toDate) {
+    const mFrom = /^(-?\d+(?:\.\d+)?)(.*)$/.exec(fromDate.trim());
+    const mTo = /^(-?\d+(?:\.\d+)?)(.*)$/.exec(toDate.trim());
+    if (mFrom && mTo && mFrom[2].trim() === mTo[2].trim()) {
+      const v0 = Number(mFrom[1]);
+      const v1 = Number(mTo[1]);
+      const cur = Math.round(v0 + (v1 - v0) * eased);
+      displayText = `${cur}${mTo[2]}`;
+    } else {
+      displayText = p < 0.45 ? fromDate : toDate;
+    }
+  }
+
+  const plaqueW = Math.min(box.w - 40, 740);
+  const plaqueH = 168;
+  const px = cx - plaqueW / 2;
+  const py = cy - plaqueH / 2 + 10;
+
+  // Archival split-flap badge with double-ruled border.
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 10;
+  fillRoundedRect(ctx, px, py, plaqueW, plaqueH, 22, "rgba(18, 14, 10, 0.86)", palette.accent, 3.5);
+  ctx.shadowBlur = 0;
+
+  // Inner engraved hairline border + split-flap center seam.
+  drawRoundedRect(ctx, px + 10, py + 10, plaqueW - 20, plaqueH - 20, 14);
+  ctx.strokeStyle = `${palette.accent}66`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(px + 18, py + plaqueH / 2);
+  ctx.lineTo(px + plaqueW - 18, py + plaqueH / 2);
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Corner brass rivets.
+  for (const [rx, ry] of [
+    [px + 24, py + 24],
+    [px + plaqueW - 24, py + 24],
+    [px + 24, py + plaqueH - 24],
+    [px + plaqueW - 24, py + plaqueH - 24],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = palette.accent;
+    ctx.fill();
+  }
+
+  // Flip squash effect near midpoint when swapping non-numeric strings.
+  const scaleY = fromDate && fromDate !== toDate ? 1 - 0.35 * Math.sin(p * Math.PI) * (1 - p) : easeOutBack(localT / 0.35);
+  ctx.translate(cx, py + plaqueH / 2);
+  ctx.scale(1, Math.max(0.15, scaleY));
+  ctx.fillStyle = "#FEF3C7";
+  ctx.font = skiaFont(86, 400);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isRtlText(displayText) ? "rtl" : "ltr";
+  ctx.fillText(displayText, 0, 4);
+  ctx.restore();
+
+  if (era) {
+    drawKicker(ctx, era, cx, py - 24, c.brand);
+  }
+  if (subtitle) {
+    drawWrappedBlock(ctx, subtitle, cx, py + plaqueH + 26, box.w - 80, 36, c.fontFamily, palette.ink, 1.2);
+  }
+};
+
+/** Pack A3: Location Pin & Coordinate Ticker */
+const mapPin: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, durationSec } = c;
+  const target = resolveAnchorPoint(brand, c.anchor, 0.52, 0.44);
+  const hasRoute = typeof props.fromX === "number" || typeof props.fromY === "number";
+  const fromPt = hasRoute
+    ? resolveAnchorPoint(
+        brand,
+        {
+          x: typeof props.fromX === "number" ? props.fromX : 0.22,
+          y: typeof props.fromY === "number" ? props.fromY : 0.62,
+        },
+        0.22,
+        0.62
+      )
+    : null;
+
+  // Optional animated dotted route arc.
+  if (fromPt) {
+    const routeP = easeOutCubic(localT / Math.min(0.9, Math.max(0.35, durationSec * 0.4)));
+    const midX = (fromPt.x + target.x) / 2;
+    const midY = Math.min(fromPt.y, target.y) - 110;
+    const steps = 28;
+    const maxStep = Math.max(1, Math.floor(steps * routeP));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(fromPt.x, fromPt.y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = palette.accent2;
+    ctx.fill();
+
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 4.5;
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      const x = (1 - u) * (1 - u) * fromPt.x + 2 * (1 - u) * u * midX + u * u * target.x;
+      const y = (1 - u) * (1 - u) * fromPt.y + 2 * (1 - u) * u * midY + u * u * target.y;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Expanding concentric radar ripples at target.
+  for (let rIdx = 0; rIdx < 2; rIdx++) {
+    const phase = (localT * 0.9 + rIdx * 0.5) % 1;
+    const rad = 14 + phase * 76;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = palette.accent;
+    ctx.globalAlpha = (1 - phase) * 0.75;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Dropping map pin with bounce.
+  const dropP = easeOutBack(localT / 0.42);
+  const dropOffsetY = (1 - dropP) * -120;
+  const pinTipY = target.y + dropOffsetY;
+
+  ctx.save();
+  // Ground shadow
+  ctx.beginPath();
+  ctx.ellipse(target.x, target.y + 4, 24 * dropP, 8 * dropP, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+  ctx.fill();
+
+  // Teardrop pin silhouette
+  ctx.translate(target.x, pinTipY);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(-36, -34, -44, -68, -44, -84);
+  ctx.arc(0, -84, 44, Math.PI, 0, false);
+  ctx.bezierCurveTo(44, -68, 36, -34, 0, 0);
+  ctx.closePath();
+  ctx.fillStyle = palette.accent;
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 16;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#FFFFFF";
+  ctx.stroke();
+
+  // Inner icon or circle
+  const iconName = str(props.icon, "");
+  if (iconName) {
+    drawLucideIcon(ctx, iconName, 0, -84, 34, "#FFFFFF", 2.4);
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, -84, 16, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Place label & coordinate ticker pill
+  const label = str(props.label ?? props.title, "Wadi Al-Hitan");
+  const coords = str(props.coords ?? props.subtitle, "29.26° N, 30.04° E");
+  const pillP = easeOutCubic((localT - 0.18) / 0.35);
+  if (pillP > 0) {
+    const pillW = Math.min(brand.width - 140, Math.max(360, label.length * 24 + 90));
+    const pillH = coords ? 112 : 68;
+    const px = Math.max(60, Math.min(brand.width - pillW - 60, target.x - pillW / 2));
+    const py = Math.min(brand.height * 0.72 - pillH, target.y + 30);
+
+    ctx.save();
+    ctx.globalAlpha = pillP;
+    fillRoundedRect(ctx, px, py, pillW, pillH, 18, "rgba(10, 14, 24, 0.86)", palette.accent, 2.5);
+    drawWrappedBlock(ctx, label, px + pillW / 2, py + 14, pillW - 40, 38, c.fontFamily, "#FFFFFF", 1.15);
+    if (coords) {
+      ctx.fillStyle = palette.accent;
+      ctx.font = skiaFont(24, 400);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.direction = "ltr";
+      ctx.fillText(coords, px + pillW / 2, py + 68);
+    }
+    ctx.restore();
+  }
+};
+
+/** Pack A4: Document / Highlighter Sweep Card */
+const highlighterCard: SnippetRenderer = (c) => {
+  const { ctx, props, palette, localT } = c;
+  const box = drawStageCard(c, 420);
+  const kicker = str(props.kicker, "ARCHIVE EXCERPT");
+  const text = str(props.text ?? props.quote ?? props.title, "Hidden beneath the desert sands lies an ancient ocean.");
+  const highlight = str(props.highlight ?? props.keyPhrase, "");
+  const source = str(props.source ?? props.subtitle, "");
+  const rtl = isRtlText(text);
+
+  const cardH = 330;
+  const cy = box.y + (box.h - cardH) / 2;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 10;
+  fillRoundedRect(ctx, box.x, cy, box.w, cardH, 24, "rgba(245, 236, 218, 0.94)", palette.accent, 3);
+  ctx.shadowBlur = 0;
+
+  // Vertical editorial accent rule (right side for RTL, left side for LTR).
+  const barX = rtl ? box.x + box.w - 28 : box.x + 18;
+  fillRoundedRect(ctx, barX, cy + 28, 10, cardH - 56, 5, palette.accent);
+
+  if (kicker) {
+    drawKicker(ctx, kicker, box.x + box.w / 2, cy + 44, c.brand);
+  }
+
+  // Animated glowing highlighter sweep band behind the key line.
+  const sweepP = easeOutCubic((localT - 0.25) / 0.75);
+  if (sweepP > 0) {
+    const bandW = (box.w - 130) * sweepP;
+    const bandY = highlight ? cy + 158 : cy + 128;
+    const bandX = rtl ? box.x + box.w - 65 - bandW : box.x + 65;
+    ctx.save();
+    ctx.fillStyle = `${palette.accent}52`;
+    drawRoundedRect(ctx, bandX, bandY, bandW, 56, 10);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Excerpt text
+  drawWrappedBlock(ctx, text, box.x + box.w / 2, cy + 84, box.w - 130, 40, c.fontFamily, "#1F1812", 1.32);
+
+  if (highlight) {
+    drawWrappedBlock(ctx, highlight, box.x + box.w / 2, cy + 162, box.w - 140, 42, c.fontFamily, "#111827", 1.2);
+  }
+
+  if (source) {
+    ctx.fillStyle = "#6B5B45";
+    ctx.font = skiaFont(24, 400);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.direction = isRtlText(source) ? "rtl" : "ltr";
+    ctx.fillText(`— ${source}`, box.x + box.w / 2, cy + cardH - 22);
+  }
+  ctx.restore();
+};
+
+/** Pack A5: Visual Scale / Size Comparison Bar */
+const scaleCompare: SnippetRenderer = (c) => {
+  const { ctx, props, palette, localT } = c;
+  const box = drawStageCard(c, 500);
+  const title = str(props.title, "Scale Comparison");
+  const leftLabel = str(props.leftLabel ?? props.beforeLabel, "Basilosaurus");
+  const rightLabel = str(props.rightLabel ?? props.afterLabel, "Human");
+  const leftVal = Math.max(0.01, Number(props.leftValue ?? 18));
+  const rightVal = Math.max(0.01, Number(props.rightValue ?? 1.75));
+  const unit = str(props.unit, "m");
+  const leftIcon = str(props.leftIcon, "ruler");
+  const rightIcon = str(props.rightIcon, "footprints");
+
+  drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 18, box.w - 60, 44, c.fontFamily, palette.ink, 1.2);
+
+  const maxV = Math.max(leftVal, rightVal);
+  const grow = easeOutExpo(localT / 0.85);
+  const trackX = box.x + 48;
+  const trackW = box.w - 96;
+
+  const rows = [
+    { label: leftLabel, val: leftVal, icon: leftIcon, color: palette.accent, y: box.y + 120 },
+    { label: rightLabel, val: rightVal, icon: rightIcon, color: palette.accent2, y: box.y + 250 },
+  ];
+
+  rows.forEach((row) => {
+    const frac = Math.max(0.08, row.val / maxV) * grow;
+    const barW = Math.max(44, trackW * frac);
+
+    ctx.save();
+    // Row header: label + animated value
+    ctx.fillStyle = palette.ink;
+    ctx.font = skiaFont(30, 400);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.direction = isRtlText(row.label) ? "rtl" : "ltr";
+    ctx.fillText(row.label, trackX + 44, row.y - 10);
+
+    drawLucideIcon(ctx, row.icon, trackX + 16, row.y - 24, 28, row.color, 2.2);
+
+    ctx.fillStyle = row.color;
+    ctx.font = skiaFont(34, 400);
+    ctx.textAlign = "right";
+    ctx.direction = "ltr";
+    const shownVal = (row.val * grow).toFixed(row.val % 1 === 0 ? 0 : 1);
+    ctx.fillText(`${shownVal}${unit}`, trackX + trackW, row.y - 10);
+
+    // Track + animated bar
+    fillRoundedRect(ctx, trackX, row.y, trackW, 44, 14, "rgba(255,255,255,0.12)");
+    fillRoundedRect(ctx, trackX, row.y, barW, 44, 14, row.color);
+    ctx.restore();
+  });
+
+  // Graduated architectural ruler along bottom
+  const rulerY = box.y + 350;
+  ctx.save();
+  ctx.strokeStyle = `${palette.ink}88`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(trackX, rulerY);
+  ctx.lineTo(trackX + trackW, rulerY);
+  ctx.stroke();
+
+  const ticks = 20;
+  for (let i = 0; i <= ticks; i++) {
+    const tx = trackX + (trackW * i) / ticks;
+    const major = i % 5 === 0;
+    ctx.beginPath();
+    ctx.moveTo(tx, rulerY);
+    ctx.lineTo(tx, rulerY + (major ? 22 : 11));
+    ctx.stroke();
+  }
+
+  // Ratio multiplier callout badge
+  const ratio = Math.max(leftVal, rightVal) / Math.min(leftVal, rightVal);
+  const badgeP = easeOutBack((localT - 0.35) / 0.4);
+  if (badgeP > 0) {
+    const bw = 240;
+    const bh = 58;
+    const bx = box.x + (box.w - bw) / 2;
+    const by = rulerY + 38;
+    ctx.translate(bx + bw / 2, by + bh / 2);
+    ctx.scale(badgeP, badgeP);
+    fillRoundedRect(ctx, -bw / 2, -bh / 2, bw, bh, 29, palette.accent);
+    ctx.fillStyle = "#090D16";
+    ctx.font = skiaFont(34, 400);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText(`${ratio.toFixed(1)}×`, 0, 2);
+  }
+  ctx.restore();
+};
+
+/** Pack B1: Before/After & Split Frame */
+const splitFrame: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, durationSec, mediaImages } = c;
+  const box =
+    c.placement === "fullscreen"
+      ? { x: 0, y: 0, w: brand.width, h: brand.height }
+      : drawStageCard(c, 720);
+
+  const beforeKey = str(props.beforeImage);
+  const afterKey = str(props.afterImage);
+  const beforeImg = beforeKey ? mediaImages?.get(beforeKey) : undefined;
+  const afterImg = afterKey ? mediaImages?.get(afterKey) : undefined;
+  const beforeLabel = str(props.beforeLabel, "BEFORE");
+  const afterLabel = str(props.afterLabel, "AFTER");
+  const orientation = str(props.orientation, "vertical");
+
+  const fixedSplit = typeof props.splitPos === "number" ? clamp01(props.splitPos) : null;
+  const sweep =
+    fixedSplit ??
+    (0.5 + 0.24 * Math.sin((localT / Math.max(1.5, durationSec)) * Math.PI * 2 - Math.PI / 4));
+  const splitX = box.x + box.w * sweep;
+  const slant = orientation === "diagonal" ? 90 : 0;
+
+  const drawFallbackHalf = (side: "before" | "after"): void => {
+    const g = ctx.createLinearGradient(box.x, box.y, box.x + box.w, box.y + box.h);
+    if (side === "before") {
+      g.addColorStop(0, "#2C1D11");
+      g.addColorStop(1, "#5C3D23");
+    } else {
+      g.addColorStop(0, "#0F172A");
+      g.addColorStop(1, "#1E3A5F");
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+    drawLucideIcon(
+      ctx,
+      side === "before" ? "history" : "sparkles",
+      side === "before" ? box.x + box.w * 0.25 : box.x + box.w * 0.75,
+      box.y + box.h * 0.5,
+      110,
+      side === "before" ? "#FDE68A" : "#38BDF8",
+      2
+    );
+  };
+
+  ctx.save();
+  if (c.placement !== "fullscreen") {
+    drawRoundedRect(ctx, box.x, box.y, box.w, box.h, 28);
+    ctx.clip();
+  }
+
+  // Left / Before region
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(box.x, box.y);
+  ctx.lineTo(splitX + slant, box.y);
+  ctx.lineTo(splitX - slant, box.y + box.h);
+  ctx.lineTo(box.x, box.y + box.h);
+  ctx.closePath();
+  ctx.clip();
+  if (beforeImg) drawImageCover(ctx, beforeImg, box.x, box.y, box.w, box.h);
+  else drawFallbackHalf("before");
+  ctx.restore();
+
+  // Right / After region
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(splitX + slant, box.y);
+  ctx.lineTo(box.x + box.w, box.y);
+  ctx.lineTo(box.x + box.w, box.y + box.h);
+  ctx.lineTo(splitX - slant, box.y + box.h);
+  ctx.closePath();
+  ctx.clip();
+  if (afterImg) drawImageCover(ctx, afterImg, box.x, box.y, box.w, box.h);
+  else drawFallbackHalf("after");
+  ctx.restore();
+
+  // Glowing divider line + drag handle
+  ctx.strokeStyle = "#FFFFFF";
+  ctx.lineWidth = 5;
+  ctx.shadowColor = palette.accent;
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.moveTo(splitX + slant, box.y);
+  ctx.lineTo(splitX - slant, box.y + box.h);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const handleY = box.y + box.h / 2;
+  ctx.beginPath();
+  ctx.arc(splitX, handleY, 34, 0, Math.PI * 2);
+  ctx.fillStyle = palette.accent;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#FFFFFF";
+  ctx.stroke();
+
+  // Left/right chevrons inside handle
+  ctx.strokeStyle = "#090D16";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(splitX - 8, handleY - 10);
+  ctx.lineTo(splitX - 18, handleY);
+  ctx.lineTo(splitX - 8, handleY + 10);
+  ctx.moveTo(splitX + 8, handleY - 10);
+  ctx.lineTo(splitX + 18, handleY);
+  ctx.lineTo(splitX + 8, handleY + 10);
+  ctx.stroke();
+
+  // Corner labels
+  const badgeY = box.y + 28;
+  fillRoundedRect(ctx, box.x + 24, badgeY, 180, 48, 24, "rgba(10, 14, 24, 0.78)", palette.accent, 2);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = skiaFont(26, 400);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isRtlText(beforeLabel) ? "rtl" : "ltr";
+  ctx.fillText(beforeLabel, box.x + 114, badgeY + 25);
+
+  fillRoundedRect(ctx, box.x + box.w - 204, badgeY, 180, 48, 24, "rgba(10, 14, 24, 0.78)", palette.accent2, 2);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.direction = isRtlText(afterLabel) ? "rtl" : "ltr";
+  ctx.fillText(afterLabel, box.x + box.w - 114, badgeY + 25);
+
+  ctx.restore();
+};
+
+/** Pack B2: Floating PiP / Polaroid Inset Card */
+const pipCard: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, mediaImages } = c;
+  const imgKey = str(props.image);
+  const img = imgKey ? mediaImages?.get(imgKey) : undefined;
+  const caption = str(props.caption ?? props.title, "");
+  const kicker = str(props.kicker, "");
+  const tiltDeg = Number.isFinite(Number(props.tiltDeg)) ? Number(props.tiltDeg) : -3.5;
+
+  const cardW = Math.max(280, Math.min(720, Number(props.width) || 480));
+  const cardH = Math.max(300, Math.min(760, Number(props.height) || 540));
+  const anchor = resolveAnchorPoint(brand, c.anchor, 0.5, 0.46);
+  const pop = easeOutBack(localT / 0.45);
+
+  ctx.save();
+  ctx.translate(anchor.x, anchor.y);
+  ctx.rotate((tiltDeg * Math.PI) / 180);
+  ctx.scale(0.4 + 0.6 * pop, 0.4 + 0.6 * pop);
+
+  // Polaroid outer frame with drop shadow
+  ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+  ctx.shadowBlur = 32;
+  ctx.shadowOffsetY = 16;
+  fillRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 22, "#F8F4EC", palette.accent, 3);
+  ctx.shadowBlur = 0;
+
+  // Inner media aperture
+  const pad = 20;
+  const captionReserve = caption ? 92 : 24;
+  const mediaW = cardW - pad * 2;
+  const mediaH = cardH - pad - captionReserve;
+  const mx = -cardW / 2 + pad;
+  const my = -cardH / 2 + pad;
+
+  ctx.save();
+  drawRoundedRect(ctx, mx, my, mediaW, mediaH, 12);
+  ctx.clip();
+  if (img) {
+    drawImageCover(ctx, img, mx, my, mediaW, mediaH);
+  } else {
+    const g = ctx.createLinearGradient(mx, my, mx + mediaW, my + mediaH);
+    g.addColorStop(0, "#1E293B");
+    g.addColorStop(1, "#0F172A");
+    ctx.fillStyle = g;
+    ctx.fillRect(mx, my, mediaW, mediaH);
+    drawLucideIcon(ctx, str(props.icon, "camera"), mx + mediaW / 2, my + mediaH / 2, 88, palette.accent, 2);
+  }
+  ctx.restore();
+
+  if (kicker) {
+    fillRoundedRect(ctx, mx + 14, my + 14, Math.min(mediaW - 28, 200), 40, 20, "rgba(10,14,24,0.82)", palette.accent, 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = skiaFont(22, 400);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(kicker) ? "rtl" : "ltr";
+    ctx.fillText(kicker, mx + 14 + Math.min(mediaW - 28, 200) / 2, my + 35);
+  }
+
+  if (caption) {
+    drawWrappedBlock(ctx, caption, 0, my + mediaH + 18, mediaW - 12, 32, c.fontFamily, "#1F1812", 1.15);
+  }
+  ctx.restore();
+};
+
+/** Pack B3: Transparent Sticker / Prop Pop */
+const stickerPop: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, mediaImages } = c;
+  const imgKey = str(props.stickerImage ?? props.image);
+  const img = imgKey ? mediaImages?.get(imgKey) : undefined;
+  const iconName = str(props.icon, "sparkles");
+  const label = str(props.label ?? props.title, "");
+  const size = Math.max(120, Math.min(460, Number(props.size) || 240));
+  const baseTilt = Number.isFinite(Number(props.tiltDeg)) ? Number(props.tiltDeg) : -6;
+  const anchor = resolveAnchorPoint(brand, c.anchor, 0.72, 0.36);
+
+  const pop = easeOutBack(localT / 0.38);
+  const wiggle = Math.sin(localT * 5.0) * 3.2;
+  const sx = pop * (1 + 0.04 * Math.sin(localT * 6));
+  const sy = pop * (1 - 0.04 * Math.sin(localT * 6));
+
+  ctx.save();
+  ctx.translate(anchor.x, anchor.y);
+  ctx.rotate(((baseTilt + wiggle) * Math.PI) / 180);
+  ctx.scale(Math.max(0.05, sx), Math.max(0.05, sy));
+  ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 10;
+
+  if (img) {
+    const aspect = img.width / Math.max(1, img.height);
+    const dw = aspect >= 1 ? size : size * aspect;
+    const dh = aspect >= 1 ? size / aspect : size;
+    ctx.drawImage(img as any, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    // Die-cut vector sticker badge (thick white sticker outline + accent core + Lucide icon)
+    const r = size * 0.44;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 12, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = palette.accent;
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    drawLucideIcon(ctx, iconName, 0, label ? -18 : 0, r * 0.95, "#090D16", 2.4);
+    if (label) {
+      ctx.fillStyle = "#090D16";
+      ctx.font = skiaFont(28, 400);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = isRtlText(label) ? "rtl" : "ltr";
+      ctx.fillText(label, 0, r * 0.48);
+    }
+  }
+  ctx.restore();
+};
+
+/** Pack C1: Diegetic Chat Thread */
+const chatThread: SnippetRenderer = (c) => {
+  const { ctx, props, palette, localT } = c;
+  type Msg = { sender?: string; text: string; side?: "left" | "right" };
+  let msgs: Msg[] = [];
+  if (Array.isArray(props.messages)) {
+    msgs = props.messages
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+      .map((m, i): Msg => ({
+        sender: str(m.sender, ""),
+        text: str(m.text, ""),
+        side: m.side === "left" || m.side === "right" ? m.side : i % 2 === 0 ? "left" : "right",
+      }))
+      .filter((m) => Boolean(m.text));
+  }
+  if (msgs.length === 0) {
+    const items = strings(props.items);
+    const fallback = items.length > 0 ? items : ["Wait, was the desert really an ocean?", "Yes — 40 million years ago, whales swam here."];
+    msgs = fallback.slice(0, 4).map((t, i) => ({
+      sender: i % 2 === 0 ? "Question" : "Fact",
+      text: t,
+      side: i % 2 === 0 ? "left" : "right",
+    }));
+  }
+
+  const box = drawStageCard(c, 160 + msgs.length * 148);
+  const title = str(props.title, "");
+  if (title) {
+    drawKicker(ctx, title, box.x + box.w / 2, box.y + 24, c.brand);
+  }
+
+  let curY = box.y + (title ? 68 : 24);
+  const maxBubbleW = Math.round(box.w * 0.78);
+
+  msgs.slice(0, 4).forEach((m, i) => {
+    const p = easeOutBack((localT - i * 0.42) / 0.36);
+    if (p <= 0) return;
+
+    const isRight = m.side === "right";
+    const bx = isRight ? box.x + box.w - maxBubbleW - 16 : box.x + 16;
+    const bh = 112;
+
+    ctx.save();
+    ctx.globalAlpha = clamp01(p);
+    ctx.translate(bx + maxBubbleW / 2, curY + bh / 2);
+    ctx.scale(0.82 + 0.18 * p, 0.82 + 0.18 * p);
+
+    const fill = isRight ? palette.accent : "rgba(15, 23, 42, 0.88)";
+    const stroke = isRight ? "#FFFFFF44" : `${palette.accent}88`;
+    const textColor = isRight ? "#090D16" : "#F8FAFC";
+    fillRoundedRect(ctx, -maxBubbleW / 2, -bh / 2, maxBubbleW, bh, 24, fill, stroke, 2.5);
+
+    if (m.sender) {
+      ctx.fillStyle = isRight ? "rgba(9,13,22,0.72)" : palette.accent;
+      ctx.font = skiaFont(22, 400);
+      ctx.textAlign = isRtlText(m.sender) ? "right" : "left";
+      ctx.textBaseline = "top";
+      ctx.direction = isRtlText(m.sender) ? "rtl" : "ltr";
+      ctx.fillText(m.sender, isRtlText(m.sender) ? maxBubbleW / 2 - 24 : -maxBubbleW / 2 + 24, -bh / 2 + 12);
+    }
+
+    drawWrappedBlock(ctx, m.text, 0, m.sender ? -14 : -24, maxBubbleW - 48, 32, c.fontFamily, textColor, 1.18);
+    ctx.restore();
+
+    curY += bh + 28;
+  });
+};
+
+/** Pack C2: Verdict Rubber Stamp */
+const verdictStamp: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT } = c;
+  const verdict = str(props.verdict ?? props.title, "FACT");
+  const subtitle = str(props.subtitle, "");
+  const variant = str(props.variant, "fact").toLowerCase();
+  const tiltDeg = Number.isFinite(Number(props.tiltDeg)) ? Number(props.tiltDeg) : -10;
+  const anchor = resolveAnchorPoint(brand, c.anchor, 0.5, 0.45);
+
+  const color =
+    variant === "myth" || variant === "busted"
+      ? "#EF4444"
+      : variant === "warning"
+        ? "#F59E0B"
+        : variant === "fact"
+          ? "#10B981"
+          : palette.accent;
+
+  // Fast slam-down from scale 2.6 -> 1.0 in 0.22s with micro-vibration settle.
+  const slamT = clamp01(localT / 0.22);
+  const scale = slamT < 1 ? 2.6 - 1.65 * easeOutCubic(slamT) : 1 + Math.sin((localT - 0.22) * 45) * 0.03 * Math.exp(-(localT - 0.22) * 10);
+  const shakeX = slamT >= 1 ? Math.sin((localT - 0.22) * 65) * 6 * Math.exp(-(localT - 0.22) * 14) : 0;
+
+  const stampW = Math.min(brand.width - 140, Math.max(400, verdict.length * 56 + 140));
+  const stampH = 166;
+
+  ctx.save();
+  ctx.translate(anchor.x + shakeX, anchor.y);
+  ctx.rotate((tiltDeg * Math.PI) / 180);
+  ctx.scale(scale, scale);
+
+  // Subtle dark backing so stamp pops on bright parchment plates
+  fillRoundedRect(ctx, -stampW / 2, -stampH / 2, stampW, stampH, 18, "rgba(9, 13, 22, 0.52)");
+
+  // Outer & inner distressed double stamp border
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 9;
+  drawRoundedRect(ctx, -stampW / 2, -stampH / 2, stampW, stampH, 18);
+  ctx.stroke();
+
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, -stampW / 2 + 12, -stampH / 2 + 12, stampW - 24, stampH - 24, 10);
+  ctx.stroke();
+
+  // Deterministic ink speckle dots around stamp edge
+  const rand = alea(`stamp-${verdict}`);
+  ctx.fillStyle = color;
+  for (let i = 0; i < 24; i++) {
+    const sx = (rand() - 0.5) * (stampW + 24);
+    const sy = (rand() - 0.5) * (stampH + 24);
+    if (Math.abs(sx) < stampW / 2 - 14 && Math.abs(sy) < stampH / 2 - 14) continue;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.5 + rand() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = color;
+  ctx.font = skiaFont(86, 400);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isRtlText(verdict) ? "rtl" : "ltr";
+  ctx.fillText(verdict, 0, 4);
+  ctx.restore();
+
+  if (subtitle && localT > 0.2) {
+    drawWrappedBlock(ctx, subtitle, anchor.x, anchor.y + stampH / 2 + 44, brand.width - 180, 36, c.fontFamily, palette.ink, 1.2);
+  }
+};
+
+/** Pack C3: Breaking / Fact-Check Alert Toast */
+const alertToast: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT, durationSec } = c;
+  const kicker = str(props.kicker, "FACT CHECK");
+  const title = str(props.title, "Key Discovery");
+  const subtitle = str(props.subtitle, "");
+  const variant = str(props.variant, "breaking").toLowerCase();
+  const iconName = str(props.icon, variant === "fact" ? "check" : variant === "info" ? "info" : "alert");
+  const rtl = isRtlText(title) || isRtlText(kicker);
+
+  const accent =
+    variant === "breaking" ? "#EF4444" : variant === "fact" ? "#10B981" : palette.accent;
+
+  const toastW = Math.min(brand.width - 120, 860);
+  const toastH = subtitle ? 132 : 98;
+  const tx = (brand.width - toastW) / 2;
+  const targetY = 148;
+  const slideP = easeOutBack(localT / 0.4);
+  const ty = -toastH + (targetY + toastH) * slideP;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 10;
+  fillRoundedRect(ctx, tx, ty, toastW, toastH, 22, "rgba(10, 14, 24, 0.9)", `${accent}CC`, 2.5);
+  ctx.shadowBlur = 0;
+
+  // Accent side bar (right for RTL, left for LTR)
+  const barX = rtl ? tx + toastW - 14 : tx + 4;
+  fillRoundedRect(ctx, barX, ty + 14, 10, toastH - 28, 5, accent);
+
+  // Icon + pulsing live dot
+  const iconCx = rtl ? tx + toastW - 58 : tx + 58;
+  const iconCy = ty + toastH / 2;
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, 28, 0, Math.PI * 2);
+  ctx.fillStyle = `${accent}2E`;
+  ctx.fill();
+  drawLucideIcon(ctx, iconName, iconCx, iconCy, 32, accent, 2.3);
+
+  const pulseAlpha = 0.45 + 0.55 * Math.abs(Math.sin(localT * 5));
+  ctx.beginPath();
+  ctx.arc(iconCx + (rtl ? -24 : 24), iconCy - 20, 6, 0, Math.PI * 2);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = pulseAlpha;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Text block
+  const textAlign = rtl ? "right" : "left";
+  const textX = rtl ? tx + toastW - 104 : tx + 104;
+  ctx.textAlign = textAlign;
+  ctx.textBaseline = "top";
+  ctx.direction = rtl ? "rtl" : "ltr";
+
+  ctx.fillStyle = accent;
+  ctx.font = skiaFont(22, 400);
+  ctx.fillText(kicker, textX, ty + 16);
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = skiaFont(34, 400);
+  ctx.fillText(title, textX, ty + 46);
+
+  if (subtitle) {
+    ctx.fillStyle = "#CBD5E1";
+    ctx.font = skiaFont(24, 400);
+    ctx.fillText(subtitle, textX, ty + 88);
+  }
+
+  // Live progress hairline along bottom
+  const prog = clamp01(localT / Math.max(0.2, durationSec));
+  fillRoundedRect(ctx, tx + 20, ty + toastH - 6, (toastW - 40) * prog, 4, 2, accent);
+  ctx.restore();
+};
+
+/** Pack C4: Curved Pointer Callout anchored to (anchorX, anchorY) */
+const pointerCallout: SnippetRenderer = (c) => {
+  const { ctx, brand, props, palette, localT } = c;
+  const target = resolveAnchorPoint(brand, c.anchor, 0.5, 0.5);
+  const label = str(props.label ?? props.title, "Look closer here");
+  const subtitle = str(props.subtitle, "");
+  const sidePref = str(props.side, "auto").toLowerCase();
+  const useRough = props.rough !== false;
+
+  // Pick a label offset that stays inside the safe margins and points cleanly to target.
+  const placeLeft = sidePref === "left" || (sidePref === "auto" && target.x > brand.width * 0.54);
+  const placeTop = sidePref === "top";
+  const lx = placeTop
+    ? Math.max(220, Math.min(brand.width - 220, target.x))
+    : placeLeft
+      ? Math.max(230, target.x - 250)
+      : Math.min(brand.width - 230, target.x + 250);
+  const ly = placeTop
+    ? Math.max(220, target.y - 220)
+    : Math.max(220, target.y - 170);
+
+  const drawP = easeOutCubic(localT / 0.45);
+  const pulse = 1 + 0.18 * Math.sin(localT * 5);
+
+  // Pulsing target dot at subject anchor
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(target.x, target.y, 18 * pulse, 0, Math.PI * 2);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(target.x, target.y, 8, 0, Math.PI * 2);
+  ctx.fillStyle = palette.accent;
+  ctx.fill();
+
+  // Curved pointer arrow from label toward subject
+  const sx = lx;
+  const sy = ly + 42;
+  const ex = target.x + (sx < target.x ? -20 : 20);
+  const ey = target.y - 18;
+  const ctrlX = (sx + ex) / 2 + (sx < ex ? 40 : -40);
+  const ctrlY = Math.min(sy, ey) - 24;
+
+  const steps = 22;
+  const endStep = Math.max(1, Math.floor(steps * drawP));
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i <= endStep; i++) {
+    const u = i / steps;
+    const x = (1 - u) * (1 - u) * sx + 2 * (1 - u) * u * ctrlX + u * u * ex;
+    const y = (1 - u) * (1 - u) * sy + 2 * (1 - u) * u * ctrlY + u * u * ey;
+    pts.push([x, y]);
+  }
+
+  if (pts.length >= 2) {
+    if (useRough) {
+      const gen = (rough as unknown as { generator: () => any }).generator();
+      const drawable = gen.linearPath(pts, { stroke: palette.accent, strokeWidth: 5, roughness: 1.2, seed: 7 });
+      for (const op of gen.toPaths(drawable)) {
+        ctx.strokeStyle = op.stroke || palette.accent;
+        ctx.lineWidth = op.strokeWidth || 5;
+        ctx.lineCap = "round";
+        ctx.stroke(new Path2D(op.d));
+      }
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+
+    // Arrowhead at the final point
+    const [x2, y2] = pts[pts.length - 1];
+    const [x1, y1] = pts[pts.length - 2];
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = 20;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(ang - 0.45), y2 - headLen * Math.sin(ang - 0.45));
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(ang + 0.45), y2 - headLen * Math.sin(ang + 0.45));
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }
+
+  // Callout pill at (lx, ly)
+  const pillW = Math.min(460, Math.max(260, label.length * 22 + 72));
+  const pillH = subtitle ? 104 : 68;
+  const pop = easeOutBack(localT / 0.35);
+  ctx.translate(lx, ly);
+  ctx.scale(pop, pop);
+  fillRoundedRect(ctx, -pillW / 2, -pillH / 2, pillW, pillH, 18, "rgba(10, 14, 24, 0.88)", palette.accent, 2.5);
+  drawWrappedBlock(ctx, label, 0, subtitle ? -34 : -18, pillW - 36, 32, c.fontFamily, "#FFFFFF", 1.15);
+  if (subtitle) {
+    drawWrappedBlock(ctx, subtitle, 0, 10, pillW - 36, 24, c.fontFamily, palette.accent, 1.15);
+  }
+  ctx.restore();
+};
+
+export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-grid-pulse": backgroundGrid,
   "rve-bokeh-circles": bokehBackground,
   "core-donut-chart": donutChart,
@@ -1130,6 +2181,21 @@ const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "skia-matrix-quadrant": matrixQuadrant,
   "skia-wave-ribbon": waveRibbon,
   "skia-pyramid-tiers": pyramidTiers,
+  // Pack A: Editorial & Documentary Overlays
+  "skia-spotlight-loupe": spotlightLoupe,
+  "skia-date-stamp": dateStamp,
+  "skia-map-pin": mapPin,
+  "skia-highlighter-card": highlighterCard,
+  "skia-scale-compare": scaleCompare,
+  // Pack B: Multi-Visual & PiP Compositing
+  "skia-split-frame": splitFrame,
+  "skia-pip-card": pipCard,
+  "skia-sticker-pop": stickerPop,
+  // Pack C: Diegetic UI & Viral Hook Elements
+  "skia-chat-thread": chatThread,
+  "skia-verdict-stamp": verdictStamp,
+  "skia-alert-toast": alertToast,
+  "skia-pointer-callout": pointerCallout,
 };
 
 export function resolveSnippetRenderer(snippetId: string): SnippetRenderer {

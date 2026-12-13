@@ -162,5 +162,16 @@ async function buildImageMap(
       map.set(b.asset, img);
     }
   }
+  for (const s of plan.snippets) {
+    const sp = s.props ?? {};
+    for (const key of ["image", "beforeImage", "afterImage", "stickerImage"]) {
+      const val = sp[key];
+      if (typeof val !== "string" || !val.trim() || map.has(val)) continue;
+      const p = resolveAssetFile(val, rootDir, ["brolls", "work", "work/overlays", "assets"]);
+      if (p && /\.(png|jpe?g|webp)$/i.test(p)) {
+        map.set(val, await loadImage(p));
+      }
+    }
+  }
   return map;
 }

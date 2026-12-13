@@ -49,8 +49,68 @@ SKIA_SNIPPETS: List[Dict[str, Any]] = [
     {"id": "skia-starfield-particles", "title": "Starfield Particles (Simplex)", "category": "backgrounds", "library": "skia", "description": "Deterministic Simplex-noise deep-space starfield & optional headline.", "modifiable_props": ["title", "count", "palette", "accent"]},
     {"id": "skia-venn-diagram", "title": "Venn Diagram", "category": "diagrams", "library": "skia", "description": "2- or 3-circle overlapping Venn diagram with highlighted intersection insight.", "modifiable_props": ["title", "items", "center", "palette", "accent", "accent2", "bgColor"]},
     {"id": "skia-wave-ribbon", "title": "Wave Ribbon Backdrop (D3)", "category": "backgrounds", "library": "skia", "description": "Multi-layered smooth D3 Catmull-Rom animated wave/aurora backdrop.", "modifiable_props": ["title", "palette", "accent", "accent2"]},
+    # Pack A: Editorial & Documentary Overlays
+    {"id": "skia-spotlight-loupe", "title": "Spotlight / Magnifier Loupe", "category": "editorial", "library": "skia", "description": "Dims the plate except an animated glowing circular/rounded spotlight focused on normalized (anchorX, anchorY) with optional drift.", "modifiable_props": ["kicker", "title", "anchorX", "anchorY", "fromX", "fromY", "radius", "dimOpacity", "shape", "palette", "accent"]},
+    {"id": "skia-date-stamp", "title": "Archival Date / Era Flip Counter", "category": "editorial", "library": "skia", "description": "Split-flap archival date badge or mechanical counter transitioning between eras (e.g. 40M BC -> TODAY).", "modifiable_props": ["era", "fromDate", "toDate", "date", "subtitle", "palette", "accent"]},
+    {"id": "skia-map-pin", "title": "Location Pin & Coordinate Ticker", "category": "editorial", "library": "skia", "description": "Dropping map pin with radar ripples, optional dotted route arc from (fromX, fromY) to (anchorX, anchorY), place label, and coordinate ticker.", "modifiable_props": ["label", "coords", "anchorX", "anchorY", "fromX", "fromY", "icon", "palette", "accent", "accent2"]},
+    {"id": "skia-highlighter-card", "title": "Document / Highlighter Sweep", "category": "editorial", "library": "skia", "description": "Archival excerpt card with an RTL/LTR direction-aware animated glowing highlighter sweep over the key phrase.", "modifiable_props": ["kicker", "text", "highlight", "source", "palette", "accent"]},
+    {"id": "skia-scale-compare", "title": "Visual Scale / Size Bar", "category": "editorial", "library": "skia", "description": "Animated graduated ruler and proportional size comparison bars with ratio multiplier badge (e.g. 10.3x).", "modifiable_props": ["title", "leftLabel", "leftValue", "rightLabel", "rightValue", "unit", "leftIcon", "rightIcon", "palette", "accent", "accent2"]},
+    # Pack B: Multi-Visual & PiP Compositing
+    {"id": "skia-split-frame", "title": "Before / After Split Frame", "category": "compositing", "library": "skia", "description": "Animated vertical or diagonal wipe divider with drag handle comparing beforeImage and afterImage plates simultaneously.", "modifiable_props": ["beforeImage", "afterImage", "beforeLabel", "afterLabel", "orientation", "splitPos", "palette", "accent", "accent2"]},
+    {"id": "skia-pip-card", "title": "Floating PiP / Polaroid Inset", "category": "compositing", "library": "skia", "description": "Framed secondary image inset popping in with spring physics, drop shadow, slight tilt, and caption at (anchorX, anchorY).", "modifiable_props": ["image", "kicker", "caption", "tiltDeg", "width", "height", "anchorX", "anchorY", "icon", "palette", "accent"]},
+    {"id": "skia-sticker-pop", "title": "Transparent Sticker / Prop Pop", "category": "compositing", "library": "skia", "description": "Transparent PNG/WebP prop or die-cut vector icon sticker popping in with squash-and-stretch bounce and wiggle at (anchorX, anchorY).", "modifiable_props": ["stickerImage", "image", "icon", "label", "size", "tiltDeg", "anchorX", "anchorY", "palette", "accent"]},
+    # Pack C: Diegetic UI & Viral Hook Elements
+    {"id": "skia-chat-thread", "title": "Diegetic Chat Thread", "category": "ui", "library": "skia", "description": "2-4 staggered animated chat message bubbles with spring pop-in, sender tags, and full RTL/LTR support.", "modifiable_props": ["title", "messages", "items", "palette", "accent"]},
+    {"id": "skia-verdict-stamp", "title": "Verdict Rubber Stamp", "category": "ui", "library": "skia", "description": "Dramatic rubber-stamp impact (FACT / MYTH / BUSTED / Arabic) slamming down with distressed double border and ink speckles.", "modifiable_props": ["verdict", "subtitle", "variant", "tiltDeg", "anchorX", "anchorY", "palette", "accent"]},
+    {"id": "skia-alert-toast", "title": "Breaking / Fact-Check Toast", "category": "ui", "library": "skia", "description": "Sleek top-safe-zone notification pill sliding down with pulsing live dot, icon, and live progress hairline.", "modifiable_props": ["kicker", "title", "subtitle", "variant", "icon", "palette", "accent"]},
+    {"id": "skia-pointer-callout", "title": "Curved Pointer Callout", "category": "ui", "library": "skia", "description": "Hand-drawn (Rough.js) or clean curved arrow + floating label anchored to normalized (anchorX, anchorY) on the plate.", "modifiable_props": ["label", "subtitle", "anchorX", "anchorY", "side", "rough", "palette", "accent"]},
     {"id": "stories-interactive-emoji-slider", "title": "Emoji Slider", "category": "interactive", "library": "stories", "description": "Interactive-style reaction slider card.", "modifiable_props": ["title", "emoji"]},
 ]
+
+# Intent-based storytelling tags so creative agents can pick elements by narrative beat
+# and safe zone instead of guessing snippet IDs.
+_INTENT_OVERRIDES: Dict[str, Dict[str, Any]] = {
+    "skia-spotlight-loupe": {"narrative_role": ["reveal", "proof"], "safe_zone": "anchored"},
+    "skia-date-stamp": {"narrative_role": ["time-jump", "hook"], "safe_zone": "center"},
+    "skia-map-pin": {"narrative_role": ["location", "proof"], "safe_zone": "anchored"},
+    "skia-highlighter-card": {"narrative_role": ["proof", "reveal"], "safe_zone": "center"},
+    "skia-scale-compare": {"narrative_role": ["compare", "proof"], "safe_zone": "center"},
+    "skia-split-frame": {"narrative_role": ["compare", "reveal"], "safe_zone": "fullscreen"},
+    "skia-pip-card": {"narrative_role": ["proof", "reveal"], "safe_zone": "anchored"},
+    "skia-sticker-pop": {"narrative_role": ["hook", "reveal"], "safe_zone": "anchored"},
+    "skia-chat-thread": {"narrative_role": ["hook", "compare"], "safe_zone": "center"},
+    "skia-verdict-stamp": {"narrative_role": ["reveal", "proof"], "safe_zone": "anchored"},
+    "skia-alert-toast": {"narrative_role": ["hook", "reveal"], "safe_zone": "top"},
+    "skia-pointer-callout": {"narrative_role": ["reveal", "proof"], "safe_zone": "anchored"},
+    "rve-comparison-chart": {"narrative_role": ["compare", "data"], "safe_zone": "center"},
+    "core-timeline-era": {"narrative_role": ["time-jump"], "safe_zone": "center"},
+    "rve-timeline-era": {"narrative_role": ["time-jump"], "safe_zone": "center"},
+    "rve-chapter-title": {"narrative_role": ["hook", "time-jump"], "safe_zone": "top"},
+    "rve-animated-text": {"narrative_role": ["hook"], "safe_zone": "center"},
+    "rve-end-card": {"narrative_role": ["cta"], "safe_zone": "center"},
+    "skia-qr-cta": {"narrative_role": ["cta"], "safe_zone": "center"},
+    "stories-interactive-emoji-slider": {"narrative_role": ["hook", "cta"], "safe_zone": "lower-third"},
+    "skia-rough-callout": {"narrative_role": ["proof", "reveal"], "safe_zone": "center"},
+    "core-quote-highlight": {"narrative_role": ["proof"], "safe_zone": "center"},
+    "rve-quote-card": {"narrative_role": ["proof"], "safe_zone": "center"},
+}
+
+_CATEGORY_DEFAULT_INTENT: Dict[str, Dict[str, Any]] = {
+    "charts": {"narrative_role": ["data", "compare"], "safe_zone": "center"},
+    "stats": {"narrative_role": ["data", "proof"], "safe_zone": "center"},
+    "diagrams": {"narrative_role": ["reveal", "proof"], "safe_zone": "center"},
+    "lists": {"narrative_role": ["proof"], "safe_zone": "center"},
+    "quotes": {"narrative_role": ["proof"], "safe_zone": "center"},
+    "timelines": {"narrative_role": ["time-jump"], "safe_zone": "center"},
+    "titles": {"narrative_role": ["hook"], "safe_zone": "top"},
+    "backgrounds": {"narrative_role": ["atmosphere"], "safe_zone": "fullscreen"},
+    "outros": {"narrative_role": ["cta"], "safe_zone": "center"},
+    "audio": {"narrative_role": ["atmosphere"], "safe_zone": "lower-third"},
+    "interactive": {"narrative_role": ["hook", "cta"], "safe_zone": "lower-third"},
+    "editorial": {"narrative_role": ["proof", "reveal"], "safe_zone": "center"},
+    "compositing": {"narrative_role": ["compare", "reveal"], "safe_zone": "anchored"},
+    "ui": {"narrative_role": ["hook", "reveal"], "safe_zone": "center"},
+}
 
 for _s in SKIA_SNIPPETS:
     _s["name"] = _s["title"]
@@ -60,6 +120,10 @@ for _s in SKIA_SNIPPETS:
     _s["native_resolution"] = "1080x1920"
     _s["preview_url"] = f"/reels/templates-assets/skia-{_s['id']}.png"
     _s["engine"] = "skia"
+    _intent = _INTENT_OVERRIDES.get(_s["id"]) or _CATEGORY_DEFAULT_INTENT.get(_s["category"], {"narrative_role": ["reveal"], "safe_zone": "center"})
+    _s["narrative_role"] = list(_intent["narrative_role"])
+    _s["safe_zone"] = _intent["safe_zone"]
+    _s["rtl_ready"] = True
 
 _BY_ID: Dict[str, Dict[str, Any]] = {s["id"]: s for s in SKIA_SNIPPETS}
 _BUILTIN_IDS: Set[str] = set(_BY_ID.keys())
@@ -83,6 +147,9 @@ def _normalize_entry(raw: Dict[str, Any]) -> Dict[str, Any]:
     s["preview_url"] = f"/reels/templates-assets/skia-{s['id']}.png"
     s["engine"] = "skia"
     s.setdefault("modifiable_props", ["title", "kicker", "commands", "palette", "accent", "accent2", "bgColor"])
+    s.setdefault("narrative_role", ["reveal"])
+    s.setdefault("safe_zone", "center")
+    s["rtl_ready"] = True
     return s
 
 
@@ -231,10 +298,13 @@ def list_custom_snippets() -> Dict[str, Any]:
 
 def engine_guidance() -> str:
     return (
-        "40 Skia-supported snippets are available (including the skia-canvas-draw declarative drawing engine, "
-        "mind maps, Venn diagrams, cycle loops, gauges, anatomy callouts, bar races, 2x2 matrices, pyramids, "
-        "D3 line-area & wave ribbons, roughjs callouts, lucide-static icon grids, simplex-noise starfields, and QR CTAs). "
-        "Call GET /reels/api/catalog/search to list them."
+        f"{len(SKIA_SNIPPETS)} Skia-supported snippets are available across editorial/documentary overlays "
+        "(skia-spotlight-loupe, skia-date-stamp, skia-map-pin, skia-highlighter-card, skia-scale-compare), "
+        "multi-visual compositing (skia-split-frame, skia-pip-card, skia-sticker-pop), "
+        "diegetic UI & hooks (skia-chat-thread, skia-verdict-stamp, skia-alert-toast, skia-pointer-callout), "
+        "data-viz, diagrams, and the skia-canvas-draw declarative drawing engine. "
+        "Every snippet includes narrative_role, safe_zone, and rtl_ready metadata. "
+        "Call GET /reels/api/catalog/search to filter by category or narrative_role."
     )
 
 
@@ -274,6 +344,10 @@ DRAWING_GUIDANCE: Dict[str, Any] = {
         "qrcode": "Use skia-qr-cta with props.url and props.title for scannable end cards.",
     },
     "custom_snippet_howto": "Use skia-canvas-draw directly in edit_plan.json for one-off visuals, or add a reusable renderer in viedit/src/skia/snippets.ts.",
+    "subject_anchoring": "Set anchorX (0..1) and anchorY (0..1) on snippets (clamped above the caption lift zone y <= 0.76) for skia-spotlight-loupe, skia-map-pin, skia-pointer-callout, skia-pip-card, skia-sticker-pop, and skia-verdict-stamp.",
+    "atmospheric_effects": "visualEffects supports vignette, filmGrain, scanlines, lightLeak, paperTexture, lensStreak, vignettePulse, and particles: snow|rain|starburst|dust|embers.",
+    "story_icon_aliases": ["pin", "compass", "clock", "crown", "warning", "check", "fact", "myth", "search", "loupe", "flame", "eye", "book", "scroll", "bolt", "shield", "star", "sparkles", "heart", "skull", "award", "camera", "globe", "history", "chat", "ruler", "stamp", "target", "landmark"],
+    "narrative_roles": ["hook", "time-jump", "location", "proof", "compare", "reveal", "data", "atmosphere", "cta"],
 }
 
 
@@ -306,6 +380,7 @@ def search_snippets(
     category: str = "",
     library: str = "",
     aspect: str = "",
+    narrative_role: str = "",
     limit: int = 100,
     offset: int = 0,
     **_: Any,
@@ -317,11 +392,17 @@ def search_snippets(
     if category:
         c = category.strip().lower()
         items = [s for s in items if s["category"].lower() == c]
+    if narrative_role:
+        nr = narrative_role.strip().lower()
+        items = [s for s in items if nr in [r.lower() for r in (s.get("narrative_role") or [])]]
     if q:
         ql = q.strip().lower()
         items = [
             s for s in items
-            if ql in s["id"].lower() or ql in s["title"].lower() or ql in s["description"].lower()
+            if ql in s["id"].lower()
+            or ql in s["title"].lower()
+            or ql in s["description"].lower()
+            or any(ql in r.lower() for r in (s.get("narrative_role") or []))
         ]
     total = len(items)
     sliced = items[offset : offset + limit]
@@ -370,6 +451,27 @@ _PROP_SAMPLE_VALUES: Dict[str, Any] = {
     "count": 48,
     "emoji": "🔥",
     "question": "ما رأيك؟",
+    "anchorX": 0.52,
+    "anchorY": 0.44,
+    "radius": 175,
+    "era": "أرشيف التاريخ",
+    "fromDate": "40M BC",
+    "toDate": "TODAY",
+    "label": "وادي الحيتان",
+    "coords": "29.26° N, 30.04° E",
+    "text": "تحت رمال الصحراء كان هناك محيط كامل منذ ملايين السنين.",
+    "highlight": "محيط كامل منذ ملايين السنين",
+    "source": "سجلات الجيولوجيا",
+    "unit": "m",
+    "beforeLabel": "قديماً",
+    "afterLabel": "اليوم",
+    "caption": "دليل بصري من الموقع",
+    "verdict": "حقيقة",
+    "variant": "fact",
+    "messages": [
+        {"sender": "سؤال", "text": "هل كانت الصحراء محيطاً فعلاً؟", "side": "left"},
+        {"sender": "حقيقة", "text": "نعم، منذ ٤٠ مليون سنة كانت تسبح هنا الحيتان.", "side": "right"},
+    ],
 }
 
 
@@ -405,6 +507,9 @@ def get_snippet_recipes(
             "description": s.get("description", ""),
             "category": s["category"],
             "library": s.get("library", "core"),
+            "narrative_role": s.get("narrative_role", []),
+            "safe_zone": s.get("safe_zone", "center"),
+            "rtl_ready": bool(s.get("rtl_ready", True)),
             "modifiable_props": mod_props,
             "preview_url": s["preview_url"],
             "brand_theme": brand_theme,

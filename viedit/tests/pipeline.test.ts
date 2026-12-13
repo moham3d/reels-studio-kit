@@ -311,8 +311,8 @@ describe("Viedit core pipeline", () => {
     }
   });
 
-  it("registers and renders all 40 Skia snippets including skia-canvas-draw, palettes, and color overrides", () => {
-    expect(SUPPORTED_SNIPPET_IDS.length).toBe(40);
+  it("registers and renders all 52 Skia snippets including editorial, PiP, diegetic UI, skia-canvas-draw, palettes, and color overrides", () => {
+    expect(SUPPORTED_SNIPPET_IDS.length).toBe(52);
     for (const id of [
       "skia-canvas-draw",
       "skia-mind-map",
@@ -324,6 +324,18 @@ describe("Viedit core pipeline", () => {
       "skia-matrix-quadrant",
       "skia-wave-ribbon",
       "skia-pyramid-tiers",
+      "skia-spotlight-loupe",
+      "skia-date-stamp",
+      "skia-map-pin",
+      "skia-highlighter-card",
+      "skia-scale-compare",
+      "skia-split-frame",
+      "skia-pip-card",
+      "skia-sticker-pop",
+      "skia-chat-thread",
+      "skia-verdict-stamp",
+      "skia-alert-toast",
+      "skia-pointer-callout",
     ]) {
       expect(SUPPORTED_SNIPPET_IDS).toContain(id);
     }
@@ -711,6 +723,44 @@ describe("Viedit core pipeline", () => {
     const mid = (r.bottom.y0 + r.bottom.y1) / 2;
     expect(mid).toBeGreaterThan(bands.caption.yMin);
     expect(mid).toBeLessThan(bands.caption.yMax);
+  });
+
+  it("resolves story icon aliases, clamps subject anchors above captions, and renders new atmospheric effects", async () => {
+    const { resolveAnchorPoint, resolveStoryIconName, STORY_ICON_NAMES } = await import("../src/skia/drawEngine.js");
+    const { drawVisualEffects } = await import("../src/skia/effects.js");
+
+    expect(STORY_ICON_NAMES.length).toBeGreaterThanOrEqual(45);
+    expect(resolveStoryIconName("pin")).toBe("MapPin");
+    expect(resolveStoryIconName("warning")).toBe("TriangleAlert");
+    expect(resolveStoryIconName("compass")).toBe("Compass");
+    expect(resolveStoryIconName("nonexistent-xyz-icon")).toBe("Sparkles");
+
+    // Subject anchor clamping keeps overlays above the caption lift zone (y <= 0.76 * h)
+    const clamped = resolveAnchorPoint(OCTOPUS_BRAND_KIT, { x: 0.99, y: 0.95 });
+    expect(clamped.x).toBeLessThanOrEqual(Math.round(OCTOPUS_BRAND_KIT.width * 0.92));
+    expect(clamped.y).toBeLessThanOrEqual(Math.round(OCTOPUS_BRAND_KIT.height * 0.76));
+
+    // Verify new atmospheric visualEffects parse and paint
+    const parsed = EditPlanSchema.parse({
+      brolls: [{ asset: "plate.png", startSec: 0, endSec: 4 }],
+      visualEffects: {
+        particles: "dust",
+        paperTexture: { enabled: true, opacity: 0.16 },
+        lensStreak: { enabled: true, opacity: 0.4, atSec: 1.0, durationSec: 0.8 },
+        vignettePulse: { enabled: true, bpm: 100, amount: 0.25 },
+      },
+    });
+    const canvas = new Canvas(360, 640);
+    const ctx = canvas.getContext("2d");
+    const drewDust = drawVisualEffects(ctx, parsed.visualEffects, 360, 640, 1.0, 30);
+    expect(drewDust).toBe(true);
+
+    const parsedEmbers = EditPlanSchema.parse({
+      brolls: [{ asset: "plate.png", startSec: 0, endSec: 4 }],
+      visualEffects: { particles: "embers" },
+    });
+    const drewEmbers = drawVisualEffects(ctx, parsedEmbers.visualEffects, 360, 640, 1.2, 36);
+    expect(drewEmbers).toBe(true);
   });
 });
 

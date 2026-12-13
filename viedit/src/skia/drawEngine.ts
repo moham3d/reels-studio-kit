@@ -1,7 +1,7 @@
 import { curveCatmullRom, line as d3Line } from "d3-shape";
 import * as lucideIcons from "lucide-static";
 import rough from "roughjs";
-import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
+import { Path2D, type CanvasRenderingContext2D, type Image } from "skia-canvas";
 import type { BrandKit } from "./brandKit.js";
 import {
   applyEasing,
@@ -60,6 +60,27 @@ export interface SnippetDrawContext {
   palette: SnippetPalette;
   placement?: SkiaPlacement;
   transparent?: boolean;
+  anchor?: { x: number; y: number };
+  mediaImages?: Map<string, Image>;
+}
+
+/**
+ * Converts a normalized (0..1) subject anchor into canvas pixel coordinates,
+ * clamping Y above the caption lift zone (0.78 * h) so callouts/pins/spotlights
+ * never collide with captions.
+ */
+export function resolveAnchorPoint(
+  brand: BrandKit,
+  anchor: { x: number; y: number } | undefined,
+  defaultX = 0.5,
+  defaultY = 0.48
+): { x: number; y: number } {
+  const nx = Math.min(0.92, Math.max(0.08, Number.isFinite(anchor?.x) ? Number(anchor!.x) : defaultX));
+  const ny = Math.min(0.76, Math.max(0.14, Number.isFinite(anchor?.y) ? Number(anchor!.y) : defaultY));
+  return {
+    x: Math.round(brand.width * nx),
+    y: Math.round(brand.height * ny),
+  };
 }
 
 export function resolvePlacementBox(
@@ -162,9 +183,108 @@ function attr(tag: string, name: string): number {
   return m ? Number(m[1]) || 0 : 0;
 }
 
+/** Curated friendly story-icon aliases resolved cleanly to lucide-static icons. */
+export const STORY_ICON_ALIASES: Record<string, string> = {
+  pin: "MapPin",
+  location: "MapPin",
+  map: "Map",
+  compass: "Compass",
+  clock: "Clock",
+  time: "Clock",
+  history: "History",
+  hourglass: "Hourglass",
+  calendar: "Calendar",
+  crown: "Crown",
+  warning: "TriangleAlert",
+  alert: "TriangleAlert",
+  danger: "TriangleAlert",
+  check: "CheckCircle2",
+  fact: "CheckCircle2",
+  verified: "BadgeCheck",
+  myth: "XCircle",
+  busted: "XCircle",
+  cross: "XCircle",
+  search: "Search",
+  magnifier: "Search",
+  loupe: "ZoomIn",
+  zoom: "ZoomIn",
+  flame: "Flame",
+  fire: "Flame",
+  eye: "Eye",
+  book: "BookOpen",
+  scroll: "ScrollText",
+  document: "FileText",
+  bolt: "Zap",
+  lightning: "Zap",
+  shield: "Shield",
+  star: "Star",
+  sparkles: "Sparkles",
+  heart: "Heart",
+  skull: "Skull",
+  award: "Award",
+  trophy: "Trophy",
+  camera: "Camera",
+  globe: "Globe",
+  earth: "Globe",
+  layers: "Layers",
+  "trending-up": "TrendingUp",
+  "trending-down": "TrendingDown",
+  chart: "BarChart3",
+  chat: "MessageCircle",
+  message: "MessageSquare",
+  quote: "Quote",
+  ruler: "Ruler",
+  scale: "Scale",
+  stamp: "Stamp",
+  split: "SplitSquareHorizontal",
+  image: "Image",
+  sticker: "Sticker",
+  arrow: "ArrowUpRight",
+  pointer: "MousePointerClick",
+  target: "Crosshair",
+  brain: "Brain",
+  rocket: "Rocket",
+  anchor: "Anchor",
+  feather: "Feather",
+  key: "KeyRound",
+  lock: "Lock",
+  unlock: "LockOpen",
+  bell: "Bell",
+  megaphone: "Megaphone",
+  info: "Info",
+  lightbulb: "Lightbulb",
+  idea: "Lightbulb",
+  sun: "Sun",
+  moon: "Moon",
+  mountain: "Mountain",
+  waves: "Waves",
+  footprints: "Footprints",
+  landmark: "Landmark",
+  pyramid: "Triangle",
+};
+
+export const STORY_ICON_NAMES: readonly string[] = Object.keys(STORY_ICON_ALIASES).sort();
+
+export function resolveStoryIconName(iconName: string): string {
+  const raw = String(iconName || "").trim();
+  if (!raw) return "Sparkles";
+  const iconsMap = lucideIcons as unknown as Record<string, string>;
+  if (iconsMap[raw]) return raw;
+  const lower = raw.toLowerCase().replace(/[_\s]+/g, "-");
+  if (STORY_ICON_ALIASES[lower] && iconsMap[STORY_ICON_ALIASES[lower]]) {
+    return STORY_ICON_ALIASES[lower];
+  }
+  const pascal = lower
+    .split("-")
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ""))
+    .join("");
+  if (iconsMap[pascal]) return pascal;
+  return "Sparkles";
+}
+
 /**
- * Renders any `lucide-static` icon (supporting <path>, <circle>, <rect>, <line>, <polyline>, <polygon>)
- * centered at (cx, cy) at the requested pixel `size`.
+ * Renders any `lucide-static` icon (or friendly story-icon alias like "pin", "compass", "clock",
+ * "crown", "warning", "check", "search", "flame") centered at (cx, cy) at the requested pixel `size`.
  */
 export function drawLucideIcon(
   ctx: CanvasRenderingContext2D,
@@ -176,7 +296,8 @@ export function drawLucideIcon(
   lineWidth = 2
 ): void {
   const iconsMap = lucideIcons as unknown as Record<string, string>;
-  const svgRaw = iconsMap[iconName] || iconsMap.Sparkles || "";
+  const resolved = resolveStoryIconName(iconName);
+  const svgRaw = iconsMap[resolved] || iconsMap.Sparkles || "";
   if (!svgRaw) return;
 
   const scale = size / 24;

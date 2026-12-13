@@ -98,13 +98,15 @@ my_video_project/
 - `layer`: `"below-captions" | "above"` (default `"below-captions"`)
 
 ### `snippets` Item (`SnippetSceneSchema`)
-- `snippetId`: Catalog snippet ID (e.g. `stats-percentage-ring-trio`, `rve-stat-counter`, `social-reels-fast-facts`)
+- `snippetId`: One of **52 Skia-supported snippet IDs** (`src/skia/supportedSnippets.ts`), covering Editorial/Documentary overlays (`skia-spotlight-loupe`, `skia-date-stamp`, `skia-map-pin`, `skia-highlighter-card`, `skia-scale-compare`), Multi-Visual/PiP compositing (`skia-split-frame`, `skia-pip-card`, `skia-sticker-pop`), Diegetic UI & hooks (`skia-chat-thread`, `skia-verdict-stamp`, `skia-alert-toast`, `skia-pointer-callout`), data-viz/diagrams, and `skia-canvas-draw`.
 - `startSec`, `endSec`: Timeline timestamps
 - `layer`: `"background" | "below-captions" | "above-captions"` (default `"below-captions"`)
 - `placement`: `"top" | "center" | "bottom" | "fullscreen"` (default `"center"`)
+- `anchorX`, `anchorY`: Optional normalized (`0..1`) subject anchor coordinates, auto-clamped above the caption lift zone (`y <= 0.76`) for spotlights, pins, pointer callouts, PiP cards, stickers, and verdict stamps.
 - `stageMode`: `"auto" | "parchment-card" | "cutout-floating" | "dark-card" | "fullscreen"`
-- `palette`, `font`, `stageKicker`, `stageTitle`, `stageSubtitle`, `props`
-- **Aspect rule:** `native_resolution` must be `1080x1920`/responsive for 9:16 renders and `1920x1080`/responsive for 16:9 renders. Aspect-compatible snippets are staged `fullscreen`; `render.ts` aborts on a mismatch (`WIDE_SNIPPET_IN_VERTICAL` / `VERTICAL_SNIPPET_IN_WIDE`).
+- `palette`, `font`, `stageKicker`, `stageTitle`, `stageSubtitle`, `props` (secondary image props `image`, `beforeImage`, `afterImage`, `stickerImage` are automatically preloaded in `renderer.ts` and `still.ts`).
+- `visualEffects`: Supports `vignette`, `filmGrain`, `scanlines`, `lightLeak`, `paperTexture`, `lensStreak`, `vignettePulse`, and `particles: "none" | "snow" | "rain" | "starburst" | "dust" | "embers"`.
+- **Aspect rule:** All 52 Skia snippets are responsive and adapt cleanly to both `9:16` (`1080x1920`) and `16:9` (`1920x1080`) with full RTL/LTR support.
 
 ### `captionStyle` (`CaptionStyleSchema`)
 - `font`: `"playpen" | "cairo" | "markazi" | "system"` (default `"playpen"`)

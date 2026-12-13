@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { CanvasRenderingContext2D } from "skia-canvas";
+import type { CanvasRenderingContext2D, Image } from "skia-canvas";
 import type { MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 import {
@@ -68,6 +68,7 @@ export interface SkiaLayerSpec {
   paletteName?: string;
   placement?: SkiaPlacement;
   transparent?: boolean;
+  anchor?: { x: number; y: number };
 }
 
 function motionKind(template: string): string {
@@ -181,6 +182,12 @@ export function inferSkiaLayersFromPlan(
     );
     const placement: SkiaPlacement =
       s.placement ?? (s.stageMode === "fullscreen" ? "fullscreen" : "center");
+    const ax = s.anchorX ?? (typeof mergedProps.anchorX === "number" ? mergedProps.anchorX : undefined);
+    const ay = s.anchorY ?? (typeof mergedProps.anchorY === "number" ? mergedProps.anchorY : undefined);
+    const anchor =
+      ax !== undefined || ay !== undefined
+        ? { x: ax ?? 0.5, y: ay ?? 0.48 }
+        : undefined;
 
     layers.push({
       id: `snippet_${i}_${s.snippetId}`,
@@ -194,6 +201,7 @@ export function inferSkiaLayersFromPlan(
       paletteName: s.palette ?? custom?.palette,
       placement,
       transparent: isTransparent,
+      anchor,
     });
   });
 
@@ -250,7 +258,8 @@ export function drawSkiaLayers(
   ctx: CanvasRenderingContext2D,
   layers: SkiaLayerSpec[],
   t: number,
-  brand: BrandKit
+  brand: BrandKit,
+  mediaImages?: Map<string, Image>
 ): string[] {
   const active = layers
     .filter((l) => t >= l.startSec && t < l.endSec)
@@ -279,6 +288,8 @@ export function drawSkiaLayers(
       palette: paletteFor(layer, brand),
       placement: layer.placement,
       transparent: layer.transparent,
+      anchor: layer.anchor,
+      mediaImages,
     });
     ctx.restore();
     drawn.push(layer.id);

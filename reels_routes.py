@@ -1416,12 +1416,14 @@ async def api_catalog_search(
     limit: int = 24,
     aspect: str = "9:16",
     include_incompatible: bool = False,
+    narrative_role: str = "",
 ):
     """Search snippets. Defaults to aspect=9:16 (reels); pass 16:9 only for long videos."""
     tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
     return snippet_catalog.search_snippets(
         q=q, category=category, library=library, tags=tag_list, limit=limit,
         aspect=aspect, include_incompatible=include_incompatible,
+        narrative_role=narrative_role,
     )
 
 
@@ -5738,6 +5740,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             q=str(args.get("query") or ""),
             category=str(args.get("category") or ""),
             library=str(args.get("library") or ""),
+            narrative_role=str(args.get("narrative_role") or ""),
             tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
             aspect=str(args.get("aspect") or "9:16"),
             limit=int(args.get("limit") or 20),

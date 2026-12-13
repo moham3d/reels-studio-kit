@@ -105,10 +105,115 @@ export function drawVisualEffects(
     }
   }
 
+  if (isEnabled(effects.paperTexture)) {
+    const opacity = clamp01(cfgValue(effects.paperTexture, "opacity", 0.14));
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    // Subtle warm parchment tint + deterministic cross-fiber grain
+    ctx.fillStyle = `rgba(214, 192, 152, ${(opacity * 0.65).toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    const fiberCount = Math.round((w + h) * 0.09);
+    ctx.strokeStyle = `rgba(92, 68, 42, ${(opacity * 0.45).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < fiberCount; i++) {
+      const x = hashNoise(i, 1, 31) * w;
+      const y = hashNoise(i, 2, 37) * h;
+      const len = 18 + hashNoise(i, 3, 41) * 54;
+      const ang = (hashNoise(i, 4, 43) - 0.5) * Math.PI;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    ctx.restore();
+    drew = true;
+  }
+
+  if (isEnabled(effects.lensStreak)) {
+    const opacity = clamp01(cfgValue(effects.lensStreak, "opacity", 0.35));
+    const color = cfgValue(effects.lensStreak, "color", "#FDE68A");
+    const atSec = cfgValue<number | undefined>(effects.lensStreak, "atSec", undefined);
+    const dur = cfgValue(effects.lensStreak, "durationSec", 0.9);
+    const windowP = atSec === undefined ? 0.55 + 0.45 * Math.sin(t * 1.1) : clamp01(1 - Math.abs(t - atSec) / Math.max(0.1, dur));
+    if (windowP > 0.01) {
+      const cy = h * (0.28 + 0.12 * Math.sin(t * 0.5));
+      const cx = w * (atSec === undefined ? 0.5 + 0.32 * Math.sin(t * 0.8) : clamp01((t - (atSec - dur)) / (dur * 2)));
+      const streakH = Math.max(18, Math.round(h * 0.025));
+      const g = ctx.createLinearGradient(0, cy, w, cy);
+      g.addColorStop(0, "rgba(255,255,255,0)");
+      g.addColorStop(Math.max(0.05, Math.min(0.95, cx / w)), color);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = clamp01(opacity * windowP);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, cy - streakH / 2, w, streakH);
+      // Bright core hotspot
+      const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, w * 0.24);
+      core.addColorStop(0, "#FFFFFF");
+      core.addColorStop(0.35, color);
+      core.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = core;
+      ctx.fillRect(0, cy - w * 0.24, w, w * 0.48);
+      ctx.restore();
+      drew = true;
+    }
+  }
+
+  if (isEnabled(effects.vignettePulse)) {
+    const bpm = Math.max(30, Math.min(220, cfgValue(effects.vignettePulse, "bpm", 90)));
+    const amount = clamp01(cfgValue(effects.vignettePulse, "amount", 0.22));
+    const color = cfgValue(effects.vignettePulse, "color", "#F59E0B");
+    const beatPhase = (t * (bpm / 60)) % 1;
+    const pulse = Math.pow(Math.max(0, 1 - beatPhase * 2.4), 2);
+    if (pulse > 0.01) {
+      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.max(w, h) * 0.72);
+      g.addColorStop(0, "rgba(0,0,0,0)");
+      g.addColorStop(1, color);
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = clamp01(amount * pulse);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+      drew = true;
+    }
+  }
+
   if (effects.particles && effects.particles !== "none") {
-    const count = effects.particles === "starburst" ? 40 : 90;
+    const isDust = effects.particles === "dust";
+    const isEmbers = effects.particles === "embers";
+    const count = effects.particles === "starburst" ? 40 : isDust || isEmbers ? 65 : 90;
     ctx.save();
     for (let i = 0; i < count; i++) {
+      if (isDust) {
+        const sway = Math.sin(t * (0.6 + hashNoise(i, 0, 23) * 0.9) + i) * 28;
+        const speed = 14 + hashNoise(i, 0, 3) * 26;
+        const x = (hashNoise(i, 0, 5) * w + sway + w) % w;
+        const y = (hashNoise(i, 0, 9) * h - t * speed % h + h) % h;
+        const r = 1.6 + hashNoise(i, 0, 17) * 3.4;
+        const alpha = 0.22 + 0.32 * (0.5 + 0.5 * Math.sin(t * 2.1 + i));
+        ctx.fillStyle = `rgba(254, 240, 199, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      if (isEmbers) {
+        const sway = Math.sin(t * (1.8 + hashNoise(i, 0, 29) * 1.4) + i * 1.7) * 36;
+        const speed = 75 + hashNoise(i, 0, 3) * 130;
+        const x = (hashNoise(i, 0, 5) * w + sway + w) % w;
+        const y = (hashNoise(i, 0, 9) * h - (t * speed) % h + h) % h;
+        const r = 1.5 + hashNoise(i, 0, 17) * 3.2;
+        const flicker = 0.45 + 0.55 * Math.abs(Math.sin(t * 7 + i * 2.3));
+        ctx.fillStyle = i % 3 === 0
+          ? `rgba(253, 224, 71, ${(0.75 * flicker).toFixed(3)})`
+          : `rgba(249, 115, 22, ${(0.82 * flicker).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
       const speed = effects.particles === "rain" ? 620 : 90 + hashNoise(i, 0, 3) * 120;
       const x =
         effects.particles === "starburst"

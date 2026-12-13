@@ -71,6 +71,84 @@ const SAMPLE_PROPS = {
     title: "Growth Pyramid",
     items: ["Brand", "Retention", "Product", "Distribution"],
   },
+  "skia-spotlight-loupe": {
+    kicker: "DETAIL FOCUS",
+    title: "Ancient Fossilized Fin",
+    anchorX: 0.52,
+    anchorY: 0.45,
+    radius: 170,
+  },
+  "skia-date-stamp": {
+    era: "TIME JUMP",
+    fromDate: "40M BC",
+    toDate: "2026 AD",
+    subtitle: "From Ancient Sea to Golden Desert",
+  },
+  "skia-map-pin": {
+    label: "Wadi Al-Hitan",
+    coords: "29.26° N, 30.04° E",
+    anchorX: 0.56,
+    anchorY: 0.44,
+    fromX: 0.24,
+    fromY: 0.62,
+    icon: "compass",
+  },
+  "skia-highlighter-card": {
+    kicker: "ARCHIVE EXCERPT",
+    text: "Beneath the Egyptian desert sands,",
+    highlight: "40-million-year-old whales still rest.",
+    source: "Geological Survey",
+  },
+  "skia-scale-compare": {
+    title: "Size Comparison",
+    leftLabel: "Basilosaurus",
+    leftValue: 18,
+    rightLabel: "Human",
+    rightValue: 1.75,
+    unit: "m",
+  },
+  "skia-split-frame": {
+    beforeLabel: "40M BC",
+    afterLabel: "TODAY",
+    orientation: "vertical",
+  },
+  "skia-pip-card": {
+    kicker: "FIELD PHOTO",
+    caption: "Fossilized vertebrae in situ",
+    tiltDeg: -3.5,
+  },
+  "skia-sticker-pop": {
+    icon: "crown",
+    label: "FACT",
+    size: 240,
+    anchorX: 0.5,
+    anchorY: 0.46,
+  },
+  "skia-chat-thread": {
+    title: "MYTH VS FACT",
+    messages: [
+      { sender: "Viewer", text: "Were there really whales in the Sahara?", side: "left" },
+      { sender: "Historian", text: "Yes — the Tethys Ocean covered Egypt 40M years ago.", side: "right" },
+    ],
+  },
+  "skia-verdict-stamp": {
+    verdict: "FACT",
+    subtitle: "Verified by UNESCO World Heritage records",
+    variant: "fact",
+  },
+  "skia-alert-toast": {
+    kicker: "BREAKING FACT",
+    title: "Whales Once Walked on Land",
+    subtitle: "Fossils still preserve tiny hind legs",
+    variant: "breaking",
+  },
+  "skia-pointer-callout": {
+    label: "Hidden Hind Limb",
+    subtitle: "Vestigial bone structure",
+    anchorX: 0.62,
+    anchorY: 0.52,
+    rough: true,
+  },
 };
 
 const customFlagIdx = process.argv.indexOf("--custom-id");

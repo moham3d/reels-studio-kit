@@ -126,7 +126,39 @@ export const VisualEffectsSchema = z.object({
       }),
     ])
     .optional(),
-  particles: z.enum(["none", "snow", "rain", "starburst"]).default("none"),
+  paperTexture: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        opacity: z.number().min(0).max(1).default(0.14),
+      }),
+    ])
+    .optional(),
+  lensStreak: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        opacity: z.number().min(0).max(1).default(0.35),
+        color: z.string().default("#FDE68A"),
+        atSec: z.number().nonnegative().optional(),
+        durationSec: z.number().positive().default(0.9),
+      }),
+    ])
+    .optional(),
+  vignettePulse: z
+    .union([
+      z.boolean(),
+      z.object({
+        enabled: z.boolean().default(true),
+        bpm: z.number().min(30).max(220).default(90),
+        amount: z.number().min(0).max(1).default(0.22),
+        color: z.string().default("#F59E0B"),
+      }),
+    ])
+    .optional(),
+  particles: z.enum(["none", "snow", "rain", "starburst", "dust", "embers"]).default("none"),
 });
 
 export type VisualEffectsConfig = z.infer<typeof VisualEffectsSchema>;
@@ -323,6 +355,8 @@ export const MotionOverlaySchema = z
     placement: z
       .enum(["top", "center", "bottom", "fullscreen"])
       .default("center"),
+    anchorX: z.number().min(0).max(1).optional(),
+    anchorY: z.number().min(0).max(1).optional(),
     theme: z.enum(["editorial", "dark", "custom"]).default("editorial"),
     transparent: z.boolean().default(false),
     rtl: z.boolean().default(true),
@@ -355,6 +389,8 @@ export const SnippetSceneSchema = z
     placement: z
       .enum(["top", "center", "bottom", "fullscreen"])
       .default("center"),
+    anchorX: z.number().min(0).max(1).optional(),
+    anchorY: z.number().min(0).max(1).optional(),
     stageMode: z
       .enum([
         "auto",
