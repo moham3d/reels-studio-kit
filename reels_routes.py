@@ -145,12 +145,19 @@ def _find_asset(rdir: str, prefix: str, exts: set) -> Optional[str]:
 def _compute_assets(reel_id: str) -> Dict[str, Any]:
     rdir = _reel_dir(reel_id)
     vo_file = _find_asset(rdir, "vo", VOICE_EXTS)
-    thumb_file = _find_asset(rdir, "thumb", IMAGE_EXTS)
-    post_file = _find_asset(rdir, "post", IMAGE_EXTS)
+    cover_file = (
+        _find_asset(rdir, "cover", IMAGE_EXTS)
+        or _find_asset(rdir, "thumb", IMAGE_EXTS)
+        or _find_asset(rdir, "post", IMAGE_EXTS)
+    )
     reel_bg_file = _find_asset(rdir, "reel_bg", IMAGE_EXTS)
     video_file = _find_asset(rdir, "final", VIDEO_EXTS)
     has_script = os.path.isfile(os.path.join(rdir, "script.txt"))
-    has_thumb_prompt = os.path.isfile(os.path.join(rdir, "thumb_prompt.txt"))
+    cover_prompt_fname = (
+        "cover_prompt.txt"
+        if os.path.isfile(os.path.join(rdir, "cover_prompt.txt"))
+        else ("thumb_prompt.txt" if os.path.isfile(os.path.join(rdir, "thumb_prompt.txt")) else None)
+    )
 
     def _file_info(fname: Optional[str]) -> Optional[Dict[str, Any]]:
         if not fname:
@@ -165,14 +172,17 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
             "url": f"/reels/files/{reel_id}/{fname}?v={int(st.st_mtime_ns // 1_000_000)}",
         }
 
+    cover_info = _file_info(cover_file)
+    cover_prompt_info = _file_info(cover_prompt_fname)
     return {
         "vo": _file_info(vo_file),
-        "thumb": _file_info(thumb_file),
-        "post": _file_info(post_file),
+        "cover": cover_info,
+        "thumb": cover_info,
         "reel_bg": _file_info(reel_bg_file),
         "video": _file_info(video_file),
         "script": _file_info("script.txt") if has_script else None,
-        "thumb_prompt": _file_info("thumb_prompt.txt") if has_thumb_prompt else None,
+        "cover_prompt": cover_prompt_info,
+        "thumb_prompt": cover_prompt_info,
     }
 
 
@@ -1166,12 +1176,12 @@ SERVER_CAPABILITIES = {
         ],
     },
     "mcp_image_upload": {
-        "tools": ["upload_reel_thumb", "upload_reel_post"],
+        "tools": ["upload_reel_cover"],
         "input": "image_base64 (raw base64 or data:image/...;base64,...)",
         "formats": ["image/jpeg", "image/png", "image/webp"],
         "max_mb": MAX_IMAGE_UPLOAD_MB,
         "max_mb_env": "REELS_MAX_IMAGE_UPLOAD_MB",
-        "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=thumb|post",
+        "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=cover",
     },
     "snippet_catalog_endpoints": {
         "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 52),
@@ -1272,8 +1282,7 @@ SERVER_CAPABILITIES = {
         "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing"],
     },
     "flow_media": {
-        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> thumb.jpg, prompt sent verbatim)",
-        "generate_post": "POST /reels/api/{reel_id}/generate-post (Google Flow over CDP 9223 -> post.jpg, prompt sent verbatim)",
+        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> unified cover.jpg for both thumb & post; requires Flow JSON with large Arabic title + smaller Arabic description)",
     },
 }
 
@@ -1634,16 +1643,14 @@ def _flow_prompt_payload(rdir: str, meta: Dict[str, Any], prompt_cfg: Optional[D
             "final_chars": len(saved),
         }
 
-    thumb_prompt = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
-    if thumb_prompt:
-        payload["cover"] = _entry(thumb_prompt)
-    post_prompt = str(meta.get("post_prompt") or "").strip()
-    if not post_prompt:
-        post_file = os.path.join(rdir, "post_prompt.txt")
-        if os.path.isfile(post_file):
-            post_prompt = _read_text_safe(post_file).strip()
-    if post_prompt:
-        payload["post"] = _entry(post_prompt)
+    cover_prompt = (
+        _read_text_safe(os.path.join(rdir, "cover_prompt.txt")).strip()
+        or str(meta.get("cover_prompt") or "").strip()
+        or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt")).strip()
+        or str(meta.get("post_prompt") or "").strip()
+    )
+    if cover_prompt:
+        payload["cover"] = _entry(cover_prompt)
     return payload
 
 
@@ -1803,7 +1810,7 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
         ],
         "tools": {
             "catalog": ["search_snippets", "get_snippet_recipe", "browse_snippet_catalog"],
-            "media": ["generate_reel_scenes", "render_overlay", "generate_reel_cover", "generate_reel_post"],
+            "media": ["generate_reel_scenes", "render_overlay", "generate_reel_cover"],
             "plan": ["validate_reel_plan", "upload_edit_plan", "get_edit_plan", "review_reel", "render_reel"],
         },
     }
@@ -1952,8 +1959,7 @@ async def api_system_manifest():
             "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
             "review_reel": "POST /reels/api/{reel_id}/review",
             "get_reel_review": "GET /reels/api/{reel_id}/review",
-            "generate_cover": "POST /reels/api/{reel_id}/generate-cover",
-            "generate_post": "POST /reels/api/{reel_id}/generate-post",
+            "generate_cover": "POST /reels/api/{reel_id}/generate-cover (unified cover.jpg for both thumb & post)",
             "generate_bg": "POST /reels/api/{reel_id}/generate-bg",
             "generate_scenes": "POST /reels/api/{reel_id}/generate-scenes (media_type=image|video, scenes[])",
             "publish_all": "POST /reels/api/{reel_id}/publish/all",
@@ -2161,7 +2167,14 @@ async def api_get_reel(reel_id: str):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     meta = _load_meta(slug)
     meta["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
-    meta["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    cover_prompt_txt = (
+        _read_text_safe(os.path.join(rdir, "cover_prompt.txt"))
+        or str(meta.get("cover_prompt") or "")
+        or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        or str(meta.get("post_prompt") or "")
+    )
+    meta["cover_prompt_text"] = cover_prompt_txt
+    meta["thumb_prompt_text"] = cover_prompt_txt
     if not isinstance(meta.get("scenes"), list):
         meta["scenes"] = []
     meta["prompt_version"] = int(meta.get("prompt_version") or 1)
@@ -2238,7 +2251,8 @@ ALLOWED_PUT_FIELDS = {
     "title", "category", "description", "hashtags", "status",
     "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
     "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
-    "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
+    "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
+    "cover_prompt", "cover_prompt_text", "post_prompt",
     "art_style", "caption_style", "audience_tone", "bg_prompt",
     "format", "background_source", "script_text", "thumb_prompt_text", "prompt_version",
 }
@@ -2274,7 +2288,8 @@ async def api_update_reel(reel_id: str, request: Request):
             "title", "category", "description", "hashtags", "status",
             "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
             "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
-            "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "post_prompt",
+            "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
+            "cover_prompt", "post_prompt",
             "art_style", "caption_style", "audience_tone", "bg_prompt",
         ):
             if key in body and body[key] is not None:
@@ -2289,9 +2304,15 @@ async def api_update_reel(reel_id: str, request: Request):
             with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
                 f.write(str(body["script_text"]))
 
-        if "thumb_prompt_text" in body and body["thumb_prompt_text"] is not None:
-            with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
-                f.write(str(body["thumb_prompt_text"]))
+        raw_cover_prompt = None
+        for pkey in ("cover_prompt_text", "cover_prompt", "thumb_prompt_text", "post_prompt"):
+            if pkey in body and body[pkey] is not None:
+                raw_cover_prompt = str(body[pkey])
+                break
+        if raw_cover_prompt is not None:
+            with open(os.path.join(rdir, "cover_prompt.txt"), "w", encoding="utf-8") as f:
+                f.write(raw_cover_prompt)
+            meta["cover_prompt"] = raw_cover_prompt
 
         meta["prompt_version"] = int(meta.get("prompt_version") or 1) + 1
         meta["prompt_dirty"] = False
@@ -2300,7 +2321,9 @@ async def api_update_reel(reel_id: str, request: Request):
             sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
             saved["audio_sync"] = sync_info
         saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
-        saved["thumb_prompt_text"] = _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        cp_txt = _read_text_safe(os.path.join(rdir, "cover_prompt.txt")) or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        saved["cover_prompt_text"] = cp_txt
+        saved["thumb_prompt_text"] = cp_txt
         return saved
     except Exception as exc:
         meta["prompt_dirty"] = True
@@ -2552,16 +2575,12 @@ async def api_upload_reel_asset(
         dest = os.path.join(rdir, f"vo{ext}")
     elif kind == "script":
         dest = os.path.join(rdir, "script.txt")
-    elif kind == "thumb_prompt":
-        dest = os.path.join(rdir, "thumb_prompt.txt")
-    elif kind == "thumb":
+    elif kind in ("cover_prompt", "thumb_prompt"):
+        dest = os.path.join(rdir, "cover_prompt.txt")
+    elif kind in ("cover", "thumb", "post"):
         ext = ext if ext in IMAGE_EXTS else ".jpg"
-        _remove_existing_prefix(rdir, "thumb", IMAGE_EXTS)
-        dest = os.path.join(rdir, f"thumb{ext}")
-    elif kind == "post":
-        ext = ext if ext in IMAGE_EXTS else ".jpg"
-        _remove_existing_prefix(rdir, "post", IMAGE_EXTS)
-        dest = os.path.join(rdir, f"post{ext}")
+        _remove_existing_prefix(rdir, "cover", IMAGE_EXTS)
+        dest = os.path.join(rdir, f"cover{ext}")
     elif kind in ("bg", "reel_bg"):
         ext = ext if ext in IMAGE_EXTS else ".jpg"
         _remove_existing_prefix(rdir, "reel_bg", IMAGE_EXTS)
@@ -2679,7 +2698,7 @@ async def api_delete_reel(reel_id: str):
     return {"status": "deleted", "reel_id": slug}
 
 
-ALLOWED_RESET_KEEP = {"script", "vo", "thumb_prompt"}
+ALLOWED_RESET_KEEP = {"script", "vo", "cover_prompt", "thumb_prompt"}
 RESET_PACKAGING_KEYS = (
     "id", "reel_id", "title", "description", "hashtags", "format", "created_at",
     "publish_platforms", "publish_mode", "scheduled_at",
@@ -2717,8 +2736,10 @@ def _collect_reset_plan(slug: str, keep_list: List[str]) -> Dict[str, Any]:
         kept_files.append("script.txt")
     if "vo" in keep_set and vo_name:
         kept_files.append(vo_name)
-    if "thumb_prompt" in keep_set and os.path.isfile(os.path.join(rdir, "thumb_prompt.txt")):
-        kept_files.append("thumb_prompt.txt")
+    if ("cover_prompt" in keep_set or "thumb_prompt" in keep_set):
+        for cp_name in ("cover_prompt.txt", "thumb_prompt.txt"):
+            if os.path.isfile(os.path.join(rdir, cp_name)):
+                kept_files.append(cp_name)
 
     kept_set_files = set(kept_files)
     removed_reel_entries: List[str] = []
@@ -4112,37 +4133,22 @@ async def api_render_all(reel_id: str, request: Request):
     prompt_cfg = _load_prompt_settings()
     payload = _flow_prompt_payload(rdir, meta)
     cover_entry = payload.get("cover") or {}
-    post_entry = payload.get("post") or {}
     if cover_entry:
         aspect = _derived_aspect(meta.get("format") or "reel")
-        thumb_prompt = str(cover_entry["flow_prompt"])
+        cover_prompt = str(cover_entry["flow_prompt"])
 
         async def _run_cov(job: dict) -> str:
-            res = await flow_media.generate_reel_cover(rdir=rdir, prompt=thumb_prompt, aspect_ratio=aspect)
-            return f"Thumb saved ({res.get('size_bytes', 0)} bytes)"
+            res = await flow_media.generate_reel_cover(rdir=rdir, prompt=cover_prompt, aspect_ratio=aspect)
+            return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
 
         queued_media["cover"] = job_queue.queue.enqueue(
             lane="flow", job_type="cover", reel_id=slug,
             title=meta.get("title") or slug, runner=_run_cov,
         )["job"]
 
-    if post_entry:
-        p_aspect = _derived_aspect(meta.get("format") or "reel")
-        post_prompt = str(post_entry["flow_prompt"])
-
-        async def _run_pst(job: dict) -> str:
-            res = await flow_media.generate_reel_post(rdir=rdir, prompt=post_prompt, aspect_ratio=p_aspect)
-            return f"Post saved ({res.get('size_bytes', 0)} bytes)"
-
-        queued_media["post"] = job_queue.queue.enqueue(
-            lane="flow", job_type="post", reel_id=slug,
-            title=meta.get("title") or slug, runner=_run_pst,
-        )["job"]
-
     return {
         **render_res,
         "cover_job": queued_media.get("cover"),
-        "post_job": queued_media.get("post"),
     }
 
 
@@ -4186,9 +4192,16 @@ async def _enqueue_cover_generation(
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
     _validate_prompt_version(meta, prompt_version)
-    final_prompt = str(prompt or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))).strip()
+    final_prompt = str(
+        prompt
+        or _read_text_safe(os.path.join(rdir, "cover_prompt.txt"))
+        or meta.get("cover_prompt")
+        or _read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+        or meta.get("post_prompt")
+        or ""
+    ).strip()
     if not final_prompt:
-        raise ValueError("thumb_prompt.txt is empty. Write a Thumbnail prompt first.")
+        raise ValueError("cover_prompt.txt is empty. Write a Cover Flow JSON prompt (large Arabic title + smaller Arabic description) first.")
     aspect = _derived_aspect(meta.get("format") or "reel")
     raw_prompt = str(final_prompt).strip()
     import flow_json_prompt as _fj
@@ -4196,12 +4209,14 @@ async def _enqueue_cover_generation(
     if not check["ok"]:
         raise FlowPromptValidationError(check)
     if prompt and str(prompt).strip():
-        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as tf:
+        with open(os.path.join(rdir, "cover_prompt.txt"), "w", encoding="utf-8") as tf:
             tf.write(raw_prompt)
+        meta["cover_prompt"] = raw_prompt
+        _save_meta(slug, meta)
 
     async def _run_cover_job(job: dict) -> str:
         res = await flow_media.generate_reel_cover(rdir=rdir, prompt=raw_prompt, aspect_ratio=aspect)
-        return f"Thumb saved ({res.get('size_bytes', 0)} bytes)"
+        return f"Cover saved ({res.get('size_bytes', 0)} bytes)"
 
     enq = job_queue.queue.enqueue(
         lane="flow", job_type="cover", reel_id=slug,
@@ -4226,45 +4241,10 @@ async def _enqueue_post_generation(
     slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None, wait: bool = False,
     prompt_version: Any = None,
 ) -> dict:
-    rdir = _reel_dir(slug)
-    meta = _load_meta(slug)
-    _validate_prompt_version(meta, prompt_version)
-    final_prompt = str(prompt or meta.get("post_prompt") or "").strip()
-    if not final_prompt:
-        raise ValueError("post_prompt is empty. Write a Post image prompt first.")
-    # Format is the single source of truth: reel posts are 9:16, long-video
-    # posts are 16:9. Never let a "16:9" string in the prompt override it.
-    aspect = _derived_aspect(meta.get("format") or "reel")
-    raw_prompt = str(final_prompt).strip()
-    import flow_json_prompt as _fj
-    check = _fj.validate_strict_flow_json(raw_prompt, require_arabic_text=True, role="post")
-    if not check["ok"]:
-        raise FlowPromptValidationError(check)
-    if prompt and str(prompt).strip():
-        meta["post_prompt"] = raw_prompt
-        _save_meta(slug, meta)
-
-    async def _run_post_job(job: dict) -> str:
-        res = await flow_media.generate_reel_post(rdir=rdir, prompt=raw_prompt, aspect_ratio=aspect)
-        return f"Post image saved ({res.get('size_bytes', 0)} bytes)"
-
-    enq = job_queue.queue.enqueue(
-        lane="flow", job_type="post", reel_id=slug,
-        title=meta.get("title") or slug, runner=_run_post_job,
+    """Deprecated alias: post and thumb are unified into cover.jpg."""
+    return await _enqueue_cover_generation(
+        slug=slug, prompt=prompt, aspect_ratio=aspect_ratio, wait=wait, prompt_version=prompt_version,
     )
-    qjob = enq["job"]
-    if not wait:
-        return {
-            "status": "queued", "deduplicated": enq["deduplicated"], "job": qjob,
-            "reel": _load_meta(slug), "aspect": aspect, "prompt_aligned": False,
-        }
-    done_job = await job_queue.queue.wait_for(qjob["id"], timeout=180.0)
-    if done_job and done_job.get("status") == "error":
-        raise RuntimeError(done_job.get("message") or "Post generation failed")
-    return {
-        "status": "ok", "job": done_job, "reel": _load_meta(slug),
-        "aspect": aspect, "prompt_aligned": False,
-    }
 
 
 async def _enqueue_bg_generation(
@@ -4850,15 +4830,13 @@ async def _publish_reel_impl(
             media_type="application/json",
         )
     if not force:
-        if not _find_asset(rdir, "thumb", IMAGE_EXTS):
+        if not (
+            _find_asset(rdir, "cover", IMAGE_EXTS)
+            or _find_asset(rdir, "thumb", IMAGE_EXTS)
+            or _find_asset(rdir, "post", IMAGE_EXTS)
+        ):
             return Response(
-                content=json.dumps({"error": "No thumbnail (thumb.jpg) found. Generate or upload a cover/thumbnail before publishing (or pass force=true)."}),
-                status_code=400,
-                media_type="application/json",
-            )
-        if not _find_asset(rdir, "post", IMAGE_EXTS):
-            return Response(
-                content=json.dumps({"error": "No post image (post.jpg) found. Generate or upload a post image before publishing (or pass force=true)."}),
+                content=json.dumps({"error": "No cover image (cover.jpg) found. Generate or upload a unified cover before publishing (or pass force=true)."}),
                 status_code=400,
                 media_type="application/json",
             )
@@ -5196,21 +5174,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "generate_reel_cover",
-        "description": "Generate thumb.jpg via Google Flow (Chrome CDP 9223) using thumb_prompt.txt or custom prompt.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "prompt": {"type": "string"},
-                "prompt_version": {"type": "integer", "description": "Required prompt_version from GET/PUT reel."},
-                "wait": {"type": "boolean"},
-            },
-            "required": ["reel_id", "prompt_version"],
-        },
-    },
-    {
-        "name": "generate_reel_post",
-        "description": "Generate social post image post.jpg via Google Flow (Chrome CDP 9223) using post_prompt or a custom prompt. Aspect is derived from the reel format (9:16 reels, 16:9 long videos) and orientation words in the prompt are aligned automatically.",
+        "description": "Generate unified cover.jpg (used for both thumbnail and social post) via Google Flow (Chrome CDP 9223) using cover_prompt.txt or custom Flow JSON prompt. Must include a large Arabic title AND a smaller Arabic description.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -5307,8 +5271,8 @@ MCP_TOOLS_SPEC = [
         "name": "create_reel",
         "description": (
             "Create (or update) a reel folder with metadata + production presets and optional "
-            "script_text / thumb_prompt text. Binary media (vo, thumb, video) must be uploaded via "
-            "POST /reels/api/{reel_id}/upload."
+            "script_text / cover_prompt text. Binary media (vo, cover, video) must be uploaded via "
+            "POST /reels/api/{reel_id}/upload (or upload_reel_cover for cover)."
         ),
         "inputSchema": {
             "type": "object",
@@ -5319,8 +5283,8 @@ MCP_TOOLS_SPEC = [
                 "description": {"type": "string"},
                 "hashtags": {"type": "string"},
                 "script_text": {"type": "string", "description": "Narration script (written to script.txt)"},
-                "thumb_prompt": {"type": "string", "description": "Thumbnail prompt (written to thumb_prompt.txt)"},
-                "post_prompt": {"type": "string"},
+                "cover_prompt": {"type": "string", "description": "Unified cover Flow JSON prompt (written to cover_prompt.txt; must declare a large Arabic title + smaller Arabic description)"},
+                "thumb_prompt": {"type": "string", "description": "Deprecated alias of cover_prompt"},
                 "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Use 'flow' to animate reel_bg.jpg via Ken Burns in brolls[] with transparent snippet overlays"},
                 "bg_prompt": {"type": "string", "description": "Prompt for generating reel_bg.jpg via Google Flow"},
                 "art_style": {"type": "string"},
@@ -5343,7 +5307,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "get_reel",
-        "description": "Get metadata, script_text, and thumb_prompt_text for a specific reel_id.",
+        "description": "Get metadata, script_text, and cover_prompt_text for a specific reel_id.",
         "inputSchema": {
             "type": "object",
             "properties": {"reel_id": {"type": "string"}},
@@ -5421,21 +5385,8 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
-        "name": "upload_reel_thumb",
-        "description": f"Upload an existing thumbnail image as thumb.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=thumb.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "image_base64": {"type": "string", "description": "Base64-encoded JPEG/PNG/WebP bytes, optionally a data URI"},
-                "mime_type": {"type": "string", "description": "Optional MIME hint (image/jpeg, image/png, image/webp); magic bytes are authoritative"},
-            },
-            "required": ["reel_id", "image_base64"],
-        },
-    },
-    {
-        "name": "upload_reel_post",
-        "description": f"Upload an existing post image as post.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=post.",
+        "name": "upload_reel_cover",
+        "description": f"Upload an existing unified cover image (used for both thumb & post) as cover.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=cover.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -5527,7 +5478,7 @@ MCP_TOOLS_SPEC = [
                 "reel_id": {"type": "string"},
                 "keep": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["script", "vo", "thumb_prompt"]},
+                    "items": {"type": "string", "enum": ["script", "vo", "cover_prompt", "thumb_prompt"]},
                     "description": "Explicit allow-list of files to keep (default: ['script', 'vo'])",
                 },
                 "archive": {"type": "boolean", "description": "Archive removed assets under .trash/{reset_id} (default true)"},
@@ -5642,20 +5593,25 @@ def _mcp_create_reel(args: dict) -> dict:
     rdir = _reel_dir(slug)
     force = bool(args.get("force", False))
     script_text = str(args.get("script_text") or "")
-    thumb_prompt = str(args.get("thumb_prompt") or "")
+    cover_prompt = str(
+        args.get("cover_prompt")
+        or args.get("thumb_prompt")
+        or args.get("post_prompt")
+        or ""
+    )
 
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
-        if cur_st in ("published", "scheduled") and (script_text.strip() or thumb_prompt.strip()):
-            return {"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite script/thumb prompt."}
+        if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
+            return {"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite script/cover prompt."}
     os.makedirs(rdir, exist_ok=True)
 
     if script_text.strip():
         with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
             f.write(script_text)
-    if thumb_prompt.strip():
-        with open(os.path.join(rdir, "thumb_prompt.txt"), "w", encoding="utf-8") as f:
-            f.write(thumb_prompt)
+    if cover_prompt.strip():
+        with open(os.path.join(rdir, "cover_prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(cover_prompt)
 
     existing = _load_meta(slug)
     for key in ("title", "category", "description", "hashtags"):
@@ -5665,7 +5621,7 @@ def _mcp_create_reel(args: dict) -> dict:
     for pkey in (
         "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
         "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "scheduled_at",
-        "post_prompt", "bg_prompt", "art_style", "caption_style", "audience_tone",
+        "cover_prompt", "post_prompt", "bg_prompt", "art_style", "caption_style", "audience_tone",
     ):
         pval = args.get(pkey)
         if pval is not None and str(pval).strip() != "":
@@ -5721,14 +5677,14 @@ def _decode_mcp_image(image_base64: str) -> Tuple[bytes, str]:
 
 
 def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]:
-    if kind not in ("thumb", "post"):
-        raise ValueError("kind must be 'thumb' or 'post'")
+    if kind not in ("cover", "thumb", "post"):
+        raise ValueError("kind must be 'cover'")
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise ValueError(f"Reel not found: {slug}")
     data, ext = _decode_mcp_image(image_base64)
-    _remove_existing_prefix(rdir, kind, IMAGE_EXTS)
-    dest = os.path.join(rdir, f"{kind}{ext}")
+    _remove_existing_prefix(rdir, "cover", IMAGE_EXTS)
+    dest = os.path.join(rdir, f"cover{ext}")
     fd, tmp_path = tempfile.mkstemp(prefix=f".{kind}-", dir=rdir)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -5937,13 +5893,12 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         if overlay_error:
             return overlay_error
         return _save_edit_plan_obj(slug, plan)
-    if name in ("upload_reel_thumb", "upload_reel_post"):
+    if name in ("upload_reel_cover", "upload_reel_thumb", "upload_reel_post"):
         _mcp_require(args, "reel_id", "image_base64")
-        kind = "thumb" if name == "upload_reel_thumb" else "post"
         return await asyncio.to_thread(
             _mcp_upload_image,
             _sanitize_reel_id(args["reel_id"]),
-            kind,
+            "cover",
             str(args["image_base64"]),
         )
     if name in ("build_reel_plan", "build_reel_scaffold"):

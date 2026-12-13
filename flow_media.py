@@ -480,22 +480,18 @@ async def generate_reel_cover(
     aspect_ratio: str = "9:16",
     **_ignored: Any,
 ) -> dict:
-    """Send the saved thumbnail prompt to Google Flow verbatim and save it as thumb.jpg.
-
-    No style prefix, no text rendering, no PIL stamping, no cover_bg duplicate:
-    the prompt file is the whole instruction.
-    """
+    """Send the saved unified cover prompt to Google Flow verbatim and save it as cover.jpg."""
     text = str(prompt or "").strip()
     if not text:
         raise ValueError("Prompt is empty.")
-    thumb_path = os.path.join(rdir, "thumb.jpg")
-    await generate_flow_image(text, thumb_path, aspect_ratio=aspect_ratio, enforce_style=False)
-    w, h = _probe_image_size(thumb_path)
+    cover_path = os.path.join(rdir, "cover.jpg")
+    await generate_flow_image(text, cover_path, aspect_ratio=aspect_ratio, enforce_style=False)
+    w, h = _probe_image_size(cover_path)
     return {
-        "thumb": "thumb.jpg",
+        "cover": "cover.jpg",
         "width": w,
         "height": h,
-        "size_bytes": os.path.getsize(thumb_path),
+        "size_bytes": os.path.getsize(cover_path),
         "prompt_chars": len(text),
         "prompt_sent": text,
     }
@@ -507,21 +503,8 @@ async def generate_reel_post(
     aspect_ratio: str = "9:16",
     **_ignored: Any,
 ) -> dict:
-    """Send the saved post prompt to Google Flow verbatim and save it as post.jpg."""
-    text = str(prompt or "").strip()
-    if not text:
-        raise ValueError("Prompt is empty.")
-    post_path = os.path.join(rdir, "post.jpg")
-    await generate_flow_image(text, post_path, aspect_ratio=aspect_ratio, enforce_style=False)
-    w, h = _probe_image_size(post_path)
-    return {
-        "post": "post.jpg",
-        "width": w,
-        "height": h,
-        "size_bytes": os.path.getsize(post_path),
-        "prompt_chars": len(text),
-        "prompt_sent": text,
-    }
+    """Deprecated alias for generate_reel_cover (unified cover.jpg)."""
+    return await generate_reel_cover(rdir=rdir, prompt=prompt, aspect_ratio=aspect_ratio)
 
 
 async def generate_reel_bg(rdir: str, prompt: str, aspect_ratio: str = "9:16") -> dict:

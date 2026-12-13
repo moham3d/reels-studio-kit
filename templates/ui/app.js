@@ -124,10 +124,10 @@
   };
 
   App.thumbUrl = function (reel) {
-    var asset = reel && reel.assets && reel.assets.thumb;
+    var asset = reel && reel.assets && (reel.assets.cover || reel.assets.thumb);
     var url = asset && asset.url
       ? asset.url
-      : "/reels/files/" + encodeURIComponent(reel.reel_id) + "/thumb.jpg";
+      : "/reels/files/" + encodeURIComponent(reel.reel_id) + "/cover.jpg";
     return App.mediaUrl(url);
   };
 

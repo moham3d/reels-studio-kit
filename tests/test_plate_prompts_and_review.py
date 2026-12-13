@@ -206,8 +206,8 @@ class PlatePromptAndReviewTests(unittest.TestCase):
         prompt, out_path, aspect, enforce_style = calls[0]
         self.assertEqual(prompt, saved)
         self.assertFalse(enforce_style)
-        self.assertEqual(os.path.basename(out_path), "thumb.jpg")
-        self.assertEqual(res["thumb"], "thumb.jpg")
+        self.assertEqual(os.path.basename(out_path), "cover.jpg")
+        self.assertEqual(res["cover"], "cover.jpg")
         self.assertEqual(res["prompt_sent"], saved)
         self.assertFalse(os.path.isfile(os.path.join(d, "cover_bg.jpg")))
 

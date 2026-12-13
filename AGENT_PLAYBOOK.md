@@ -19,12 +19,12 @@ Before starting any task, read:
 - **Reels Studio Server:** PM2 process `reels-studio` (`http://127.0.0.1:8000/reels`, public `https://app.digitexc.com/reels`).
 - **API Key:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header. The key is not accepted in query strings; browsers use an HttpOnly media-session cookie (`POST /reels/api/session`) for `/reels/files/*` media tags.
 - **Reels Data Directory:** `/home/ubuntu/reels-studio-kit/data/reels/{reel_id}/`
-  - Contains: `metadata.json`, `script.txt`, `thumb_prompt.txt`, `vo.wav`, `thumb.jpg`, `final.mp4`.
+  - Contains: `metadata.json`, `script.txt`, `cover_prompt.txt`, `vo.wav`, `cover.jpg` (unified for both thumb & post), `final.mp4`.
 - **Viedit Projects Directory:** `/home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/`
 - **Viedit CLI & MCP:**
   - CLI: `node /home/ubuntu/reels-studio-kit/viedit/dist/cli.js`
   - MCP: `node /home/ubuntu/reels-studio-kit/viedit/dist/mcp.js`
-- **Remote MCP image upload:** `upload_reel_thumb` / `upload_reel_post` accept raw base64 or `data:image/...;base64,...` URIs (JPEG/PNG/WebP, max `REELS_MAX_IMAGE_UPLOAD_MB`, default 10 MB) and save `thumb.<ext>` / `post.<ext>`. REST equivalent: `POST /reels/api/{reel_id}/upload` with `kind=thumb|post`.
+- **Remote MCP image upload:** `upload_reel_cover` accepts raw base64 or `data:image/...;base64,...` URIs (JPEG/PNG/WebP, max `REELS_MAX_IMAGE_UPLOAD_MB`, default 10 MB) and saves unified `cover.<ext>` (used for both thumb & post). REST equivalent: `POST /reels/api/{reel_id}/upload` with `kind=cover`.
 - **Cover Generator:** `/home/ubuntu/reels-studio-kit/make_reel_thumb.py` (renders 9:16 `1080x1920` gold-gradient Arabic hook covers `thumb.jpg`).
 - **YouTube API:** `/home/ubuntu/reels-studio-kit/youtube_upload.py` using `/home/ubuntu/reels-studio-kit/credentials/yt_token.json` (`youtube.upload` + `youtube.readonly`).
 
@@ -50,28 +50,27 @@ Before starting any task, read:
 1. **Check `GET /reels/api/{reel_id}` (or `GET /reels/api/system`) first!**
    - **Format & Derived Orientation (Single Source of Truth):**
      - `format` is `"reel"` (default if empty/missing) or `"long"`. Filter pipelines with `GET /reels/api/list?format=reel` or `?format=long`.
-     - **NEVER** hardcode `9:16`. Always derive orientation, cover aspect ratio, and post image aspect ratio from `format`:
-       - `format == "reel"` → Video `9:16` (`1080x1920`), Cover `9:16`, Post image `9:16`.
-       - `format == "long"` → Video `16:9` (`1920x1080`), Cover `16:9`, Post image `16:9` (generated from `post_prompt` if provided).
+     - **NEVER** hardcode `9:16`. Always derive orientation and unified cover aspect ratio from `format`:
+       - `format == "reel"` → Video `9:16` (`1080x1920`), Unified Cover `9:16` (`cover.jpg`).
+       - `format == "long"` → Video `16:9` (`1920x1080`), Unified Cover `16:9` (`cover.jpg`).
    - **Art Style (`art_style` — Visual Direction for Google Flow):**
      - Fetch `art_styles` from `GET /reels/api/system` (`dramatic-period`, `cinematic-realistic`, `ink-sketch`, `vintage-painting`, `stylized-3d`, `minimal-editorial`).
      - Always inject the matching `art_style` suffix + derived orientation (`Vertical 9:16` vs `Landscape 16:9`) + `no text, no watermark` into **every** Google Flow scene prompt so all scenes share one cohesive visual identity!
    - **Caption Style (`caption_style`) & Tone (`audience_tone`):**
      - `caption_style`: **STRICT Pop Captions ONLY** — `lalezar_pop` (default) or `none` (bundled `lalezar` ONLY, highlighting spoken words).
      - `audience_tone`: `curious-documentary`, `dramatic-story`, or `fast-punchy`.
-   - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `art_style`, `caption_style`, `audience_tone`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `post_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
+   - If the user already filled the Production Presets in `metadata.json` (`format`, `template_id`, `art_style`, `caption_style`, `audience_tone`, `bgm_track`, `bgm_offset_sec`, `cover_mode`, `hook_line1`, `hook_line2`, `publish_mode`, `publish_platforms`, `scheduled_at`, `cover_prompt`), **do NOT ask repetitive questions** — execute directly with those presets.
 2. **If presets are missing**, ask the user and wait for confirmation before generating visuals, rendering, or publishing/scheduling:
    - **Reel ID:** Which `reel_id` to produce (`GET /reels/api/list`).
    - **Strict 2-Profile Visual Templates & Unified Visual Identity (`GET /reels/api/templates`):**
      - `flow-images` — Generate any # of Flow images (`POST /reels/api/{reel_id}/generate-scenes`, `media_type="image"`) with prompts reserving clean negative space in each scene's Skia `placement` (`top`, `center`, `bottom`, `fullscreen`), animate with Ken Burns, layer `transparent: true` Skia `snippets[]` on top in that exact placement, and use Pop Captions (`lalezar_pop`).
      - `flow-videos` — Generate any # of 3s–4s Flow videos (`POST /reels/api/{reel_id}/generate-scenes`, `media_type="video"`), use Pop Captions (`lalezar_pop`), and optionally layer `transparent: true` Skia `snippets[]` on top if needed.
      - **Unified Visual Identity (auto-enforced in `flow_media.py`):** Pen-and-ink line art with fine hatching/cross-hatching over soft watercolor washes on aged parchment; sepia/cream/burnt ochre/deep indigo shadows with a single vibrant pop of glowing red-orange on the focal subject; ornate Art Nouveau & cartography border with compass roses, flourishes, and retro aviation altimeter dials; plus swirling wind currents, puffy vintage clouds, tiny hand-drawn stars, and dotted aroma/energy lines.
-3. **Cover (`thumb.jpg` — STRICTLY GOOGLE FLOW, NEVER LOCAL/REMOTION):**
+3. **Unified Cover (`cover.jpg` for both thumb & post — STRICTLY GOOGLE FLOW, NEVER LOCAL/REMOTION):**
    - **HARD BAN:** NEVER generate cover backgrounds with Remotion, HyperFrames, local HTML/SVG, or solid colors.
-   - Keep existing `thumb.jpg` (`cover_mode: "keep"`) OR regenerate (`cover_mode: "regenerate"`):
-     1. Read `thumb_prompt.txt` (`thumb_prompt_text` from `GET /reels/api/{reel_id}`).
-     2. Generate the `9:16` cover art in the open **Google Flow** tab (`http://127.0.0.1:9223`) using `thumb_prompt.txt` (fallback to `title` only if `thumb_prompt.txt` is empty) and download it to `cover_bg.jpg`.
-     3. Pass `cover_bg.jpg` to `make_reel_thumb.py` with `hook_line1` and `hook_line2` to render the final `1080x1920` gold-gradient Arabic cover `data/reels/{reel_id}/thumb.jpg`.
+   - Keep existing `cover.jpg` (`cover_mode: "keep"`) OR regenerate (`cover_mode: "regenerate"`):
+     1. Read `cover_prompt.txt` (`cover_prompt_text` from `GET /reels/api/{reel_id}`). It MUST be a Flow JSON prompt declaring BOTH a **large-font Arabic title** and a **smaller-font Arabic description**.
+     2. Generate the unified cover (`POST /reels/api/{reel_id}/generate-cover` or MCP `generate_reel_cover`) in Google Flow (`http://127.0.0.1:9223`) which saves `data/reels/{reel_id}/cover.jpg` directly.
 4. **Post-Render Action:** Render only (review first), Publish now, or Schedule (exact date & time in `Africa/Cairo` timezone) on YouTube (`@taaraf_eg`) and/or Facebook (`taaraf.eg`).
 
 ---

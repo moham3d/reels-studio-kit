@@ -385,7 +385,7 @@
         </div>
         <div class="field" style="margin-top:12px">
           <div class="copy-row">
-            <label for="f_thumb_prompt">Thumbnail prompt (thumb_prompt.txt)</label>
+            <label for="f_thumb_prompt">Cover prompt (cover_prompt.txt — unified for thumb &amp; post)</label>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               <select class="select" id="f_cover_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Cover prompt template">
                 <option value="vintage-parchment">Vintage Card on Parchment (9:16)</option>
@@ -398,27 +398,8 @@
               </button>
             </div>
           </div>
-          <textarea class="textarea" id="f_thumb_prompt" rows="4" dir="auto"></textarea>
+          <textarea class="textarea" id="f_thumb_prompt" rows="4" dir="auto" placeholder="Flow JSON cover prompt (must include a large Arabic title + smaller Arabic description)"></textarea>
           <p class="form-note" id="coverGenMsg" role="status"></p>
-        </div>
-        <div class="field" style="margin-top:12px">
-          <div class="copy-row">
-            <label for="f_post_prompt">Post image prompt</label>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-              <select class="select" id="f_post_preset" style="width:auto;min-width:210px;padding:4px 8px;font-size:12px" aria-label="Post prompt template">
-                <option value="editorial-post-9x16">Editorial Parchment Post (9:16)</option>
-                <option value="editorial-post-16x9">Editorial Parchment Post (16:9)</option>
-              </select>
-              <button class="btn btn--ghost btn--sm" type="button" data-action="apply-post-preset">Apply template</button>
-              <button class="btn btn--sm" type="button" data-action="generate-post">Generate post (Flow)</button>
-              <button class="btn btn--ghost btn--sm" type="button" data-copy-field="f_post_prompt">
-                <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-copy"></use></svg>
-                Copy
-              </button>
-            </div>
-          </div>
-          <textarea class="textarea" id="f_post_prompt" rows="4" dir="auto" placeholder="Prompt for the social post image"></textarea>
-          <p class="form-note" id="postGenMsg" role="status"></p>
         </div>
         <div class="field-grid" style="margin-top:12px">
           <div class="field">
@@ -444,8 +425,7 @@
       <section class="panel">
         <div class="panel-head"><h2 class="panel-title">Preview</h2></div>
         <div class="media-box">
-          <div id="thumbBox" class="muted">No thumbnail yet.</div>
-          <div id="postBox" class="muted">No post image yet.</div>
+          <div id="thumbBox" class="muted">No cover yet.</div>
           <div id="videoBox" class="muted">No final video yet.</div>
           <div id="voBox" class="muted">No voiceover yet.</div>
         </div>
@@ -456,7 +436,7 @@
         <div id="renderDock" class="muted">No render running.</div>
         <div class="upload-row">
           <button class="btn btn--sm" type="button" data-action="render">Render this reel</button>
-          <button class="btn btn--primary btn--sm" type="button" data-action="render-all">Render + Cover + Post</button>
+          <button class="btn btn--primary btn--sm" type="button" data-action="render-all">Render + Cover</button>
           <button class="btn btn--ghost btn--sm" type="button" data-action="check-job">Check now</button>
         </div>
       </section>
@@ -497,21 +477,12 @@
           </div>
         </div>
         <div class="field" style="margin-top:12px">
-          <label for="up_thumb">Thumbnail (thumb.jpg)</label>
+          <label for="up_thumb">Cover (cover.jpg — unified for thumb &amp; post)</label>
           <div id="thumbAssetInfo" class="asset-line"><span>No file</span></div>
           <div class="upload-row">
             <input class="input" type="file" id="up_thumb" accept="image/*">
-            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="thumb" data-input="up_thumb">Upload</button>
+            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="cover" data-input="up_thumb">Upload</button>
             <button class="btn btn--ghost btn--sm" type="button" data-action="generate-cover">Generate (Flow)</button>
-          </div>
-        </div>
-        <div class="field" style="margin-top:12px">
-          <label for="up_post">Post image (post.jpg)</label>
-          <div id="postAssetInfo" class="asset-line"><span>No file</span></div>
-          <div class="upload-row">
-            <input class="input" type="file" id="up_post" accept="image/*">
-            <button class="btn btn--sm" type="button" data-action="upload-asset" data-kind="post" data-input="up_post">Upload</button>
-            <button class="btn btn--ghost btn--sm" type="button" data-action="generate-post">Generate (Flow)</button>
           </div>
         </div>
         <div class="field" style="margin-top:12px">
@@ -617,7 +588,7 @@
     <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">
       <label class="checkbox-row"><input type="checkbox" id="resetKeepScript" checked> Keep script.txt</label>
       <label class="checkbox-row"><input type="checkbox" id="resetKeepVo" checked> Keep vo.wav</label>
-      <label class="checkbox-row"><input type="checkbox" id="resetKeepThumbPrompt"> Keep thumb_prompt.txt</label>
+      <label class="checkbox-row"><input type="checkbox" id="resetKeepThumbPrompt"> Keep cover_prompt.txt</label>
       <label class="checkbox-row"><input type="checkbox" id="resetArchive" checked> Archive removed files (.trash)</label>
     </div>
     <pre id="resetPreviewPre" style="max-height:280px;overflow:auto">Loading dry-run preview…</pre>
@@ -945,31 +916,17 @@
     assets = assets || {};
     var thumbBox = $("thumbBox");
     clearDock(thumbBox);
-    if (assets.thumb) {
+    var coverAsset = assets.cover || assets.thumb;
+    if (coverAsset) {
       var img = document.createElement("img");
-      img.src = App.mediaUrl(assets.thumb.url);
-      img.alt = "Thumbnail";
+      img.src = App.mediaUrl(coverAsset.url);
+      img.alt = "Cover";
       img.loading = "lazy";
       img.decoding = "async";
       thumbBox.appendChild(img);
     } else {
-      thumbBox.textContent = "No thumbnail yet.";
+      thumbBox.textContent = "No cover yet.";
       thumbBox.className = "muted";
-    }
-
-    var postBox = $("postBox");
-    clearDock(postBox);
-    if (assets.post) {
-      var pimg = document.createElement("img");
-      pimg.src = App.mediaUrl(assets.post.url);
-      pimg.alt = "Post image";
-      pimg.loading = "lazy";
-      pimg.decoding = "async";
-      postBox.appendChild(pimg);
-      postBox.appendChild(fileLine(assets.post, true));
-    } else {
-      postBox.textContent = "No post image yet.";
-      postBox.className = "muted";
     }
 
     var videoBox = $("videoBox");
@@ -1003,8 +960,7 @@
 
     $("videoAssetInfo").replaceWith(Object.assign(fileLine(assets.video, true), { id: "videoAssetInfo" }));
     $("voAssetInfo").replaceWith(Object.assign(fileLine(assets.vo, true), { id: "voAssetInfo" }));
-    $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.thumb, true), { id: "thumbAssetInfo" }));
-    $("postAssetInfo").replaceWith(Object.assign(fileLine(assets.post, true), { id: "postAssetInfo" }));
+    $("thumbAssetInfo").replaceWith(Object.assign(fileLine(assets.cover || assets.thumb, true), { id: "thumbAssetInfo" }));
     $("bgAssetInfo").replaceWith(Object.assign(fileLine(assets.reel_bg, true), { id: "bgAssetInfo" }));
   }
 
@@ -1067,8 +1023,7 @@
     ensureOption($("f_pub_platforms"), d.publish_platforms || defaultPub);
     setVal("f_pub_platforms", d.publish_platforms || defaultPub);
     setVal("f_script", d.script_text);
-    setVal("f_thumb_prompt", d.thumb_prompt_text);
-    setVal("f_post_prompt", d.post_prompt);
+    setVal("f_thumb_prompt", d.cover_prompt_text || d.thumb_prompt_text || "");
     setVal("f_bg_source", d.background_source || "default");
     setVal("f_bg_prompt", d.bg_prompt);
     state.promptVersion = Number(d.prompt_version || 1);
@@ -1096,7 +1051,7 @@
       });
       layout.querySelectorAll(
         '[data-action="upload-asset"], [data-action="apply-cover-preset"], [data-action="apply-post-preset"], ' +
-        '[data-action="generate-cover"], [data-action="generate-post"], [data-action="generate-bg"], [data-action="quick-status"]'
+        '[data-action="generate-cover"], [data-action="generate-bg"], [data-action="quick-status"]'
       ).forEach(function (btn) {
         btn.disabled = locked;
       });
@@ -1304,8 +1259,7 @@
       publish_mode: $("f_pub_mode").value,
       publish_platforms: $("f_pub_platforms").value,
       script_text: $("f_script").value,
-      thumb_prompt_text: $("f_thumb_prompt").value,
-      post_prompt: $("f_post_prompt").value,
+      cover_prompt_text: $("f_thumb_prompt").value,
       background_source: $("f_bg_source").value,
       bg_prompt: $("f_bg_prompt").value
     };
@@ -1513,17 +1467,16 @@
           : "bold clean Arabic in dark sepia-brown ink (#1F1812) with subtle warm gold/cream outline, no tashkeel, no black bar",
       },
     ];
-    if (h2) {
-      elements.push({
-        id: "bottom_cta",
-        box: { x: 0.5, y: 0.965, width: 0.84, height: 0.045 },
-        anchor: "centred in the bottom margin band, below the caption band",
-        text: h2,
-        styling: isMacro || isDramatic
-          ? "matching bold Arabic in golden-white letters with dark outline, no tashkeel, no empty ribbon"
-          : "matching bold Arabic in dark sepia-brown ink (#1F1812), no tashkeel, no empty ribbon",
-      });
-    }
+    var subtitleText = h2 || String($("f_desc") ? $("f_desc").value : "").trim().slice(0, 60) || "وصف مختصر يجذب المشاهد";
+    elements.push({
+      id: "subtitle",
+      box: { x: 0.5, y: 0.112, width: 0.80, height: 0.038 },
+      anchor: "centred directly below top_headline inside the title band",
+      text: subtitleText,
+      styling: isMacro || isDramatic
+        ? "smaller clean Arabic description/subtitle in golden-white letters with dark outline, no tashkeel"
+        : "smaller clean Arabic description/subtitle in dark sepia-brown ink (#1F1812), no tashkeel",
+    });
     var flowJson = {
       task: "image_generation",
       aspect_ratio: aspect,
@@ -1545,7 +1498,7 @@
         "misplaced text",
       ],
     };
-    var target = $(isCover ? "f_thumb_prompt" : "f_post_prompt");
+    var target = $("f_thumb_prompt");
     target.value = JSON.stringify(flowJson, null, 2);
     markDirty();
     App.toast("Flow JSON template applied — click Save or Generate", "ok");
@@ -1554,18 +1507,18 @@
   state.pendingFlowJobs = state.pendingFlowJobs || {};
 
   async function generateFlowAsset(kind) {
-    var isCover = kind === "cover";
     var isBg = kind === "bg";
-    var endpoint = isCover ? "/generate-cover" : (isBg ? "/generate-bg" : "/generate-post");
-    var msgEl = $(isCover ? "coverGenMsg" : (isBg ? "bgGenMsg" : "postGenMsg"));
-    var promptVal = $(isCover ? "f_thumb_prompt" : (isBg ? "f_bg_prompt" : "f_post_prompt")).value.trim();
+    var isCover = !isBg;
+    var endpoint = isBg ? "/generate-bg" : "/generate-cover";
+    var msgEl = $(isBg ? "bgGenMsg" : "coverGenMsg");
+    var promptVal = $(isBg ? "f_bg_prompt" : "f_thumb_prompt").value.trim();
     if (!promptVal && !isBg) {
-      var emptyMsg = isCover ? "Write a Thumbnail prompt first." : "Write a Post image prompt first.";
+      var emptyMsg = "Write a Cover Flow JSON prompt (large Arabic title + smaller Arabic description) first.";
       if (msgEl) msgEl.textContent = emptyMsg;
       App.toast(emptyMsg, "error");
       return;
     }
-    var actionName = isCover ? "generate-cover" : (isBg ? "generate-bg" : "generate-post");
+    var actionName = isBg ? "generate-bg" : "generate-cover";
     var buttons = document.querySelectorAll('[data-action="' + actionName + '"]');
     buttons.forEach(function (b) { b.disabled = true; });
     if (msgEl) msgEl.textContent = "Queuing Google Flow task…";
@@ -1779,7 +1732,7 @@
     var keep = [];
     if ($("resetKeepScript") && $("resetKeepScript").checked) keep.push("script");
     if ($("resetKeepVo") && $("resetKeepVo").checked) keep.push("vo");
-    if ($("resetKeepThumbPrompt") && $("resetKeepThumbPrompt").checked) keep.push("thumb_prompt");
+    if ($("resetKeepThumbPrompt") && $("resetKeepThumbPrompt").checked) keep.push("cover_prompt");
     return {
       keep: keep,
       archive: $("resetArchive") ? $("resetArchive").checked : true,

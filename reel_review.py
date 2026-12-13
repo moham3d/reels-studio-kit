@@ -450,20 +450,25 @@ def build_context(slug: str) -> Dict[str, Any]:
     proj = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug)
     work = os.path.join(proj, "work")
     script = rr._read_text_safe(os.path.join(rdir, "script.txt"))
-    thumb_prompt = rr._read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    cover_prompt = (
+        rr._read_text_safe(os.path.join(rdir, "cover_prompt.txt"))
+        or str(meta.get("cover_prompt") or "").strip()
+        or rr._read_text_safe(os.path.join(rdir, "thumb_prompt.txt"))
+    )
     plan = _read_json(os.path.join(work, "edit_plan.json"))
     plan_mtime = os.path.getmtime(os.path.join(work, "edit_plan.json")) if os.path.isfile(os.path.join(work, "edit_plan.json")) else 0
     meta_mtime = os.path.getmtime(os.path.join(rdir, "metadata.json")) if os.path.isfile(os.path.join(rdir, "metadata.json")) else 0
     assets = meta.get("assets") or {}
     vo_path = os.path.join(rdir, assets["vo"]["name"]) if assets.get("vo") else None
     final_path = os.path.join(rdir, assets["video"]["name"]) if assets.get("video") else None
-    thumb_path = os.path.join(rdir, assets["thumb"]["name"]) if assets.get("thumb") else None
+    cover_asset = assets.get("cover") or assets.get("thumb") or assets.get("post")
+    cover_path = os.path.join(rdir, cover_asset["name"]) if cover_asset else None
     vo_mtime = os.path.getmtime(vo_path) if (vo_path and os.path.isfile(vo_path)) else 0.0
     final_mtime = os.path.getmtime(final_path) if (final_path and os.path.isfile(final_path)) else 0.0
     final_is_current = bool(final_path and os.path.isfile(final_path)) and final_mtime >= plan_mtime and final_mtime >= vo_mtime
     vo_probe = _probe_safe(vo_path)
     final_probe = _probe_safe(final_path)
-    thumb_probe = _image_dimensions(thumb_path)
+    cover_probe = _image_dimensions(cover_path)
     if final_is_current and final_probe.get("duration"):
         duration = float(final_probe.get("duration") or 0)
     else:
@@ -504,7 +509,8 @@ def build_context(slug: str) -> Dict[str, Any]:
         "work_dir": work,
         "meta": meta,
         "script": script,
-        "thumb_prompt": thumb_prompt,
+        "cover_prompt": cover_prompt,
+        "thumb_prompt": cover_prompt,
         "plan": plan,
         "plan_mtime": plan_mtime,
         "meta_mtime": meta_mtime,
@@ -515,10 +521,12 @@ def build_context(slug: str) -> Dict[str, Any]:
         "vo_path": vo_path,
         "final_path": final_path,
         "final_is_current": final_is_current,
-        "thumb_path": thumb_path,
+        "cover_path": cover_path,
+        "thumb_path": cover_path,
         "vo_probe": vo_probe,
         "final_probe": final_probe,
-        "thumb_probe": thumb_probe,
+        "cover_probe": cover_probe,
+        "thumb_probe": cover_probe,
         "duration": round(duration, 3),
         "vo_silence": _silence_stats(vo_path),
         "copy_analysis": copy_analysis,
@@ -552,6 +560,8 @@ def _resolve_broll_asset(ctx: Dict[str, Any], asset: str) -> Optional[str]:
 def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     checks: List[Dict[str, Any]] = []
     meta = ctx["meta"]
+    rdir = ctx["dir"]
+    meta = ctx["meta"]
     plan = ctx["plan"]
     duration = ctx["duration"]
     fmt = meta.get("format") or "reel"
@@ -560,7 +570,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     assets = ctx["assets"] or {}
     vo = ctx["vo_probe"] or {}
     final = ctx["final_probe"] or {}
-    thumb = ctx["thumb_probe"] or {}
+    cover = ctx.get("cover_probe") or ctx.get("thumb_probe") or {}
 
     # Metadata
     missing_meta = []
@@ -641,60 +651,45 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     else:
         _check(checks, "asset_video", "warn", "No final video yet.", reason_code="NO_FINAL_VIDEO_YET")
 
-    if not assets.get("thumb"):
-        _check(checks, "asset_thumb", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
-               "Thumbnail (thumb.jpg) is missing; generate a Flow JSON cover with Arabic hook text before rendering.",
-               reason_code="MISSING_THUMBNAIL")
+    cover_asset = assets.get("cover") or assets.get("thumb") or assets.get("post")
+    if not cover_asset:
+        _check(checks, "asset_cover", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
+               "Cover image (cover.jpg) is missing; generate a Flow JSON cover with a large Arabic title and smaller Arabic description before rendering.",
+               reason_code="MISSING_COVER")
     else:
-        _check(checks, "asset_thumb", "pass", f"Thumbnail present ({thumb.get('width', 0)}×{thumb.get('height', 0)}).",
-               reason_code="THUMBNAIL_PRESENT")
+        _check(checks, "asset_cover", "pass", f"Cover image present ({cover.get('width', 0)}×{cover.get('height', 0)}).",
+               reason_code="COVER_PRESENT")
 
-    thumb_prompt_path = os.path.join(rdir, "thumb_prompt.txt")
-    thumb_prompt_txt = ""
-    if os.path.isfile(thumb_prompt_path):
-        try:
-            thumb_prompt_txt = open(thumb_prompt_path, encoding="utf-8", errors="replace").read().strip()
-        except Exception:
-            thumb_prompt_txt = ""
-    if thumb_prompt_txt:
+    cover_prompt_txt = ""
+    for fname in ("cover_prompt.txt", "thumb_prompt.txt"):
+        p = os.path.join(rdir, fname)
+        if os.path.isfile(p):
+            try:
+                txt = open(p, encoding="utf-8", errors="replace").read().strip()
+                if txt:
+                    cover_prompt_txt = txt
+                    break
+            except Exception:
+                pass
+    if not cover_prompt_txt:
+        cover_prompt_txt = str(meta.get("cover_prompt") or meta.get("post_prompt") or "").strip()
+
+    if cover_prompt_txt:
         import flow_json_prompt as _fj
-        cov_chk = _fj.validate_strict_flow_json(thumb_prompt_txt, require_arabic_text=True, role="cover")
+        cov_chk = _fj.validate_strict_flow_json(cover_prompt_txt, require_arabic_text=True, role="cover")
         if not cov_chk["ok"]:
             _check(checks, "cover_prompt", "fail", cov_chk["detail"],
                    {"hint": cov_chk["hint"], "guide_url": cov_chk["guide_url"]},
                    reason_code=cov_chk["code"])
         else:
-            _check(checks, "cover_prompt", "pass", "Cover Flow JSON prompt includes Arabic hook text.",
+            _check(checks, "cover_prompt", "pass",
+                   "Cover Flow JSON prompt includes a large Arabic title and smaller Arabic description.",
                    reason_code="COVER_PROMPT_OK")
     elif plan or status in ("rendered", "scheduled", "published"):
         _check(checks, "cover_prompt", "fail",
-               "thumb_prompt.txt is missing; cover must be generated from Flow JSON with Arabic hook text.",
-               {"hint": "Write a Flow JSON cover prompt with Arabic hook text and regenerate thumb.jpg."},
+               "cover_prompt.txt is missing; cover must be generated from Flow JSON with a large Arabic title and smaller Arabic description.",
+               {"hint": "Write a Flow JSON cover prompt with a large-font Arabic title and smaller-font Arabic description, then generate cover.jpg."},
                reason_code="COVER_TEXT_MISSING")
-
-    if not assets.get("post"):
-        _check(checks, "asset_post", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
-               "Post image (post.jpg) is missing; generate a Flow JSON post image with Arabic text before rendering.",
-               reason_code="MISSING_POST_IMAGE")
-    else:
-        _check(checks, "asset_post", "pass", "Post image present.", reason_code="POST_IMAGE_PRESENT")
-
-    post_prompt_txt = str(meta.get("post_prompt") or "").strip()
-    if post_prompt_txt:
-        import flow_json_prompt as _fj
-        post_chk = _fj.validate_strict_flow_json(post_prompt_txt, require_arabic_text=True, role="post")
-        if not post_chk["ok"]:
-            _check(checks, "post_prompt", "fail", post_chk["detail"],
-                   {"hint": post_chk["hint"], "guide_url": post_chk["guide_url"]},
-                   reason_code=post_chk["code"])
-        else:
-            _check(checks, "post_prompt", "pass", "Post Flow JSON prompt includes Arabic text.",
-                   reason_code="POST_PROMPT_OK")
-    elif plan or status in ("rendered", "scheduled", "published"):
-        _check(checks, "post_prompt", "fail",
-               "post_prompt is missing; post image must be generated from Flow JSON with Arabic text.",
-               {"hint": "Provide a Flow JSON post_prompt with Arabic text and generate post.jpg."},
-               reason_code="POST_TEXT_MISSING")
 
     # Plan existence / shape
     if not plan:
@@ -1493,10 +1488,10 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             _check(checks, "video_fps", "pass", "Final is 30fps.")
 
     # Cover
-    if thumb:
+    if cover:
         expected_ratio = 9 / 16 if fmt == "reel" else 16 / 9
-        width = float(thumb.get("width") or 0)
-        height = float(thumb.get("height") or 0)
+        width = float(cover.get("width") or 0)
+        height = float(cover.get("height") or 0)
         if width and height:
             ratio = width / height
             if abs(ratio - expected_ratio) > 0.06:
@@ -1506,7 +1501,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             else:
                 _check(checks, "cover_aspect", "pass", f"Cover aspect matches {fmt}.",
                        reason_code="COVER_ASPECT_OK")
-        if thumb.get("size_bytes", 0) < 5000:
+        if cover.get("size_bytes", 0) < 5000:
             _check(checks, "cover_quality", "warn", "Cover file is very small; verify it is not blank.")
 
     # Plan references and timing

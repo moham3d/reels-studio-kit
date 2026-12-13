@@ -72,10 +72,11 @@ def normalize_platforms(
 
 
 def _find_thumb(rdir: str) -> Optional[str]:
-    for ext in (".jpg", ".jpeg", ".png", ".webp"):
-        p = os.path.join(rdir, f"thumb{ext}")
-        if os.path.isfile(p):
-            return p
+    for prefix in ("cover", "thumb", "post"):
+        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            p = os.path.join(rdir, f"{prefix}{ext}")
+            if os.path.isfile(p):
+                return p
     return None
 
 

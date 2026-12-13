@@ -151,6 +151,7 @@ def iter_text_elements(prompt: Any) -> List[Dict[str, Any]]:
                         "id": str(value.get("id") or key),
                         "text": str(value.get("text") or ""),
                         "box": value.get("box"),
+                        "styling": str(value.get("styling") or ""),
                         "key": key,
                     }
                 )
@@ -166,6 +167,7 @@ def iter_text_elements(prompt: Any) -> List[Dict[str, Any]]:
                         "id": str(el.get("id") or "element"),
                         "text": str(el.get("text") or ""),
                         "box": el.get("box"),
+                        "styling": str(el.get("styling") or ""),
                         "key": el.get("id"),
                     }
                 )
@@ -379,23 +381,75 @@ def validate_strict_flow_json(
     if require_arabic_text:
         obj = _as_object(prompt) or {}
         texts = iter_text_elements(obj)
-        has_arabic = any(_ARABIC_RE.search(str(item.get("text") or "")) for item in texts)
-        if not texts or not has_arabic:
-            code = "COVER_TEXT_MISSING" if role == "cover" else "POST_TEXT_MISSING"
+        non_empty = [item for item in texts if str(item.get("text") or "").strip()]
+        has_arabic = any(_ARABIC_RE.search(str(item.get("text") or "")) for item in non_empty)
+        if not non_empty or not has_arabic:
+            code = "COVER_TEXT_MISSING"
             return {
                 "ok": False,
                 "code": code,
                 "role": role,
                 "detail": (
-                    f"{role} Flow JSON has no Arabic hook/headline text in its declared text elements."
+                    f"{role} Flow JSON has no Arabic title/description text in its declared text elements."
                 ),
                 "hint": (
-                    f"Add an Arabic text element (e.g. hook_line1 / headline) inside 'typography_and_layout' "
-                    f"(Schema A) or 'elements[]' (Schema B, placed in the title band center_y=0.075, height=0.11)."
+                    f"Add a large-font Arabic title element AND a smaller-font Arabic description/subtitle element "
+                    f"inside 'typography_and_layout' (Schema A) or 'elements[]' (Schema B)."
                 ),
                 "guide_url": guide_url,
                 "validation": res,
             }
+        if role == "cover":
+            arabic_items = [item for item in non_empty if _ARABIC_RE.search(str(item.get("text") or ""))]
+            if len(non_empty) < 2 or len(arabic_items) < 2:
+                return {
+                    "ok": False,
+                    "code": "COVER_TITLE_AND_DESCRIPTION_REQUIRED",
+                    "role": role,
+                    "detail": (
+                        "Unified cover Flow JSON must contain BOTH a large-font Arabic title/headline "
+                        "AND a smaller-font Arabic description/subtitle (at least 2 Arabic text elements)."
+                    ),
+                    "hint": (
+                        "Include two Arabic text elements: (1) a large-font headline (e.g. id='top_headline', "
+                        "box height ~0.075, styling='large bold Arabic headline') and (2) a smaller-font "
+                        "description/subtitle (e.g. id='subtitle', box height ~0.040, styling='smaller Arabic description')."
+                    ),
+                    "guide_url": guide_url,
+                    "validation": res,
+                }
+            # Verify hierarchy when box heights are available: title should not be smaller than description
+            heights = []
+            for item in arabic_items:
+                b = item.get("box")
+                if isinstance(b, dict) and b.get("height") is not None:
+                    try:
+                        heights.append((str(item.get("id") or "").lower(), float(b["height"]), str(item.get("styling") or "").lower()))
+                    except (TypeError, ValueError):
+                        pass
+            if len(heights) >= 2:
+                max_h = max(h for _, h, _ in heights)
+                min_h = min(h for _, h, _ in heights)
+                has_size_hint = any(
+                    any(k in st for k in ("small", "smaller", "sub", "caption", "desc", "secondary", "صغير", "وصف"))
+                    for _, _, st in heights
+                )
+                if max_h - min_h < 0.005 and not has_size_hint:
+                    return {
+                        "ok": False,
+                        "code": "COVER_FONT_HIERARCHY_MISSING",
+                        "role": role,
+                        "detail": (
+                            "Unified cover text elements must clearly differentiate a large title and a smaller description "
+                            "(different box heights or explicit smaller-font styling on the description)."
+                        ),
+                        "hint": (
+                            "Make the title box taller (e.g. height 0.075) and the description box smaller "
+                            "(e.g. height 0.040) with explicit styling (e.g. 'large bold Arabic' vs 'smaller Arabic subtitle')."
+                        ),
+                        "guide_url": guide_url,
+                        "validation": res,
+                    }
 
     return {
         "ok": True,
@@ -417,6 +471,7 @@ def build_flow_json_prompt(
     task: str = "image_generation",
     source_image: str = "",
     title: str = "",
+    subtitle: str = "",
     cta: str = "",
     subject: str = "",
     ground: str = "",
@@ -467,7 +522,12 @@ def build_flow_json_prompt(
             },
             "scene_and_subjects": {"centerpiece": subject, "foreground_and_ground": ground, "sky": sky},
             "typography_and_layout": {
-                "top_headline": {"text": title, "styling": "bold Arabic in dark sepia ink, no black bar"},
+                "top_headline": {"text": title, "styling": "large bold Arabic headline in dark sepia ink, no black bar"},
+                **(
+                    {"subtitle": {"text": subtitle, "styling": "smaller Arabic description/subtitle below headline in dark sepia ink"}}
+                    if subtitle
+                    else {}
+                ),
                 "bottom_banner": {"text": cta, "styling": "matching bold Arabic, no highlight"},
             },
             "negative_prompt": neg,
@@ -515,10 +575,20 @@ def build_flow_json_prompt(
         elements.append(
             {
                 "id": "top_headline",
-                "box": {"x": 0.5, "y": 0.068, "width": 0.84, "height": 0.075},
+                "box": {"x": 0.5, "y": 0.055 if subtitle else 0.068, "width": 0.84, "height": 0.068 if subtitle else 0.075},
                 "anchor": "centred in the title band with clean margins",
                 "text": title,
-                "styling": "bold clean Arabic in dark sepia-brown ink with a subtle cream outline, no black bar",
+                "styling": "large bold clean Arabic headline in dark sepia-brown ink with a subtle cream outline, no black bar",
+            }
+        )
+    if subtitle:
+        elements.append(
+            {
+                "id": "subtitle",
+                "box": {"x": 0.5, "y": 0.112, "width": 0.80, "height": 0.038},
+                "anchor": "centred directly below top_headline inside the title band",
+                "text": subtitle,
+                "styling": "smaller clean Arabic description/subtitle in dark sepia-brown ink, no black bar",
             }
         )
     if cta:
@@ -573,9 +643,15 @@ EXAMPLE_B = {
         },
         {
             "id": "top_headline",
-            "box": {"x": 0.5, "y": 0.068, "width": 0.84, "height": 0.075},
-            "text": "<EXACT reel title>",
-            "styling": "bold Arabic, dark sepia ink, no black bar",
+            "box": {"x": 0.5, "y": 0.055, "width": 0.84, "height": 0.068},
+            "text": "<EXACT Arabic title>",
+            "styling": "large bold Arabic headline, dark sepia ink, no black bar",
+        },
+        {
+            "id": "subtitle",
+            "box": {"x": 0.5, "y": 0.112, "width": 0.80, "height": 0.038},
+            "text": "<EXACT shorter Arabic description>",
+            "styling": "smaller clean Arabic description/subtitle, dark sepia ink, no black bar",
         },
     ],
     "negative_prompt": ["outer border", "tarot card frame", "black gradient bar", "dark vignette"],
@@ -593,6 +669,13 @@ later request for Arabic in the same prompt: the model obeys the prohibition and
 silently drops the typography. Observed, twice, on the same brief. In JSON,
 typography is its own declared field with the exact string, and `negative_prompt`
 lists specific defects instead of banning lettering outright.
+
+## Unified Cover Requirement (`cover.jpg`)
+
+Every reel/video uses ONE unified `cover.jpg` for both thumbnail and social post.
+Its Flow JSON prompt MUST declare BOTH:
+1. A **large-font Arabic title** (e.g. `top_headline`, `height ~0.068`)
+2. A **smaller-font Arabic description/subtitle** (e.g. `subtitle`, `height ~0.038`)
 
 ## Coordinates (schema B)
 
