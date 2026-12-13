@@ -680,7 +680,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                                 checks,
                                 "caption_asr_sync",
                                 "fail",
-                                f"Caption #{worst_idx + 1} is {max_ahead:.2f}s ahead of ASR spoken word (limit 0.45s). Re-run caption_asr.py.",
+                                f"Caption #{worst_idx + 1} is {max_ahead:.2f}s ahead of ASR spoken word (limit 0.45s). Call transcribe_reel_audio (POST /reels/api/{{reel_id}}/transcribe with apply_captions=true) to re-align.",
                                 {"max_ahead_sec": round(max_ahead, 3), "worst_caption_index": worst_idx, "asr_path": asr_path},
                                 reason_code="CAPTION_ASR_DRIFT",
                             )
@@ -696,6 +696,14 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 except Exception as asr_exc:
                     _check(checks, "caption_asr_sync", "warn", f"ASR sync check skipped: {asr_exc}",
                            reason_code="CAPTION_ASR_UNCHECKED")
+            elif script:
+                _check(
+                    checks,
+                    "caption_asr_sync",
+                    "warn",
+                    "No work/asr.json found; call transcribe_reel_audio (POST /reels/api/{reel_id}/transcribe) for CUDA Whisper word-level caption verification.",
+                    reason_code="CAPTION_ASR_MISSING",
+                )
         except Exception as exc:  # never let the sync probe break review
             _check(checks, "caption_sync", "warn",
                    f"Caption sync check skipped: {exc}",

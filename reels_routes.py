@@ -1195,6 +1195,7 @@ SERVER_CAPABILITIES = {
         "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
         "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
         "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
+        "transcribe_audio": "POST /reels/api/{reel_id}/transcribe (MCP: transcribe_reel_audio — local CUDA whisper-large-v3-turbo)",
         "ui_catalog": "/reels/catalog",
     },
     "flow_json_prompts": {
@@ -4490,6 +4491,106 @@ async def api_reel_audio_timing(reel_id: str):
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
 
+def _transcribe_reel_audio_sync(
+    slug: str,
+    *,
+    language: str = "ar",
+    force: bool = False,
+    apply_captions: bool = False,
+) -> dict:
+    import caption_asr
+
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    vo_path = os.path.join(rdir, vo_name) if vo_name else None
+    if not vo_path or not os.path.isfile(vo_path):
+        raise FileNotFoundError(f"Voiceover (vo.*) not found for reel: {slug}")
+
+    work_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work")
+    os.makedirs(work_dir, exist_ok=True)
+    asr_path = os.path.join(work_dir, "asr.json")
+
+    script_text = ""
+    script_path = os.path.join(rdir, "script.txt")
+    if os.path.isfile(script_path):
+        try:
+            script_text = open(script_path, encoding="utf-8").read().strip()
+        except Exception:
+            script_text = ""
+
+    aligned = caption_asr.align_script_with_asr(
+        vo_path,
+        script_text,
+        asr_json_path=asr_path,
+        language=language or "ar",
+        force_transcribe=bool(force),
+    )
+    asr = aligned["asr"]
+    captions = aligned["captions"]
+
+    applied_to_plan = False
+    plan_path = os.path.join(work_dir, "edit_plan.json")
+    if apply_captions and captions and os.path.isfile(plan_path):
+        try:
+            plan = json.load(open(plan_path, encoding="utf-8"))
+            plan["captions"] = captions
+            tmp_plan = f"{plan_path}.tmp"
+            with open(tmp_plan, "w", encoding="utf-8") as fh:
+                json.dump(plan, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_plan, plan_path)
+            applied_to_plan = True
+        except Exception as exc:
+            logger.warning("Failed to apply ASR captions to %s: %s", plan_path, exc)
+
+    return {
+        "ok": True,
+        "reel_id": slug,
+        "engine": asr.get("engine", "transcribe_cpp"),
+        "model": asr.get("model", ""),
+        "backend": asr.get("backend", "cuda"),
+        "language": asr.get("language") or language or "ar",
+        "duration_sec": asr.get("duration_sec", 0.0),
+        "text": asr.get("text", ""),
+        "segments": asr.get("segments", []),
+        "asr_path": asr_path,
+        "asr_words_count": aligned["asr_words_count"],
+        "script_words_count": aligned["script_words_count"],
+        "aligned_captions": captions,
+        "applied_to_plan": applied_to_plan,
+    }
+
+
+@router.post("/reels/api/{reel_id}/transcribe")
+async def api_reel_transcribe(reel_id: str, request: Request):
+    """Transcribe a reel's voiceover locally using CUDA whisper-large-v3-turbo (transcribe_cpp)
+    and optionally align/write script captions to edit_plan.json."""
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    language = str(body.get("language") or "ar").strip()
+    force = bool(body.get("force", False))
+    apply_captions = bool(body.get("apply_captions", False))
+    try:
+        result = await asyncio.to_thread(
+            _transcribe_reel_audio_sync,
+            slug,
+            language=language,
+            force=force,
+            apply_captions=apply_captions,
+        )
+        return JSONResponse(result)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 async def _render_overlay_impl(
     slug: str,
     scene_id: str,
@@ -5150,6 +5251,24 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "transcribe_reel_audio",
+        "description": (
+            "Transcribe a reel's vo.wav locally on GPU using whisper-large-v3-turbo (transcribe_cpp CUDA), "
+            "cache work/asr.json for deterministic CAPTION_ASR_DRIFT review governance, return timestamped "
+            "segments + script-aligned captions, and optionally write aligned captions directly into edit_plan.json."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "language": {"type": "string", "default": "ar", "description": "Spoken language code (default 'ar')."},
+                "force": {"type": "boolean", "default": False, "description": "Re-run Whisper even if cached work/asr.json is newer than vo.wav."},
+                "apply_captions": {"type": "boolean", "default": False, "description": "When true, write aligned captions directly to edit_plan.json."},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "render_overlay",
         "description": (
             "Render a transparent local EffectCraft motion overlay (ProRes 4444 .mov with verified RGBA alpha) "
@@ -5775,6 +5894,15 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "inspect_reel_audio":
         _mcp_require(args, "reel_id")
         return await asyncio.to_thread(_inspect_audio_timing_sync, _sanitize_reel_id(args["reel_id"]))
+    if name == "transcribe_reel_audio":
+        _mcp_require(args, "reel_id")
+        return await asyncio.to_thread(
+            _transcribe_reel_audio_sync,
+            _sanitize_reel_id(args["reel_id"]),
+            language=str(args.get("language") or "ar").strip(),
+            force=bool(args.get("force", False)),
+            apply_captions=bool(args.get("apply_captions", False)),
+        )
     if name == "render_overlay":
         _mcp_require(args, "reel_id", "scene_id", "duration_sec")
         return await _render_overlay_impl(

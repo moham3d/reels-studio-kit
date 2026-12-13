@@ -14,10 +14,140 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
+
+DEFAULT_WHISPER_PYTHON = os.environ.get(
+    "REELS_WHISPER_PYTHON",
+    "/home/mohamed/vram-gateway/.venv/bin/python",
+)
+DEFAULT_WHISPER_MODEL = os.environ.get(
+    "REELS_WHISPER_MODEL",
+    "/media/data/models/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-F16.gguf",
+)
+DEFAULT_WHISPER_BACKEND = os.environ.get("REELS_WHISPER_BACKEND", "cuda")
+
+_TRANSCRIBE_SNIPPET = r"""
+import json, sys, numpy as np, transcribe_cpp
+
+model_path = sys.argv[1]
+backend = sys.argv[2]
+language = sys.argv[3] or None
+
+raw = sys.stdin.buffer.read()
+pcm = np.frombuffer(raw, dtype=np.float32)
+duration_sec = round(float(len(pcm)) / 16000.0, 3)
+
+kwargs = {"backend": backend}
+if language:
+    kwargs["language"] = language
+
+try:
+    res = transcribe_cpp.transcribe(model_path, pcm, **kwargs)
+except Exception:
+    if backend != "auto":
+        kwargs["backend"] = "auto"
+        res = transcribe_cpp.transcribe(model_path, pcm, **kwargs)
+        backend = "auto"
+    else:
+        raise
+
+segments = []
+for idx, seg in enumerate(getattr(res, "segments", None) or []):
+    t0 = int(getattr(seg, "t0_ms", 0) or 0)
+    t1 = int(getattr(seg, "t1_ms", 0) or 0)
+    txt = str(getattr(seg, "text", "") or "").strip()
+    if txt:
+        segments.append({
+            "index": idx,
+            "start": round(t0 / 1000.0, 3),
+            "end": round(t1 / 1000.0, 3),
+            "t0_ms": t0,
+            "t1_ms": t1,
+            "text": txt,
+        })
+
+payload = {
+    "engine": "transcribe_cpp",
+    "model": model_path,
+    "backend": backend,
+    "language": getattr(res, "language", None) or language or "",
+    "duration_sec": duration_sec,
+    "text": str(getattr(res, "text", "") or "").strip(),
+    "segments": segments,
+}
+sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+"""
+
+
+def transcribe_local_whisper(
+    audio_path: str,
+    *,
+    language: str = "ar",
+    model_path: str | None = None,
+    backend: str | None = None,
+    python_bin: str | None = None,
+    out_json_path: str | None = None,
+    timeout_sec: int = 180,
+) -> dict[str, Any]:
+    """Transcribe an audio file locally using CUDA whisper-large-v3-turbo via transcribe_cpp."""
+    if not audio_path or not os.path.isfile(audio_path):
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
+
+    py_bin = python_bin or DEFAULT_WHISPER_PYTHON
+    mdl = model_path or DEFAULT_WHISPER_MODEL
+    bck = backend or DEFAULT_WHISPER_BACKEND
+
+    if not os.path.isfile(py_bin):
+        raise FileNotFoundError(f"Whisper Python interpreter not found: {py_bin}")
+    if not os.path.isfile(mdl):
+        raise FileNotFoundError(f"Whisper GGUF model not found: {mdl}")
+
+    ff = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-i", audio_path,
+            "-f", "f32le", "-acodec", "pcm_f32le",
+            "-ac", "1", "-ar", "16000", "pipe:1",
+        ],
+        capture_output=True,
+        timeout=timeout_sec,
+    )
+    if ff.returncode != 0 or not ff.stdout:
+        err = ff.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg PCM extraction failed: {err or 'empty output'}")
+
+    proc = subprocess.run(
+        [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
+        input=ff.stdout,
+        capture_output=True,
+        timeout=timeout_sec,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"transcribe_cpp failed (rc={proc.returncode}): {err[-600:]}")
+
+    stdout_txt = proc.stdout.decode("utf-8", errors="replace").strip()
+    if not stdout_txt:
+        raise RuntimeError("transcribe_cpp returned empty stdout.")
+
+    # Guard against any stray non-JSON prefix on stdout
+    start_idx = stdout_txt.find("{")
+    if start_idx > 0:
+        stdout_txt = stdout_txt[start_idx:]
+    data = json.loads(stdout_txt)
+
+    if out_json_path:
+        os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)
+        tmp_path = f"{out_json_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, out_json_path)
+
+    return data
 
 DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 PUNCT = re.compile(r"[«»\.,،!?؟…:؛\"'\(\)\[\]—\-]")
@@ -42,35 +172,109 @@ class TimedWord:
 
 
 def load_asr_words(path: str, max_time: float | None = None) -> list[TimedWord]:
-    """Flatten whisper.cpp ``-ojf`` JSON into words with second offsets."""
+    """Load timed words from either transcribe_cpp JSON (segments[]) or whisper.cpp -ojf JSON."""
     data = json.load(open(path, encoding="utf-8"))
-    tokens = [token for seg in data.get("transcription", []) for token in (seg.get("tokens") or [])]
     words: list[TimedWord] = []
-    current: dict | None = None
-    for token in tokens:
-        raw = token.get("text", "")
-        offsets = token.get("offsets") or {}
-        start = float(offsets.get("from", 0)) / 1000.0
-        end = float(offsets.get("to", 0)) / 1000.0
-        if raw.startswith(" ") or current is None:
-            if current:
-                words.append(TimedWord(current["text"], current["start"], current["end"]))
-            current = {"text": raw.strip(), "start": start, "end": end}
-        else:
-            current["text"] += raw.strip()
-            current["end"] = end
-    if current:
-        words.append(TimedWord(current["text"], current["start"], current["end"]))
+
+    if isinstance(data.get("segments"), list) and data["segments"]:
+        for seg in data["segments"]:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            seg_words = seg_text.split()
+            if not seg_words:
+                continue
+            if "start" in seg and "end" in seg:
+                s0 = float(seg["start"])
+                s1 = float(seg["end"])
+            else:
+                s0 = float(seg.get("t0_ms", 0)) / 1000.0
+                s1 = float(seg.get("t1_ms", 0)) / 1000.0
+            span = max(0.05, s1 - s0)
+            weights = [max(1, len(normalize(w))) for w in seg_words]
+            total_w = float(sum(weights))
+            cursor = s0
+            for w, weight in zip(seg_words, weights):
+                dur = span * (weight / total_w)
+                words.append(TimedWord(w, round(cursor, 3), round(cursor + dur, 3)))
+                cursor += dur
+    else:
+        tokens = [token for seg in data.get("transcription", []) for token in (seg.get("tokens") or [])]
+        current: dict | None = None
+        for token in tokens:
+            raw = token.get("text", "")
+            offsets = token.get("offsets") or {}
+            start = float(offsets.get("from", 0)) / 1000.0
+            end = float(offsets.get("to", 0)) / 1000.0
+            if raw.startswith(" ") or current is None:
+                if current:
+                    words.append(TimedWord(current["text"], current["start"], current["end"]))
+                current = {"text": raw.strip(), "start": start, "end": end}
+            else:
+                current["text"] += raw.strip()
+                current["end"] = end
+        if current:
+            words.append(TimedWord(current["text"], current["start"], current["end"]))
+
     if max_time is not None:
-        # whisper.cpp can emit timestamps past the end of the audio (here 60.24s
-        # for a 56.16s file), which would place captions over silence that does
-        # not exist. Anything starting after the audio is dropped, anything
-        # straddling the end is clamped.
         words = [w for w in words if w.start < max_time]
         words = [
             TimedWord(w.text, w.start, min(w.end, max_time)) for w in words
         ]
     return [word for word in words if word.text]
+
+
+def align_script_with_asr(
+    audio_path: str,
+    script_text: str,
+    *,
+    asr_json_path: str,
+    language: str = "ar",
+    force_transcribe: bool = False,
+) -> dict[str, Any]:
+    """Transcribe (or reuse cached asr.json) and align script_text into caption entries."""
+    need_run = force_transcribe or not os.path.isfile(asr_json_path)
+    if not need_run and os.path.isfile(audio_path):
+        try:
+            if os.path.getmtime(audio_path) > os.path.getmtime(asr_json_path) + 1.0:
+                need_run = True
+        except OSError:
+            need_run = True
+
+    if need_run:
+        asr_data = transcribe_local_whisper(
+            audio_path, language=language, out_json_path=asr_json_path
+        )
+    else:
+        asr_data = json.load(open(asr_json_path, encoding="utf-8"))
+
+    audio_end = float(asr_data.get("duration_sec") or 0.0) or None
+    if audio_end is None and os.path.isfile(audio_path):
+        try:
+            audio_end = float(subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "csv=p=0", audio_path],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip())
+        except Exception:
+            audio_end = None
+
+    script_words = (script_text or "").split()
+    asr_words = load_asr_words(asr_json_path, max_time=audio_end)
+    captions: list[dict[str, Any]] = []
+    if script_words and asr_words:
+        times = align(script_words, asr_words)
+        captions = build(script_words, times, audio_end=audio_end or (times[-1][1] if times else None))
+
+    return {
+        "asr": asr_data,
+        "asr_path": asr_json_path,
+        "asr_words_count": len(asr_words),
+        "script_words_count": len(script_words),
+        "captions": captions,
+    }
 
 
 def align(script_words: Sequence[str], asr_words: Sequence[TimedWord]) -> list[tuple[float, float]]:
