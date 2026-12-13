@@ -8,11 +8,12 @@
     "lighting": "soft, even natural daylight across the entire parchment with no dark vignettes or artificial black overlays"
   },
   "framing_and_border": {
-    "border_style": "continuous, symmetrical ornate vintage frame with delicate scrollwork corners along all four edges",
+    "border_style": "full-bleed edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling; use subtle ink frames only around specific in-scene text or callouts for clarity",
     "fixes": [
+      "completely remove any outer border, card frame, or tarot-card styling",
       "completely remove any heavy black gradient bar",
       "completely remove any dark muddy shadow vignette",
-      "ensure the parchment background flows seamlessly to the edges inside the ornate border"
+      "ensure the parchment background flows seamlessly edge-to-edge across the entire canvas"
     ]
   },
   "scene_and_subjects": {
@@ -23,24 +24,26 @@
   "typography_and_layout": {
     "top_headline": {
       "text": "{{headline_text}}",
-      "placement": "centered near the top, well inside the inner border with generous left and right margins so no characters touch the frame or corner flourishes",
+      "placement": "centered near the top with generous left and right margins",
       "styling": "bold, clean Arabic typography in dark sepia-brown ink with a subtle cream outline for crisp legibility against the clean parchment, no black background bar"
     },
     "bottom_banner": {
-      "element": "ornate vintage parchment scroll ribbon centered neatly above the bottom border",
+      "element": "minimal subtle callout box or clean text area centered neatly in the bottom margin",
       "text": "{{banner_text}}",
-      "placement": "perfectly centered inside the scroll ribbon with balanced padding, not overlapping the banner edges or side borders",
+      "placement": "perfectly centered in the bottom margin with balanced padding",
       "styling": "matching bold Arabic typography in dark sepia-brown ink, consistent styling across the entire sentence"
     }
   },
   "negative_prompt": [
+    "outer border",
+    "ornate picture frame",
+    "tarot card",
+    "card border",
     "black gradient bar",
     "dark vignette",
     "empty scroll banner",
     "misplaced text",
-    "text overlapping border",
     "dashed lines in sky",
-    "dotted map trail",
-    "broken frame"
+    "dotted map trail"
   ]
 }

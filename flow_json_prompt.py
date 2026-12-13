@@ -430,15 +430,17 @@ def build_flow_json_prompt(
 ) -> Dict[str, Any]:
     """Build a valid Flow JSON prompt. schema 'B' is the placement-controlled one."""
     neg = negative or [
+        "outer border",
+        "ornate picture frame",
+        "tarot card",
+        "card border",
         "black gradient bar",
         "dark vignette",
         "literal animal anatomy",
         "empty scroll banner",
         "misplaced text",
-        "text overlapping border",
         "dashed lines in sky",
         "dotted map trail",
-        "broken frame",
     ]
     style = {
         "medium": style_medium,
@@ -454,11 +456,12 @@ def build_flow_json_prompt(
             "aspect_ratio": "9:16",
             "style": style,
             "framing_and_border": {
-                "border_style": "continuous, symmetrical ornate vintage frame with delicate scrollwork corners along all four edges",
+                "border_style": "full-bleed edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling; frames are used only for specific in-scene text or callout highlights",
                 "fixes": [
+                    "no outer border or card frame",
                     "no black gradient bar",
                     "no dark top vignette",
-                    "parchment flows seamlessly to every edge inside the border",
+                    "parchment flows seamlessly edge-to-edge across the entire canvas",
                 ],
             },
             "scene_and_subjects": {"centerpiece": subject, "foreground_and_ground": ground, "sky": sky},
@@ -474,10 +477,10 @@ def build_flow_json_prompt(
 
     elements: List[Dict[str, Any]] = [
         {
-            "id": "ornate_border",
-            "box": {"x": 0.5, "y": 0.5, "width": 0.96, "height": 0.98},
-            "anchor": "full outer frame along all four edges",
-            "description": "continuous symmetrical ornate vintage frame; parchment flows to every edge with no black bar and no dark vignette",
+            "id": "background",
+            "box": {"x": 0.5, "y": 0.5, "width": 1.0, "height": 1.0},
+            "anchor": "full-bleed edge-to-edge canvas",
+            "description": "full-bleed edge-to-edge aged parchment surface with no outer border, no decorative frame, no tarot-card styling, no black bar, and no dark vignette",
         }
     ]
     if sky:
@@ -512,7 +515,7 @@ def build_flow_json_prompt(
             {
                 "id": "top_headline",
                 "box": {"x": 0.5, "y": 0.068, "width": 0.84, "height": 0.075},
-                "anchor": "centred in the title band, inside the border",
+                "anchor": "centred in the title band with clean margins",
                 "text": title,
                 "styling": "bold clean Arabic in dark sepia-brown ink with a subtle cream outline, no black bar",
             }
@@ -524,7 +527,7 @@ def build_flow_json_prompt(
             {
                 "id": "bottom_cta",
                 "box": {"x": 0.5, "y": 0.965, "width": 0.84, "height": 0.045},
-                "anchor": "centred in the bottom margin band, inside the border, below the caption band",
+                "anchor": "centred in the bottom margin band, below the caption band",
                 "text": cta,
                 "styling": "matching bold Arabic in dark sepia-brown ink, no highlight",
             }
@@ -558,9 +561,9 @@ EXAMPLE_B = {
     },
     "elements": [
         {
-            "id": "ornate_border",
-            "box": {"x": 0.5, "y": 0.5, "width": 0.96, "height": 0.98},
-            "description": "continuous symmetrical ornate frame on all four edges",
+            "id": "background",
+            "box": {"x": 0.5, "y": 0.5, "width": 1.0, "height": 1.0},
+            "description": "full-bleed edge-to-edge warm aged parchment background with no outer border and no card frame",
         },
         {
             "id": "subject",
@@ -574,7 +577,7 @@ EXAMPLE_B = {
             "styling": "bold Arabic, dark sepia ink, no black bar",
         },
     ],
-    "negative_prompt": ["black gradient bar", "dark vignette", "text overlapping border"],
+    "negative_prompt": ["outer border", "tarot card frame", "black gradient bar", "dark vignette"],
 }
 
 GUIDE = """# Flow JSON prompts
@@ -663,8 +666,9 @@ generation.
    bake a headline and leave `titleMode` at `auto`.
 6. Arabic degrades with length. Short strings are reliable; long headlines fail
    silently by dropping out. Always verify the rendered plate by eye.
-7. Order elements back-to-front: border, sky, ground, subjects, text last.
+7. Order elements back-to-front: background, sky, ground, subjects, text last.
 8. No scrims, vignettes or gradient bars in the plate - the renderer owns those.
+9. Full-bleed edge-to-edge art: NO outer borders, decorative frames, or tarot-card styling. Use subtle frames/boxes ONLY around specific in-scene text or diagram callouts when needed for clarity.
 
 ## Schema A (sectioned)
 

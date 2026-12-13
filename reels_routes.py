@@ -1306,17 +1306,17 @@ CAPTION_TEMPLATES = list(CAPTION_FONT_VARIANTS)
 COVER_PROMPT_TEMPLATES = [
     {
         "id": "vintage-parchment",
-        "name": "Vintage Card on Parchment (9:16 · flow-images)",
+        "name": "Vintage Illustration on Parchment (9:16 · flow-images)",
         "kind": "cover",
         "aspect_ratio": "9:16",
         "recommended_template": "flow-images",
-        "desc": "كارت مرسوم بالألوان والحبر على نفس ورق البردي الدافئ (#EADBC0) بإطار مزخرف وظلال 2.5D.",
+        "desc": "رسمة توضيحية كاملة الكادر بالألوان والحبر على ورق البردي الدافئ (#EADBC0) بدون إطار خارجي أو كارت، مع ظلال 2.5D.",
         "prompt_template": (
-            "Vertical 9:16 vintage card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
-            "ornate double-line border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
+            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling, with subtle layered paper-cut 2.5D drop shadows. "
             "In the center, a symbolic, vivid colored editorial illustration representing: {title}. "
-            "Top ornate parchment ribbon reading \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline, "
-            "and a clean lower ribbon reading \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no watermark."
+            "Clean upper Arabic title \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline (optional subtle callout box around text only if needed for legibility), "
+            "and a clean second line \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no outer border, no card frame, no watermark."
         ),
     },
     {
@@ -1325,13 +1325,13 @@ COVER_PROMPT_TEMPLATES = [
         "kind": "post",
         "aspect_ratio": "9:16",
         "recommended_template": "flow-images",
-        "desc": "بوست تشويقي رأسي 9:16 بأسلوب الكروت الملونة على ورق البردي (#EADBC0) للريلز والشورتس.",
+        "desc": "بوست تشويقي رأسي 9:16 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0) للريلز والشورتس.",
         "prompt_template": (
-            "Vertical 9:16 editorial card illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
-            "with a classic double-line border frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
             "Bold Arabic headline in the upper third: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
             "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
-            "no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
+            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
         ),
     },
     {
@@ -1340,27 +1340,27 @@ COVER_PROMPT_TEMPLATES = [
         "kind": "post",
         "aspect_ratio": "16:9",
         "recommended_template": "flow-images",
-        "desc": "بوست تشويقي أفقي 16:9 بأسلوب الكروت الملونة على ورق البردي (#EADBC0).",
+        "desc": "بوست تشويقي أفقي 16:9 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0).",
         "prompt_template": (
-            "Landscape 16:9 editorial card diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0) "
-            "with a classic double-line border frame and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Full-bleed landscape 16:9 editorial diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
             "Bold Arabic headline on the left: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
             "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
-            "no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
+            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
         ),
     },
     {
         "id": "macro-crystal-parchment",
-        "name": "Macro Realistic + Parchment Border (9:16)",
+        "name": "Macro Realistic Full-Bleed (9:16)",
         "kind": "cover",
         "aspect_ratio": "9:16",
         "recommended_template": "flow-images",
-        "desc": "لقطة ماكرو واقعية عالية التباين مؤطرة بحافة ورقية مع نص عربي عريض في الثلث العلوي.",
+        "desc": "لقطة ماكرو واقعية عالية التباين كاملة الكادر بدون إطار خارجي مع نص عربي عريض في الثلث العلوي.",
         "prompt_template": (
-            "Vertical 9:16 documentary thumbnail framed with a subtle hand-drawn ink border and distressed parchment margin (#EADBC0). "
+            "Full-bleed vertical 9:16 documentary thumbnail with no outer border and no card frame. "
             "Dramatic macro photograph representing {title}, moody natural lighting, crisp specular highlights and depth. "
             "Large bold Arabic text in the upper third: \"{hook_line1}\" in thick white letters with a dark outline, and a smaller second line below: \"{hook_line2}\". "
-            "High contrast, no watermark, no clutter."
+            "High contrast, no outer border, no watermark, no clutter."
         ),
     },
     {

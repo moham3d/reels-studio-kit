@@ -222,8 +222,8 @@ UNIFIED_VISUAL_IDENTITY = {
         "contrasted by a single vibrant pop of glowing red-orange on the key focal subject to anchor the viewer's eye."
     ),
     "framing_and_motifs": (
-        "An ornate Art Nouveau and vintage cartography border featuring compass roses, "
-        "swirling decorative flourishes, and retro aviation altimeter dials in the corners."
+        "Full-bleed edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling; "
+        "use clean, minimal ink callout boxes or frames only around specific in-scene text or diagram highlights when needed for clarity."
     ),
     "celestial_and_atmospheric_details": (
         "Stylized, swirling wind currents, puffy vintage clouds, tiny hand-drawn stars, "
@@ -289,7 +289,7 @@ def apply_unified_visual_style(prompt: str) -> str:
     if _declares_own_style(base):
         return base
     lower = base.lower()
-    if "pen-and-ink line art" in lower and "art nouveau" in lower and "compass roses" in lower:
+    if "pen-and-ink line art" in lower and "parchment-textured background" in lower:
         return base
     return f"{base.rstrip('. ')}. {UNIFIED_STYLE_SUFFIX}"
 
