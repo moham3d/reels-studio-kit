@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import array
 import json
+import math
 import re
 import subprocess
 from dataclasses import dataclass
@@ -31,6 +32,10 @@ MAX_DRIFT_SEC = 0.20
 MIN_SPEECH_COVERAGE = 0.70
 #: Minimum fraction of captions whose opening must contain audible speech.
 MIN_ON_SPEECH_RATIO = 0.90
+#: Longest caption text rendered on one screen.
+MAX_CAPTION_CHARS = 45
+#: Shortest a caption may be shown, matching the review floor.
+MIN_PIECE_SEC = 0.9
 
 
 @dataclass(frozen=True)
@@ -224,6 +229,22 @@ def _rms(pcm, sample_rate: int, t0: float, t1: float) -> float:
     return math.sqrt(sum(v * v for v in span) / len(span))
 
 
+def _onset_energy(pcm, sample_rate: int, start: float, window: float = 0.60, hop: float = 0.10) -> float:
+    """Peak short-term RMS just after a caption starts.
+
+    A single mean-RMS window is fooled by a breath: a caption can begin inside
+    continuous speech, just after a dip, and the mean falls under the floor even
+    though speech is audible. Peak short-term energy answers the question a viewer
+    actually asks - is there speech at this instant.
+    """
+    best = 0.0
+    cursor = start
+    while cursor < start + window:
+        best = max(best, _rms(pcm, sample_rate, cursor, cursor + hop))
+        cursor += hop / 2.0
+    return best
+
+
 def caption_audio_score(
     captions: Sequence[dict],
     audio_path: str,
@@ -249,7 +270,7 @@ def caption_audio_score(
     offenders: list[dict] = []
     for index, caption in enumerate(captions, start=1):
         start = float(caption["startSec"])
-        if _rms(pcm, sample_rate, start + 0.05, start + 0.40) >= floor:
+        if _onset_energy(pcm, sample_rate, start + 0.02) >= floor:
             on_speech += 1
         else:
             offenders.append({
@@ -370,24 +391,30 @@ def build_captions_from_script(
         tail = " ".join(words[cursor:])
         captions[-1]["text"] = (captions[-1]["text"] + " " + tail).strip()
 
-    # Split over-long blocks. Capacity filling guarantees readability but packs a
-    # 7 s segment with ~145 characters, which renders as three dense lines. Splitting
-    # inside the same span keeps every piece on continuous speech, so sync holds.
+    # Split over-long blocks so no caption renders as a dense wall of text. The
+    # piece count is capped by the span, and if the pieces' readability floors do
+    # not fit, the shortest neighbours merge - so "no violation" is guaranteed
+    # here rather than discovered in review.
     split_out: list[dict] = []
     for caption in captions:
         text = caption["text"]
         span = caption["endSec"] - caption["startSec"]
-        pieces = max(1, int(round(len(text) / 55.0)))
-        if pieces <= 1 or len(text) <= 60:
+        if len(text) <= MAX_CAPTION_CHARS:
             split_out.append(caption)
             continue
+        pieces = int(math.ceil(len(text) / MAX_CAPTION_CHARS))
+        pieces = min(pieces, max(1, int(span // MIN_PIECE_SEC)))
+        if pieces <= 1:
+            split_out.append(caption)
+            continue
+
         words_here = text.split()
-        per = len(text) / pieces
+        target = len(text) / pieces
         chunks: list[list[str]] = [[] for _ in range(pieces)]
         slot = 0
         used = 0.0
         for word in words_here:
-            if slot < pieces - 1 and used >= per * (slot + 1):
+            if slot < pieces - 1 and used >= target * (slot + 1):
                 slot += 1
             chunks[slot].append(word)
             used += len(word) + 1
@@ -395,15 +422,27 @@ def build_captions_from_script(
         if not chunks:
             split_out.append(caption)
             continue
+
+        def floor_of(chunk: list[str]) -> float:
+            return max(MIN_PIECE_SEC, len(" ".join(chunk)) / 22.0)
+
+        while len(chunks) > 1 and sum(floor_of(c) for c in chunks) > span:
+            pair = min(
+                range(len(chunks) - 1),
+                key=lambda i: len(" ".join(chunks[i])) + len(" ".join(chunks[i + 1])),
+            )
+            chunks[pair] = chunks[pair] + chunks[pair + 1]
+            del chunks[pair + 1]
+
         total_chars = sum(len(" ".join(chunk)) for chunk in chunks) or 1
         cursor_time = caption["startSec"]
         for chunk in chunks:
             chunk_text = " ".join(chunk)
             share = span * (len(chunk_text) / total_chars)
-            stop = min(cursor_time + max(share, len(chunk_text) / 22.0), caption["endSec"])
+            stop = min(cursor_time + max(share, floor_of(chunk)), caption["endSec"])
             split_out.append({
                 "startSec": round(cursor_time, 3),
-                "endSec": round(max(stop, cursor_time + 0.9), 3),
+                "endSec": round(max(stop, cursor_time + MIN_PIECE_SEC), 3),
                 "text": chunk_text,
             })
             cursor_time = max(cursor_time, stop)
