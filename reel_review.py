@@ -590,6 +590,38 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     else:
         _check(checks, "script", "pass", f"Script present ({len(script)} chars).", reason_code="SCRIPT_OK")
 
+    # Caption/VO sync. A desynced reel shipped at score 95 because nothing ever
+    # compared caption bounds to the audio: the captions were one line behind the
+    # VO (a spoken line had no caption at all). The verdict comes from the PCM,
+    # not from timing arithmetic that can look plausible while sounding wrong.
+    captions = (plan or {}).get("captions") or []
+    vo_for_sync = ctx.get("vo_path")
+    if captions and vo_for_sync and os.path.isfile(vo_for_sync):
+        try:
+            import caption_sync
+
+            score = caption_sync.caption_audio_score(captions, vo_for_sync)
+            ratio = float(score.get("ratio") or 0.0)
+            need = caption_sync.MIN_ON_SPEECH_RATIO
+            off = score["checked"] - score["on_speech"]
+            _check(
+                checks,
+                "caption_sync",
+                "pass" if ratio >= need else "fail",
+                (
+                    f"{score['on_speech']}/{score['checked']} captions start on speech."
+                    if ratio >= need
+                    else f"{off} of {score['checked']} captions do not start on speech "
+                         f"(ratio {ratio:.2f}, need {need:.2f}); caption text is out of sync with the VO."
+                ),
+                score,
+                reason_code="CAPTION_VO_SYNC" if ratio >= need else "CAPTION_VO_DRIFT",
+            )
+        except Exception as exc:  # never let the sync probe break review
+            _check(checks, "caption_sync", "warn",
+                   f"Caption sync check skipped: {exc}",
+                   reason_code="CAPTION_SYNC_UNCHECKED")
+
     # Assets / status
     if status in ("ready", "rendered", "scheduled", "published") and not assets.get("vo"):
         _check(checks, "asset_vo", "fail", "Voiceover is missing for a ready/rendered/published reel.",
