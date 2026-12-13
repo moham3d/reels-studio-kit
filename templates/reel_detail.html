@@ -1463,19 +1463,92 @@
     var title = ($("f_title").value || reelId || "").trim();
     var h1 = ($("f_hook1").value || title || "اكتشف الحقيقة").trim();
     var h2 = ($("f_hook2").value || "").trim();
-    var filled = String(found.prompt_template || "")
-      .replace(/\{title\}/g, title)
-      .replace(/\{hook_line1\}/g, h1)
-      .replace(/\{hook_line2\}/g, h2);
-    var target = $(isCover ? "f_thumb_prompt" : "f_post_prompt");
-    var existing = (target.value || "").trim();
-    if (!existing) {
-      target.value = filled;
-      markDirty();
-      App.toast("Prompt template applied — click Save or Generate", "ok");
-    } else {
-      App.toast("Existing prompt kept (Settings prefix is auto-prepended on Generate)", "ok");
+    var aspect = found.aspect_ratio || "9:16";
+    var isMacro = presetId === "macro-crystal-parchment";
+    var isDramatic = presetId === "dramatic-period-poster";
+    var isDiagram = presetId === "minimal-editorial-diagram";
+    var styleObj = isMacro
+      ? {
+          medium: "dramatic macro documentary photograph, moody natural lighting, crisp specular highlights and depth",
+          palette: "rich natural tones, high contrast, warm highlights",
+          lighting: "moody natural directional light, no dark vignettes or black bars",
+        }
+      : isDramatic
+      ? {
+          medium: "hyper-realistic period documentary illustration, cinematic atmospheric depth",
+          palette: "desaturated sepia-and-teal cinematic grade with golden-white focal highlights",
+          lighting: "dramatic rim light, no black gradient bars",
+        }
+      : isDiagram
+      ? {
+          medium: "minimal editorial infographic illustration, clean ink linework on warm archival paper",
+          palette: "warm parchment (#EADBC0), dark sepia ink (#1F1812), subtle terracotta and gold accents",
+          lighting: "soft, even natural daylight across the entire canvas",
+        }
+      : {
+          medium: "full-bleed vintage parchment illustration, fine pen-and-ink line art with soft watercolor washes and subtle 2.5D paper-cut depth",
+          palette: "warm aged parchment (#EADBC0), creamy chalk white, soft desert tan, muted terracotta, dark sepia ink (#1F1812)",
+          lighting: "soft, even natural daylight across the entire parchment with no dark vignettes or artificial black overlays",
+        };
+    var elements = [
+      {
+        id: "background",
+        box: { x: 0.5, y: 0.5, width: 1.0, height: 1.0 },
+        anchor: "full-bleed edge-to-edge canvas",
+        description: "full-bleed edge-to-edge surface with no outer border, no decorative frame, no tarot-card styling, no black bar, and no dark vignette",
+      },
+      {
+        id: "subject",
+        box: { x: 0.5, y: 0.52, width: 0.72, height: 0.44 },
+        anchor: "centre of the art band",
+        description: "symbolic, vivid editorial visual representing: " + (title || "the reel topic") + "; use subtle ink callout frames only around specific in-scene labels if needed for clarity",
+      },
+      {
+        id: "top_headline",
+        box: { x: 0.5, y: 0.068, width: 0.84, height: 0.075 },
+        anchor: "centred in the title band with clean margins",
+        text: h1,
+        styling: isMacro || isDramatic
+          ? "bold clean Arabic in thick golden-white letters with dark outline, no tashkeel, no black bar"
+          : "bold clean Arabic in dark sepia-brown ink (#1F1812) with subtle warm gold/cream outline, no tashkeel, no black bar",
+      },
+    ];
+    if (h2) {
+      elements.push({
+        id: "bottom_cta",
+        box: { x: 0.5, y: 0.965, width: 0.84, height: 0.045 },
+        anchor: "centred in the bottom margin band, below the caption band",
+        text: h2,
+        styling: isMacro || isDramatic
+          ? "matching bold Arabic in golden-white letters with dark outline, no tashkeel, no empty ribbon"
+          : "matching bold Arabic in dark sepia-brown ink (#1F1812), no tashkeel, no empty ribbon",
+      });
     }
+    var flowJson = {
+      task: "image_generation",
+      aspect_ratio: aspect,
+      coordinate_system: {
+        origin: "top_left",
+        range: "0.0_to_1.0",
+        box_format: "center_x, center_y, width, height",
+      },
+      style: styleObj,
+      elements: elements,
+      negative_prompt: [
+        "outer border",
+        "ornate picture frame",
+        "tarot card",
+        "card border",
+        "black gradient bar",
+        "dark vignette",
+        "empty scroll banner",
+        "misplaced text",
+      ],
+    };
+    var target = $(isCover ? "f_thumb_prompt" : "f_post_prompt");
+    target.value = JSON.stringify(flowJson, null, 2);
+    markDirty();
+    App.toast("Flow JSON template applied — click Save or Generate", "ok");
   }
 
   state.pendingFlowJobs = state.pendingFlowJobs || {};
