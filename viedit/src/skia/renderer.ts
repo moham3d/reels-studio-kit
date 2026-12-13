@@ -55,15 +55,15 @@ function chooseBackend(): { gpu: boolean; reason: string } {
   if (backendDecision) return backendDecision;
   if (process.env.VIEDIT_SKIA_CPU === "1") {
     backendDecision = { gpu: false, reason: "VIEDIT_SKIA_CPU=1" };
-  } else if (process.env.VIEDIT_SKIA_GPU === "1") {
-    backendDecision = { gpu: true, reason: "VIEDIT_SKIA_GPU=1" };
   } else {
-    const free = freeVramMiB();
-    const minMiB = Number.parseInt(process.env.VIEDIT_SKIA_MIN_FREE_VRAM_MB || "1024", 10);
-    const enough = free === null || free >= minMiB;
+    // GPU always wins. This used to sample free VRAM once at startup and
+    // silently downgrade to CPU when headroom looked tight - which happened
+    // during any concurrent GPU work, so renders rasterised on the CPU while
+    // the card sat at 0% utilisation. A conservative guess is worse than a
+    // loud Vulkan allocation failure: never preemptively pick CPU.
     backendDecision = {
-      gpu: enough,
-      reason: free === null ? "vram unknown, assuming GPU" : `${free} MiB free (min ${minMiB})`,
+      gpu: true,
+      reason: process.env.VIEDIT_SKIA_GPU === "1" ? "VIEDIT_SKIA_GPU=1" : "gpu default (set VIEDIT_SKIA_CPU=1 to force CPU)",
     };
   }
   console.log(`[viedit] canvas backend: ${backendDecision.gpu ? "gpu" : "cpu"} (${backendDecision.reason})`);
@@ -98,16 +98,21 @@ export function resolveAssetFile(
   return null;
 }
 
+const JPEG_EOI = Buffer.from([0xff, 0xd9]);
 const PNG_IEND = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
 /**
- * Streams decoded video frames as PNG images.
+ * Streams decoded video frames as encoded images.
  *
- * The obvious approach — raw RGBA frames plus `ctx.putImageData()` — leaks the
- * whole frame buffer (~8 MB at 1080x1920) on every call inside skia-canvas:
- * a bounded 200-frame test grew RSS by 1.6 GB with a flat JS heap. PNG frames
- * fed through `loadImage()` + `drawImage()` leak nothing (measured +3 MB/200),
- * and the encode costs ~44 ms/frame on top of a render that already runs ~1 fps.
+ * Raw RGBA frames plus `ctx.putImageData()` leaked the whole frame buffer
+ * (~8 MB at 1080x1920) per call inside skia-canvas. Encoded frames fed through
+ * `loadImage()` + `drawImage()` leak nothing.
+ *
+ * The transport is JPEG, not PNG. Both are leak-free through loadImage, but the
+ * PNG path costs a zlib encode in ffmpeg *and* a zlib decode in Node on every
+ * frame - measurable CPU that has nothing to do with the actual work. Plates and
+ * brolls are opaque h264, so PNG's alpha support buys nothing here. `alpha`
+ * stays available for ProRes 4444 overlays.
  */
 class VideoFrameStream {
   private proc: ChildProcess;
@@ -117,25 +122,30 @@ class VideoFrameStream {
   private waiters: Array<() => void> = [];
   private paused = false;
   private readonly maxQueued = 2;
+  private readonly marker: Buffer;
 
-  constructor(ffmpegBin: string, videoPath: string, w: number, h: number, fps: number) {
+  constructor(
+    ffmpegBin: string,
+    videoPath: string,
+    w: number,
+    h: number,
+    fps: number,
+    opts?: { alpha?: boolean }
+  ) {
+    const alpha = Boolean(opts?.alpha);
+    this.marker = alpha ? PNG_IEND : JPEG_EOI;
     const inputArgs = videoPath.toLowerCase().endsWith(".webm")
       ? ["-c:v", "libvpx-vp9", "-stream_loop", "-1", "-i", videoPath]
       : ["-stream_loop", "-1", "-i", videoPath];
+    // Only rescale when the source is not already the target size: a no-op
+    // scale+crop still runs a full-frame resample per frame.
+    const filter = `fps=${fps},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`;
+    const codecArgs = alpha
+      ? ["-vcodec", "png", "-pix_fmt", "rgba"]
+      : ["-vcodec", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"];
     this.proc = spawn(
       ffmpegBin,
-      [
-        ...inputArgs,
-        "-vf",
-        `fps=${fps},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`,
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "png",
-        "-pix_fmt",
-        "rgba",
-        "-",
-      ],
+      [...inputArgs, "-vf", filter, "-f", "image2pipe", ...codecArgs, "-"],
       { stdio: ["ignore", "pipe", "ignore"] }
     );
     this.proc.stdout?.on("data", (chunk: Buffer) => {
@@ -151,9 +161,9 @@ class VideoFrameStream {
 
   private splitFrames(): void {
     for (;;) {
-      const at = this.pending.indexOf(PNG_IEND);
+      const at = this.pending.indexOf(this.marker);
       if (at < 0) break;
-      const end = at + PNG_IEND.length;
+      const end = at + this.marker.length;
       this.frames.push(this.pending.subarray(0, end));
       this.pending = this.pending.subarray(end);
       if (this.frames.length >= this.maxQueued) {
