@@ -162,7 +162,7 @@ def _compute_assets(reel_id: str) -> Dict[str, Any]:
         return {
             "name": fname,
             "size_bytes": st.st_size,
-            "url": f"/reels/files/{reel_id}/{fname}",
+            "url": f"/reels/files/{reel_id}/{fname}?v={int(st.st_mtime_ns // 1_000_000)}",
         }
 
     return {
