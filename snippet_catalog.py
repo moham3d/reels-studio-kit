@@ -334,9 +334,9 @@ DRAWING_GUIDANCE: Dict[str, Any] = {
         "description": "Declarative vector + icon + text + Rough.js drawing engine for arbitrary agent-authored visuals.",
         "coordSpace": "normalized (0..1000 inside card or fullscreen) | pixel (0..width, 0..height)",
         "primitives": [
-            "rect", "circle", "ellipse", "line", "arrow", "path (SVG d)",
+            "rect", "circle", "ellipse", "line", "arrow", "path (SVG d + partial draw-on + morphTo via flubber)",
             "polygon (smooth/rough)", "polyline (smooth/rough)", "arc",
-            "text (RTL/LTR)", "icon (lucide-static)", "badge", "grid", "group",
+            "text (RTL/LTR)", "icon (lucide-static + Iconify tabler:<name> & ph:<name>)", "badge", "grid", "group",
         ],
         "animations": [
             "fade", "pop", "squash-pop", "anticipation", "arc-in",

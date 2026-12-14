@@ -390,14 +390,15 @@ def _plan_scene_overlay_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, An
             ov.get("jsx")
             or ov.get("commands")
             or tpl == "custom"
-            or (str(ov.get("renderer") or "").strip().lower() == "effectcraft" and str(ov.get("asset") or "").strip())
+            or (str(ov.get("renderer") or "").strip().lower() in ("effectcraft", "chrome-lane") and str(ov.get("asset") or "").strip())
         )
-        if not is_custom and tpl not in overlay_templates.OVERLAY_TEMPLATES:
+        valid_templates = set(overlay_templates.OVERLAY_TEMPLATES) | set(chrome_overlay_renderer.CHROME_TEMPLATES)
+        if not is_custom and tpl not in valid_templates:
             return {
                 "error": (
                     f"Scene '{sid}' has unknown overlay template '{tpl}'. "
                     f"Provide custom 'jsx'/'commands' (or template='custom' with rendered asset) "
-                    f"or one of: {', '.join(overlay_templates.OVERLAY_TEMPLATES)}."
+                    f"or one of: {', '.join(sorted(valid_templates))}."
                 ),
                 "reason_code": "OVERLAY_TEMPLATE_INVALID",
                 "scene_id": sid,
@@ -1143,10 +1144,26 @@ SERVER_CAPABILITIES = {
     "effectcraft_overlay": {
         "endpoint": "POST /reels/api/{reel_id}/overlays/render",
         "mcp_tool": "render_overlay",
-        "modes": ["jsx", "commands", "template"],
+        "engines": ["effectcraft", "chrome"],
+        "modes": ["jsx", "commands", "template", "chrome-template"],
         "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
+        "chrome_templates": list(chrome_overlay_renderer.CHROME_TEMPLATES),
         "output_format": "ProRes 4444 (.mov) with verified RGBA alpha",
-        "note": "Agents can write custom EffectCraft JSX or CLI commands directly, or reuse a template.",
+        "note": "Agents can write custom EffectCraft JSX or CLI commands, reuse EffectCraft templates, or render isolated Headless-Chrome WebGL/PixiJS/Three.js/Lottie/GLSL/particle overlays (auto-routed by template or engine='chrome').",
+    },
+    "gpu_preprocessing": {
+        "lane": "gpu (serialized VRAM lock coordinated with CUDA Whisper)",
+        "endpoints": {
+            "parallax": "POST /reels/api/{reel_id}/preprocess/parallax (MCP: preprocess_reel_parallax — Depth Anything V2 + BiRefNet + LaMa -> 2.5D NVENC parallax clip)",
+            "cutout": "POST /reels/api/{reel_id}/preprocess/cutout (MCP: preprocess_reel_cutout — BiRefNet RGBA cutout + LaMa background inpainting)",
+            "interpolate": "POST /reels/api/{reel_id}/preprocess/interpolate (MCP: interpolate_reel_video — RIFE/MCI 30/60fps clip smoothing)",
+        },
+        "post_grade": {
+            "edit_plan_field": "postGrade",
+            "engine": "FFmpeg libplacebo (Vulkan) with automatic CPU fallback + built-in xfade transitions",
+            "options": ["lutPath", "shaderPath", "paperGrain", "chromaticAberration", "contrast", "saturation", "brightness"],
+        },
+        "runtime": gpu_preprocess.get_gpu_capabilities(),
     },
     "unified_visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
     "visual_aspect_policy": {
@@ -5448,12 +5465,12 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar), cover presets, and the 40 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
+        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar), GPU preprocessing lane (Depth Anything V2, BiRefNet, LaMa, 2.5D parallax, RIFE, libplacebo), Chrome WebGL/Lottie overlay lane, and the 61 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "browse_snippet_catalog",
-        "description": "Browse all 40 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, style palettes, and skia-canvas-draw drawing guidance.",
+        "description": "Browse all 61 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, culori parchment palettes, Iconify icons, and skia-canvas-draw drawing guidance.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -5463,7 +5480,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "search_snippets",
-        "description": "Search across the 52 Skia-rendered modular visual snippets (Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, data-viz, diagrams, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
+        "description": "Search across the 61 Skia-rendered modular visual snippets (Arabic calligraphy, Egypt/Nile geo maps, path trace/morph, D3 topo/Voronoi/Sankey/force, Matter.js physics, Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
         "inputSchema": {
             "type": "object",
             "properties": {
