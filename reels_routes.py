@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import auto_plan
 import flow_media
+import gpu_preprocess
 import job_queue
 import overlay_renderer
 import overlay_templates
@@ -4691,6 +4692,268 @@ async def _render_overlay_impl(
     }
 
 
+def _resolve_reel_media_file(slug: str, asset_or_scene: str) -> str:
+    """Resolve an absolute path to a scene image/video in data/reels/<slug> or viedit work/brolls."""
+    raw = str(asset_or_scene or "").strip()
+    if not raw:
+        raise ValueError("asset or scene_id is required")
+    if os.path.isabs(raw) and os.path.isfile(raw):
+        return raw
+    rdir = _reel_dir(slug)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    candidates = [
+        os.path.join(rdir, raw),
+        os.path.join(rdir, "scenes", raw),
+        os.path.join(proj_dir, "brolls", raw),
+        os.path.join(proj_dir, "work", "brolls", raw),
+    ]
+    for ext in (".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"):
+        candidates.extend([
+            os.path.join(rdir, f"{raw}{ext}"),
+            os.path.join(rdir, "scenes", f"{raw}{ext}"),
+            os.path.join(proj_dir, "brolls", f"{raw}{ext}"),
+            os.path.join(proj_dir, "work", "brolls", f"{raw}{ext}"),
+        ])
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return os.path.abspath(cand)
+    raise FileNotFoundError(f"Media asset '{raw}' not found for reel '{slug}'")
+
+
+async def _enqueue_gpu_parallax(
+    slug: str,
+    scene_id: str,
+    *,
+    asset: str = "",
+    depth_model: str = "small",
+    use_cutout_lama: bool = True,
+    duration_sec: float = 4.0,
+    fps: int = 30,
+    motion: str = "dolly-pan",
+    strength: float = 1.0,
+    wait: bool = False,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") or "scene"
+    src_path = _resolve_reel_media_file(slug, asset or safe_scene)
+    meta = _load_meta(slug)
+    fmt = meta.get("format") or "reel"
+    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    work_dir = os.path.join(proj_dir, "work", "gpu")
+    out_mp4 = os.path.join(proj_dir, "work", "brolls", f"{safe_scene}_parallax.mp4")
+
+    result_box: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> str:
+        jid = job["id"]
+        res = await gpu_preprocess.run_parallax_pipeline(
+            src_path,
+            work_dir,
+            out_mp4,
+            stem=safe_scene,
+            depth_model=depth_model,
+            use_cutout_lama=use_cutout_lama,
+            duration_sec=duration_sec,
+            fps=fps,
+            width=width,
+            height=height,
+            motion=motion,
+            strength=strength,
+            job_id=jid,
+            on_progress=lambda p, st, msg: job_queue.queue.update_progress(jid, p, msg, stage=st),
+        )
+        result_box["result"] = res
+        return f"Parallax clip ready: {os.path.basename(out_mp4)}"
+
+    enq = job_queue.queue.enqueue(
+        lane="gpu",
+        job_type=f"gpu_parallax:{safe_scene}",
+        reel_id=slug,
+        title=f"{slug} parallax ({safe_scene})",
+        runner=_runner,
+    )
+    if wait:
+        final_job = await job_queue.queue.wait_for(enq["job"]["id"], timeout=360.0)
+        return {"ok": final_job.get("status") == "done", "job": final_job, "result": result_box.get("result")}
+    return {"ok": True, "queued": True, **enq, "output_mp4": out_mp4}
+
+
+async def _enqueue_gpu_cutout(
+    slug: str,
+    scene_id: str,
+    *,
+    asset: str = "",
+    inpaint_bg: bool = True,
+    dilate_px: int = 14,
+    wait: bool = False,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") or "scene"
+    src_path = _resolve_reel_media_file(slug, asset or safe_scene)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    out_dir = os.path.join(proj_dir, "work", "gpu")
+
+    result_box: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> str:
+        jid = job["id"]
+        res = await gpu_preprocess.run_cutout_pipeline(
+            src_path,
+            out_dir,
+            stem=safe_scene,
+            inpaint_bg=inpaint_bg,
+            dilate_px=dilate_px,
+            job_id=jid,
+            on_progress=lambda p, st, msg: job_queue.queue.update_progress(jid, p, msg, stage=st),
+        )
+        result_box["result"] = res
+        return f"Cutout ready: {safe_scene}_fg.png"
+
+    enq = job_queue.queue.enqueue(
+        lane="gpu",
+        job_type=f"gpu_cutout:{safe_scene}",
+        reel_id=slug,
+        title=f"{slug} cutout ({safe_scene})",
+        runner=_runner,
+    )
+    if wait:
+        final_job = await job_queue.queue.wait_for(enq["job"]["id"], timeout=300.0)
+        return {"ok": final_job.get("status") == "done", "job": final_job, "result": result_box.get("result")}
+    return {"ok": True, "queued": True, **enq}
+
+
+async def _enqueue_gpu_interpolate(
+    slug: str,
+    scene_id: str,
+    *,
+    asset: str = "",
+    target_fps: int = 60,
+    wait: bool = False,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") or "scene"
+    src_path = _resolve_reel_media_file(slug, asset or safe_scene)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    out_mp4 = os.path.join(proj_dir, "work", "brolls", f"{safe_scene}_{int(target_fps)}fps.mp4")
+
+    result_box: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> str:
+        jid = job["id"]
+        res = await gpu_preprocess.run_interpolate_pipeline(
+            src_path,
+            out_mp4,
+            target_fps=target_fps,
+            job_id=jid,
+            on_progress=lambda p, st, msg: job_queue.queue.update_progress(jid, p, msg, stage=st),
+        )
+        result_box["result"] = res
+        return f"Interpolated clip ready: {os.path.basename(out_mp4)}"
+
+    enq = job_queue.queue.enqueue(
+        lane="gpu",
+        job_type=f"gpu_interp:{safe_scene}",
+        reel_id=slug,
+        title=f"{slug} interpolate ({safe_scene} -> {target_fps}fps)",
+        runner=_runner,
+    )
+    if wait:
+        final_job = await job_queue.queue.wait_for(enq["job"]["id"], timeout=360.0)
+        return {"ok": final_job.get("status") == "done", "job": final_job, "result": result_box.get("result")}
+    return {"ok": True, "queued": True, **enq, "output_mp4": out_mp4}
+
+
+@router.post("/reels/api/{reel_id}/preprocess/parallax")
+async def api_preprocess_parallax(reel_id: str, request: Request):
+    """Run Depth Anything V2 + BiRefNet/LaMa -> 2.5D parallax clip on the serialized GPU lane."""
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        return await _enqueue_gpu_parallax(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or "scene_01"),
+            asset=str(body.get("asset") or ""),
+            depth_model=str(body.get("depth_model") or "small"),
+            use_cutout_lama=bool(body.get("use_cutout_lama", True)),
+            duration_sec=float(body.get("duration_sec") or 4.0),
+            fps=int(body.get("fps") or 30),
+            motion=str(body.get("motion") or "dolly-pan"),
+            strength=float(body.get("strength") or 1.0),
+            wait=bool(body.get("wait", False)),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/preprocess/cutout")
+async def api_preprocess_cutout(reel_id: str, request: Request):
+    """Run BiRefNet subject cutout + optional LaMa background inpainting on the GPU lane."""
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        return await _enqueue_gpu_cutout(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or "scene_01"),
+            asset=str(body.get("asset") or ""),
+            inpaint_bg=bool(body.get("inpaint_bg", True)),
+            dilate_px=int(body.get("dilate_px") or 14),
+            wait=bool(body.get("wait", False)),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/preprocess/interpolate")
+async def api_preprocess_interpolate(reel_id: str, request: Request):
+    """Smooth a 3-4s flow-videos clip to 30 or 60 fps via RIFE/MCI on the GPU lane."""
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        return await _enqueue_gpu_interpolate(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or "scene_01"),
+            asset=str(body.get("asset") or ""),
+            target_fps=int(body.get("target_fps") or 60),
+            wait=bool(body.get("wait", False)),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
 @router.post("/reels/api/{reel_id}/overlays/render")
 async def api_render_overlay(reel_id: str, request: Request):
     """Render a transparent EffectCraft motion overlay (ProRes 4444 with verified alpha).
@@ -5266,6 +5529,60 @@ MCP_TOOLS_SPEC = [
                 "apply_captions": {"type": "boolean", "default": False, "description": "When true, write aligned captions directly to edit_plan.json."},
             },
             "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "preprocess_reel_parallax",
+        "description": (
+            "Generate a 2.5D depth-sliced parallax MP4 clip from a Flow still using Depth Anything V2 (small/base) "
+            "+ BiRefNet foreground cutout + LaMa background inpainting on the serialized GPU lane."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "asset": {"type": "string", "description": "Optional source image filename/path if different from scene_id."},
+                "depth_model": {"type": "string", "enum": ["small", "base"], "default": "small"},
+                "use_cutout_lama": {"type": "boolean", "default": True},
+                "duration_sec": {"type": "number", "default": 4.0},
+                "fps": {"type": "integer", "default": 30},
+                "motion": {"type": "string", "enum": ["dolly-pan", "orbit", "zoom-in", "vertical-drift"], "default": "dolly-pan"},
+                "strength": {"type": "number", "default": 1.0},
+                "wait": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "scene_id"],
+        },
+    },
+    {
+        "name": "preprocess_reel_cutout",
+        "description": "Extract a BiRefNet foreground RGBA cutout and LaMa-inpainted background from a scene still on the GPU lane.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "asset": {"type": "string"},
+                "inpaint_bg": {"type": "boolean", "default": True},
+                "dilate_px": {"type": "integer", "default": 14},
+                "wait": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "scene_id"],
+        },
+    },
+    {
+        "name": "interpolate_reel_video",
+        "description": "Smooth a 3-4s flow-videos clip to 30 or 60 fps via RIFE/MCI on the serialized GPU lane.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string"},
+                "asset": {"type": "string"},
+                "target_fps": {"type": "integer", "default": 60},
+                "wait": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "scene_id"],
         },
     },
     {
@@ -5902,6 +6219,39 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             language=str(args.get("language") or "ar").strip(),
             force=bool(args.get("force", False)),
             apply_captions=bool(args.get("apply_captions", False)),
+        )
+    if name == "preprocess_reel_parallax":
+        _mcp_require(args, "reel_id", "scene_id")
+        return await _enqueue_gpu_parallax(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            asset=str(args.get("asset") or ""),
+            depth_model=str(args.get("depth_model") or "small"),
+            use_cutout_lama=bool(args.get("use_cutout_lama", True)),
+            duration_sec=float(args.get("duration_sec") or 4.0),
+            fps=int(args.get("fps") or 30),
+            motion=str(args.get("motion") or "dolly-pan"),
+            strength=float(args.get("strength") or 1.0),
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "preprocess_reel_cutout":
+        _mcp_require(args, "reel_id", "scene_id")
+        return await _enqueue_gpu_cutout(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            asset=str(args.get("asset") or ""),
+            inpaint_bg=bool(args.get("inpaint_bg", True)),
+            dilate_px=int(args.get("dilate_px") or 14),
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "interpolate_reel_video":
+        _mcp_require(args, "reel_id", "scene_id")
+        return await _enqueue_gpu_interpolate(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            asset=str(args.get("asset") or ""),
+            target_fps=int(args.get("target_fps") or 60),
+            wait=bool(args.get("wait", False)),
         )
     if name == "render_overlay":
         _mcp_require(args, "reel_id", "scene_id", "duration_sec")

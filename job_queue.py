@@ -26,6 +26,7 @@ QUEUE_PATH = os.path.abspath(
 MAX_RECENT = 25
 
 cdp_lock = threading.Lock()
+gpu_vram_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -39,6 +40,17 @@ async def acquire_cdp_lock():
         cdp_lock.release()
 
 
+@asynccontextmanager
+async def acquire_gpu_vram_lock():
+    """Serialize heavy CUDA VRAM jobs (Depth/Cutout/LaMa/RIFE/Whisper) on the RTX 3060."""
+    while not gpu_vram_lock.acquire(blocking=False):
+        await asyncio.sleep(0.25)
+    try:
+        yield
+    finally:
+        gpu_vram_lock.release()
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
@@ -49,8 +61,8 @@ class DualLaneQueue:
         self._lock = threading.RLock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._order: List[str] = []  # chronological job IDs
-        self._lanes: Dict[str, List[str]] = {"render": [], "flow": [], "publish": []}
-        self._workers: Dict[str, Optional[asyncio.Task]] = {"render": None, "flow": None, "publish": None}
+        self._lanes: Dict[str, List[str]] = {"render": [], "flow": [], "publish": [], "gpu": []}
+        self._workers: Dict[str, Optional[asyncio.Task]] = {"render": None, "flow": None, "publish": None, "gpu": None}
         self._runners: Dict[str, Callable[[Dict[str, Any]], Awaitable[Optional[str]]]] = {}
         self._on_cancels: Dict[str, Callable[[Dict[str, Any]], None]] = {}
         self._procs: Dict[str, Any] = {}  # job_id -> asyncio.subprocess.Process
@@ -276,10 +288,10 @@ class DualLaneQueue:
                         job["started_at"] = _now_iso()
                         job["started_ts"] = time.time()
                         job["message"] = "Running…"
-                        if job.get("progress") is None and lane in ("render", "publish"):
+                        if job.get("progress") is None and lane in ("render", "publish", "gpu"):
                             job["progress"] = 0
                         if not job.get("stage"):
-                            job["stage"] = "preparing" if lane == "render" else "running"
+                            job["stage"] = "preparing" if lane in ("render", "gpu") else "running"
                         runner = self._runners.get(jid)
                         job_snapshot = dict(job)
                         self._persist()

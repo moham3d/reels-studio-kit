@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
 import ffprobeStatic from "ffprobe-static";
-import type { SpeechSegment } from "./types.js";
+import type { CutTransitionType, PostGradeConfig, SpeechSegment } from "./types.js";
 
 export interface ExecResult {
   code: number;
@@ -972,4 +972,187 @@ export async function extractFrameSheet(
   }
 
   return { outputPath, startSec, stepSec, cols, rows, framesCount };
+}
+
+let cachedLibplacebo: boolean | null = null;
+
+/**
+ * Probes whether the resolved FFmpeg binary includes Vulkan-backed `libplacebo`.
+ * Returns false when VIEDIT_GPU=0|false|off|disable.
+ */
+export function detectLibplaceboSupport(forceRefresh = false): boolean {
+  if (/^(0|false|off|disable)$/i.test(process.env.VIEDIT_GPU?.trim() ?? "")) {
+    return false;
+  }
+  if (cachedLibplacebo !== null && !forceRefresh) return cachedLibplacebo;
+  try {
+    const ffmpeg = resolveFfmpegPath();
+    const out = execFileSync(ffmpeg, ["-hide_banner", "-filters"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    });
+    cachedLibplacebo = /\blibplacebo\b/.test(out);
+  } catch {
+    cachedLibplacebo = false;
+  }
+  return cachedLibplacebo;
+}
+
+function escapeFilterPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+/**
+ * Builds an FFmpeg video filter chain for LUT grading, custom GLSL `.hook` shaders,
+ * subtle paper grain, and chromatic aberration using `libplacebo` (Vulkan) when available,
+ * with a clean CPU fallback (`eq`, `noise`, `rgbashift`).
+ */
+export function buildPostGradeFilter(
+  grade: PostGradeConfig | undefined,
+  opts?: { width?: number; height?: number; usePlacebo?: boolean }
+): string | null {
+  if (!grade || !grade.enabled) return null;
+
+  const usePlacebo = opts?.usePlacebo ?? detectLibplaceboSupport();
+  const chain: string[] = [];
+
+  const hasLut = Boolean(grade.lutPath && fs.existsSync(grade.lutPath));
+  const hasShader = Boolean(grade.shaderPath && fs.existsSync(grade.shaderPath));
+  const hasTone =
+    Math.abs((grade.contrast ?? 1) - 1) > 0.005 ||
+    Math.abs((grade.saturation ?? 1) - 1) > 0.005 ||
+    Math.abs(grade.brightness ?? 0) > 0.005;
+
+  if (usePlacebo && (hasLut || hasShader || hasTone)) {
+    const pArgs: string[] = [];
+    if (opts?.width && opts?.height) {
+      pArgs.push(`w=${opts.width}`, `h=${opts.height}`);
+    }
+    if (hasLut && grade.lutPath) {
+      pArgs.push(`lut='${escapeFilterPath(grade.lutPath)}'`);
+    }
+    if (hasShader && grade.shaderPath) {
+      pArgs.push(`custom_shader_path='${escapeFilterPath(grade.shaderPath)}'`);
+    }
+    if (Math.abs((grade.contrast ?? 1) - 1) > 0.005) {
+      pArgs.push(`contrast=${(grade.contrast ?? 1).toFixed(3)}`);
+    }
+    if (Math.abs((grade.saturation ?? 1) - 1) > 0.005) {
+      pArgs.push(`saturation=${(grade.saturation ?? 1).toFixed(3)}`);
+    }
+    if (Math.abs(grade.brightness ?? 0) > 0.005) {
+      pArgs.push(`brightness=${(grade.brightness ?? 0).toFixed(3)}`);
+    }
+    chain.push(`libplacebo=${pArgs.join(":")}`);
+  } else {
+    if (hasLut && grade.lutPath) {
+      chain.push(`lut3d='${escapeFilterPath(grade.lutPath)}'`);
+    }
+    if (hasTone) {
+      chain.push(
+        `eq=contrast=${(grade.contrast ?? 1).toFixed(3)}:saturation=${(grade.saturation ?? 1).toFixed(3)}:brightness=${(grade.brightness ?? 0).toFixed(3)}`
+      );
+    }
+  }
+
+  if ((grade.chromaticAberration ?? 0) > 0.05) {
+    const px = Math.max(1, Math.round(grade.chromaticAberration ?? 1));
+    chain.push(`rgbashift=rh=${px}:bh=-${px}`);
+  }
+
+  if ((grade.paperGrain ?? 0) > 0.01) {
+    const strength = Math.max(1, Math.min(30, Math.round((grade.paperGrain ?? 0) * 28)));
+    chain.push(`noise=alls=${strength}:allf=t+u`);
+  }
+
+  return chain.length > 0 ? chain.join(",") : null;
+}
+
+const XFADE_TRANSITION_MAP: Record<CutTransitionType, string> = {
+  none: "fade",
+  fade: "fade",
+  "slide-left": "slideleft",
+  "slide-right": "slideright",
+  "slide-up": "slideup",
+  "slide-down": "slidedown",
+  "wipe-left": "wipeleft",
+  "wipe-right": "wiperight",
+  "wipe-up": "wipeup",
+  "wipe-down": "wipedown",
+  "flip-left": "horzopen",
+  "flip-right": "horzclose",
+  "cube-left": "smoothleft",
+  "cube-right": "smoothright",
+  "clock-wipe": "radial",
+  iris: "circleopen",
+  "push-cut": "smoothleft",
+  "whip-blur": "fadefast",
+  "zoom-crossfade": "zoomin",
+  "flash-cut": "fadewhite",
+};
+
+export function mapCutTransitionToXfade(type: CutTransitionType): string {
+  return XFADE_TRANSITION_MAP[type] ?? "fade";
+}
+
+/**
+ * Concatenates 2+ equal-resolution video clips using FFmpeg's built-in `xfade` filter
+ * with zero extra dependencies.
+ */
+export async function concatClipsWithXfade(
+  clipPaths: string[],
+  clipDurationsSec: number[],
+  outputPath: string,
+  transitionType: CutTransitionType = "fade",
+  transitionDurationSec = 0.35
+): Promise<string> {
+  if (clipPaths.length < 2) {
+    throw new Error("concatClipsWithXfade requires at least 2 clips.");
+  }
+  const ffmpeg = resolveFfmpegPath();
+  const xfadeName = mapCutTransitionToXfade(transitionType);
+  const dur = Math.max(0.08, Math.min(2.0, transitionDurationSec));
+
+  const args: string[] = ["-y"];
+  for (const p of clipPaths) {
+    args.push("-i", p);
+  }
+
+  const filters: string[] = [];
+  let prevLabel = "[0:v]";
+  let runningOffset = Math.max(0.1, (clipDurationsSec[0] ?? 2.0) - dur);
+
+  for (let i = 1; i < clipPaths.length; i++) {
+    const outLabel = i === clipPaths.length - 1 ? "[vout]" : `[vx${i}]`;
+    filters.push(
+      `${prevLabel}[${i}:v]xfade=transition=${xfadeName}:duration=${dur.toFixed(3)}:offset=${runningOffset.toFixed(3)}${outLabel}`
+    );
+    prevLabel = outLabel;
+    runningOffset += Math.max(0.1, (clipDurationsSec[i] ?? 2.0) - dur);
+  }
+
+  args.push(
+    "-filter_complex",
+    filters.join(";"),
+    "-map",
+    "[vout]",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "fast",
+    "-crf",
+    "18",
+    "-pix_fmt",
+    "yuv420p",
+    "-movflags",
+    "+faststart",
+    outputPath
+  );
+
+  const res = await runBinary(ffmpeg, args);
+  if (res.code !== 0 || !fs.existsSync(outputPath)) {
+    throw new Error(`FFmpeg xfade concat failed: ${res.stderr.slice(-500)}`);
+  }
+  return outputPath;
 }

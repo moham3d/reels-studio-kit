@@ -120,12 +120,27 @@ def transcribe_local_whisper(
         err = ff.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg PCM extraction failed: {err or 'empty output'}")
 
-    proc = subprocess.run(
-        [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
-        input=ff.stdout,
-        capture_output=True,
-        timeout=timeout_sec,
-    )
+    try:
+        import job_queue as _jq
+        _vram_lock = _jq.gpu_vram_lock
+    except Exception:
+        _vram_lock = None
+
+    if _vram_lock is not None:
+        with _vram_lock:
+            proc = subprocess.run(
+                [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
+                input=ff.stdout,
+                capture_output=True,
+                timeout=timeout_sec,
+            )
+    else:
+        proc = subprocess.run(
+            [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
+            input=ff.stdout,
+            capture_output=True,
+            timeout=timeout_sec,
+        )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"transcribe_cpp failed (rc={proc.returncode}): {err[-600:]}")

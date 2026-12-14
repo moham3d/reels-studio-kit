@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Canvas, ImageData, loadImage, type Image } from "skia-canvas";
-import { detectGpuRenderSupport, resolveFfmpegPath } from "../ffmpeg.js";
+import { buildPostGradeFilter, detectGpuRenderSupport, resolveFfmpegPath } from "../ffmpeg.js";
 import { loadEditPlan, resolveProjectPaths } from "../project.js";
 import { computeCutTimeline } from "../timeline.js";
 import type { EditPlan } from "../types.js";
@@ -545,6 +545,11 @@ export async function renderSkiaProject(
   } else {
     ffArgs.push("-f", "lavfi", "-t", totalSec.toFixed(3), "-i", "anullsrc=r=44100:cl=stereo");
     ffArgs.push("-map", "0:v", "-map", "1:a");
+  }
+
+  const postGradeVf = buildPostGradeFilter(plan.postGrade, { width: w, height: h });
+  if (postGradeVf) {
+    ffArgs.push("-vf", postGradeVf);
   }
 
   ffArgs.push(

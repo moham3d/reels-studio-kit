@@ -84,6 +84,19 @@ export const VideoEffectTypeSchema = z.enum([
 
 export type VideoEffectType = z.infer<typeof VideoEffectTypeSchema>;
 
+export const PostGradeSchema = z.object({
+  enabled: z.boolean().default(true),
+  lutPath: z.string().optional(),
+  shaderPath: z.string().optional(),
+  paperGrain: z.number().min(0).max(1).default(0),
+  chromaticAberration: z.number().min(0).max(10).default(0),
+  contrast: z.number().min(0.5).max(2.0).default(1.0),
+  saturation: z.number().min(0).max(2.5).default(1.0),
+  brightness: z.number().min(-0.5).max(0.5).default(0),
+});
+
+export type PostGradeConfig = z.infer<typeof PostGradeSchema>;
+
 export const VisualEffectsSchema = z.object({
   vignette: z
     .union([
@@ -427,6 +440,7 @@ const EditPlanBaseSchema = z.object({
   cameraMotion: CameraMotionTypeSchema.default("none"),
   videoEffect: VideoEffectTypeSchema.default("none"),
   visualEffects: VisualEffectsSchema.optional(),
+  postGrade: PostGradeSchema.optional(),
   cuts: z.array(TakeCutSchema).default([]),
   brolls: z.array(BrollOverlaySchema).default([]),
   motionOverlays: z.array(MotionOverlaySchema).default([]),
