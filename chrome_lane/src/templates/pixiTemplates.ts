@@ -23,51 +23,110 @@ async function createTransparentPixiApp(opts: OverlayInitOptions): Promise<Appli
   return app;
 }
 
+function createSoftRadialTexture(
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  hexColor: string,
+  peakAlpha: number
+): Texture {
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext("2d");
+  if (ctx) {
+    const clean = hexColor.replace(/^#/, "").trim();
+    const r = Number.parseInt(clean.slice(0, 2), 16) || 245;
+    const g = Number.parseInt(clean.slice(2, 4), 16) || 158;
+    const b = Number.parseInt(clean.slice(4, 6), 16) || 11;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    grad.addColorStop(0, `rgba(${r},${g},${b},${peakAlpha})`);
+    grad.addColorStop(0.35, `rgba(${r},${g},${b},${(peakAlpha * 0.55).toFixed(3)})`);
+    grad.addColorStop(0.7, `rgba(${r},${g},${b},${(peakAlpha * 0.16).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+  return Texture.from(c);
+}
+
 /**
  * 1. pixi-god-rays: Volumetric golden god rays + bloom over the upper-center art band,
- * keeping top-left (0,0) and outer margins transparent.
+ * with soft radial feathering so there is no rectangular bounding box and outer margins stay alpha=0.
  */
 export async function createPixiGodRays(opts: OverlayInitOptions): Promise<OverlayController> {
   const app = await createTransparentPixiApp(opts);
   const { width, height, props } = opts;
-  const color = hexToInt(strProp(props, "color", "#F59E0B"), 0xf59e0b);
-  const gain = numProp(props, "gain", 0.55);
+  const colorHex = strProp(props, "color", "#F59E0B");
+  const color = hexToInt(colorHex, 0xf59e0b);
+  const gain = numProp(props, "gain", 0.42);
   const angle = numProp(props, "angle", 28);
 
   const root = new Container();
-  const maskGfx = new Graphics();
-  // Centered radial glow cone well inside canvas so (0,0) stays alpha=0
-  maskGfx.circle(width * 0.5, height * 0.42, Math.min(width, height) * 0.36);
-  maskGfx.fill({ color, alpha: 0.48 });
+  root.filterArea = app.screen;
 
+  // Soft feathered radial glow (no hard circle edge)
+  const glowTex = createSoftRadialTexture(
+    width,
+    height,
+    width * 0.5,
+    height * 0.28,
+    Math.min(width, height) * 0.52,
+    colorHex,
+    0.34
+  );
+  const glowSprite = new Sprite(glowTex);
+
+  // Soft volumetric light shafts fanning downward from upper-center
   const rays = new Graphics();
-  for (let i = 0; i < 7; i++) {
-    const spread = (i - 3) * (width * 0.085);
-    rays.moveTo(width * 0.5 + spread * 0.25, height * 0.14);
-    rays.lineTo(width * 0.5 + spread - 36, height * 0.72);
-    rays.lineTo(width * 0.5 + spread + 36, height * 0.72);
+  for (let i = 0; i < 9; i++) {
+    const spread = (i - 4) * (width * 0.085);
+    const halfW = 28 + (i % 3) * 14;
+    rays.moveTo(width * 0.5 + spread * 0.18, height * 0.10);
+    rays.lineTo(width * 0.5 + spread - halfW, height * 0.78);
+    rays.lineTo(width * 0.5 + spread + halfW, height * 0.78);
     rays.closePath();
-    rays.fill({ color, alpha: 0.22 });
+    rays.fill({ color, alpha: 0.11 });
   }
 
-  root.addChild(maskGfx);
-  root.addChild(rays);
+  // Soft feathered alpha mask so GodrayFilter output fades smoothly to transparent at all edges
+  const maskTex = createSoftRadialTexture(
+    width,
+    height,
+    width * 0.5,
+    height * 0.36,
+    Math.min(width, height) * 0.58,
+    "#FFFFFF",
+    1.0
+  );
+  const maskSprite = new Sprite(maskTex);
+
+  const filtered = new Container();
+  filtered.filterArea = app.screen;
+  filtered.addChild(glowSprite);
+  filtered.addChild(rays);
 
   const godray = new GodrayFilter({
     angle,
     gain,
     lacunarity: 2.4,
     parallel: false,
-    center: { x: width * 0.5, y: height * 0.16 },
+    center: { x: width * 0.5, y: height * 0.12 },
     time: 0,
   });
   const bloom = new AdvancedBloomFilter({
-    threshold: 0.2,
-    bloomScale: 0.9,
-    brightness: 1.15,
-    blur: 6,
+    threshold: 0.25,
+    bloomScale: 0.7,
+    brightness: 1.08,
+    blur: 8,
   });
-  root.filters = [godray, bloom];
+  filtered.filters = [godray, bloom];
+  filtered.mask = maskSprite;
+
+  root.addChild(filtered);
+  root.addChild(maskSprite);
   app.stage.addChild(root);
 
   return {
@@ -76,10 +135,12 @@ export async function createPixiGodRays(opts: OverlayInitOptions): Promise<Overl
       const env = Math.sin(Math.min(1, p / 0.15) * (Math.PI / 2)) * Math.sin(Math.min(1, (1 - p) / 0.15) * (Math.PI / 2));
       godray.time = timeSec * 0.75;
       root.alpha = Math.max(0.05, env);
-      rays.rotation = Math.sin(timeSec * 0.6) * 0.02;
+      rays.rotation = Math.sin(timeSec * 0.6) * 0.015;
       app.render();
     },
     destroy() {
+      glowTex.destroy(true);
+      maskTex.destroy(true);
       app.destroy(true);
     },
   };
