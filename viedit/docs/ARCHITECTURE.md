@@ -65,7 +65,14 @@ my_video_project/
 | `height` | `number` | `1920` | Output height in pixels |
 | `fps` | `number` | `30` | Output frame rate |
 | `backgroundColor` | `string` | `"#000000"` | Root CSS background (hex or gradient for create-from-scratch mode) |
-| `colorPreset` | `"none" \| "clean" \| "warm" \| "cinematic" \| "crisp" \| "bw"` | `"none"` | CSS filter preset applied to main cuts |
+| `colorPreset` | 15 presets (`parchment-warm`, `cinematic-sepia`, `ancient-gold`, `indigo-mystery`, `film-print`, `clean`, `warm`, `cinematic`, `crisp`, `vibrant`, `moody`, `teal-orange`, `vintage`, `bw`, `none`) | `"none"` | FFmpeg color grading preset combined with `postGrade` & `videoEffect` |
+| `brollTransition` | `{ type, durationSec }` | *(optional)* | Default native Skia transition between consecutive b-rolls (`ink-wash`, `paper-tear`, `light-leak-flash`, `crossfade`, `fade`, `whip-pan-left\|right\|up\|down`, `zoom-through`, `iris-focus`) |
+| `cameraMotion` | `"none" \| "handheld" \| "slow-zoom-in" \| "slow-zoom-out" \| "punch-in" \| "impact-shake"` | `"none"` | Global camera motion (overridable per b-roll) |
+| `cameraImpacts` | `CameraImpact[]` | `[]` | Timed `{ atSec, type: "punch"\|"shake"\|"flash"\|"zoom-pulse", intensity, durationSec }` |
+| `backgroundFocusBlur` | `boolean \| { enabled, maxBlurPx }` | *(optional)* | Gently blurs background b-roll while foreground snippets are active |
+| `postGrade` | `PostGradeConfig` | *(optional)* | FFmpeg `libplacebo`/CPU grade (`lutPath`, `shaderPath`, `paperGrain`, `chromaticAberration`, `contrast`, `saturation`, `brightness`) |
+| `progressBar` | `ProgressBarConfig` | *(optional)* | Reading progress bar (`position`, `color`, `trackColor`, `heightPx`, `rtl`, `chapterTicks[]`, `glow`) |
+| `brandBadge` | `BrandBadgeConfig` | *(optional)* | Subtle ink-seal watermark pill (`text`, `subtext`, `position`, `accentColor`) |
 | `normalizeAudio` | `boolean` | `true` | Two-pass `-14 LUFS` audio normalization with true-peak limiter |
 | `cuts` | `TakeCut[]` | `[]` | Ordered timeline cuts (optional when `brolls` or `hyperframes` are supplied) |
 | `brolls` | `BrollOverlay[]` | `[]` | B-roll video/image overlays |
@@ -85,10 +92,16 @@ my_video_project/
 - `speed`: `0.25..4` (default `1`)
 
 ### `brolls` Item (`BrollOverlaySchema`)
-- `asset`: Filename or path in `brolls/` or project root
+- `asset`: Filename or path in `brolls/`, `work/overlays/`, or project root
 - `startSec`, `endSec`: Timeline timestamps
-- `mode`: `"fullscreen" | "pip"` (default `"fullscreen"`)
+- `mode`: `"fullscreen" | "pip" | "overlay"` (default `"fullscreen"`; `mode: "overlay"` decodes `.mov`/`.webm` with full RGBA alpha!)
 - `opacity`: `0..1` (default `1`)
+- `kenBurns`: `"none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "pan-up" | "pan-down" | "zoom-pan-diag" | "dramatic-push"` (plus `kenBurnsIntensity`, `focusX`, `focusY`)
+- `transition`: `{ type, durationSec }` per-shot transition override
+- `blendMode`: `"source-over" | "screen" | "multiply" | "overlay" | "soft-light" | "lighter" | "color-burn"`
+- `layer`: `"background" | "between-bg-and-fg" | "below-captions" | "above-captions"` (for `mode: "overlay"`)
+- `fgCutoutAsset`: Optional BiRefNet transparent RGBA PNG cutout drawn in front of `between-bg-and-fg` layers (with optional `fgParallaxScale`, default `1.04`)
+- `cameraMotion`: Optional per-shot camera motion override
 
 ### `hyperframes` Item (`HyperframeOverlaySchema`)
 - `sceneId`: Scene identifier (matches `work/hyperframes/<sceneId>/` and `work/overlays/<sceneId>.webm`)
@@ -98,15 +111,17 @@ my_video_project/
 - `layer`: `"below-captions" | "above"` (default `"below-captions"`)
 
 ### `snippets` Item (`SnippetSceneSchema`)
-- `snippetId`: One of **52 Skia-supported snippet IDs** (`src/skia/supportedSnippets.ts`), covering Editorial/Documentary overlays (`skia-spotlight-loupe`, `skia-date-stamp`, `skia-map-pin`, `skia-highlighter-card`, `skia-scale-compare`), Multi-Visual/PiP compositing (`skia-split-frame`, `skia-pip-card`, `skia-sticker-pop`), Diegetic UI & hooks (`skia-chat-thread`, `skia-verdict-stamp`, `skia-alert-toast`, `skia-pointer-callout`), data-viz/diagrams, and `skia-canvas-draw`.
+- `snippetId`: One of **65 Skia-supported snippet IDs** (`src/skia/supportedSnippets.ts`), covering Documentary (`skia-live-magnifier`, `skia-before-after-wipe`, `skia-chapter-ribbon`, `skia-manuscript-quote`, `skia-arabic-calligraphy`, `skia-geo-map`, `skia-route-trace`, `skia-spotlight-loupe`, `skia-date-stamp`, `skia-map-pin`, `skia-highlighter-card`, `skia-scale-compare`), Multi-Visual/PiP (`skia-split-frame`, `skia-pip-card`, `skia-sticker-pop`), Diegetic UI & hooks (`skia-chat-thread`, `skia-verdict-stamp`, `skia-alert-toast`, `skia-pointer-callout`), D3/Matter.js data-viz/physics, and `skia-canvas-draw`.
 - `startSec`, `endSec`: Timeline timestamps
-- `layer`: `"background" | "below-captions" | "above-captions"` (default `"below-captions"`)
+- `layer`: `"background" | "between-bg-and-fg" | "below-captions" | "above-captions"` (default `"below-captions"`)
 - `placement`: `"top" | "center" | "bottom" | "fullscreen"` (default `"center"`)
-- `anchorX`, `anchorY`: Optional normalized (`0..1`) subject anchor coordinates, auto-clamped above the caption lift zone (`y <= 0.76`) for spotlights, pins, pointer callouts, PiP cards, stickers, and verdict stamps.
+- `blendMode`: `"source-over" | "screen" | "multiply" | "overlay" | "soft-light" | "lighter" | "color-burn"`
+- `enterAnim` / `exitAnim`: `"fade" | "pop-spring" | "slide-up" | "slide-down" | "slide-rtl" | "slide-ltr" | "wipe-rtl" | "stamp-slam" | "blur-in" | "none"` (+ `enterSec`, `exitSec`, `opacity`)
+- `anchorX`, `anchorY`: Optional normalized (`0..1`) subject anchor coordinates, auto-clamped above the caption lift zone (`y <= 0.76`) for magnifiers, spotlights, pins, pointer callouts, PiP cards, stickers, and verdict stamps.
 - `stageMode`: `"auto" | "parchment-card" | "cutout-floating" | "dark-card" | "fullscreen"`
-- `palette`, `font`, `stageKicker`, `stageTitle`, `stageSubtitle`, `props` (secondary image props `image`, `beforeImage`, `afterImage`, `stickerImage` are automatically preloaded in `renderer.ts` and `still.ts`).
-- `visualEffects`: Supports `vignette`, `filmGrain`, `scanlines`, `lightLeak`, `paperTexture`, `lensStreak`, `vignettePulse`, and `particles: "none" | "snow" | "rain" | "starburst" | "dust" | "embers"`.
-- **Aspect rule:** All 52 Skia snippets are responsive and adapt cleanly to both `9:16` (`1080x1920`) and `16:9` (`1920x1080`) with full RTL/LTR support.
+- `palette`, `font`, `stageKicker`, `stageTitle`, `stageSubtitle`, `props` (secondary image props `image`, `beforeImage`, `afterImage`, `stickerImage` are automatically preloaded in `renderer.ts` and `still.ts`; `skia-live-magnifier` also receives `activeBgImage`).
+- `visualEffects`: Supports `vignette` (`amount` or `strength`, `radius`, `color`), cached seamless `filmGrain`, `scanlines`, `lightLeak`, `paperTexture`, `lensStreak`, `vignettePulse`, `atmosphericHaze`, `waterCaustics`, `warmHalation`, real-VO `audioPulse` (`vignette`|`glow`|`border`), and `particles: "none" | "snow" | "rain" | "starburst" | "dust" | "embers"`.
+- **Aspect rule:** All 65 Skia snippets are responsive and adapt cleanly to both `9:16` (`1080x1920`) and `16:9` (`1920x1080`) with full RTL/LTR support.
 
 ### `captionStyle` (`CaptionStyleSchema`)
 - `font`: `"playpen" | "cairo" | "markazi" | "system"` (default `"playpen"`)

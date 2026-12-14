@@ -1153,11 +1153,37 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.0"
+STUDIO_VERSION = "4.1"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
+    "changes": [
+        {
+            "version": "4.1",
+            "date": "2026-12-14",
+            "items": [
+                "Fixed NameError in MCP build_flow_json_prompt & validate_flow_json_prompt.",
+                "Chrome render_overlay now runs asynchronously on the render job queue by default (returns job_id immediately; poll get_queue; pass wait=true to block) and uses fast canvas.toDataURL capture.",
+                "rve-end-card and skia-qr-cta now honor explicit handle='' (suppresses default @taaraf.eg so it never duplicates brandBadge).",
+                "Fixed drawWrappedBlock & skia-arabic-calligraphy vertical line spacing when fontScale > 1.",
+                "snippet_catalog search now tokenizes hyphens/punctuation ('before after' matches skia-before-after-wipe).",
+                "VO upload (kind=vo) automatically queues background Whisper transcription (apply_captions=false) so work/asr.json exists by default.",
+                "Added non-blocking caption advisories (CAPTION_READING_SPEED_FAST > 20 ch/s, CAPTION_LEAD_IN_EARLY < 0.12s), Chrome-in-motionOverlays redirect hint, between-bg-and-fg in VALID_LAYERS, snippet sizing in brief checklist, and /health deployment self-report.",
+            ],
+        },
+        {
+            "version": "4.0",
+            "date": "2026-12-14",
+            "items": [
+                "Fixed RGBA alpha video decoding for mode='overlay' ProRes 4444 / WebM streams.",
+                "Added 12 native Skia dual-broll transitions (ink-wash, paper-tear, light-leak-flash, whip-pan-*, zoom-through, iris-focus, crossfade, fade) and 9 per-broll Ken Burns modes with focusX/focusY.",
+                "Added cameraMotion, cameraImpacts[], backgroundFocusBlur, canvas blendMode, enterAnim/exitAnim choreography, and 2.5D behind-subject layering (fgCutoutAsset + layer='between-bg-and-fg').",
+                "Expanded Chrome WebGL lane to 12 templates (+pixi-ember-burst, pixi-water-caustics, ogl-heat-shimmer, ogl-ink-wipe, three-compass-rose) and Skia catalog to 65 snippets (+skia-live-magnifier, skia-before-after-wipe, skia-chapter-ribbon, skia-manuscript-quote).",
+                "Added 12 atmospheric/audio-reactive visualEffects (cached filmGrain, warmHalation, atmosphericHaze, waterCaustics, VO-RMS audioPulse), 15 colorPresets, RTL progressBar with chapterTicks, brandBadge, autoSfx, and 5 finishing_presets.",
+            ],
+        },
+    ],
     "flow_json_prompts": {
         "supported": True,
         "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
@@ -1197,8 +1223,23 @@ SERVER_CAPABILITIES = {
         "modes": ["jsx", "commands", "template", "chrome-template"],
         "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
         "chrome_templates": list(chrome_overlay_renderer.CHROME_TEMPLATES),
-        "output_format": "ProRes 4444 (.mov) with verified RGBA alpha",
-        "note": "Agents can write custom EffectCraft JSX or CLI commands, reuse EffectCraft templates, or render isolated Headless-Chrome WebGL/PixiJS/Three.js/Lottie/GLSL/particle overlays (auto-routed by template or engine='chrome').",
+        "chrome_template_props": {
+            "pixi-god-rays": {"color": "#F59E0B", "gain": "0.15..1.0 (default 0.42)", "angle": "degrees (default 18)", "use": "Volumetric golden sunbeams + dust motes over upper art band"},
+            "pixi-ink-bleed": {"color": "#C2410C", "anchorX": "0..1 (default 0.5)", "anchorY": "0..1 (default 0.48)", "use": "Expanding shockwave ink-ripple accent rings on focal anchor"},
+            "pixi-old-film": {"color": "#5C4D3A", "seed": "int (default 1337)", "use": "Archival parchment dust specks & vertical film scratches"},
+            "pixi-ember-burst": {"color": "#F97316", "sparkColor": "#FDE047", "count": "24..180 (default 80)", "seed": "int", "use": "Warm rising fire embers & breathing torchlight glow"},
+            "pixi-water-caustics": {"color": "#BAE6FD", "accentColor": "#38BDF8", "speed": "number (default 1.0)", "use": "Shimmering translucent water caustic ripples (Nile / ancient sea)"},
+            "three-artifact-spin": {"modelUrl": "optional glTF URL (procedural gilded pyramid fallback)", "color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D artifact with transparent RGBA alpha"},
+            "three-compass-rose": {"color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D gilded brass cartography compass / astrolabe"},
+            "ogl-paper-fold": {"speed": "number (default 1.0)", "use": "WebGL GLSL generative ink-wash & parchment-fold wave"},
+            "ogl-heat-shimmer": {"speed": "number (default 1.0)", "use": "WebGL GLSL desert solar shimmer & warm heat haze"},
+            "ogl-ink-wipe": {"speed": "number (default 1.0)", "use": "WebGL GLSL procedural watercolor ink-bleed transition matte"},
+            "lottie-accent": {"lottieUrl": "optional Lottie JSON URL", "animationData": "optional inline Lottie JSON (golden compass ring fallback)", "use": "Deterministic frame-seeked SVG Lottie overlay"},
+            "particles-sand": {"count": "20..260 (default 110)", "seed": "int", "color": "#D97706", "color2": "#FDE68A", "wind": "number (default 1.0)", "use": "Seeded desert sandstorm / golden dust motes"},
+        },
+        "output_format": "ProRes 4444 (.mov) with verified RGBA alpha (decoded with full RGBA alpha when placed in brolls[] with mode='overlay')",
+        "async_queue": "Chrome WebGL templates default to wait=false (queued on 'render' lane -> returns job_id immediately; poll get_queue / GET /reels/api/queue until status=='done'). Fast EffectCraft templates default to wait=true. Pass wait=true/false explicitly to override.",
+        "note": "Agents can write custom EffectCraft JSX or CLI commands, reuse EffectCraft templates, or render isolated Headless-Chrome WebGL/PixiJS/Three.js/Lottie/GLSL/particle overlays (auto-routed by template or engine='chrome'). Do NOT place Chrome template names in motionOverlays[] — render them via render_overlay and reference the .mov in brolls[] with mode='overlay', blendMode ('screen'|'multiply'|'overlay'|'soft-light'), and layer ('background'|'between-bg-and-fg'|'below-captions'|'above-captions').",
     },
     "gpu_preprocessing": {
         "lane": "gpu (serialized VRAM lock coordinated with CUDA Whisper)",
@@ -1317,21 +1358,161 @@ SERVER_CAPABILITIES = {
         {"template": "bokeh-bg", "category": "Backdrop", "fields": ["theme"], "description": "Deterministic seeded-random floating bokeh backdrop."},
     ],
     "motion_overlay_common_options": {
-        "layer": ["background", "below-captions", "above-captions"],
+        "layer": ["background", "between-bg-and-fg", "below-captions", "above-captions"],
         "placement": ["top", "center", "bottom", "fullscreen"],
+        "blendMode": ["source-over", "screen", "multiply", "overlay", "soft-light", "lighter", "color-burn"],
+        "enterAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
+        "exitAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
+        "enterSec": "0.05..2.0 (override entrance duration)",
+        "exitSec": "0.05..2.0 (override exit duration)",
+        "opacity": "0..1 (honored on snippets[] and brolls[])",
         "theme": ["editorial", "dark", "custom"],
         "transparent": "boolean (true to overlay over brolls/video, false for full parchment/dark card)",
         "rtl": "boolean (default true)",
         "font": "lalezar ONLY (bundled face, no fallbacks)",
         "custom_colors": ["bgColor", "accentColor", "inkColor"],
     },
+    "ken_burns": {
+        "field": "brolls[].kenBurns",
+        "modes": ["none", "zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "zoom-pan-diag", "dramatic-push"],
+        "extra_fields": {
+            "kenBurnsIntensity": "0..2 (default 1.0)",
+            "focusX": "0..1 normalized horizontal focal anchor (default 0.5)",
+            "focusY": "0..1 normalized vertical focal anchor (default 0.45)",
+        },
+        "tip": "Alternate across consecutive still scenes (e.g. zoom-in -> pan-right -> zoom-out -> pan-left -> zoom-pan-diag) so every shot has distinct motion.",
+    },
+    "broll_transitions": {
+        "plan_default_field": "brollTransition: { type, durationSec }",
+        "per_broll_field": "brolls[].transition: { type, durationSec }",
+        "duration_range_sec": [0.08, 2.0],
+        "types": [
+            "none", "fade", "crossfade", "ink-wash",
+            "whip-pan-left", "whip-pan-right", "whip-pan-up", "whip-pan-down",
+            "zoom-through", "light-leak-flash", "paper-tear", "iris-focus",
+        ],
+        "recommended_documentary": ["ink-wash", "paper-tear", "light-leak-flash", "crossfade", "iris-focus"],
+    },
+    "camera_and_depth": {
+        "cameraMotion": ["none", "slow-zoom-in", "slow-zoom-out", "punch-in", "ken-burns", "handheld", "impact-shake"],
+        "cameraMotion_scope": "Top-level plan.cameraMotion or per-shot brolls[].cameraMotion",
+        "cameraImpacts": "Array of { atSec, type: 'punch'|'shake'|'flash'|'zoom-pulse', intensity: 0.05..2.0, durationSec: 0.08..2.0 } for dramatic reveals & thumps",
+        "backgroundFocusBlur": "boolean | { enabled: true, maxBlurPx: 0..24 (default 6) } — gently blurs background plate while foreground snippets are active",
+        "depth_sandwiching_2_5d": {
+            "how": "1) Run preprocess_reel_cutout (BiRefNet + LaMa) -> produces fg cutout PNG. 2) Set brolls[].fgCutoutAsset + optional fgParallaxScale (default 1.04). 3) Place Arabic titles, stats, or Chrome overlays on layer: 'between-bg-and-fg' so they render BEHIND the hero subject.",
+        },
+    },
+    "color_and_video_effects": {
+        "colorPresets": [
+            "none", "clean", "warm", "cinematic", "crisp", "bw", "vibrant", "moody",
+            "teal-orange", "vintage", "parchment-warm", "cinematic-sepia", "ancient-gold",
+            "indigo-mystery", "film-print",
+        ],
+        "videoEffects": [
+            "none", "chromatic-aberration", "zoom-blur", "lens-blur", "fisheye",
+            "duotone", "thermal-vision", "pixelate", "crt-glitch",
+        ],
+        "postGrade": {
+            "fields": ["enabled", "lutPath", "shaderPath", "paperGrain (0..1)", "chromaticAberration (0..10)", "contrast (0.5..2.0)", "saturation (0..2.5)", "brightness (-0.5..0.5)"],
+            "note": "Combines cleanly with colorPreset and videoEffect in the FFmpeg output filter chain.",
+        },
+    },
+    "retention_finishing": {
+        "progressBar": "{ enabled: true, position: 'top'|'bottom', color: '#D97706', trackColor: 'rgba(255,255,255,0.16)', heightPx: 2..24, rtl: true, chapterTicks: [0.25, 0.5, 0.75], glow: true }",
+        "brandBadge": "{ text: '@taaraf.eg', subtext?: 'تعرف', position: 'top-left'|'top-right'|'bottom-left'|'bottom-right', accentColor: '#F59E0B' }",
+        "caption_word_pill": "Set captionStyle.preset='word-pill' and optional captionStyle.pillColor (e.g. 'rgba(217, 119, 6, 0.34)') for a subtle brushstroke pill behind the currently spoken word.",
+        "autoSfx": "{ hookIn?: 'whoosh-in', brollIn?: 'paper-turn', transition?: 'paper-turn', snippetIn?: 'pop', hookOut?: 'shimmer', volume: 0.35 }",
+    },
     "sfx_bundled": ["paper-turn", "paper-rustle", "whoosh-in", "whoosh-out", "pop", "shimmer", "tick", "thump", "ding", "swoosh-soft"],
     "visual_effects": {
-        "vignette": {"enabled": "boolean", "strength": "0..1"},
-        "filmGrain": {"enabled": "boolean", "amount": "0..1"},
+        "vignette": {"enabled": "boolean", "amount": "0..1 (alias: strength)", "radius": "0..1 (default 0.62)", "color": "hex (auto sepia #2A1A0E on parchment)"},
+        "filmGrain": {"enabled": "boolean", "amount": "0..1 (cached seamless organic grain tile)"},
         "lightLeak": {"enabled": "boolean", "seed": "number", "hueShift": "0..360", "opacity": "0..1", "atSec": "number", "durationSec": "number"},
         "scanlines": {"enabled": "boolean", "opacity": "0..1"},
-        "particles": ["none", "snow", "rain", "starburst"],
+        "paperTexture": {"enabled": "boolean", "opacity": "0..1 (default 0.14)"},
+        "lensStreak": {"enabled": "boolean", "opacity": "0..1", "color": "hex (default #FDE68A)", "atSec": "optional number", "durationSec": "number"},
+        "vignettePulse": {"enabled": "boolean", "bpm": "30..220", "amount": "0..1", "color": "hex"},
+        "atmosphericHaze": {"enabled": "boolean", "opacity": "0..1 (default 0.24)", "color": "hex (default #F5E6CC)", "speed": "0.1..3"},
+        "waterCaustics": {"enabled": "boolean", "opacity": "0..1 (default 0.20)", "color": "hex (default #BAE6FD)", "speed": "0.1..3"},
+        "warmHalation": {"enabled": "boolean", "opacity": "0..1 (default 0.22)", "color": "hex (default #EA580C)"},
+        "audioPulse": {"enabled": "boolean", "amount": "0..1 (default 0.24)", "color": "hex (default #F59E0B)", "mode": "vignette | glow | border (driven by real VO RMS envelope)"},
+        "particles": ["none", "snow", "rain", "starburst", "dust", "embers"],
+    },
+    "finishing_presets": {
+        "parchment-documentary": {
+            "description": "Signature Taaraf aged-parchment documentary look with ink-wash transitions, warm sepia vignette, floating dust, RTL golden progress thread, and auto paper-turn SFX.",
+            "colorPreset": "parchment-warm",
+            "brollTransition": {"type": "ink-wash", "durationSec": 0.45},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
+                "filmGrain": {"enabled": True, "amount": 0.06},
+                "warmHalation": {"enabled": True, "opacity": 0.16, "color": "#EA580C"},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#D97706", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "pop", "volume": 0.34},
+            "suggested_chrome_overlays": ["pixi-god-rays", "three-compass-rose", "pixi-old-film"],
+        },
+        "mystery-dramatic": {
+            "description": "High-tension historical mystery with embers, indigo grading, light-leak cuts, audio-reactive glow, and dramatic thump impacts.",
+            "colorPreset": "indigo-mystery",
+            "brollTransition": {"type": "light-leak-flash", "durationSec": 0.4},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.36, "color": "#120B08"},
+                "filmGrain": {"enabled": True, "amount": 0.08},
+                "audioPulse": {"enabled": True, "amount": 0.22, "color": "#F59E0B", "mode": "vignette"},
+                "particles": "embers",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#F97316", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "thump", "transition": "whoosh-in", "snippetIn": "shimmer", "volume": 0.36},
+            "suggested_chrome_overlays": ["pixi-ember-burst", "ogl-ink-wipe", "pixi-ink-bleed"],
+        },
+        "ancient-sea": {
+            "description": "Aquatic / Nile / fossil-ocean stories with shimmering water caustics, atmospheric haze, and smooth crossfade dissolves.",
+            "colorPreset": "cinematic",
+            "brollTransition": {"type": "crossfade", "durationSec": 0.5},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.26, "color": "#0C1E2E"},
+                "waterCaustics": {"enabled": True, "opacity": 0.2, "color": "#BAE6FD", "speed": 0.9},
+                "atmosphericHaze": {"enabled": True, "opacity": 0.18, "color": "#E0F2FE", "speed": 0.6},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#38BDF8", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "swoosh-soft", "transition": "swoosh-soft", "snippetIn": "shimmer", "volume": 0.32},
+            "suggested_chrome_overlays": ["pixi-water-caustics", "pixi-god-rays"],
+        },
+        "desert-epic": {
+            "description": "Sun-drenched Egyptian desert & temples with ancient-gold grading, warm halation, paper-tear wipes, and sand particles.",
+            "colorPreset": "ancient-gold",
+            "brollTransition": {"type": "paper-tear", "durationSec": 0.45},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
+                "warmHalation": {"enabled": True, "opacity": 0.24, "color": "#EA580C"},
+                "filmGrain": {"enabled": True, "amount": 0.06},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#F59E0B", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "ding", "volume": 0.34},
+            "suggested_chrome_overlays": ["ogl-heat-shimmer", "particles-sand", "pixi-god-rays", "three-artifact-spin"],
+        },
+        "clean-minimal": {
+            "description": "Crisp modern explainer with subtle film print grade, iris-focus transitions, and minimal distraction.",
+            "colorPreset": "film-print",
+            "brollTransition": {"type": "iris-focus", "durationSec": 0.4},
+            "cameraMotion": "none",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.16, "color": "#1E140A"},
+                "filmGrain": {"enabled": True, "amount": 0.03},
+                "particles": "none",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#FACC15", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 5, "rtl": True, "glow": False},
+            "autoSfx": {"hookIn": "pop", "transition": "swoosh-soft", "volume": 0.3},
+            "suggested_chrome_overlays": ["lottie-accent"],
+        },
     },
     "edit_plan_endpoints": {
         "get_plan": "GET /reels/api/{reel_id}/edit-plan",
@@ -1753,7 +1934,9 @@ _REASON_CODE_HINTS: Dict[str, str] = {
     "CAPTION_TIMING_INVALID": "caption endSec must be greater than startSec and inside the VO duration.",
     "PLAN_LONGER_THAN_VO": "Plan runs past the voiceover: trim the last scene.",
     "PLAN_SHORTER_THAN_VO": "Plan ends before the voiceover: extend the final scene or the audio track.",
-    "INVALID_MOTION_OVERLAY": "motionOverlays[] has an unknown template or endSec <= startSec.",
+    "INVALID_MOTION_OVERLAY": "motionOverlays[] has an unknown template or invalid timing/layer. For Chrome WebGL templates (pixi-*, three-*, ogl-*, lottie-*, particles-*), render via render_overlay (POST /reels/api/{reel_id}/overlays/render) and reference the resulting .mov in brolls[] with mode='overlay'.",
+    "CAPTION_READING_SPEED_FAST": "Non-blocking advisory: one or more captions exceed 20 chars/sec. Consider splitting long lines or adjusting timings slightly.",
+    "CAPTION_LEAD_IN_EARLY": "Non-blocking advisory: first caption starts before 0.12s while VO has 0.15s lead-in silence.",
     "AUDIO_LEAD_IN": "VO starts abruptly: keep the first caption after the speech start, or add a short BGM lead-in.",
     "OVERLAY_MISSING": "A plate shot has no overlay: add scenes[].overlay or a motionOverlay.",
     "OVERLAY_DURATION_MISMATCH": "overlay.duration_sec does not match the shot duration.",
@@ -1870,16 +2053,24 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
             } if review else None),
         },
         "reason_code_hints": _REASON_CODE_HINTS,
+        "finishing_presets": SERVER_CAPABILITIES.get("finishing_presets"),
+        "visual_enrichment_checklist": [
+            "Alternate brolls[].kenBurns across consecutive still plates (zoom-in, pan-right, zoom-out, pan-left, zoom-pan-diag, dramatic-push).",
+            "Set plan.brollTransition (ink-wash, paper-tear, light-leak-flash, crossfade, whip-pan-left, zoom-through, iris-focus) or per-broll transition so multi-scene reels avoid hard cuts.",
+            "Layer 1-2 transparent ProRes 4444 Chrome WebGL/PixiJS/Three.js overlays via render_overlay (defaults to async job_id; poll get_queue, then add to brolls[] with mode='overlay' and blendMode='screen'|'multiply') or GPU 2.5D parallax/cutout (fgCutoutAsset + layer='between-bg-and-fg').",
+            "Add enterAnim/exitAnim choreography (pop-spring, stamp-slam, slide-rtl, wipe-rtl) on foreground snippets, use universal snippet sizing (fontScale, fontSize, titleFontSize, bodyFontSize, boxScale, boxWidth, boxHeight, boxPadding), and pass handle='' on rve-end-card/skia-qr-cta when brandBadge already shows the handle.",
+            "Add timed cameraImpacts[] on major reveals and apply a curated finishing_preset (colorPreset, visualEffects, RTL progressBar with chapterTicks, brandBadge, autoSfx).",
+        ],
         "workflow": [
             "1. Read vo.speech_phrases + recommended_scene_windows and design the story arc yourself.",
             "2. Search the catalog with /reels/mcp search_snippets and read get_snippet_recipe before using a snippet id.",
-            "3. Author the full edit_plan.json (scenes, brolls, captions, motionOverlays, sfx, visualEffects).",
+            "3. Author the full edit_plan.json (scenes, brolls with kenBurns & brollTransition, captions, snippets with enterAnim/blendMode, cameraImpacts, sfx/autoSfx, visualEffects, colorPreset/postGrade, progressBar).",
             "4. POST /reels/api/{reel_id}/plan/validate and fix every blocking reason code.",
             "5. POST /reels/api/{reel_id}/edit-plan to save, then /render.",
         ],
         "tools": {
             "catalog": ["search_snippets", "get_snippet_recipe", "browse_snippet_catalog"],
-            "media": ["generate_reel_scenes", "render_overlay", "generate_reel_cover"],
+            "media": ["generate_reel_scenes", "render_overlay", "preprocess_reel_parallax", "preprocess_reel_cutout", "generate_reel_cover"],
             "plan": ["validate_reel_plan", "upload_edit_plan", "get_edit_plan", "review_reel", "render_reel"],
         },
     }
@@ -2062,6 +2253,9 @@ async def api_system_manifest():
             "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
         ],
         "art_styles": ART_STYLES,
+        "finishing_presets": SERVER_CAPABILITIES.get("finishing_presets"),
+        "broll_transitions": SERVER_CAPABILITIES.get("broll_transitions"),
+        "ken_burns": SERVER_CAPABILITIES.get("ken_burns"),
         "format_rules": {
             "default": "reel",
             "reel": {"aspect_ratio": "9:16", "dimensions": "1080x1920", "cover_aspect": "9:16", "post_image_aspect": "9:16"},
@@ -2692,16 +2886,44 @@ async def api_upload_reel_asset(
 
     await _save_upload_file(file, dest)
     sync_info: Dict[str, Any] = {}
+    asr_job: Optional[Dict[str, Any]] = None
     if kind == "vo":
         try:
             sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
         except Exception as exc:
             return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+        # Auto-enqueue non-destructive background Whisper transcription (apply_captions=False)
+        # so work/asr.json exists by default without altering edit_plan.json silently.
+        try:
+            async def _auto_asr_runner(job: Dict[str, Any]) -> Optional[str]:
+                job_queue.queue.update(job["id"], progress=20, stage="transcribing", message="Running background CUDA Whisper ASR…")
+                async with job_queue.acquire_gpu_vram_lock():
+                    res = await asyncio.to_thread(
+                        _transcribe_reel_audio_sync,
+                        slug,
+                        language="ar",
+                        force=True,
+                        apply_captions=False,
+                    )
+                return f"ASR cached: {len(res.get('segments') or [])} segments (apply_captions=false)"
+
+            asr_job = job_queue.queue.enqueue(
+                lane="gpu",
+                job_type=f"asr:{slug}",
+                reel_id=slug,
+                title=f"{slug} auto-ASR",
+                runner=_auto_asr_runner,
+            )
+        except Exception:
+            asr_job = None
     meta = _load_meta(slug)
     if kind == "video" and meta["status"] in ("draft", "ready"):
         meta["status"] = "rendered"
     saved = _save_meta(slug, meta)
-    return {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
+    out_resp: Dict[str, Any] = {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
+    if asr_job:
+        out_resp["asr_job_id"] = asr_job["id"]
+    return out_resp
 
 
 def _probe_broll_meta(path: str) -> Dict[str, Any]:
@@ -4886,6 +5108,7 @@ def _inspect_audio_timing_sync(slug: str) -> dict:
     return {
         "reel_id": slug,
         "audio_file": os.path.relpath(audio_path, os.path.dirname(os.path.abspath(__file__))),
+        "audio_file_note": "Synced audio track under work/brolls/ used by viedit audioTrack resolution (audio only; never treated as a visual b-roll asset).",
         "duration_sec": duration,
         "speech_start_sec": speech_start,
         "speech_end_sec": speech_end,
@@ -5017,6 +5240,7 @@ async def _render_overlay_impl(
     comp: str = "Overlay",
     fps: int = 30,
     engine: Optional[str] = None,
+    on_progress: Optional[Any] = None,
 ) -> dict:
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
@@ -5052,6 +5276,7 @@ async def _render_overlay_impl(
             width=width,
             height=height,
             fps=int(fps or 30),
+            on_progress=on_progress,
         )
     else:
         res = await asyncio.to_thread(
@@ -5079,7 +5304,7 @@ async def _render_overlay_impl(
     ov_record = {
         "template": res["template"],
         "mode": res["mode"],
-        "renderer": res.get("renderer", "effectcraft"),
+        "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
         "asset": f"overlays/{safe_scene}.mov",
         "duration_sec": res["duration_sec"],
         "pix_fmt": res["pix_fmt"],
@@ -5111,7 +5336,7 @@ async def _render_overlay_impl(
         "asset": f"overlays/{safe_scene}.mov",
         "url": f"/reels/files/{slug}/overlays/{safe_scene}.mov",
         "work_url": f"/reels/files/{slug}/work/overlays/{safe_scene}.mov",
-        "renderer": "effectcraft",
+        "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
         "mode": res["mode"],
         "template": res["template"],
         "comp": res["comp"],
@@ -5120,6 +5345,99 @@ async def _render_overlay_impl(
         "alpha_verified": res["alpha_verified"],
         "alpha_stats": res["alpha_stats"],
         "size_bytes": res["size_bytes"],
+    }
+
+
+async def _enqueue_overlay_render(
+    slug: str,
+    scene_id: str,
+    duration_sec: float,
+    *,
+    template: Optional[str] = None,
+    values: Optional[Dict[str, Any]] = None,
+    jsx: Optional[str] = None,
+    commands: Optional[list] = None,
+    comp: str = "Overlay",
+    fps: int = 30,
+    engine: Optional[str] = None,
+    wait: Optional[bool] = None,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_")
+    if not safe_scene:
+        raise ValueError("scene_id is required")
+    dur = float(duration_sec)
+    if dur <= 0:
+        raise ValueError("duration_sec must be > 0")
+    if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
+        raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
+
+    use_chrome = (
+        str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
+        or chrome_overlay_renderer.is_chrome_template(template)
+    )
+    # Chrome WebGL renders default to async queued jobs (wait=False) so MCP requests never time out.
+    should_wait = (not use_chrome) if wait is None else bool(wait)
+    if should_wait and not use_chrome:
+        return await _render_overlay_impl(
+            slug=slug,
+            scene_id=safe_scene,
+            duration_sec=dur,
+            template=template,
+            values=values,
+            jsx=jsx,
+            commands=commands,
+            comp=comp,
+            fps=fps,
+            engine=engine,
+        )
+
+    result_holder: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> Optional[str]:
+        job_id = job["id"]
+        job_queue.queue.update(job_id, progress=5, stage="starting", message=f"Starting overlay {template or safe_scene}…")
+        res = await _render_overlay_impl(
+            slug=slug,
+            scene_id=safe_scene,
+            duration_sec=dur,
+            template=template,
+            values=values,
+            jsx=jsx,
+            commands=commands,
+            comp=comp,
+            fps=fps,
+            engine=engine,
+            on_progress=lambda pct, st, msg: job_queue.queue.update(job_id, progress=pct, stage=st, message=msg),
+        )
+        result_holder["result"] = res
+        return f"Overlay ready: {res['asset']} ({res['pix_fmt']}, alpha_verified={res['alpha_verified']})"
+
+    job = job_queue.queue.enqueue(
+        lane="render",
+        job_type=f"overlay:{safe_scene}",
+        reel_id=slug,
+        title=f"{slug} overlay ({template or safe_scene})",
+        runner=_runner,
+    )
+    if should_wait:
+        final_job = await job_queue.queue.wait_for(job["id"], timeout=300.0)
+        if final_job.get("status") != "done":
+            raise RuntimeError(final_job.get("message") or f"Overlay render failed ({final_job.get('status')})")
+        return {"job_id": job["id"], "job": final_job, **result_holder.get("result", {})}
+
+    return {
+        "status": "queued",
+        "job_id": job["id"],
+        "job": job,
+        "reel_id": slug,
+        "scene_id": safe_scene,
+        "template": template or "",
+        "renderer": "chrome-lane" if use_chrome else "effectcraft",
+        "asset": f"overlays/{safe_scene}.mov",
+        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done', then reference asset in brolls[] with mode='overlay'.",
     }
 
 
@@ -5402,7 +5720,7 @@ async def api_render_overlay(reel_id: str, request: Request):
         raw_dur = body.get("duration_sec")
         if raw_dur is None and body.get("end_sec") is not None and body.get("start_sec") is not None:
             raw_dur = float(body["end_sec"]) - float(body["start_sec"])
-        return await _render_overlay_impl(
+        return await _enqueue_overlay_render(
             slug=slug,
             scene_id=str(body.get("scene_id") or ""),
             duration_sec=float(raw_dur or 0),
@@ -5413,6 +5731,7 @@ async def api_render_overlay(reel_id: str, request: Request):
             comp=str(body.get("comp") or "Overlay"),
             fps=int(body.get("fps") or 30),
             engine=body.get("engine"),
+            wait=body.get("wait") if "wait" in body else None,
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
@@ -5869,12 +6188,20 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "get_capabilities",
-        "description": "Get full server capabilities, strict visual profiles (flow-images, flow-videos), Pop Caption presets (lalezar), GPU preprocessing lane (Depth Anything V2, BiRefNet, LaMa, 2.5D parallax, RIFE, libplacebo), Chrome WebGL/Lottie overlay lane, and the 61 Skia Snippet Catalog + skia-canvas-draw Drawing Engine guidance.",
+        "description": (
+            "Get full server capabilities: strict visual profiles (flow-images, flow-videos, snippet-only), "
+            "Pop Caption presets (lalezar + optional word-pill), 12 native Skia b-roll transitions (ink-wash, paper-tear, "
+            "whip-pan, zoom-through, light-leak-flash, iris-focus), 9 Ken Burns modes, cameraMotion & cameraImpacts, "
+            "blendModes, layer choreography (enterAnim/exitAnim), 2.5D behind-subject fgCutoutAsset layering, "
+            "12 atmospheric/audio-reactive visualEffects, 15 colorPresets + postGrade, 12 Chrome WebGL/PixiJS/Three.js/OGL/Lottie "
+            "overlays with exact parameter schemas, GPU preprocessing lane (Depth Anything V2, BiRefNet, LaMa, 2.5D parallax, RIFE), "
+            "5 curated finishing_presets, RTL progressBar/brandBadge/autoSfx, and the 65 Skia Snippet Catalog."
+        ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "browse_snippet_catalog",
-        "description": "Browse all 61 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, culori parchment palettes, Iconify icons, and skia-canvas-draw drawing guidance.",
+        "description": "Browse all 65 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, culori parchment palettes, Iconify icons, and skia-canvas-draw drawing guidance.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -5884,7 +6211,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "search_snippets",
-        "description": "Search across the 61 Skia-rendered modular visual snippets (Arabic calligraphy, Egypt/Nile geo maps, path trace/morph, D3 topo/Voronoi/Sankey/force, Matter.js physics, Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
+        "description": "Search across the 65 Skia-rendered modular visual snippets (including skia-live-magnifier, skia-before-after-wipe, skia-chapter-ribbon, skia-manuscript-quote, Arabic calligraphy, Egypt/Nile geo maps, path trace/morph, D3 topo/Voronoi/Sankey/force, Matter.js physics, Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -5996,7 +6323,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "preprocess_reel_cutout",
-        "description": "Extract a BiRefNet foreground RGBA cutout and LaMa-inpainted background from a scene still on the GPU lane.",
+        "description": "Extract a BiRefNet foreground RGBA cutout (*_fg.png) and LaMa-inpainted background from a scene still on the GPU lane. Reference the cutout in edit_plan.json via brolls[].fgCutoutAsset + place snippets/overlays on layer='between-bg-and-fg' for 2.5D behind-subject typography and effects.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -6040,11 +6367,12 @@ MCP_TOOLS_SPEC = [
                 "duration_sec": {"type": "number", "description": "Shot duration in seconds (must match end_sec - start_sec)."},
                 "jsx": {"type": "string", "description": "Custom EffectCraft After Effects-style JSX drawing & animation script."},
                 "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of EffectCraft CLI {command, params} objects."},
-                "template": {"type": "string", "description": "Optional reusable template id (EffectCraft: lens, water, strata, map, timeline, number; Chrome WebGL lane: pixi-god-rays, pixi-ink-bleed, pixi-old-film, three-artifact-spin, ogl-paper-fold, lottie-accent, particles-sand)."},
+                "template": {"type": "string", "description": "Optional reusable template id (EffectCraft: lens, water, strata, map, timeline, number; Chrome WebGL lane: pixi-god-rays, pixi-ink-bleed, pixi-old-film, pixi-ember-burst, pixi-water-caustics, three-artifact-spin, three-compass-rose, ogl-paper-fold, ogl-heat-shimmer, ogl-ink-wipe, lottie-accent, particles-sand)."},
                 "engine": {"type": "string", "enum": ["effectcraft", "chrome"], "description": "Optional renderer engine (auto-routed to 'chrome' for pixi-*/three-*/ogl-*/lottie-*/particles-* templates)."},
                 "values": {"type": "object", "description": "Template parameter values."},
                 "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
                 "fps": {"type": "integer", "default": 30},
+                "wait": {"type": "boolean", "description": "Wait synchronously for completion. Defaults to false for Chrome WebGL templates (returns job_id immediately; poll get_queue) and true for fast EffectCraft templates."},
             },
             "required": ["reel_id", "scene_id", "duration_sec"],
         },
@@ -6802,18 +7130,18 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     if name == "build_flow_json_prompt":
         import flow_json_prompt as _fj
         plan = _fj.build_flow_json_prompt(
-            str(arguments.get("schema") or "B"),
-            title=str(arguments.get("title") or ""),
-            cta=str(arguments.get("cta") or ""),
-            subject=str(arguments.get("subject") or ""),
-            ground=str(arguments.get("ground") or ""),
-            sky=str(arguments.get("sky") or ""),
+            str(args.get("schema") or "B"),
+            title=str(args.get("title") or ""),
+            cta=str(args.get("cta") or ""),
+            subject=str(args.get("subject") or ""),
+            ground=str(args.get("ground") or ""),
+            sky=str(args.get("sky") or ""),
         )
         return {"ok": True, "prompt": plan, "validation": _fj.validate_flow_json_prompt(plan)}
 
     if name == "validate_flow_json_prompt":
         import flow_json_prompt as _fj
-        res = _fj.validate_flow_json_prompt(arguments.get("prompt"))
+        res = _fj.validate_flow_json_prompt(args.get("prompt"))
         return {"ok": bool(res.get("valid")), **res}
 
     if name == "get_capabilities":
@@ -6897,7 +7225,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         )
     if name == "render_overlay":
         _mcp_require(args, "reel_id", "scene_id", "duration_sec")
-        return await _render_overlay_impl(
+        return await _enqueue_overlay_render(
             slug=_sanitize_reel_id(args["reel_id"]),
             scene_id=str(args["scene_id"]),
             duration_sec=float(args["duration_sec"]),
@@ -6908,6 +7236,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             comp=str(args.get("comp") or "Overlay"),
             fps=int(args.get("fps") or 30),
             engine=args.get("engine"),
+            wait=bool(args["wait"]) if "wait" in args and args["wait"] is not None else None,
         )
     if name == "generate_reel_cover":
         _mcp_require(args, "reel_id")

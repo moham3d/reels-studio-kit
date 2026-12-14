@@ -4,15 +4,22 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Canvas, ImageData, loadImage, type Image } from "skia-canvas";
-import { buildPostGradeFilter, detectGpuRenderSupport, resolveFfmpegPath } from "../ffmpeg.js";
+import {
+  buildPostGradeFilter,
+  detectGpuRenderSupport,
+  extractAudioRmsEnvelope,
+  resolveFfmpegPath,
+} from "../ffmpeg.js";
 import { loadEditPlan, resolveProjectPaths } from "../project.js";
 import { computeCutTimeline } from "../timeline.js";
-import type { EditPlan } from "../types.js";
+import type { BrollOverlay, EditPlan } from "../types.js";
 import { loadBrandKit, type BrandKit } from "./brandKit.js";
 import { drawVisualEffects } from "./effects.js";
 import {
+  computeKenBurnsRect,
   drawBackground,
   drawBandScrims,
+  drawBrandBadge,
   drawCaptions,
   drawProgressBar,
   drawTitle,
@@ -21,6 +28,7 @@ import {
   resolveSkiaFontFamily,
 } from "./layout.js";
 import { drawSkiaLayers, inferSkiaLayersFromPlan, type SkiaLayerSpec } from "./scenes.js";
+import { compositeBrollTransition, computeCameraTransform } from "./transitions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -144,9 +152,10 @@ class VideoFrameStream {
     const codecArgs = alpha
       ? ["-vcodec", "png", "-pix_fmt", "rgba"]
       : ["-vcodec", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"];
-    // NVDEC decode when available: decode was the last big CPU cost. Verified on
-    // every broll, and VIEDIT_HWACCEL=0 falls back to software decode.
-    const hwaccel = process.env.VIEDIT_HWACCEL === "0" ? [] : ["-hwaccel", "cuda"];
+    // NVDEC decode when available for opaque streams. Alpha streams (ProRes 4444
+    // .mov / VP9 .webm) must decode on CPU to preserve straight RGBA alpha.
+    const hwaccel =
+      alpha || process.env.VIEDIT_HWACCEL === "0" ? [] : ["-hwaccel", "cuda"];
     this.proc = spawn(
       ffmpegBin,
       [...hwaccel, ...inputArgs, "-vf", filter, "-f", "image2pipe", ...codecArgs, "-"],
@@ -282,103 +291,323 @@ export interface FrameDrawerDeps {
   ctx: any;
   overlayCanvas: Canvas;
   overlayCtx: any;
+  transFromCanvas?: Canvas;
+  transToCanvas?: Canvas;
   brollImages: Map<string, Image>;
   brollVideos: Map<string, VideoFrameStream>;
   captionFontFamily: string;
   totalFrames: number;
+  audioEnvelope?: Float32Array | null;
   /** Called right after skia layers draw, before title/captions/effects. */
   afterLayers?: (drawnIds: string[]) => Promise<void> | void;
 }
 
+export function brollStreamKey(asset: string, alpha: boolean): string {
+  return alpha ? `${asset}::alpha` : asset;
+}
+
+function getTransitionForBroll(
+  plan: EditPlan,
+  broll: BrollOverlay
+): { type: NonNullable<EditPlan["brollTransition"]>["type"]; durationSec: number } | null {
+  const cfg = broll.transition ?? plan.brollTransition;
+  if (!cfg || cfg.type === "none") return null;
+  return {
+    type: cfg.type,
+    durationSec: Math.max(0.08, Math.min(2.0, cfg.durationSec ?? 0.45)),
+  };
+}
+
 export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<string[]> {
-  const { plan, brand, layers, ctx, overlayCanvas, overlayCtx, brollImages, brollVideos, captionFontFamily } = deps;
+  const {
+    plan,
+    brand,
+    layers,
+    ctx,
+    brollImages,
+    brollVideos,
+    captionFontFamily,
+    audioEnvelope,
+  } = deps;
   const w = plan.width || brand.width;
   const h = plan.height || brand.height;
   const fps = plan.fps || brand.fps;
   const frame = Math.round(t * fps);
-  const blitVideoFrame = async (target: any, buf: Buffer): Promise<void> => {
-    const img = await loadImage(buf);
-    target.drawImage(img, 0, 0, w, h);
-  };
-      const activeBroll = plan.brolls.find((b) => b.mode !== "overlay" && t >= b.startSec && t < b.endSec);
-      const activeOverlays = plan.brolls.filter((b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec);
-      const bgImg = activeBroll ? brollImages.get(activeBroll.asset) : undefined;
-      const bgVid = activeBroll ? brollVideos.get(activeBroll.asset) : undefined;
 
-      if (bgVid) {
-        const vidBuf = await bgVid.nextFrame();
-        if (vidBuf) {
-          await blitVideoFrame(ctx, vidBuf);
-          drawBandScrims(ctx, w, h, {
-            title: Boolean(plan.title),
-            caption: plan.captions.length > 0,
-          });
-        } else {
-          drawBackground(ctx, w, h, t, brand, undefined, plan.backgroundColor);
-        }
-      } else {
-        drawBackground(
-          ctx,
-          w,
-          h,
-          t,
-          brand,
-          bgImg && activeBroll
-            ? {
-                img: bgImg,
-                localT: t - activeBroll.startSec,
-                durationSec: activeBroll.endSec - activeBroll.startSec,
-              }
-            : undefined,
-          plan.backgroundColor,
-          {
-            title: Boolean(plan.title),
-            caption: plan.captions.length > 0,
-          }
-        );
+  const renderSingleBroll = async (
+    targetCtx: any,
+    broll: BrollOverlay | undefined,
+    atT: number
+  ): Promise<Image | undefined> => {
+    const bgImg = broll ? brollImages.get(broll.asset) : undefined;
+    const bgVid = broll ? brollVideos.get(brollStreamKey(broll.asset, false)) : undefined;
+    if (bgVid) {
+      const vidBuf = await bgVid.nextFrame();
+      if (vidBuf) {
+        const img = await loadImage(vidBuf);
+        targetCtx.drawImage(img, 0, 0, w, h);
+        drawBandScrims(targetCtx, w, h, {
+          title: Boolean(plan.title),
+          caption: plan.captions.length > 0,
+        });
+        return undefined;
       }
-
-      for (const ov of activeOverlays) {
-        const ovVid = brollVideos.get(ov.asset);
-        const ovImg = brollImages.get(ov.asset);
-        if (ovVid) {
-          const ovBuf = await ovVid.nextFrame();
-          if (ovBuf) {
-            const ovImgFrame = await loadImage(ovBuf);
-            ctx.save();
-            ctx.globalAlpha = ov.opacity ?? 1;
-            ctx.drawImage(ovImgFrame, 0, 0, w, h);
-            ctx.restore();
+      drawBackground(targetCtx, w, h, atT, brand, undefined, plan.backgroundColor);
+      return undefined;
+    }
+    drawBackground(
+      targetCtx,
+      w,
+      h,
+      atT,
+      brand,
+      bgImg && broll
+        ? {
+            img: bgImg,
+            localT: Math.max(0, atT - broll.startSec),
+            durationSec: Math.max(0.1, broll.endSec - broll.startSec),
+            kenBurns: broll.kenBurns,
+            intensity: broll.kenBurnsIntensity,
+            focusX: broll.focusX,
+            focusY: broll.focusY,
           }
-        } else if (ovImg) {
+        : undefined,
+      plan.backgroundColor,
+      {
+        title: Boolean(plan.title),
+        caption: plan.captions.length > 0,
+      }
+    );
+    return bgImg;
+  };
+
+  // Identify background b-rolls sorted by startSec so consecutive cuts can transition smoothly
+  const bgBrolls = plan.brolls
+    .filter((b) => b.mode !== "overlay")
+    .sort((a, b) => a.startSec - b.startSec);
+  const activeIdx = bgBrolls.findIndex((b) => t >= b.startSec && t < b.endSec);
+  const activeBroll = activeIdx >= 0 ? bgBrolls[activeIdx] : undefined;
+
+  // Check whether `t` falls inside a transition window between adjacent bgBrolls
+  let transPair: {
+    from: BrollOverlay;
+    to: BrollOverlay;
+    type: NonNullable<EditPlan["brollTransition"]>["type"];
+    progress: number;
+  } | null = null;
+  for (let i = 1; i < bgBrolls.length; i++) {
+    const prev = bgBrolls[i - 1];
+    const next = bgBrolls[i];
+    const gap = Math.abs(next.startSec - prev.endSec);
+    if (gap > 0.15) continue;
+    const tr = getTransitionForBroll(plan, next);
+    if (!tr) continue;
+    const half = Math.min(
+      tr.durationSec / 2,
+      (prev.endSec - prev.startSec) * 0.4,
+      (next.endSec - next.startSec) * 0.4
+    );
+    if (half <= 0.02) continue;
+    const boundary = next.startSec;
+    if (t >= boundary - half && t <= boundary + half) {
+      transPair = {
+        from: prev,
+        to: next,
+        type: tr.type,
+        progress: (t - (boundary - half)) / (2 * half),
+      };
+      break;
+    }
+  }
+
+  // Compute global / shot camera motion + timed cameraImpacts
+  const shotLocalT = activeBroll ? Math.max(0, t - activeBroll.startSec) : t;
+  const shotDur = activeBroll
+    ? Math.max(0.1, activeBroll.endSec - activeBroll.startSec)
+    : Math.max(0.1, deps.totalFrames / fps);
+  const cam = computeCameraTransform(
+    t,
+    shotLocalT,
+    shotDur,
+    w,
+    h,
+    activeBroll?.cameraMotion ?? plan.cameraMotion ?? "none",
+    plan.cameraImpacts ?? []
+  );
+
+  // Optional backgroundFocusBlur when a foreground non-background layer is visible
+  let bgBlurPx = 0;
+  const focusCfg = plan.backgroundFocusBlur;
+  const focusEnabled =
+    focusCfg === true || (focusCfg && typeof focusCfg === "object" && focusCfg.enabled !== false);
+  if (focusEnabled) {
+    const maxBlur =
+      typeof focusCfg === "object" && typeof focusCfg.maxBlurPx === "number"
+        ? focusCfg.maxBlurPx
+        : 6;
+    const fgActive = layers.some(
+      (l) =>
+        l.layer !== "background" &&
+        l.layer !== "between-bg-and-fg" &&
+        t >= l.startSec &&
+        t < l.endSec
+    );
+    if (fgActive && maxBlur > 0) bgBlurPx = maxBlur;
+  }
+
+  let activeBgImage: Image | undefined;
+  ctx.save();
+  if (cam.scale !== 1 || cam.dx !== 0 || cam.dy !== 0 || cam.rotRad !== 0) {
+    ctx.translate(w / 2 + cam.dx, h / 2 + cam.dy);
+    if (cam.rotRad !== 0) ctx.rotate(cam.rotRad);
+    if (cam.scale !== 1) ctx.scale(cam.scale, cam.scale);
+    ctx.translate(-w / 2, -h / 2);
+  }
+  if (bgBlurPx > 0.2) {
+    (ctx as any).filter = `blur(${bgBlurPx.toFixed(1)}px)`;
+  }
+
+  if (transPair) {
+    const fromC = deps.transFromCanvas ?? (deps.transFromCanvas = createCanvas(w, h));
+    const toC = deps.transToCanvas ?? (deps.transToCanvas = createCanvas(w, h));
+    await renderSingleBroll(fromC.getContext("2d"), transPair.from, Math.min(t, transPair.from.endSec));
+    const toImg = await renderSingleBroll(
+      toC.getContext("2d"),
+      transPair.to,
+      Math.max(t, transPair.to.startSec)
+    );
+    activeBgImage = toImg;
+    compositeBrollTransition(ctx, fromC, toC, w, h, transPair.type, transPair.progress);
+  } else {
+    activeBgImage = await renderSingleBroll(ctx, activeBroll, t);
+  }
+  ctx.restore();
+
+  const activeOverlays = plan.brolls.filter(
+    (b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec
+  );
+  const drawOverlayBucket = async (
+    bucket: "background" | "between-bg-and-fg" | "below-captions" | "above-captions"
+  ): Promise<void> => {
+    for (const ov of activeOverlays) {
+      const ovLayer = ov.layer ?? "below-captions";
+      if (ovLayer !== bucket) continue;
+      const ovVid =
+        brollVideos.get(brollStreamKey(ov.asset, true)) ??
+        brollVideos.get(brollStreamKey(ov.asset, false));
+      const ovImg = brollImages.get(ov.asset);
+      if (ovVid) {
+        const ovBuf = await ovVid.nextFrame();
+        if (ovBuf) {
+          const ovImgFrame = await loadImage(ovBuf);
           ctx.save();
           ctx.globalAlpha = ov.opacity ?? 1;
-          ctx.drawImage(ovImg, 0, 0, w, h);
+          if (ov.blendMode && ov.blendMode !== "source-over") {
+            ctx.globalCompositeOperation = ov.blendMode;
+          }
+          ctx.drawImage(ovImgFrame, 0, 0, w, h);
           ctx.restore();
         }
+      } else if (ovImg) {
+        ctx.save();
+        ctx.globalAlpha = ov.opacity ?? 1;
+        if (ov.blendMode && ov.blendMode !== "source-over") {
+          ctx.globalCompositeOperation = ov.blendMode;
+        }
+        ctx.drawImage(ovImg, 0, 0, w, h);
+        ctx.restore();
       }
+    }
+  };
 
-      const drawn = drawSkiaLayers(ctx, layers, t, brand, brollImages);
-      if (deps.afterLayers) await deps.afterLayers(drawn);
+  // 1. Background overlays & Skia background layers
+  await drawOverlayBucket("background");
+  const drawnBg = drawSkiaLayers(ctx, layers, t, brand, brollImages, {
+    onlyLayers: ["background"],
+    activeBgImage,
+  });
 
-      // A plate that bakes its own headline must not have the plan title drawn
-      // over it, or the text prints twice.
-      if (plan.titleMode !== "plate") {
-        drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
-      }
-      // Plates may bake their own caption text at y 0.815-0.875, so the Skia
-      // caption block is lifted to clear it. Computed from band geometry rather
-      // than a plan field, because captionStyle is a strict() schema and an
-      // unknown key would be stripped silently.
-      const captionBands = getScaledBands(w, h);
-      const autoLift = Math.max(0, Math.round(captionBands.caption.yMax - h * 0.80));
-      drawCaptions(ctx, t, plan.captions, w, h, brand, {
-        style: plan.captionStyle,
-        fontFamily: captionFontFamily,
-        offsetY: autoLift,
+  // 2. Behind-subject (2.5D depth sandwich) overlays & Skia layers
+  await drawOverlayBucket("between-bg-and-fg");
+  const drawnMid = drawSkiaLayers(ctx, layers, t, brand, brollImages, {
+    onlyLayers: ["between-bg-and-fg"],
+    activeBgImage,
+  });
+
+  // 3. Optional foreground cutout PNG (BiRefNet) drawn IN FRONT of between-bg-and-fg layers
+  if (activeBroll?.fgCutoutAsset) {
+    const fgImg = brollImages.get(activeBroll.fgCutoutAsset);
+    if (fgImg) {
+      const fgParallax = activeBroll.fgParallaxScale ?? 1.04;
+      const rect = computeKenBurnsRect(w, h, {
+        img: fgImg,
+        localT: Math.max(0, t - activeBroll.startSec),
+        durationSec: Math.max(0.1, activeBroll.endSec - activeBroll.startSec),
+        kenBurns: activeBroll.kenBurns,
+        intensity: (activeBroll.kenBurnsIntensity ?? 1.0) * fgParallax,
+        focusX: activeBroll.focusX,
+        focusY: activeBroll.focusY,
       });
-      drawProgressBar(ctx, frame / Math.max(1, deps.totalFrames - 1), w, h, brand, plan.progressBar);
-      drawVisualEffects(ctx, plan.visualEffects, w, h, t, frame);
+      ctx.save();
+      if (cam.scale !== 1 || cam.dx !== 0 || cam.dy !== 0 || cam.rotRad !== 0) {
+        ctx.translate(w / 2 + cam.dx * fgParallax, h / 2 + cam.dy * fgParallax);
+        if (cam.rotRad !== 0) ctx.rotate(cam.rotRad);
+        if (cam.scale !== 1) ctx.scale(cam.scale, cam.scale);
+        ctx.translate(-w / 2, -h / 2);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(fgImg, rect.dx, rect.dy, rect.dw, rect.dh);
+      ctx.restore();
+    }
+  }
+
+  // 4. Foreground below-captions overlays & Skia layers
+  await drawOverlayBucket("below-captions");
+  const drawnBelow = drawSkiaLayers(ctx, layers, t, brand, brollImages, {
+    onlyLayers: ["below-captions"],
+    activeBgImage,
+  });
+
+  const drawn = [...drawnBg, ...drawnMid, ...drawnBelow];
+  if (deps.afterLayers) await deps.afterLayers(drawn);
+
+  // 5. Title & Captions
+  if (plan.titleMode !== "plate") {
+    drawTitle(ctx, plan.title, w, h, brand, plan.titleStyle);
+  }
+  const captionBands = getScaledBands(w, h);
+  const autoLift = Math.max(0, Math.round(captionBands.caption.yMax - h * 0.8));
+  drawCaptions(ctx, t, plan.captions, w, h, brand, {
+    style: plan.captionStyle,
+    fontFamily: captionFontFamily,
+    offsetY: autoLift,
+  });
+
+  // 6. Above-captions overlays & Skia layers (e.g. CTA end card)
+  await drawOverlayBucket("above-captions");
+  const drawnAbove = drawSkiaLayers(ctx, layers, t, brand, brollImages, {
+    onlyLayers: ["above-captions"],
+    activeBgImage,
+  });
+  drawn.push(...drawnAbove);
+
+  // 7. Retention finishing: progressBar, brandBadge, visualEffects, camera flash
+  drawProgressBar(ctx, frame / Math.max(1, deps.totalFrames - 1), w, h, brand, plan.progressBar);
+  drawBrandBadge(ctx, w, h, brand, plan.brandBadge);
+  drawVisualEffects(ctx, plan.visualEffects, w, h, t, frame, {
+    audioLevel: audioEnvelope ? audioEnvelope[Math.min(frame, audioEnvelope.length - 1)] : undefined,
+    backgroundColor: plan.backgroundColor,
+  });
+
+  if (cam.flashAlpha > 0.01) {
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = `rgba(255, 248, 224, ${cam.flashAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
   return drawn;
 }
 
@@ -429,12 +658,28 @@ export async function renderSkiaProject(
   const assetPath = new Map<string, string>();
   const assetLastEnd = new Map<string, number>();
   for (const b of plan.brolls) {
+    const isAlphaOverlay = b.mode === "overlay";
+    const sKey = brollStreamKey(b.asset, isAlphaOverlay);
     const p = resolveAssetFile(b.asset, paths.rootDir, ["brolls", "work", "work/overlays"]);
-    if (!p) continue;
-    assetPath.set(b.asset, p);
-    assetLastEnd.set(b.asset, Math.max(assetLastEnd.get(b.asset) ?? 0, b.endSec));
-    if (/\.(png|jpe?g|webp)$/i.test(p) && !brollImages.has(b.asset)) {
-      brollImages.set(b.asset, await loadImage(p));
+    if (p) {
+      assetPath.set(sKey, p);
+      // Keep stream alive slightly past endSec so cross-broll transitions can sample it
+      const pad = b.mode === "overlay" ? 0 : 1.05;
+      assetLastEnd.set(sKey, Math.max(assetLastEnd.get(sKey) ?? 0, b.endSec + pad));
+      if (/\.(png|jpe?g|webp)$/i.test(p) && !brollImages.has(b.asset)) {
+        brollImages.set(b.asset, await loadImage(p));
+      }
+    }
+    if (b.fgCutoutAsset && !brollImages.has(b.fgCutoutAsset)) {
+      const fgP = resolveAssetFile(b.fgCutoutAsset, paths.rootDir, [
+        "brolls",
+        "work",
+        "work/overlays",
+        "work/gpu",
+      ]);
+      if (fgP && /\.(png|jpe?g|webp)$/i.test(fgP)) {
+        brollImages.set(b.fgCutoutAsset, await loadImage(fgP));
+      }
     }
   }
   // Preload any secondary image assets referenced by PiP, split-frame, or sticker snippets.
@@ -450,13 +695,14 @@ export async function renderSkiaProject(
     }
   }
 
-  const ensureVideoStream = (asset: string): VideoFrameStream | undefined => {
-    const existing = brollVideos.get(asset);
+  const ensureVideoStream = (asset: string, alpha: boolean): VideoFrameStream | undefined => {
+    const sKey = brollStreamKey(asset, alpha);
+    const existing = brollVideos.get(sKey);
     if (existing) return existing;
-    const p = assetPath.get(asset);
+    const p = assetPath.get(sKey);
     if (!p || !/\.(mp4|mov|webm|mkv)$/i.test(p)) return undefined;
-    const stream = new VideoFrameStream(ffmpegBin, p, w, h, fps);
-    brollVideos.set(asset, stream);
+    const stream = new VideoFrameStream(ffmpegBin, p, w, h, fps, { alpha });
+    brollVideos.set(sKey, stream);
     return stream;
   };
 
@@ -520,6 +766,49 @@ export async function renderSkiaProject(
     if (p) audioInputs.push({ path: p, startSec: s.atSec, volume: s.volume });
   }
 
+  // Wire plan.autoSfx (hookIn, hookOut, brollIn, transition, snippetIn)
+  if (plan.autoSfx) {
+    const autoVol = plan.autoSfx.volume ?? 0.35;
+    const autoTimes: number[] = plan.sfx.map((s) => s.atSec);
+    const pushAutoSfx = (assetName: string | undefined, atSec: number): void => {
+      if (!assetName) return;
+      if (autoTimes.some((existing) => Math.abs(existing - atSec) < 0.35)) return;
+      const p = resolveAssetFile(assetName, paths.rootDir, ["work", "sfx", "audio"]);
+      if (!p) return;
+      audioInputs.push({ path: p, startSec: Math.max(0, atSec), volume: autoVol });
+      autoTimes.push(atSec);
+    };
+    pushAutoSfx(plan.autoSfx.hookIn, 0.05);
+    const bgSfxBrolls = plan.brolls
+      .filter((b) => b.mode !== "overlay")
+      .sort((a, b) => a.startSec - b.startSec);
+    for (let i = 1; i < bgSfxBrolls.length; i++) {
+      pushAutoSfx(plan.autoSfx.transition ?? plan.autoSfx.brollIn, bgSfxBrolls[i].startSec);
+    }
+    if (plan.autoSfx.snippetIn) {
+      for (const sn of plan.snippets) {
+        if (sn.layer !== "background") {
+          pushAutoSfx(plan.autoSfx.snippetIn, sn.startSec);
+        }
+      }
+    }
+    if (plan.autoSfx.hookOut && totalSec > 0.8) {
+      pushAutoSfx(plan.autoSfx.hookOut, totalSec - 0.45);
+    }
+  }
+
+  // Optional audio-reactive RMS envelope when audioPulse is enabled
+  const wantsAudioPulse =
+    plan.visualEffects?.audioPulse === true ||
+    (plan.visualEffects?.audioPulse &&
+      typeof plan.visualEffects.audioPulse === "object" &&
+      plan.visualEffects.audioPulse.enabled !== false);
+  const primaryAudioPath = audioInputs[0]?.path;
+  const audioEnvelope =
+    wantsAudioPulse && primaryAudioPath
+      ? extractAudioRmsEnvelope(primaryAudioPath, totalFrames, fps)
+      : null;
+
   for (const a of audioInputs) {
     ffArgs.push("-i", a.path);
   }
@@ -547,7 +836,12 @@ export async function renderSkiaProject(
     ffArgs.push("-map", "0:v", "-map", "1:a");
   }
 
-  const postGradeVf = buildPostGradeFilter(plan.postGrade, { width: w, height: h });
+  const postGradeVf = buildPostGradeFilter(plan.postGrade, {
+    width: w,
+    height: h,
+    colorPreset: plan.colorPreset,
+    videoEffect: plan.videoEffect,
+  });
   if (postGradeVf) {
     ffArgs.push("-vf", postGradeVf);
   }
@@ -594,6 +888,7 @@ export async function renderSkiaProject(
     brollVideos,
     captionFontFamily,
     totalFrames,
+    audioEnvelope,
     afterLayers: async (drawn) => {
       const pending = drawn.filter((id) => !verifiedLayers.has(id));
       if (pending.length === 0) return;
@@ -615,7 +910,11 @@ export async function renderSkiaProject(
       const t = frame / fps;
       lastFrameT = t;
       for (const b of plan.brolls) {
-        if (t >= b.startSec && t < b.endSec && !brollImages.has(b.asset)) ensureVideoStream(b.asset);
+        const isAlpha = b.mode === "overlay";
+        const prePad = isAlpha ? 0 : 1.05;
+        if (t >= b.startSec - prePad && t < b.endSec + prePad && !brollImages.has(b.asset)) {
+          ensureVideoStream(b.asset, isAlpha);
+        }
       }
       await drawFrameAt(frameDeps, t);
       closeFinishedVideos(t);

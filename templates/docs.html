@@ -90,6 +90,7 @@
         <a href="#overview">Overview</a>
         <a href="#authentication">Authentication</a>
         <a href="#endpoints">Endpoints</a>
+        <a href="#visual-effects">Visual Effects &amp; Compositing</a>
         <a href="#presets">Presets &amp; workflow</a>
         <a href="#publishing">Publishing rules</a>
         <a href="#aspect">Aspect policy</a>
@@ -270,6 +271,84 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         </div>
       </section>
 
+      <section id="visual-effects" data-doc-section>
+        <h2>Visual Effects, Transitions &amp; Compositing Reference</h2>
+        <p>Every visual feature below is supported natively by the bundled <code>viedit</code> Skia engine, the isolated Chrome WebGL overlay lane, and the GPU preprocessing lane. Query <code>GET /reels/api/capabilities</code> (or MCP <code>get_capabilities</code>) at runtime for the live JSON contract.</p>
+
+        <h3>1. Scene Transitions &amp; Per-Shot Ken Burns</h3>
+        <ul class="doc-list">
+          <li><strong>Native Dual-Broll Transitions:</strong> Set plan default <code>brollTransition: {"type": "ink-wash", "durationSec": 0.45}</code> or override per shot on <code>brolls[].transition</code>. Supported types: <code>none</code>, <code>fade</code>, <code>crossfade</code>, <code>ink-wash</code>, <code>whip-pan-left</code>, <code>whip-pan-right</code>, <code>whip-pan-up</code>, <code>whip-pan-down</code>, <code>zoom-through</code>, <code>light-leak-flash</code>, <code>paper-tear</code>, <code>iris-focus</code> (duration <code>0.08–2.0s</code>).</li>
+          <li><strong>Per-Broll Ken Burns:</strong> Set <code>brolls[].kenBurns</code> to <code>none</code>, <code>zoom-in</code>, <code>zoom-out</code>, <code>pan-left</code>, <code>pan-right</code>, <code>pan-up</code>, <code>pan-down</code>, <code>zoom-pan-diag</code>, or <code>dramatic-push</code>. Optional fine tuning: <code>kenBurnsIntensity</code> (<code>0..2</code>), <code>focusX</code> (<code>0..1</code>), <code>focusY</code> (<code>0..1</code>). Alternate modes across consecutive stills.</li>
+          <li><strong>Camera Motion, Impacts &amp; Focus Rack:</strong> Global or per-broll <code>cameraMotion</code> (<code>none</code>, <code>handheld</code>, <code>slow-zoom-in</code>, <code>slow-zoom-out</code>, <code>punch-in</code>, <code>impact-shake</code>), timed <code>cameraImpacts[]</code> (<code>{atSec, type: "punch"|"shake"|"flash"|"zoom-pulse", intensity: 0.05..2.0, durationSec: 0.08..2.0}</code>), and <code>backgroundFocusBlur: {enabled: true, maxBlurPx: 6}</code> (blurs background while foreground snippets are active).</li>
+        </ul>
+
+        <h3>2. Blend Modes, Layer Choreography &amp; 2.5D Behind-Subject Layering</h3>
+        <ul class="doc-list">
+          <li><strong>Blend Modes:</strong> Set <code>blendMode</code> on any <code>brolls[mode="overlay"]</code>, <code>snippets[]</code>, or <code>motionOverlays[]</code>: <code>source-over</code>, <code>screen</code>, <code>multiply</code>, <code>overlay</code>, <code>soft-light</code>, <code>lighter</code>, <code>color-burn</code>.</li>
+          <li><strong>Entrance &amp; Exit Choreography:</strong> Set <code>enterAnim</code> / <code>exitAnim</code> on snippets/motionOverlays: <code>fade</code>, <code>pop-spring</code>, <code>slide-up</code>, <code>slide-down</code>, <code>slide-rtl</code>, <code>slide-ltr</code>, <code>wipe-rtl</code>, <code>stamp-slam</code>, <code>blur-in</code>, <code>none</code> (plus optional <code>enterSec</code>, <code>exitSec</code>, and <code>opacity</code>).</li>
+          <li><strong>2.5D Depth Sandwiching (<code>between-bg-and-fg</code>):</strong> Run <code>POST /reels/api/{reel_id}/preprocess/cutout</code> (MCP <code>preprocess_reel_cutout</code>) to extract a BiRefNet RGBA foreground PNG. Set <code>brolls[].fgCutoutAsset</code> (and optional <code>fgParallaxScale</code>, default <code>1.04</code>), then place Arabic calligraphy, stats, or Chrome overlays on <code>layer: "between-bg-and-fg"</code> so they render <strong>behind</strong> the foreground subject.</li>
+        </ul>
+
+        <h3>3. Transparent ProRes 4444 Chrome WebGL &amp; EffectCraft Overlays (12 Chrome + 6 EffectCraft)</h3>
+        <p>Call <code>POST /reels/api/{reel_id}/overlays/render</code> (MCP <code>render_overlay</code>) to render verified RGBA ProRes 4444 <code>.mov</code> overlays and reference them in <code>brolls[]</code> with <code>mode: "overlay"</code> (decoded with full RGBA alpha). <strong>Async queue:</strong> Chrome WebGL templates default to <code>wait: false</code> — returning <code>job_id</code> immediately so MCP calls never time out; poll <code>get_queue</code> / <code>GET /reels/api/queue</code> until <code>status == "done"</code> (pass <code>wait: true</code> to block). Do <strong>not</strong> place Chrome template names in <code>motionOverlays[]</code>. Tip: pass <code>handle: ""</code> on <code>rve-end-card</code> / <code>skia-qr-cta</code> when <code>brandBadge</code> already displays the channel handle, and check <code>GET /health</code> or <code>GET /reels/api/capabilities</code> (<code>version</code> + <code>changes[]</code>) for live deployment status.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Template ID</th><th>Engine</th><th>Key <code>values</code> Props</th><th>Best Use</th></tr></thead>
+            <tbody>
+              <tr><td><code>pixi-god-rays</code></td><td>PixiJS v8</td><td><code>color</code>, <code>gain</code> (0.15–1), <code>angle</code></td><td>Volumetric golden sunbeams + floating motes</td></tr>
+              <tr><td><code>pixi-ink-bleed</code></td><td>PixiJS v8</td><td><code>color</code>, <code>anchorX</code>, <code>anchorY</code></td><td>Shockwave ink-ripple accent rings on focal subject</td></tr>
+              <tr><td><code>pixi-old-film</code></td><td>PixiJS v8</td><td><code>color</code>, <code>seed</code></td><td>Archival parchment dust specks &amp; vertical scratches</td></tr>
+              <tr><td><code>pixi-ember-burst</code></td><td>PixiJS v8</td><td><code>color</code>, <code>sparkColor</code>, <code>count</code>, <code>seed</code></td><td>Rising fire embers &amp; breathing torchlight glow</td></tr>
+              <tr><td><code>pixi-water-caustics</code></td><td>PixiJS v8</td><td><code>color</code>, <code>accentColor</code>, <code>speed</code></td><td>Translucent aquatic light ripples (Nile / ancient sea)</td></tr>
+              <tr><td><code>three-artifact-spin</code></td><td>Three.js</td><td><code>modelUrl?</code>, <code>color</code>, <code>rotations</code></td><td>Rotating 3D glTF prop (gilded pyramid fallback)</td></tr>
+              <tr><td><code>three-compass-rose</code></td><td>Three.js</td><td><code>color</code>, <code>rotations</code></td><td>Rotating 3D gilded brass cartography compass / astrolabe</td></tr>
+              <tr><td><code>ogl-paper-fold</code></td><td>OGL GLSL</td><td><code>speed</code></td><td>Generative watercolor ink-wash &amp; parchment fold wave</td></tr>
+              <tr><td><code>ogl-heat-shimmer</code></td><td>OGL GLSL</td><td><code>speed</code></td><td>Desert solar shimmer &amp; warm heat haze</td></tr>
+              <tr><td><code>ogl-ink-wipe</code></td><td>OGL GLSL</td><td><code>speed</code></td><td>Procedural watercolor ink-bleed transition matte</td></tr>
+              <tr><td><code>lottie-accent</code></td><td>Lottie SVG</td><td><code>lottieUrl?</code>, <code>animationData?</code></td><td>Deterministic frame-seeked vector Lottie overlay</td></tr>
+              <tr><td><code>particles-sand</code></td><td>Canvas 2D</td><td><code>count</code>, <code>seed</code>, <code>color</code>, <code>color2</code>, <code>wind</code></td><td>Seeded desert sandstorm / golden dust motes</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4. Atmospheric <code>visualEffects</code>, Color Presets &amp; Retention Finishing</h3>
+        <ul class="doc-list">
+          <li><strong><code>visualEffects</code> (12 effects):</strong> <code>vignette</code> (<code>amount</code> or <code>strength</code>, <code>radius</code>, <code>color</code> — auto warm sepia on parchment), <code>filmGrain</code> (cached seamless tile, <code>amount</code>), <code>lightLeak</code>, <code>scanlines</code>, <code>paperTexture</code>, <code>lensStreak</code>, <code>vignettePulse</code>, <code>atmosphericHaze</code>, <code>waterCaustics</code>, <code>warmHalation</code>, <code>audioPulse</code> (real VO RMS envelope; modes <code>vignette</code>/<code>glow</code>/<code>border</code>), and <code>particles</code> (<code>none</code>, <code>dust</code>, <code>embers</code>, <code>snow</code>, <code>rain</code>, <code>starburst</code>).</li>
+          <li><strong><code>colorPreset</code> (15 looks) + <code>videoEffect</code> (9) + <code>postGrade</code>:</strong> <code>parchment-warm</code>, <code>cinematic-sepia</code>, <code>ancient-gold</code>, <code>indigo-mystery</code>, <code>film-print</code>, <code>warm</code>, <code>cinematic</code>, <code>clean</code>, <code>crisp</code>, <code>vibrant</code>, <code>moody</code>, <code>teal-orange</code>, <code>vintage</code>, <code>bw</code>, <code>none</code>. Combines with <code>postGrade</code> (<code>lutPath</code>, <code>shaderPath</code>, <code>paperGrain</code>, <code>chromaticAberration</code>, <code>contrast</code>, <code>saturation</code>, <code>brightness</code>).</li>
+          <li><strong>Retention Finishing:</strong> <code>progressBar</code> with <code>rtl: true</code>, <code>chapterTicks: [0.25, 0.5, 0.75]</code>, and <code>glow: true</code>; <code>brandBadge</code> watermark pill; <code>captionStyle.pillColor</code> for active spoken-word pill highlight (strict <code>lalezar</code> font); and <code>autoSfx: {hookIn, transition, snippetIn, hookOut, volume}</code> using bundled SFX.</li>
+          <li><strong>5 Curated Finishing Presets (in <code>GET /reels/api/capabilities</code> &amp; <code>get_reel_brief</code>):</strong> <code>parchment-documentary</code>, <code>mystery-dramatic</code>, <code>ancient-sea</code>, <code>desert-epic</code>, <code>clean-minimal</code>.</li>
+        </ul>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy-target="#visual-polish-example">Copy</button>
+          <pre id="visual-polish-example">{
+  "colorPreset": "parchment-warm",
+  "brollTransition": { "type": "ink-wash", "durationSec": 0.45 },
+  "cameraMotion": "handheld",
+  "cameraImpacts": [{ "atSec": 12.4, "type": "punch", "intensity": 0.7, "durationSec": 0.35 }],
+  "backgroundFocusBlur": { "enabled": true, "maxBlurPx": 4 },
+  "brolls": [
+    { "asset": "brolls/scene_01.jpg", "startSec": 0, "endSec": 5, "kenBurns": "zoom-in", "fgCutoutAsset": "work/gpu/scene_01_fg.png", "fgParallaxScale": 1.05 },
+    { "asset": "overlays/rays.mov", "startSec": 0, "endSec": 5, "mode": "overlay", "layer": "between-bg-and-fg", "blendMode": "screen", "opacity": 0.85 }
+  ],
+  "snippets": [
+    { "snippetId": "skia-arabic-calligraphy", "startSec": 0.3, "endSec": 3.5, "layer": "between-bg-and-fg", "transparent": true, "enterAnim": "pop-spring", "exitAnim": "fade", "props": { "text": "أبو سمبل" } },
+    { "snippetId": "skia-live-magnifier", "startSec": 6.0, "endSec": 9.5, "transparent": true, "anchorX": 0.52, "anchorY": 0.44, "enterAnim": "pop-spring", "props": { "label": "تفاصيل النقش", "zoomFactor": 2.0 } }
+  ],
+  "visualEffects": {
+    "vignette": { "enabled": true, "amount": 0.24, "color": "#2A1A0E" },
+    "filmGrain": { "enabled": true, "amount": 0.06 },
+    "warmHalation": { "enabled": true, "opacity": 0.18 },
+    "audioPulse": { "enabled": true, "amount": 0.2, "mode": "vignette" },
+    "particles": "dust"
+  },
+  "progressBar": { "enabled": true, "position": "top", "color": "#D97706", "heightPx": 6, "rtl": true, "chapterTicks": [0.25, 0.5, 0.75], "glow": true },
+  "brandBadge": { "text": "@taaraf.eg", "position": "top-left", "accentColor": "#F59E0B" },
+  "autoSfx": { "hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "pop", "volume": 0.34 }
+}</pre>
+        </div>
+      </section>
+
       <section id="presets" data-doc-section>
         <h2>Presets &amp; workflow</h2>
         <p>Production presets live in <code>metadata.json</code> and are returned by <code>GET /reels/api/{reel_id}</code>. When they are already filled, an agent can execute without repeating setup questions.</p>
@@ -372,7 +451,7 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
       <section id="mcp" data-doc-section>
         <h2>MCP &amp; OAuth</h2>
         <p>The remote MCP endpoint is <code>https://co.undo.it/reels/mcp</code> (and searchable UI catalog at <a href="/reels/catalog">/reels/catalog</a>). It speaks POST-only Streamable HTTP with JSON responses. Tools include <code>get_capabilities</code>, <code>browse_snippet_catalog</code>, <code>search_snippets</code>, <code>get_snippet_recipe</code>, <code>list_custom_snippets</code>, <code>register_custom_snippet</code>, <code>delete_custom_snippet</code>, <code>inspect_reel_audio</code>, <code>render_overlay</code>, <code>render_procedural_scene</code>, <code>generate_reel_scenes</code>, <code>regenerate_reel_scene</code>, <code>generate_reel_cover</code>, <code>generate_reel_bg</code>, <code>list_templates</code>, <code>list_fonts</code>, <code>list_bgm</code>, <code>list_reels</code>, <code>create_reel</code>, <code>get_reel</code>, <code>get_edit_plan</code>, <code>upload_edit_plan</code>, <code>upload_reel_cover</code>, <code>build_reel_plan</code>, <code>reset_reel</code>, <code>restore_reel</code>, <code>review_reel</code>, <code>render_reel</code>, <code>publish_reel</code>, <code>get_queue</code>, and <code>cancel_job</code>.</p>
-        <p><strong>Agentic Skia Drawing Engine:</strong> All 40 Skia snippets adapt cleanly to <code>9:16</code> and <code>16:9</code>, support 7 style palettes (<code>parchment</code>, <code>dark</code>, <code>editorial</code>, <code>cyber</code>, <code>emerald</code>, <code>sunset</code>, <code>minimal</code>) plus per-snippet color overrides in <code>props</code> (<code>accent</code>, <code>accent2</code>, <code>ink</code>, <code>paper</code>, <code>bgColor</code>, <code>muted</code>). For arbitrary custom visuals, use <code>snippetId: "skia-canvas-draw"</code> with <code>props.commands[]</code> (14 primitives: <code>rect</code>, <code>circle</code>, <code>ellipse</code>, <code>line</code>, <code>arrow</code>, <code>path</code>, <code>polygon</code>, <code>polyline</code>, <code>arc</code>, <code>text</code>, <code>icon</code>, <code>badge</code>, <code>grid</code>, <code>group</code>; Rough.js <code>rough: true</code>; D3 <code>smooth: true</code>; and <code>draw</code>/<code>pop</code>/<code>pulse</code> animations). Inspect <code>get_capabilities</code> or <code>browse_snippet_catalog</code> for the full schema.</p>
+        <p><strong>Agentic Skia Drawing Engine:</strong> All 65 Skia snippets (including <code>skia-live-magnifier</code>, <code>skia-before-after-wipe</code>, <code>skia-chapter-ribbon</code>, <code>skia-manuscript-quote</code>, Arabic calligraphy, Egypt/Nile geo maps, D3 charts/networks, Matter.js physics, Editorial overlays, Multi-Visual PiP/Split-Frame, and Diegetic UI) adapt cleanly to <code>9:16</code> and <code>16:9</code>, support 7 style palettes (<code>parchment</code>, <code>dark</code>, <code>editorial</code>, <code>cyber</code>, <code>emerald</code>, <code>sunset</code>, <code>minimal</code>) plus per-snippet color overrides in <code>props</code> (<code>accent</code>, <code>accent2</code>, <code>ink</code>, <code>paper</code>, <code>bgColor</code>, <code>muted</code>), universal sizing overrides (<code>fontScale</code>/<code>fontSize</code>/<code>boxScale</code>/<code>boxWidth</code>), <code>blendMode</code>, <code>enterAnim</code>/<code>exitAnim</code>, and <code>layer: "between-bg-and-fg"</code>. For arbitrary custom visuals, use <code>snippetId: "skia-canvas-draw"</code> with <code>props.commands[]</code>. Inspect <code>get_capabilities</code> or <code>browse_snippet_catalog</code> for the full schema.</p>
         <p>Call <code>review_reel</code> before <code>render_reel</code>. Rendering defaults to <code>review: "require"</code>; a <code>needs_changes</code> verdict returns a 409-style error with the modification plan. Use <code>force: true</code> only with explicit approval. Design the plan: <code>get_reel_brief</code> → author <code>edit_plan.json</code> → <code>validate_reel_plan</code> until <code>ok=true</code> → <code>upload_edit_plan</code>. <code>build_reel_plan</code> (alias <code>build_reel_scaffold</code>) is a heuristic timings scaffold, and <code>render_reel</code> only uses it when you pass <code>auto_plan: true</code>. Aspect-aware tools: <code>search_snippets</code> and <code>get_snippet_recipe</code> default to <code>aspect=9:16</code> (pass <code>aspect: "16:9"</code> only for long videos), <code>upload_edit_plan</code> rejects opposite-aspect snippets, <code>render_procedural_scene</code> derives dimensions from the reel format, and <code>get_capabilities</code> returns <code>visual_aspect_policy</code>.</p>
 
         <h3>Upload unified cover image over MCP</h3>

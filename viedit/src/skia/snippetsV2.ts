@@ -19,6 +19,7 @@ import { drawShapedCalligraphy } from "./arabicGlyphs.js";
 import {
   drawLucideIcon,
   fillRoundedRect,
+  resolveAnchorPoint,
   resolvePlacementBox,
   type SnippetDrawContext,
 } from "./drawEngine.js";
@@ -60,7 +61,9 @@ export const arabicCalligraphy: SnippetV2Renderer = (c) => {
   const text = str(c.props.text ?? c.props.title, "أسرار الحضارة المصرية");
   const subtitle = str(c.props.subtitle ?? c.props.kicker, "");
   const fontName = str(c.props.font ?? c.props.fontName, "Lalezar");
-  const fontSize = num(c.props.fontSize, text.length > 20 ? 74 : 96);
+  const fScale = Math.max(0.4, Math.min(2.5, num(c.props.fontScale, 1)));
+  const rawSize = num(c.props.titleFontSize ?? c.props.fontSize, text.length > 20 ? 74 : 96) * fScale;
+  const fontSize = Math.max(36, Math.min(180, Math.round(rawSize)));
   const modeRaw = str(c.props.mode, "stroke-then-fill");
   const mode =
     modeRaw === "stroke-draw" || modeRaw === "letter-reveal" || modeRaw === "stroke-then-fill"
@@ -71,7 +74,8 @@ export const arabicCalligraphy: SnippetV2Renderer = (c) => {
   const progress = easeOutCubic(clamp01(localT / animDur));
 
   const cx = brand.width / 2;
-  const baselineY = box.y + box.h * 0.54;
+  const baselineY = box.y + box.h * (subtitle ? 0.46 : 0.54);
+  const ruleOffset = Math.max(36, Math.round(fontSize * 0.44));
 
   // Subtle decorative ink underline drawing under the calligraphy
   const ruleW = Math.min(box.w * 0.72, 620) * easeOutExpo(clamp01((localT - 0.15) / 0.8));
@@ -81,8 +85,8 @@ export const arabicCalligraphy: SnippetV2Renderer = (c) => {
     ctx.lineWidth = 4;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(cx - ruleW / 2, baselineY + 42);
-    ctx.lineTo(cx + ruleW / 2, baselineY + 42);
+    ctx.moveTo(cx - ruleW / 2, baselineY + ruleOffset);
+    ctx.lineTo(cx + ruleW / 2, baselineY + ruleOffset);
     ctx.stroke();
     ctx.restore();
   }
@@ -105,7 +109,9 @@ export const arabicCalligraphy: SnippetV2Renderer = (c) => {
     if (subP > 0.01) {
       ctx.save();
       ctx.globalAlpha *= subP;
-      drawWrappedBlock(ctx, subtitle, cx, baselineY + 66, box.w - 80, 34, c.fontFamily, palette.muted, 1.2);
+      const subY = baselineY + ruleOffset + 22;
+      const subMaxW = Math.max(260, Math.min(brand.width - 140, box.w - 60));
+      drawWrappedBlock(ctx, subtitle, cx, subY, subMaxW, 34, c.fontFamily, palette.muted, 1.25);
       ctx.restore();
     }
   }
@@ -844,6 +850,503 @@ export const physicsDrop: SnippetV2Renderer = (c) => {
   }
 };
 
+/**
+ * 10. skia-live-magnifier
+ * Brass documentary loupe that magnifies a circular region of the live background
+ * plate (or explicit `image` prop) with optical lens glare, crosshairs, and label.
+ */
+export const liveMagnifier: SnippetV2Renderer = (c) => {
+  const { ctx, brand, palette, localT, durationSec } = c;
+  const anchor = resolveAnchorPoint(brand, c.anchor, 0.5, 0.44);
+  const label = str(c.props.label ?? c.props.title, "");
+  const subtitle = str(c.props.subtitle ?? c.props.kicker, "");
+  const zoom = Math.max(1.2, Math.min(4.0, num(c.props.zoomFactor ?? c.props.zoom, 1.85)));
+  const radius = Math.max(95, Math.min(280, num(c.props.radius, Math.round(Math.min(brand.width, brand.height) * 0.19))));
+
+  const enter = easeOutBack(clamp01(localT / Math.min(0.6, Math.max(0.25, durationSec * 0.28))), 1.35);
+  const driftX = Math.sin(localT * 1.15) * 14;
+  const driftY = Math.cos(localT * 0.95) * 10;
+  const cx = anchor.x + driftX;
+  const cy = anchor.y + driftY;
+  const r = Math.max(8, radius * Math.max(0.1, enter));
+
+  const imgKey = str(c.props.image, "");
+  const srcImg = (imgKey && c.mediaImages?.get(imgKey)) || c.activeBgImage;
+
+  ctx.save();
+  // Drop shadow beneath brass loupe
+  ctx.save();
+  ctx.shadowColor = "rgba(18, 12, 6, 0.55)";
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(234, 219, 192, 0.92)";
+  ctx.fill();
+  ctx.restore();
+
+  // Clip interior to draw magnified background or parchment map reticle
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 6, 0, Math.PI * 2);
+  ctx.clip();
+  if (srcImg) {
+    const iw = srcImg.width || brand.width;
+    const ih = srcImg.height || brand.height;
+    const coverScale = Math.max(brand.width / iw, brand.height / ih);
+    const dw = iw * coverScale * zoom;
+    const dh = ih * coverScale * zoom;
+    const normX = cx / brand.width;
+    const normY = cy / brand.height;
+    const dx = cx - dw * normX;
+    const dy = cy - dh * normY;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(srcImg, dx, dy, dw, dh);
+  } else {
+    const bgG = ctx.createRadialGradient(cx, cy, 8, cx, cy, r);
+    bgG.addColorStop(0, "#FAF3E0");
+    bgG.addColorStop(1, "#D6C19B");
+    ctx.fillStyle = bgG;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    // Subtle engraved reticle lines when no bg plate is supplied
+    ctx.strokeStyle = "rgba(60, 42, 24, 0.25)";
+    ctx.lineWidth = 1.5;
+    for (let ring = 0.35; ring <= 0.85; ring += 0.25) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * ring, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Optical glass sheen + subtle vignette inside lens
+  const sheen = ctx.createLinearGradient(cx - r, cy - r, cx + r * 0.6, cy + r * 0.6);
+  sheen.addColorStop(0, "rgba(255, 255, 255, 0.32)");
+  sheen.addColorStop(0.35, "rgba(255, 255, 255, 0.04)");
+  sheen.addColorStop(1, "rgba(20, 14, 8, 0.18)");
+  ctx.fillStyle = sheen;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+  // Fine cartographic crosshairs
+  ctx.strokeStyle = palette.accent;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.72, cy);
+  ctx.lineTo(cx - 18, cy);
+  ctx.moveTo(cx + 18, cy);
+  ctx.lineTo(cx + r * 0.72, cy);
+  ctx.moveTo(cx, cy - r * 0.72);
+  ctx.lineTo(cx, cy - 18);
+  ctx.moveTo(cx, cy + 18);
+  ctx.lineTo(cx, cy + r * 0.72);
+  ctx.stroke();
+  ctx.restore();
+
+  // Graduated brass bezel & handle
+  const rimG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  rimG.addColorStop(0, "#FEF3C7");
+  rimG.addColorStop(0.4, palette.accent);
+  rimG.addColorStop(0.85, "#78350F");
+  rimG.addColorStop(1, "#F59E0B");
+  ctx.strokeStyle = rimG;
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Outer engraved tick ring
+  ctx.strokeStyle = palette.ink;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 9, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + localT * 0.25;
+    const inner = r + 5;
+    const outer = i % 3 === 0 ? r + 15 : r + 10;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+    ctx.stroke();
+  }
+
+  // Handle extending diagonally bottom-right
+  const hAng = Math.PI * 0.26;
+  ctx.strokeStyle = "#5C3A1E";
+  ctx.lineWidth = 18;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(hAng) * (r + 12), cy + Math.sin(hAng) * (r + 12));
+  ctx.lineTo(cx + Math.cos(hAng) * (r + 92), cy + Math.sin(hAng) * (r + 92));
+  ctx.stroke();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(hAng) * (r + 18), cy + Math.sin(hAng) * (r + 18));
+  ctx.lineTo(cx + Math.cos(hAng) * (r + 84), cy + Math.sin(hAng) * (r + 84));
+  ctx.stroke();
+
+  if (label) {
+    const labelY = Math.min(brand.height * 0.72, cy + r + 34);
+    drawWrappedBlock(ctx, label, cx, labelY, 540, 40, c.fontFamily, palette.ink, 1.2);
+    if (subtitle) {
+      drawWrappedBlock(ctx, subtitle, cx, labelY + 48, 520, 28, c.fontFamily, palette.accent, 1.2);
+    }
+  }
+  ctx.restore();
+};
+
+/**
+ * 11. skia-before-after-wipe
+ * Animated vertical/diagonal documentary comparison divider sweeping between
+ * `beforeImage` and `afterImage` (or stylized before/after plates).
+ */
+export const beforeAfterWipe: SnippetV2Renderer = (c) => {
+  const { ctx, brand, palette, localT, durationSec } = c;
+  const box = resolvePlacementBox(brand, 540, c.placement ?? "center");
+  const title = str(c.props.title, "");
+  const beforeLabel = str(c.props.beforeLabel ?? c.props.leftLabel, "قبل");
+  const afterLabel = str(c.props.afterLabel ?? c.props.rightLabel, "بعد");
+  const beforeKey = str(c.props.beforeImage, "");
+  const afterKey = str(c.props.afterImage, "");
+  const beforeImg = beforeKey ? c.mediaImages?.get(beforeKey) : undefined;
+  const afterImg = afterKey ? c.mediaImages?.get(afterKey) : undefined;
+
+  const frameX = box.x + 28;
+  const frameY = box.y + (title ? 72 : 24);
+  const frameW = box.w - 56;
+  const frameH = Math.max(220, box.h - (title ? 104 : 48));
+
+  // Smooth sweeping divider: enters at 0.82 -> sweeps to 0.22 -> settles around 0.5
+  const norm = clamp01(localT / Math.max(0.4, durationSec));
+  const splitRatio =
+    norm < 0.55
+      ? 0.82 - 0.60 * easeOutCubic(norm / 0.55)
+      : 0.22 + 0.28 * easeOutCubic((norm - 0.55) / 0.45);
+  const splitX = frameX + frameW * splitRatio;
+
+  const drawPanel = (img: any, fallbackA: string, fallbackB: string) => {
+    if (img) {
+      const iw = img.width || frameW;
+      const ih = img.height || frameH;
+      const sc = Math.max(frameW / iw, frameH / ih);
+      const dw = iw * sc;
+      const dh = ih * sc;
+      ctx.drawImage(img, frameX + (frameW - dw) / 2, frameY + (frameH - dh) / 2, dw, dh);
+    } else {
+      const g = ctx.createLinearGradient(frameX, frameY, frameX + frameW, frameY + frameH);
+      g.addColorStop(0, fallbackA);
+      g.addColorStop(1, fallbackB);
+      ctx.fillStyle = g;
+      ctx.fillRect(frameX, frameY, frameW, frameH);
+    }
+  };
+
+  ctx.save();
+  // Outer rounded frame clip
+  ctx.save();
+  fillRoundedRect(ctx, frameX, frameY, frameW, frameH, 24);
+  ctx.clip();
+
+  // Right / Before side
+  drawPanel(beforeImg, "#443627", "#786042");
+
+  // Left / After side clipped up to splitX
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(frameX, frameY, Math.max(0, splitX - frameX), frameH);
+  ctx.clip();
+  drawPanel(afterImg, "#B45309", "#F59E0B");
+  ctx.restore();
+
+  // Divider bar + brass handle
+  ctx.strokeStyle = "#FFFBEB";
+  ctx.lineWidth = 5;
+  ctx.shadowColor = "rgba(0,0,0,0.6)";
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(splitX, frameY);
+  ctx.lineTo(splitX, frameY + frameH);
+  ctx.stroke();
+
+  const handleY = frameY + frameH / 2;
+  ctx.fillStyle = palette.accent;
+  ctx.beginPath();
+  ctx.arc(splitX, handleY, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#FFFBEB";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Left/right arrows inside handle
+  ctx.fillStyle = "#FFFBEB";
+  ctx.beginPath();
+  ctx.moveTo(splitX - 12, handleY);
+  ctx.lineTo(splitX - 4, handleY - 7);
+  ctx.lineTo(splitX - 4, handleY + 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(splitX + 12, handleY);
+  ctx.lineTo(splitX + 4, handleY - 7);
+  ctx.lineTo(splitX + 4, handleY + 7);
+  ctx.closePath();
+  ctx.fill();
+
+  // Corner labels
+  const drawPill = (txt: string, px: number, alignRight: boolean) => {
+    if (!txt) return;
+    ctx.save();
+    ctx.font = skiaFont(28, 400);
+    const tw = Math.min(240, ctx.measureText(txt).width + 34);
+    const rx = alignRight ? px - tw : px;
+    const ry = frameY + 18;
+    fillRoundedRect(ctx, rx, ry, tw, 44, 22);
+    ctx.fillStyle = "rgba(18, 12, 8, 0.72)";
+    ctx.fill();
+    ctx.fillStyle = "#FFFBEB";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(txt) ? "rtl" : "ltr";
+    ctx.fillText(txt, rx + tw / 2, ry + 23);
+    ctx.restore();
+  };
+  drawPill(afterLabel, frameX + 18, false);
+  drawPill(beforeLabel, frameX + frameW - 18, true);
+  ctx.restore();
+
+  // Engraved frame border
+  ctx.strokeStyle = palette.ink;
+  ctx.lineWidth = 3;
+  fillRoundedRect(ctx, frameX, frameY, frameW, frameH, 24);
+  ctx.stroke();
+
+  if (title) {
+    drawWrappedBlock(ctx, title, brand.width / 2, box.y + 8, box.w - 40, 42, c.fontFamily, palette.ink, 1.2);
+  }
+  ctx.restore();
+};
+
+/**
+ * 12. skia-chapter-ribbon
+ * Animated RTL parchment scroll ribbon for multi-beat/numbered storytelling
+ * ("المتهم الأول", "الرواية الثانية", "السر الخفي").
+ */
+export const chapterRibbon: SnippetV2Renderer = (c) => {
+  const { ctx, brand, palette, localT, durationSec } = c;
+  const box = resolvePlacementBox(brand, 260, c.placement ?? "top");
+  const badge = str(c.props.badge ?? c.props.number ?? c.props.kicker, "٠١");
+  const title = str(c.props.title ?? c.props.text, "الفصل الأول");
+  const subtitle = str(c.props.subtitle, "");
+
+  const unroll = easeOutExpo(clamp01(localT / Math.min(0.65, Math.max(0.25, durationSec * 0.3))));
+  const cx = brand.width / 2;
+  const cy = box.y + box.h * 0.5;
+  const fullW = Math.min(box.w - 60, 820);
+  const ribW = Math.max(120, fullW * unroll);
+  const ribH = subtitle ? 132 : 96;
+  const x0 = cx - ribW / 2;
+  const y0 = cy - ribH / 2;
+  const notch = 26;
+
+  ctx.save();
+  // Ribbon banner shape with notched swallowtail ends
+  ctx.shadowColor = "rgba(25, 16, 8, 0.35)";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x0 + ribW, y0);
+  ctx.lineTo(x0 + ribW - notch, cy);
+  ctx.lineTo(x0 + ribW, y0 + ribH);
+  ctx.lineTo(x0, y0 + ribH);
+  ctx.lineTo(x0 + notch, cy);
+  ctx.closePath();
+
+  const fillG = ctx.createLinearGradient(x0, y0, x0, y0 + ribH);
+  fillG.addColorStop(0, "#FAF2DE");
+  fillG.addColorStop(1, "#E8D5B0");
+  ctx.fillStyle = fillG;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = palette.ink;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Inner accent double-rule
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x0 + notch + 14, y0 + 10);
+  ctx.lineTo(x0 + ribW - notch - 14, y0 + 10);
+  ctx.moveTo(x0 + notch + 14, y0 + ribH - 10);
+  ctx.lineTo(x0 + ribW - notch - 14, y0 + ribH - 10);
+  ctx.stroke();
+
+  // Wax-seal / chapter medallion on right side (RTL lead)
+  if (badge && unroll > 0.35) {
+    const sealX = x0 + ribW - notch - 46;
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.arc(sealX, cy, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#FFFBEB";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = "#FFFBEB";
+    ctx.font = skiaFont(30, 400);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(badge) ? "rtl" : "ltr";
+    ctx.fillText(badge, sealX, cy + 2);
+  }
+
+  // Title & subtitle inside unrolled ribbon
+  if (unroll > 0.4) {
+    ctx.globalAlpha *= clamp01((unroll - 0.4) / 0.4);
+    const textCenterX = badge ? cx - 22 : cx;
+    const textMaxW = Math.max(180, ribW - notch * 2 - (badge ? 110 : 40));
+    drawWrappedBlock(
+      ctx,
+      title,
+      textCenterX,
+      subtitle ? y0 + 22 : y0 + ribH * 0.28,
+      textMaxW,
+      44,
+      c.fontFamily,
+      palette.ink,
+      1.15
+    );
+    if (subtitle) {
+      drawWrappedBlock(
+        ctx,
+        subtitle,
+        textCenterX,
+        y0 + 76,
+        textMaxW,
+        28,
+        c.fontFamily,
+        palette.muted,
+        1.15
+      );
+    }
+  }
+  ctx.restore();
+};
+
+/**
+ * 13. skia-manuscript-quote
+ * Aged papyrus manuscript strip with ink flourish quotes and an animated
+ * amber-gold highlighter sweep across the focal phrase.
+ */
+export const manuscriptQuote: SnippetV2Renderer = (c) => {
+  const { ctx, brand, palette, localT, durationSec } = c;
+  const box = resolvePlacementBox(brand, 380, c.placement ?? "center");
+  const quote = str(c.props.quote ?? c.props.text ?? c.props.title, "الحقيقة محفوظة بين سطور البردي");
+  const source = str(c.props.source ?? c.props.author ?? c.props.subtitle, "");
+  const highlightProgress = easeOutExpo(
+    clamp01((localT - 0.25) / Math.min(1.1, Math.max(0.35, durationSec * 0.45)))
+  );
+
+  const px = box.x + 36;
+  const pw = box.w - 72;
+  const ph = Math.min(340, box.h - 24);
+  const py = box.y + (box.h - ph) / 2;
+
+  ctx.save();
+  // Deckled aged papyrus strip
+  ctx.shadowColor = "rgba(24, 16, 8, 0.32)";
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 8;
+  ctx.beginPath();
+  const topSteps = 18;
+  ctx.moveTo(px, py);
+  for (let i = 1; i <= topSteps; i++) {
+    const x = px + (pw * i) / topSteps;
+    const y = py + Math.sin(i * 3.1) * 4;
+    ctx.lineTo(x, y);
+  }
+  for (let i = 1; i <= 10; i++) {
+    const y = py + (ph * i) / 10;
+    ctx.lineTo(px + pw + Math.cos(i * 4.3) * 4, y);
+  }
+  for (let i = topSteps - 1; i >= 0; i--) {
+    const x = px + (pw * i) / topSteps;
+    const y = py + ph + Math.cos(i * 2.9) * 4;
+    ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+
+  const papyrusG = ctx.createLinearGradient(px, py, px + pw, py + ph);
+  papyrusG.addColorStop(0, "#FBF3E0");
+  papyrusG.addColorStop(0.5, "#EFE0BE");
+  papyrusG.addColorStop(1, "#E2CCA0");
+  ctx.fillStyle = papyrusG;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = "#6B4E2E";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Subtle horizontal manuscript ruled lines
+  ctx.strokeStyle = "rgba(107, 78, 46, 0.14)";
+  ctx.lineWidth = 1.5;
+  for (let ly = py + 58; ly < py + ph - 36; ly += 48) {
+    ctx.beginPath();
+    ctx.moveTo(px + 28, ly);
+    ctx.lineTo(px + pw - 28, ly);
+    ctx.stroke();
+  }
+
+  // Animated amber highlighter brush sweep behind quote (RTL sweep right -> left)
+  if (highlightProgress > 0.02) {
+    const hlW = (pw - 110) * highlightProgress;
+    const hlX = px + pw - 55 - hlW;
+    const hlY = py + ph * 0.34;
+    ctx.save();
+    ctx.fillStyle = "rgba(250, 204, 21, 0.42)";
+    fillRoundedRect(ctx, hlX, hlY, hlW, 56, 10);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Ornamental quotation glyph
+  ctx.fillStyle = palette.accent;
+  ctx.font = skiaFont(86, 400);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "top";
+  ctx.fillText("«", px + pw - 22, py + 8);
+
+  drawWrappedBlock(
+    ctx,
+    quote,
+    brand.width / 2,
+    py + ph * 0.28,
+    pw - 110,
+    46,
+    c.fontFamily,
+    "#1F1812",
+    1.3
+  );
+
+  if (source) {
+    drawWrappedBlock(
+      ctx,
+      `— ${source}`,
+      brand.width / 2,
+      py + ph - 58,
+      pw - 120,
+      28,
+      c.fontFamily,
+      palette.accent,
+      1.2
+    );
+  }
+  ctx.restore();
+};
+
 export const SNIPPET_V2_REGISTRY: Record<string, SnippetV2Renderer> = {
   "skia-arabic-calligraphy": arabicCalligraphy,
   "skia-route-trace": routeTrace,
@@ -854,4 +1357,8 @@ export const SNIPPET_V2_REGISTRY: Record<string, SnippetV2Renderer> = {
   "skia-sankey-flow": sankeyFlow,
   "skia-force-network": forceNetwork,
   "skia-physics-drop": physicsDrop,
+  "skia-live-magnifier": liveMagnifier,
+  "skia-before-after-wipe": beforeAfterWipe,
+  "skia-chapter-ribbon": chapterRibbon,
+  "skia-manuscript-quote": manuscriptQuote,
 };

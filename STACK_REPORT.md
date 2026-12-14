@@ -3,7 +3,7 @@
 **Repository:** `https://github.com/moham3d/reels-studio-kit`  
 **Host Environment:** `ome` (Ubuntu Linux, NVIDIA GeForce RTX 3060 12 GB VRAM)  
 **Primary Service:** `reels-studio.service` (systemd user unit, port `:8090`, proxied via `vram-gateway` on `:8000` / `https://co.undo.it/reels` & `https://app.digitexc.com/reels`)  
-**Last Updated:** 2026-12-13
+**Last Updated:** 2026-12-14
 
 ---
 
@@ -23,14 +23,15 @@ flowchart TB
         QUEUE["job_queue.py (Dual-Lane: Render + Flow)"]
         REVIEW["reel_review.py (Deterministic Pre-Render Gate)"]
         FLOWJSON["flow_json_prompt.py + plate_prompt.py"]
-        CATALOG["snippet_catalog.py (52+ Skia Snippets + Custom Presets)"]
+        CATALOG["snippet_catalog.py (65 Skia Snippets + Custom Presets)"]
     end
 
     subgraph MediaAI["Media, AI & Transcription Backends"]
         FLOW["flow_media.py → Google Flow via Chrome CDP (:9223)"]
         WHISPER["caption_asr.py → Local CUDA whisper-large-v3-turbo (transcribe_cpp)"]
         SYNC["caption_sync.py + caption_vo.py (PCM Speech Detection)"]
-        OVERLAY["overlay_renderer.py + overlay_templates.py (EffectCraft ProRes 4444)"]
+        OVERLAY["overlay_renderer.py + chrome_overlay_renderer.py (EffectCraft + 12 Chrome WebGL ProRes 4444)"]
+        GPU["gpu_preprocess.py (Depth Anything V2 + BiRefNet + LaMa + 2.5D Parallax + RIFE)"]
     end
 
     subgraph RenderEngine["Bundled Video Engine (viedit/ · Node.js 26 + TypeScript)"]
@@ -74,7 +75,8 @@ flowchart TB
 | **Encoding & Media** | FFmpeg / FFprobe (NVENC + CPU filters) | `1080×1920` (`9:16`) & `1920×1080` (`16:9`), Ken Burns `zoompan`, audio mixing (`vo_bgm.wav`), silent-frame verification |
 | **AI Art & Video Generation** | Google Flow via Playwright + Chrome CDP (`127.0.0.1:9223`) | Managed by `flow_media.py` on persistent `chrome-vnc.service` (`DISPLAY=:99`); full-res CDN (`=s0`) download |
 | **Local GPU ASR (Speech-to-Text)** | `transcribe_cpp` (CUDA, RTX 3060) + `whisper-large-v3-turbo-F16.gguf` | Invoked via `caption_asr.py` using `/home/mohamed/vram-gateway/.venv/bin/python` (`ffmpeg` 16 kHz f32le PCM pipe → CUDA Whisper) |
-| **Motion Overlays** | EffectCraft (`overlay_renderer.py`, `overlay_templates.py`) | Local CPU rendering of transparent ProRes 4444 `.mov` overlays with verified RGBA alpha |
+| **Motion Overlays** | EffectCraft + Isolated Headless-Chrome WebGL Lane (`overlay_renderer.py`, `chrome_overlay_renderer.py`, `chrome_lane/`) | Transparent ProRes 4444 `.mov` overlays with verified RGBA alpha (6 EffectCraft templates + 12 Chrome PixiJS v8 / Three.js / OGL GLSL / Lottie / Particle templates), decoded with full RGBA alpha in `viedit` |
+| **GPU Preprocessing Lane** | CUDA Python workers (`gpu_preprocess.py`, `gpu_workers/`) | Serialized VRAM-locked Depth Anything V2, BiRefNet RGBA cutout (for 2.5D behind-subject `fgCutoutAsset` layering), LaMa inpainting, 2.5D parallax, and RIFE/MCI interpolation |
 | **Frontend UI** | Server-rendered HTML/CSS/JS (`templates/`, `static/`) | English studio UI with automatic RTL (`dir="auto"`) for Arabic scripts/titles/captions |
 | **Authentication** | API Key (`X-Api-Key` / `Bearer`), Session Cookies, OAuth 2.1 | Dynamic Client Registration (`/.well-known/oauth-authorization-server`, `/oauth/register`) for remote MCP clients |
 | **Process Management** | `systemd --user` (`reels-studio.service`) | Auto-restart (`Restart=always`, `RestartSec=3`), user lingering enabled |
@@ -95,8 +97,10 @@ flowchart TB
 - **`caption_sync.py` / `caption_vo.py`** — PCM speech-segment detection and caption-to-audio alignment scoring.
 - **`reel_review.py`** — Deterministic 0-token pre-render quality gate (~35+ checks) blocking broken renders with HTTP `409` and structured `reason_codes`.
 - **`auto_plan.py`** — Timings scaffold & caption/plan builder (`DEFAULT_CAPTION_STYLE` with `lalezar_pop`).
-- **`snippet_catalog.py` / `build_unified_catalog.py`** — 52+ built-in RTL-ready Skia snippets (`9:16` & `16:9`) + runtime custom `skia-canvas-draw` preset registry.
-- **`overlay_renderer.py` / `overlay_templates.py`** — Transparent ProRes 4444 `.mov` overlay renderer (custom JSX, CLI commands, or reusable templates: `lens`, `water`, `strata`, `map`, `timeline`, `number`).
+- **`snippet_catalog.py` / `build_unified_catalog.py`** — 65 built-in RTL-ready Skia snippets (`9:16` & `16:9`, including `skia-live-magnifier`, `skia-before-after-wipe`, `skia-chapter-ribbon`, `skia-manuscript-quote`) + runtime custom `skia-canvas-draw` preset registry.
+- **`overlay_renderer.py` / `overlay_templates.py` / `chrome_overlay_renderer.py`** — Transparent ProRes 4444 `.mov` overlay renderers: EffectCraft (custom JSX, CLI commands, or 6 templates: `lens`, `water`, `strata`, `map`, `timeline`, `number`) + isolated Headless-Chrome WebGL lane (12 templates: `pixi-god-rays`, `pixi-ink-bleed`, `pixi-old-film`, `pixi-ember-burst`, `pixi-water-caustics`, `three-artifact-spin`, `three-compass-rose`, `ogl-paper-fold`, `ogl-heat-shimmer`, `ogl-ink-wipe`, `lottie-accent`, `particles-sand`).
+- **`gpu_preprocess.py` / `gpu_workers/`** — Serialized CUDA workers (`depth_worker.py`, `cutout_worker.py`, `lama_worker.py`, `parallax_worker.py`, `rife_worker.py`) for 2.5D parallax clips and BiRefNet foreground cutouts (`brolls[].fgCutoutAsset` + `layer: "between-bg-and-fg"`).
+- **Visual Enrichment Engine (`viedit/src/skia/transitions.ts`, `effects.ts`, `renderer.ts`, `layout.ts`, `scenes.ts`)** — 12 native dual-broll transitions (`ink-wash`, `paper-tear`, `light-leak-flash`, `whip-pan-*`, `zoom-through`, `iris-focus`, `crossfade`, `fade`), 9 per-broll `kenBurns` modes (`focusX`/`focusY`), `cameraMotion` + `cameraImpacts[]`, `backgroundFocusBlur`, canvas `blendMode`, `enterAnim`/`exitAnim` choreography, 12 `visualEffects` (cached seamless `filmGrain`, warm-sepia `vignette` with `amount`/`strength`, `atmosphericHaze`, `waterCaustics`, `warmHalation`, real-VO `audioPulse`), 15 `colorPreset` looks + `postGrade`, RTL `progressBar` (`chapterTicks`, `glow`), `brandBadge`, `autoSfx`, and 5 curated `finishing_presets`.
 - **`make_reel_thumb.py`** — Programmatic `1080×1920` Arabic cover thumbnail renderer (Cairo Black + gold-amber gradient).
 - **`publish_all.py` / `youtube_upload.py` / `meta_upload.py`** — Automated publishing to YouTube, Facebook Pages, Instagram Reels, and TikTok (Graph API + `appsecret_proof` with Chrome CDP fallback).
 - **`generate_bgm_library.py` / `render_template_previews.py`** — Procedural BGM track generator and template preview renderer.

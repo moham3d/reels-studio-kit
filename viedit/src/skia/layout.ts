@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FontLibrary, type CanvasRenderingContext2D, type Image } from "skia-canvas";
-import type { CaptionSegment, CaptionStyle } from "../types.js";
+import type { BrandBadgeConfig, CaptionSegment, CaptionStyle, KenBurnsMode } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -88,7 +88,7 @@ export function clearActiveSnippetFontOverride(): void {
   activeSnippetFontOverride = null;
 }
 
-export function skiaFont(sizePx: number, weight: number | string = 400): string {
+export function effectiveSkiaFontSize(sizePx: number): number {
   let effective = sizePx;
   const ov = activeSnippetFontOverride;
   if (ov) {
@@ -103,7 +103,11 @@ export function skiaFont(sizePx: number, weight: number | string = 400): string 
       effective *= ov.fontScale;
     }
   }
-  return `${weight} ${Math.max(10, Math.min(240, Math.round(effective)))}px "${BUNDLED_FONT_FAMILY}"`;
+  return Math.max(10, Math.min(240, Math.round(effective)));
+}
+
+export function skiaFont(sizePx: number, weight: number | string = 400): string {
+  return `${weight} ${effectiveSkiaFontSize(sizePx)}px "${BUNDLED_FONT_FAMILY}"`;
 }
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -377,16 +381,110 @@ export function drawBandScrims(
   return;
 }
 
+export interface KenBurnsOptions {
+  img: Image;
+  localT: number;
+  durationSec: number;
+  kenBurns?: KenBurnsMode;
+  intensity?: number;
+  focusX?: number;
+  focusY?: number;
+}
+
+export interface ComputedDrawRect {
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+}
+
+/**
+ * Computes destination draw rectangle for a still plate under the requested
+ * Ken Burns mode, intensity, and focal anchor.
+ */
+export function computeKenBurnsRect(
+  w: number,
+  h: number,
+  opts: KenBurnsOptions
+): ComputedDrawRect {
+  const { img, localT, durationSec } = opts;
+  const mode: KenBurnsMode = opts.kenBurns ?? "zoom-in";
+  const k = Math.max(0, Math.min(2, opts.intensity ?? 1.0));
+  const rawProg = clamp01(localT / Math.max(0.1, durationSec));
+  const prog = easeInOutCubic(rawProg);
+  const fx = clamp01(opts.focusX ?? 0.5);
+  const fy = clamp01(opts.focusY ?? 0.45);
+
+  const iw = img.width || w;
+  const ih = img.height || h;
+  const coverScale = Math.max(w / iw, h / ih);
+
+  let zoom = 1.0;
+  let panXRatio = 0; // -1..1 of available slack
+  let panYRatio = 0;
+
+  switch (mode) {
+    case "none":
+      zoom = 1.0;
+      break;
+    case "zoom-out":
+      zoom = 1.0 + (0.14 - 0.10 * prog) * k;
+      panYRatio = (0.5 - prog) * 0.25 * k;
+      break;
+    case "pan-left":
+      zoom = 1.0 + 0.12 * k;
+      panXRatio = (0.8 - 1.6 * prog) * Math.min(1, k);
+      break;
+    case "pan-right":
+      zoom = 1.0 + 0.12 * k;
+      panXRatio = (-0.8 + 1.6 * prog) * Math.min(1, k);
+      break;
+    case "pan-up":
+      zoom = 1.0 + 0.12 * k;
+      panYRatio = (0.8 - 1.6 * prog) * Math.min(1, k);
+      break;
+    case "pan-down":
+      zoom = 1.0 + 0.12 * k;
+      panYRatio = (-0.8 + 1.6 * prog) * Math.min(1, k);
+      break;
+    case "zoom-pan-diag":
+      zoom = 1.0 + (0.04 + 0.10 * prog) * k;
+      panXRatio = (-0.5 + 1.0 * prog) * Math.min(1, k);
+      panYRatio = (0.4 - 0.8 * prog) * Math.min(1, k);
+      break;
+    case "dramatic-push":
+      zoom = 1.0 + (0.02 + 0.18 * easeOutCubic(rawProg)) * k;
+      break;
+    case "zoom-in":
+    default:
+      zoom = 1.0 + (0.04 + 0.09 * prog) * k;
+      panYRatio = -0.25 * prog * Math.min(1, k);
+      break;
+  }
+
+  const dw = iw * coverScale * zoom;
+  const dh = ih * coverScale * zoom;
+  const slackX = Math.max(0, dw - w);
+  const slackY = Math.max(0, dh - h);
+  // Base center anchored toward focusX/focusY, then shifted by pan ratio
+  let dx = -slackX * fx + (slackX * 0.5) * panXRatio;
+  let dy = -slackY * fy + (slackY * 0.5) * panYRatio;
+  // Clamp so plate never reveals empty canvas edges
+  dx = Math.min(0, Math.max(w - dw, dx));
+  dy = Math.min(0, Math.max(h - dh, dy));
+  return { dx, dy, dw, dh };
+}
+
 export function drawBackground(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   t: number,
   brand: BrandKit,
-  bgImage?: { img: Image; localT: number; durationSec: number },
+  bgImage?: KenBurnsOptions,
   backgroundColor?: string,
   scrimBands?: { title?: boolean; caption?: boolean }
-): void {
+): ComputedDrawRect | null {
   if (backgroundColor) {
     // The plan's backgroundColor is the canvas fill; the brand gradient is
     // only a default when the plan does not specify one.
@@ -401,31 +499,20 @@ export function drawBackground(
   }
 
   if (bgImage) {
-    const { img, localT, durationSec } = bgImage;
-    const prog = clamp01(localT / Math.max(0.1, durationSec));
-    const zoom = 1.04 + 0.08 * prog;
-    const iw = img.width || w;
-    const ih = img.height || h;
-    const scale = Math.max(w / iw, h / ih) * zoom;
-    const dw = iw * scale;
-    const dh = ih * scale;
-    const dx = (w - dw) / 2;
-    const dy = (h - dh) / 2 - prog * 18;
+    const rect = computeKenBurnsRect(w, h, bgImage);
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.drawImage(bgImage.img, rect.dx, rect.dy, rect.dw, rect.dh);
     ctx.restore();
 
-    // Scrims exist only to make Skia-drawn text legible. With typography baked
-    // into the plate (Flow JSON) there is no Skia text, so a scrim has nothing
-    // to back and only muddies the illustration. Opt in via scrimBands.
     if (scrimBands && (scrimBands.title || scrimBands.caption)) {
       drawBandScrims(ctx, w, h, scrimBands);
     }
+    return rect;
   } else {
-    // Subtle Octopus-style radial cyan ambient glow
+    // Subtle radial ambient glow
     const pulse = 0.9 + 0.1 * Math.sin(t * 1.4);
     const rad = ctx.createRadialGradient(
       w * 0.5,
@@ -440,6 +527,7 @@ export function drawBackground(
     rad.addColorStop(1, "rgba(2, 6, 13, 0)");
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, w, h);
+    return null;
   }
 }
 
@@ -536,7 +624,7 @@ export function drawWrappedBlock(
   ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
-  const step = fittedSize * lineHeight;
+  const step = effectiveSkiaFontSize(fittedSize) * lineHeight;
   lines.forEach((line, idx) => {
     ctx.fillText(line, cx, startY + idx * step);
   });
@@ -555,15 +643,124 @@ export function drawProgressBar(
   w: number,
   h: number,
   brand: BrandKit,
-  config?: { enabled: boolean; position: "top" | "bottom"; color: string; trackColor: string; heightPx: number }
+  config?: {
+    enabled: boolean;
+    position: "top" | "bottom";
+    color: string;
+    trackColor: string;
+    heightPx: number;
+    rtl?: boolean;
+    chapterTicks?: number[];
+    glow?: boolean;
+  }
 ): boolean {
   if (!config || !config.enabled) return false;
   const barH = config.heightPx;
   const y = config.position === "bottom" ? h - barH : 0;
+  const p = clamp01(progress);
+  const fillW = w * p;
+  const fillX = config.rtl ? w - fillW : 0;
+  const color = config.color || brand.colors.progressBar;
+
+  ctx.save();
   ctx.fillStyle = config.trackColor;
   ctx.fillRect(0, y, w, barH);
-  ctx.fillStyle = config.color || brand.colors.progressBar;
-  ctx.fillRect(0, y, w * clamp01(progress), barH);
+
+  if (config.glow) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = Math.max(8, barH * 2);
+  }
+  ctx.fillStyle = color;
+  ctx.fillRect(fillX, y, fillW, barH);
+  ctx.shadowBlur = 0;
+
+  // Chapter boundary ticks (if supplied)
+  if (Array.isArray(config.chapterTicks) && config.chapterTicks.length > 0) {
+    ctx.fillStyle = "rgba(20, 14, 8, 0.55)";
+    for (const rawTick of config.chapterTicks) {
+      const tk = clamp01(rawTick);
+      if (tk <= 0.01 || tk >= 0.99) continue;
+      const tx = config.rtl ? w * (1 - tk) : w * tk;
+      ctx.fillRect(Math.round(tx) - 1, y, 2, barH);
+    }
+  }
+  ctx.restore();
+  return true;
+}
+
+/**
+ * Draws the plan's brandBadge watermark (channel handle / subtle ink seal)
+ * inside safe margins without obstructing art or captions.
+ */
+export function drawBrandBadge(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  brand: BrandKit,
+  config?: BrandBadgeConfig
+): boolean {
+  if (!config || !config.text.trim()) return false;
+  registerBundledSkiaFonts();
+
+  const padX = Math.round(w * 0.045);
+  const padTop = Math.round(h * 0.032);
+  const padBottom = Math.round(h * 0.035);
+  const fontSize = Math.max(20, Math.round(Math.min(w, h) * 0.026));
+  const subSize = Math.max(14, Math.round(fontSize * 0.68));
+  const accent = config.accentColor || brand.colors.accent;
+
+  ctx.save();
+  ctx.font = skiaFont(fontSize, 400);
+  const mainW = ctx.measureText(config.text).width;
+  let subW = 0;
+  if (config.subtext) {
+    ctx.font = skiaFont(subSize, 400);
+    subW = ctx.measureText(config.subtext).width;
+  }
+  const pillPadX = 18;
+  const pillW = Math.max(mainW, subW) + pillPadX * 2 + 16;
+  const pillH = config.subtext ? fontSize + subSize + 22 : fontSize + 18;
+
+  const isRight = config.position === "top-right" || config.position === "bottom-right";
+  const isBottom = config.position === "bottom-left" || config.position === "bottom-right";
+  const x = isRight ? w - padX - pillW : padX;
+  const y = isBottom ? h - padBottom - pillH : padTop;
+
+  // Translucent warm ink seal pill
+  drawRoundedRect(ctx, x, y, pillW, pillH, pillH / 2);
+  ctx.fillStyle = "rgba(18, 13, 9, 0.52)";
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.78;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Accent dot
+  ctx.globalAlpha = 0.95;
+  ctx.fillStyle = accent;
+  const dotX = isRight ? x + pillW - 14 : x + 14;
+  ctx.beginPath();
+  ctx.arc(dotX, y + pillH / 2, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  const textX = isRight ? x + pillW - 28 : x + 28;
+  ctx.textAlign = isRight ? "right" : "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#FFFBEB";
+  ctx.font = skiaFont(fontSize, 400);
+  ctx.direction = isRtlText(config.text) ? "rtl" : "ltr";
+  ctx.fillText(
+    config.text,
+    textX,
+    config.subtext ? y + pillH * 0.36 : y + pillH * 0.52
+  );
+  if (config.subtext) {
+    ctx.font = skiaFont(subSize, 400);
+    ctx.fillStyle = "rgba(254, 243, 199, 0.8)";
+    ctx.direction = isRtlText(config.subtext) ? "rtl" : "ltr";
+    ctx.fillText(config.subtext, textX, y + pillH * 0.72);
+  }
+  ctx.restore();
   return true;
 }
 
@@ -715,16 +912,33 @@ export function drawCaptions(
       if (!isSpace) {
         ctx.save();
         ctx.textAlign = "left";
-        ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
-        ctx.shadowBlur = 12;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 3;
         if (isSpoken && (anim === "pop" || anim === "karaoke-pill")) {
           const cx = x + lineWidths[idx] / 2;
           ctx.translate(cx, y);
           ctx.scale(1.06, 1.06);
           ctx.translate(-cx, -y);
         }
+        // Optional subtle active-word pill behind spoken word when explicitly requested via pillColor
+        if (isSpoken && style?.preset === "word-pill" && style?.pillColor) {
+          const padX = Math.round(fontSize * 0.22);
+          const padY = Math.round(fontSize * 0.14);
+          ctx.save();
+          drawRoundedRect(
+            ctx,
+            x - padX,
+            y - fontSize * 0.56 - padY * 0.5,
+            lineWidths[idx] + padX * 2,
+            fontSize * 1.06 + padY,
+            Math.round(fontSize * 0.28)
+          );
+          ctx.fillStyle = style.pillColor;
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 3;
         if (strokeWidth > 0) {
           ctx.lineWidth = strokeWidth * 2;
           ctx.strokeStyle = strokeColor;

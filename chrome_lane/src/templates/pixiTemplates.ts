@@ -291,3 +291,156 @@ export async function createPixiOldFilm(opts: OverlayInitOptions): Promise<Overl
     },
   };
 }
+
+/**
+ * 4. pixi-ember-burst: Warm rising fire embers & soft torchlight flicker glow
+ * centered in the lower/middle art band (strict alpha=0 at outer edges).
+ */
+export async function createPixiEmberBurst(opts: OverlayInitOptions): Promise<OverlayController> {
+  const app = await createTransparentPixiApp(opts);
+  const { width, height, props } = opts;
+  const colorHex = strProp(props, "color", "#F97316");
+  const sparkHex = strProp(props, "sparkColor", "#FDE047");
+  const count = Math.max(24, Math.min(180, Math.round(numProp(props, "count", 80))));
+  const seed = Math.round(numProp(props, "seed", 9021));
+
+  const root = new Container();
+
+  // Warm breathing torchlight bottom-center radial glow (feathered to 0 well inside edges)
+  const glowTex = createSoftRadialTexture(
+    width,
+    height,
+    width * 0.5,
+    height * 0.68,
+    Math.min(width, height) * 0.44,
+    colorHex,
+    0.34
+  );
+  const glowSprite = new Sprite(glowTex);
+  root.addChild(glowSprite);
+
+  const emberTex = createSoftRadialTexture(28, 28, 14, 14, 12, colorHex, 0.92);
+  const sparkTex = createSoftRadialTexture(24, 24, 12, 12, 10, sparkHex, 0.95);
+  const rng = mulberry32(seed);
+  const margin = 48;
+
+  const embers = Array.from({ length: count }, (_, i) => {
+    const sp = new Sprite(i % 3 === 0 ? sparkTex : emberTex);
+    sp.anchor.set(0.5);
+    const sc = 0.25 + rng() * 0.7;
+    sp.scale.set(sc);
+    root.addChild(sp);
+    return {
+      sprite: sp,
+      x0: margin + rng() * (width - margin * 2),
+      y0: height * 0.22 + rng() * (height * 0.66),
+      vy: 85 + rng() * 175,
+      swayAmp: 14 + rng() * 36,
+      swayFreq: 1.4 + rng() * 2.2,
+      phase: rng() * Math.PI * 2,
+      baseAlpha: 0.45 + rng() * 0.5,
+    };
+  });
+
+  app.stage.addChild(root);
+
+  return {
+    seekFrame(_frame, timeSec, durationSec) {
+      const p = Math.min(1, timeSec / Math.max(0.1, durationSec));
+      const env =
+        Math.sin(Math.min(1, p / 0.14) * (Math.PI / 2)) *
+        Math.sin(Math.min(1, (1 - p) / 0.14) * (Math.PI / 2));
+      root.alpha = Math.max(0.05, env);
+      glowSprite.alpha = 0.72 + 0.28 * Math.sin(timeSec * 6.4) * Math.cos(timeSec * 2.7);
+      const spanY = height * 0.72;
+      const topY = height * 0.14;
+      for (const e of embers) {
+        const y = topY + ((((e.y0 - topY - e.vy * timeSec) % spanY) + spanY) % spanY);
+        const x = Math.max(
+          margin,
+          Math.min(width - margin, e.x0 + Math.sin(timeSec * e.swayFreq + e.phase) * e.swayAmp)
+        );
+        const yFade = Math.sin(((y - topY) / spanY) * Math.PI);
+        const flicker = 0.6 + 0.4 * Math.abs(Math.sin(timeSec * 8.5 + e.phase));
+        e.sprite.position.set(x, y);
+        e.sprite.alpha = e.baseAlpha * flicker * Math.max(0, yFade);
+      }
+      app.render();
+    },
+    destroy() {
+      glowTex.destroy(true);
+      emberTex.destroy(true);
+      sparkTex.destroy(true);
+      app.destroy(true);
+    },
+  };
+}
+
+/**
+ * 5. pixi-water-caustics: Shimmering translucent water caustic ripples & drifting
+ * aquatic light motes inside the art band (strict alpha=0 at outer edges).
+ */
+export async function createPixiWaterCaustics(opts: OverlayInitOptions): Promise<OverlayController> {
+  const app = await createTransparentPixiApp(opts);
+  const { width, height, props } = opts;
+  const color = hexToInt(strProp(props, "color", "#BAE6FD"), 0xbae6fd);
+  const accentHex = strProp(props, "accentColor", "#38BDF8");
+  const speed = numProp(props, "speed", 1.0);
+
+  const root = new Container();
+  const glowTex = createSoftRadialTexture(
+    width,
+    height,
+    width * 0.5,
+    height * 0.45,
+    Math.min(width, height) * 0.46,
+    accentHex,
+    0.22
+  );
+  const glowSprite = new Sprite(glowTex);
+  root.addChild(glowSprite);
+
+  const gfx = new Graphics();
+  root.addChild(gfx);
+  app.stage.addChild(root);
+
+  const padX = Math.round(width * 0.08);
+  const topY = Math.round(height * 0.16);
+  const bandH = Math.round(height * 0.62);
+
+  return {
+    seekFrame(_frame, timeSec, durationSec) {
+      const p = Math.min(1, timeSec / Math.max(0.1, durationSec));
+      const env =
+        Math.sin(Math.min(1, p / 0.15) * (Math.PI / 2)) *
+        Math.sin(Math.min(1, (1 - p) / 0.15) * (Math.PI / 2));
+      root.alpha = Math.max(0.05, env);
+      glowSprite.alpha = 0.78 + 0.22 * Math.sin(timeSec * 1.5 * speed);
+
+      gfx.clear();
+      const ribbons = 9;
+      for (let r = 0; r < ribbons; r++) {
+        const yBase = topY + ((r + 0.5) / ribbons) * bandH;
+        const alpha = (0.16 + 0.18 * (0.5 + 0.5 * Math.sin(timeSec * 1.7 * speed + r * 1.1))) * env;
+        const steps = 28;
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const x = padX + u * (width - padX * 2);
+          const edgeFade = Math.sin(u * Math.PI);
+          const wave =
+            (Math.sin(u * 10.5 + timeSec * 1.9 * speed + r * 1.4) * 26 +
+              Math.cos(u * 17.0 - timeSec * 1.3 * speed + r * 2.1) * 14) *
+            edgeFade;
+          if (s === 0) gfx.moveTo(x, yBase + wave);
+          else gfx.lineTo(x, yBase + wave);
+        }
+        gfx.stroke({ color, width: 3 + (r % 3) * 2, alpha });
+      }
+      app.render();
+    },
+    destroy() {
+      glowTex.destroy(true);
+      app.destroy(true);
+    },
+  };
+}

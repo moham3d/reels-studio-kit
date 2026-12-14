@@ -695,13 +695,15 @@ def build_plan(
                 "in edit_plan.json yourself."
             )
 
-        # Composition order: plate -> overlay with alpha -> captions on top
+        # Composition order: plate (alternating Ken Burns) -> overlay with alpha -> captions on top
+        _kb_cycle = ("zoom-in", "pan-right", "zoom-out", "pan-left", "zoom-pan-diag")
         brolls.append({
             "asset": plate_asset,
             "startSec": round(start, 2),
             "endSec": round(end, 2),
             "mode": "fullscreen",
             "opacity": 1,
+            "kenBurns": _kb_cycle[index % len(_kb_cycle)],
         })
         brolls.append({
             "asset": overlay_rel,
@@ -744,8 +746,9 @@ def build_plan(
         "width": width,
         "height": height,
         "fps": 30,
-        "backgroundColor": "#0D0C0A",
-        "colorPreset": "clean",
+        "backgroundColor": "#EADBC0",
+        "colorPreset": "parchment-warm",
+        "brollTransition": {"type": "ink-wash", "durationSec": 0.45},
         "cameraMotion": "none",
         "videoEffect": "none",
         "normalizeAudio": False,
@@ -760,7 +763,7 @@ def build_plan(
         "captions": captions,
         "sfx": sfx,
         "visualEffects": {
-            "vignette": {"enabled": True, "strength": 0.2},
+            "vignette": {"enabled": True, "amount": 0.22, "color": "#2A1A0E"},
             "filmGrain": {"enabled": True, "amount": 0.05},
         },
         "motionOverlays": [],

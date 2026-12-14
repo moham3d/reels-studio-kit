@@ -74,6 +74,10 @@ SKIA_SNIPPETS: List[Dict[str, Any]] = [
     {"id": "skia-sankey-flow", "title": "Sankey Allocation Flow (D3)", "category": "charts", "library": "skia", "description": "Multi-stage proportional Sankey flow diagram with RTL Arabic node labels.", "modifiable_props": ["title", "nodes", "links", "palette", "accent", "accent2"]},
     {"id": "skia-force-network", "title": "Force-Directed Concept Network", "category": "diagrams", "library": "skia", "description": "Seeded d3-force concept cluster with optional Iconify/Lucide icons and animated entrance.", "modifiable_props": ["title", "items", "icons", "seed", "palette", "accent"]},
     {"id": "skia-physics-drop", "title": "2D Physics Drop (Matter.js)", "category": "editorial", "library": "skia", "description": "Deterministic fixed-timestep 2D rigid-body simulation for falling sand grains, coins, or blocks.", "modifiable_props": ["title", "count", "shape", "gravity", "seed", "palette", "accent", "accent2"]},
+    {"id": "skia-live-magnifier", "title": "Live Brass Magnifier Loupe", "category": "editorial", "library": "skia", "description": "Optical brass documentary loupe that magnifies a circular region of the live active background plate (or explicit image) with crosshairs, lens glare, and Arabic label.", "modifiable_props": ["label", "subtitle", "image", "anchorX", "anchorY", "zoomFactor", "radius", "palette", "accent"]},
+    {"id": "skia-before-after-wipe", "title": "Before / After Documentary Wipe", "category": "compositing", "library": "skia", "description": "Animated vertical brass divider sweeping across beforeImage and afterImage plates with RTL pill labels.", "modifiable_props": ["title", "beforeImage", "afterImage", "beforeLabel", "afterLabel", "palette", "accent"]},
+    {"id": "skia-chapter-ribbon", "title": "RTL Parchment Chapter Ribbon", "category": "titles", "library": "skia", "description": "Unrolling parchment scroll ribbon with wax-seal badge and double ink rule for numbered beats and suspects/theories.", "modifiable_props": ["badge", "number", "title", "subtitle", "palette", "accent"]},
+    {"id": "skia-manuscript-quote", "title": "Aged Manuscript Highlighter Quote", "category": "quotes", "library": "skia", "description": "Deckled papyrus strip with ruled manuscript lines, Arabic quotation flourish, and RTL amber highlighter sweep.", "modifiable_props": ["quote", "source", "author", "palette", "accent"]},
     {"id": "stories-interactive-emoji-slider", "title": "Emoji Slider", "category": "interactive", "library": "stories", "description": "Interactive-style reaction slider card.", "modifiable_props": ["title", "emoji"]},
 ]
 
@@ -101,6 +105,10 @@ _INTENT_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "skia-sankey-flow": {"narrative_role": ["data", "compare"], "safe_zone": "center"},
     "skia-force-network": {"narrative_role": ["compare", "proof"], "safe_zone": "center"},
     "skia-physics-drop": {"narrative_role": ["hook", "atmosphere"], "safe_zone": "center"},
+    "skia-live-magnifier": {"narrative_role": ["reveal", "proof"], "safe_zone": "anchored"},
+    "skia-before-after-wipe": {"narrative_role": ["compare", "reveal"], "safe_zone": "center"},
+    "skia-chapter-ribbon": {"narrative_role": ["hook", "time-jump"], "safe_zone": "top"},
+    "skia-manuscript-quote": {"narrative_role": ["proof", "reveal"], "safe_zone": "center"},
     "rve-comparison-chart": {"narrative_role": ["compare", "data"], "safe_zone": "center"},
     "core-timeline-era": {"narrative_role": ["time-jump"], "safe_zone": "center"},
     "rve-timeline-era": {"narrative_role": ["time-jump"], "safe_zone": "center"},
@@ -415,14 +423,29 @@ def search_snippets(
         nr = narrative_role.strip().lower()
         items = [s for s in items if nr in [r.lower() for r in (s.get("narrative_role") or [])]]
     if q:
+        def _norm_tok(text: str) -> str:
+            return re.sub(r"[-_/.,:;!?()\[\]]+", " ", str(text or "").lower()).strip()
+
         ql = q.strip().lower()
-        items = [
-            s for s in items
-            if ql in s["id"].lower()
-            or ql in s["title"].lower()
-            or ql in s["description"].lower()
-            or any(ql in r.lower() for r in (s.get("narrative_role") or []))
-        ]
+        q_norm = _norm_tok(ql)
+        tokens = [t for t in q_norm.split() if t]
+
+        def _matches(s: Dict[str, Any]) -> bool:
+            raw_hay = " ".join([
+                str(s.get("id") or ""),
+                str(s.get("title") or ""),
+                str(s.get("description") or ""),
+                str(s.get("category") or ""),
+                " ".join(str(r) for r in (s.get("narrative_role") or [])),
+            ]).lower()
+            if ql in raw_hay:
+                return True
+            norm_hay = _norm_tok(raw_hay)
+            if q_norm and q_norm in norm_hay:
+                return True
+            return bool(tokens) and all(tok in norm_hay for tok in tokens)
+
+        items = [s for s in items if _matches(s)]
     total = len(items)
     sliced = items[offset : offset + limit]
     return {

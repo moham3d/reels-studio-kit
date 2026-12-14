@@ -302,7 +302,11 @@ const ctaCard: SnippetRenderer = (c) => {
   const p = easeOutCubic(c.localT / 0.5);
   ctx.save();
   ctx.globalAlpha *= p;
-  drawKicker(ctx, brand.channelHandle, cx, brand.height * 0.34 + 60, brand);
+  const hasExplicitHandle = "handle" in c.props && c.props.handle !== undefined;
+  const handleText = hasExplicitHandle ? str(c.props.handle, "").trim() : brand.channelHandle.trim();
+  if (handleText) {
+    drawKicker(ctx, handleText, cx, brand.height * 0.34 + 60, brand);
+  }
   drawWrappedBlock(
     ctx,
     str(c.props.title ?? c.props.headline, "تابع للمزيد"),
@@ -603,7 +607,11 @@ function qrCta(c: SnippetDrawContext): void {
   const title = str(props.title, "Scan to Continue");
   const url = str(props.url, "https://co.undo.it/reels");
 
-  drawKicker(ctx, brand.channelHandle, box.x + box.w / 2, box.y + 44, brand);
+  const hasExplicitHandle = "handle" in props && props.handle !== undefined;
+  const handleText = hasExplicitHandle ? str(props.handle, "").trim() : brand.channelHandle.trim();
+  if (handleText) {
+    drawKicker(ctx, handleText, box.x + box.w / 2, box.y + 44, brand);
+  }
   drawWrappedBlock(ctx, title, box.x + box.w / 2, box.y + 78, box.w - 80, 42, c.fontFamily, palette.ink, 1.22);
 
   const qr = QRCode.create(url, { errorCorrectionLevel: "M" });

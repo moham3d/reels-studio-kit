@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
 import ffprobeStatic from "ffprobe-static";
-import type { CutTransitionType, PostGradeConfig, SpeechSegment } from "./types.js";
+import type { ColorPreset, CutTransitionType, PostGradeConfig, SpeechSegment, VideoEffectType } from "./types.js";
 
 export interface ExecResult {
   code: number;
@@ -1004,66 +1004,209 @@ function escapeFilterPath(p: string): string {
 }
 
 /**
+ * Maps a named `colorPreset` into an FFmpeg filter expression (eq / colorbalance / curves).
+ */
+export function buildColorPresetFilter(preset: ColorPreset | undefined): string | null {
+  switch (preset) {
+    case "clean":
+      return "eq=contrast=1.04:saturation=1.05:brightness=0.01";
+    case "warm":
+      return "eq=contrast=1.05:saturation=1.10:brightness=0.01,colorbalance=rs=0.06:gs=0.02:bs=-0.06:rm=0.04:bm=-0.04";
+    case "cinematic":
+      return "eq=contrast=1.10:saturation=0.94:brightness=-0.01,colorbalance=rs=-0.04:bs=0.06:rh=0.05:bh=-0.04";
+    case "crisp":
+      return "eq=contrast=1.12:saturation=1.08,unsharp=5:5:0.45:5:5:0.0";
+    case "bw":
+      return "hue=s=0,eq=contrast=1.15";
+    case "vibrant":
+      return "eq=contrast=1.08:saturation=1.28";
+    case "moody":
+      return "eq=contrast=1.14:saturation=0.82:brightness=-0.04,colorbalance=bs=0.07:rs=-0.03";
+    case "teal-orange":
+      return "eq=contrast=1.08:saturation=1.12,colorbalance=rs=-0.08:gs=0.02:bs=0.09:rh=0.09:gh=0.02:bh=-0.07";
+    case "vintage":
+      return "eq=contrast=1.04:saturation=0.84:brightness=0.02,colorbalance=rs=0.08:gs=0.04:bs=-0.07:rh=0.05:bh=-0.06";
+    case "parchment-warm":
+      return "eq=contrast=1.06:saturation=1.06:brightness=0.01,colorbalance=rs=0.05:gs=0.03:bs=-0.05:rh=0.04:gh=0.02:bh=-0.04";
+    case "cinematic-sepia":
+      return "eq=contrast=1.11:saturation=0.88:brightness=-0.01,colorbalance=rs=0.07:gs=0.03:bs=-0.06:rm=0.04:bm=-0.05";
+    case "ancient-gold":
+      return "eq=contrast=1.09:saturation=1.14:brightness=0.01,colorbalance=rs=0.07:gs=0.05:bs=-0.08:rh=0.08:gh=0.05:bh=-0.06";
+    case "indigo-mystery":
+      return "eq=contrast=1.12:saturation=0.92:brightness=-0.02,colorbalance=rs=-0.04:gs=-0.01:bs=0.09:rh=0.04:bh=-0.03";
+    case "film-print":
+      return "eq=contrast=1.08:saturation=0.96,colorbalance=rs=0.03:gs=0.01:bs=-0.02:rh=0.03:bh=-0.02,unsharp=3:3:0.25:3:3:0.0";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Maps a named `videoEffect` into an FFmpeg filter expression.
+ */
+export function buildVideoEffectFilter(effect: VideoEffectType | undefined): string | null {
+  switch (effect) {
+    case "chromatic-aberration":
+      return "rgbashift=rh=3:bh=-3";
+    case "zoom-blur":
+      return "gblur=sigma=1.6";
+    case "lens-blur":
+      return "boxblur=2:1";
+    case "fisheye":
+      return "lenscorrection=k1=-0.18:k2=0.04";
+    case "duotone":
+      return "hue=s=0,colorbalance=rs=0.14:gs=0.06:bs=-0.12:rh=0.18:gh=0.10:bh=-0.10";
+    case "thermal-vision":
+      return "hue=h=140:s=2.2,eq=contrast=1.25";
+    case "pixelate":
+      return "scale=iw/8:ih/8:flags=neighbor,scale=iw*8:ih*8:flags=neighbor";
+    case "crt-glitch":
+      return "rgbashift=rh=4:bh=-4,noise=alls=10:allf=t";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Extracts a normalized per-frame RMS audio envelope (values in 0..1) from an
+ * audio file using FFmpeg PCM decoding. Returns null if extraction fails.
+ */
+export function extractAudioRmsEnvelope(
+  audioPath: string,
+  totalFrames: number,
+  fps: number
+): Float32Array | null {
+  if (!audioPath || !fs.existsSync(audioPath) || totalFrames <= 0 || fps <= 0) {
+    return null;
+  }
+  try {
+    const sampleRate = 8000;
+    const ffmpeg = resolveFfmpegPath();
+    const res = execFileSync(
+      ffmpeg,
+      [
+        "-v",
+        "error",
+        "-i",
+        audioPath,
+        "-ac",
+        "1",
+        "-ar",
+        String(sampleRate),
+        "-f",
+        "s16le",
+        "-",
+      ],
+      { maxBuffer: 64 * 1024 * 1024, timeout: 15000 }
+    );
+    const samplesPerFrame = Math.max(1, Math.floor(sampleRate / fps));
+    const totalSamples = Math.floor(res.length / 2);
+    const env = new Float32Array(totalFrames);
+    let maxRms = 1e-4;
+    for (let f = 0; f < totalFrames; f++) {
+      const start = f * samplesPerFrame;
+      const end = Math.min(totalSamples, start + samplesPerFrame);
+      if (start >= end) break;
+      let sumSq = 0;
+      for (let s = start; s < end; s++) {
+        const v = res.readInt16LE(s * 2) / 32768;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / (end - start));
+      env[f] = rms;
+      if (rms > maxRms) maxRms = rms;
+    }
+    // Smooth and normalize to 0..1
+    let smooth = 0;
+    for (let f = 0; f < totalFrames; f++) {
+      const norm = Math.min(1, env[f] / maxRms);
+      smooth = smooth * 0.65 + norm * 0.35;
+      env[f] = smooth;
+    }
+    return env;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Builds an FFmpeg video filter chain for LUT grading, custom GLSL `.hook` shaders,
- * subtle paper grain, and chromatic aberration using `libplacebo` (Vulkan) when available,
- * with a clean CPU fallback (`eq`, `noise`, `rgbashift`).
+ * colorPreset looks, videoEffect, subtle paper grain, and chromatic aberration
+ * using `libplacebo` (Vulkan) when available, with a clean CPU fallback (`eq`, `noise`, `rgbashift`).
  */
 export function buildPostGradeFilter(
   grade: PostGradeConfig | undefined,
-  opts?: { width?: number; height?: number; usePlacebo?: boolean }
+  opts?: {
+    width?: number;
+    height?: number;
+    usePlacebo?: boolean;
+    colorPreset?: ColorPreset;
+    videoEffect?: VideoEffectType;
+  }
 ): string | null {
-  if (!grade || !grade.enabled) return null;
-
-  const usePlacebo = opts?.usePlacebo ?? detectLibplaceboSupport();
   const chain: string[] = [];
 
-  const hasLut = Boolean(grade.lutPath && fs.existsSync(grade.lutPath));
-  const hasShader = Boolean(grade.shaderPath && fs.existsSync(grade.shaderPath));
-  const hasTone =
-    Math.abs((grade.contrast ?? 1) - 1) > 0.005 ||
-    Math.abs((grade.saturation ?? 1) - 1) > 0.005 ||
-    Math.abs(grade.brightness ?? 0) > 0.005;
-
-  if (usePlacebo && (hasLut || hasShader || hasTone)) {
-    const pArgs: string[] = [];
-    if (opts?.width && opts?.height) {
-      pArgs.push(`w=${opts.width}`, `h=${opts.height}`);
-    }
-    if (hasLut && grade.lutPath) {
-      pArgs.push(`lut='${escapeFilterPath(grade.lutPath)}'`);
-    }
-    if (hasShader && grade.shaderPath) {
-      pArgs.push(`custom_shader_path='${escapeFilterPath(grade.shaderPath)}'`);
-    }
-    if (Math.abs((grade.contrast ?? 1) - 1) > 0.005) {
-      pArgs.push(`contrast=${(grade.contrast ?? 1).toFixed(3)}`);
-    }
-    if (Math.abs((grade.saturation ?? 1) - 1) > 0.005) {
-      pArgs.push(`saturation=${(grade.saturation ?? 1).toFixed(3)}`);
-    }
-    if (Math.abs(grade.brightness ?? 0) > 0.005) {
-      pArgs.push(`brightness=${(grade.brightness ?? 0).toFixed(3)}`);
-    }
-    chain.push(`libplacebo=${pArgs.join(":")}`);
-  } else {
-    if (hasLut && grade.lutPath) {
-      chain.push(`lut3d='${escapeFilterPath(grade.lutPath)}'`);
-    }
-    if (hasTone) {
-      chain.push(
-        `eq=contrast=${(grade.contrast ?? 1).toFixed(3)}:saturation=${(grade.saturation ?? 1).toFixed(3)}:brightness=${(grade.brightness ?? 0).toFixed(3)}`
-      );
-    }
+  const presetFilter = buildColorPresetFilter(opts?.colorPreset);
+  if (presetFilter) {
+    chain.push(presetFilter);
   }
 
-  if ((grade.chromaticAberration ?? 0) > 0.05) {
-    const px = Math.max(1, Math.round(grade.chromaticAberration ?? 1));
-    chain.push(`rgbashift=rh=${px}:bh=-${px}`);
+  const effectFilter = buildVideoEffectFilter(opts?.videoEffect);
+  if (effectFilter) {
+    chain.push(effectFilter);
   }
 
-  if ((grade.paperGrain ?? 0) > 0.01) {
-    const strength = Math.max(1, Math.min(30, Math.round((grade.paperGrain ?? 0) * 28)));
-    chain.push(`noise=alls=${strength}:allf=t+u`);
+  if (grade && grade.enabled) {
+    const usePlacebo = opts?.usePlacebo ?? detectLibplaceboSupport();
+
+    const hasLut = Boolean(grade.lutPath && fs.existsSync(grade.lutPath));
+    const hasShader = Boolean(grade.shaderPath && fs.existsSync(grade.shaderPath));
+    const hasTone =
+      Math.abs((grade.contrast ?? 1) - 1) > 0.005 ||
+      Math.abs((grade.saturation ?? 1) - 1) > 0.005 ||
+      Math.abs(grade.brightness ?? 0) > 0.005;
+
+    if (usePlacebo && (hasLut || hasShader || hasTone)) {
+      const pArgs: string[] = [];
+      if (opts?.width && opts?.height) {
+        pArgs.push(`w=${opts.width}`, `h=${opts.height}`);
+      }
+      if (hasLut && grade.lutPath) {
+        pArgs.push(`lut='${escapeFilterPath(grade.lutPath)}'`);
+      }
+      if (hasShader && grade.shaderPath) {
+        pArgs.push(`custom_shader_path='${escapeFilterPath(grade.shaderPath)}'`);
+      }
+      if (Math.abs((grade.contrast ?? 1) - 1) > 0.005) {
+        pArgs.push(`contrast=${(grade.contrast ?? 1).toFixed(3)}`);
+      }
+      if (Math.abs((grade.saturation ?? 1) - 1) > 0.005) {
+        pArgs.push(`saturation=${(grade.saturation ?? 1).toFixed(3)}`);
+      }
+      if (Math.abs(grade.brightness ?? 0) > 0.005) {
+        pArgs.push(`brightness=${(grade.brightness ?? 0).toFixed(3)}`);
+      }
+      chain.push(`libplacebo=${pArgs.join(":")}`);
+    } else {
+      if (hasLut && grade.lutPath) {
+        chain.push(`lut3d='${escapeFilterPath(grade.lutPath)}'`);
+      }
+      if (hasTone) {
+        chain.push(
+          `eq=contrast=${(grade.contrast ?? 1).toFixed(3)}:saturation=${(grade.saturation ?? 1).toFixed(3)}:brightness=${(grade.brightness ?? 0).toFixed(3)}`
+        );
+      }
+    }
+
+    if ((grade.chromaticAberration ?? 0) > 0.05) {
+      const px = Math.max(1, Math.round(grade.chromaticAberration ?? 1));
+      chain.push(`rgbashift=rh=${px}:bh=-${px}`);
+    }
+
+    if ((grade.paperGrain ?? 0) > 0.01) {
+      const strength = Math.max(1, Math.min(30, Math.round((grade.paperGrain ?? 0) * 28)));
+      chain.push(`noise=alls=${strength}:allf=t+u`);
+    }
   }
 
   return chain.length > 0 ? chain.join(",") : null;

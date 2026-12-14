@@ -166,7 +166,18 @@ async def auth_middleware(request: Request, call_next):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "reels-studio"}
+    import chrome_overlay_renderer
+    import reels_routes as _rr
+    import snippet_catalog
+
+    return {
+        "status": "ok",
+        "service": "reels-studio",
+        "capabilities_version": _rr.STUDIO_VERSION,
+        "mcp_tool_count": len(_rr.MCP_TOOLS_SPEC),
+        "skia_snippet_count": len(snippet_catalog.SKIA_SNIPPETS),
+        "chrome_template_count": len(chrome_overlay_renderer.CHROME_TEMPLATES),
+    }
 
 
 @app.get("/")

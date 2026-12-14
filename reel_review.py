@@ -102,7 +102,7 @@ def _wrap_lalezar_lines(text: str, size_px: float, max_width: float = MAX_LINE_W
                 current = w
         lines.append(current)
     return lines
-VALID_LAYERS = {"background", "below-captions", "above-captions"}
+VALID_LAYERS = {"background", "between-bg-and-fg", "below-captions", "above-captions"}
 VALID_PLACEMENTS = {"top", "center", "bottom", "fullscreen"}
 
 # Mirrors viedit/src/skia/fitTextToWidth floors used by drawCaptions/drawTitle.
@@ -1291,6 +1291,36 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         _check(checks, "captions_timing", "fail" if issues else "pass",
                "; ".join(issues[:6]) if issues else f"{len(captions)} captions are ordered and timed.",
                reason_code="CAPTION_TIMING_INVALID" if issues else "CAPTIONS_TIMING_OK")
+        # Soft readability advisories (non-blocking): reading speed > 20 chars/sec & early lead-in
+        fast_caps: List[str] = []
+        early_lead: Optional[float] = None
+        for index, cap in enumerate(captions):
+            if not isinstance(cap, dict):
+                continue
+            text = str(cap.get("text") or "").strip()
+            start = float(cap.get("startSec") or 0)
+            end = float(cap.get("endSec") or 0)
+            dur_c = end - start
+            if index == 0 and start < 0.12:
+                early_lead = round(start, 3)
+            if text and dur_c > 0.05:
+                cps = len(text) / dur_c
+                if cps > 20.0:
+                    fast_caps.append(f"#{index + 1} ({cps:.1f} ch/s)")
+        if fast_caps:
+            _check(
+                checks, "caption_reading_speed", "warn",
+                f"{len(fast_caps)} caption(s) exceed 20 chars/sec reading speed: {', '.join(fast_caps[:5])}. Consider splitting or extending slightly.",
+                {"fast_captions": fast_caps},
+                reason_code="CAPTION_READING_SPEED_FAST",
+            )
+        if early_lead is not None:
+            _check(
+                checks, "caption_lead_in", "warn",
+                f"First caption starts at {early_lead}s (< 0.12s); VO has 0.15s lead-in padding.",
+                {"first_caption_start_sec": early_lead},
+                reason_code="CAPTION_LEAD_IN_EARLY",
+            )
         font = str(caption_style.get("font") or "")
         installed_fonts = set(VALID_FONTS)
         try:
@@ -1608,6 +1638,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                "; ".join(issues[:6]) if issues else "Broll references look valid.",
                reason_code="BROKEN_BROLL_REF" if issues else "BROLL_REFS_OK")
         issues = []
+        import chrome_overlay_renderer as _cor
+        chrome_names = set(_cor.CHROME_TEMPLATES)
         for index, item in enumerate(plan.get("motionOverlays") or []):
             if not isinstance(item, dict):
                 continue
@@ -1615,7 +1647,12 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             start = float(item.get("startSec") or 0)
             end = float(item.get("endSec") or 0)
             if template not in VALID_TEMPLATES:
-                issues.append(f"motionOverlay {index} has unknown template {template}")
+                if template.lower() in chrome_names or template.lower().startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")):
+                    issues.append(
+                        f"motionOverlay {index} uses Chrome WebGL template '{template}' — render it via render_overlay (POST /reels/api/{{reel_id}}/overlays/render) and reference the resulting .mov in brolls[] with mode='overlay'"
+                    )
+                else:
+                    issues.append(f"motionOverlay {index} has unknown template {template}")
             if end <= start:
                 issues.append(f"motionOverlay {index} has end <= start")
             if duration and end > duration + 0.5:
@@ -1696,6 +1733,40 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 )
         brolls_list = [x for x in (plan.get("brolls") or []) if isinstance(x, dict)]
         vo_dur_for_gap = float((vo or {}).get("duration") or duration or 0)
+
+        # Non-blocking visual polish advisories: transitions & Ken Burns variety across multi-scene stills
+        bg_brolls_sorted = sorted(
+            [b for b in brolls_list if str(b.get("mode") or "fullscreen") != "overlay"],
+            key=lambda b: float(b.get("startSec") or 0.0),
+        )
+        if len(bg_brolls_sorted) >= 3:
+            plan_tr = plan.get("brollTransition")
+            has_plan_tr = isinstance(plan_tr, dict) and str(plan_tr.get("type") or "none") != "none"
+            has_broll_tr = any(
+                isinstance(b.get("transition"), dict)
+                and str((b.get("transition") or {}).get("type") or "none") != "none"
+                for b in bg_brolls_sorted[1:]
+            )
+            if not has_plan_tr and not has_broll_tr:
+                _check(
+                    checks, "visual_scene_transitions", "warn",
+                    f"Multi-scene plan ({len(bg_brolls_sorted)} brolls) has no brollTransition or per-broll transition; all cuts are hard cuts. Consider brollTransition: {{type: 'ink-wash'|'crossfade'|'whip-pan-left'|'light-leak-flash'|'paper-tear', durationSec: 0.45}}.",
+                    {"broll_count": len(bg_brolls_sorted)},
+                    reason_code="VISUAL_MOTION_NO_TRANSITIONS",
+                )
+            still_brolls = [
+                b for b in bg_brolls_sorted
+                if str(b.get("asset") or "").lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+            ]
+            if len(still_brolls) >= 3:
+                kb_modes = [str(b.get("kenBurns") or "zoom-in") for b in still_brolls]
+                if len(set(kb_modes)) == 1:
+                    _check(
+                        checks, "visual_ken_burns_variety", "warn",
+                        f"All {len(still_brolls)} still brolls use identical kenBurns='{kb_modes[0]}'. Alternate zoom-in, pan-right, zoom-out, pan-left, zoom-pan-diag, or dramatic-push for cinematic pacing.",
+                        {"ken_burns": kb_modes[0], "still_count": len(still_brolls)},
+                        reason_code="VISUAL_MOTION_FLAT_KENBURNS",
+                    )
 
         if template_id not in VALID_PROFILE_TEMPLATES:
             _check(

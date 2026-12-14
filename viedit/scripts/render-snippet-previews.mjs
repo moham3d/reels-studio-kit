@@ -149,6 +149,28 @@ const SAMPLE_PROPS = {
     anchorY: 0.52,
     rough: true,
   },
+  "skia-live-magnifier": {
+    label: "تفاصيل النقش الملكي",
+    subtitle: "تكبير بصري مباشر",
+    anchorX: 0.5,
+    anchorY: 0.44,
+    zoomFactor: 2.0,
+    radius: 195,
+  },
+  "skia-before-after-wipe": {
+    title: "قبل وبعد النقل",
+    beforeLabel: "الموقع الأصلي",
+    afterLabel: "الموقع الجديد",
+  },
+  "skia-chapter-ribbon": {
+    badge: "٠١",
+    title: "المتهم الأول: يوليوس قيصر",
+    subtitle: "٤٨ قبل الميلاد",
+  },
+  "skia-manuscript-quote": {
+    quote: "مئات الآلاف من لفائف البردي اختفت عبر قرون",
+    source: "أرشيف الإسكندرية",
+  },
 };
 
 const customFlagIdx = process.argv.indexOf("--custom-id");

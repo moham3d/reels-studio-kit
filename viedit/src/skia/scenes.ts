@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { CanvasRenderingContext2D, Image } from "skia-canvas";
-import type { MotionOverlay, SnippetScene } from "../types.js";
+import type { BlendMode, LayerAnimType, MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 import {
   clamp01,
@@ -10,6 +10,7 @@ import {
   drawKicker,
   drawRoundedRect,
   drawWrappedBlock,
+  easeOutBack,
   easeOutCubic,
   easeOutExpo,
   isRtlText,
@@ -68,13 +69,19 @@ export interface SkiaLayerSpec {
   kind: string;
   startSec: number;
   endSec: number;
-  layer: "background" | "below-captions" | "above-captions";
+  layer: "background" | "between-bg-and-fg" | "below-captions" | "above-captions";
   props: Record<string, unknown>;
   fontFamily: string;
   paletteName?: string;
   placement?: SkiaPlacement;
   transparent?: boolean;
   anchor?: { x: number; y: number };
+  opacity?: number;
+  blendMode?: BlendMode;
+  enterAnim?: LayerAnimType;
+  exitAnim?: LayerAnimType;
+  enterSec?: number;
+  exitSec?: number;
 }
 
 function motionKind(template: string): string {
@@ -166,6 +173,11 @@ export function inferSkiaLayersFromPlan(
       paletteName: m.theme === "dark" ? "dark" : "editorial",
       placement: m.placement,
       transparent: m.transparent,
+      blendMode: m.blendMode,
+      enterAnim: m.enterAnim,
+      exitAnim: m.exitAnim,
+      enterSec: m.enterSec,
+      exitSec: m.exitSec,
     });
   });
 
@@ -215,6 +227,12 @@ export function inferSkiaLayersFromPlan(
       placement,
       transparent: isTransparent,
       anchor,
+      opacity: s.opacity,
+      blendMode: s.blendMode,
+      enterAnim: s.enterAnim,
+      exitAnim: s.exitAnim,
+      enterSec: s.enterSec,
+      exitSec: s.exitSec,
     });
   });
 
@@ -225,6 +243,8 @@ export function inferSkiaLayersFromPlan(
       ...layers.map((l) => l.endSec)
     );
     const start = Math.max(0, maxEnd - cta.durationSec);
+    const ctaProps: Record<string, unknown> = { title: cta.title, subtitle: cta.subtitle };
+    if (cta.handle !== undefined) ctaProps.handle = cta.handle;
     layers.push({
       id: "cta_end_card",
       source: "cta",
@@ -232,7 +252,7 @@ export function inferSkiaLayersFromPlan(
       startSec: start,
       endSec: Math.max(start + 0.1, maxEnd),
       layer: "above-captions",
-      props: { title: cta.title, subtitle: cta.subtitle },
+      props: ctaProps,
       fontFamily: resolveSkiaFontFamily(undefined),
     });
   }
@@ -242,7 +262,8 @@ export function inferSkiaLayersFromPlan(
 
 const LAYER_ORDER: Record<SkiaLayerSpec["layer"], number> = {
   background: 0,
-  "below-captions": 1,
+  "between-bg-and-fg": 1,
+  "below-captions": 2,
   "above-captions": 3,
 };
 
@@ -263,29 +284,44 @@ function paletteFor(layer: SkiaLayerSpec, brand: BrandKit): SnippetDrawContext["
   return pal;
 }
 
+export interface DrawSkiaLayersOptions {
+  /** Optional filter to draw only layers matching a subset of layer buckets. */
+  onlyLayers?: Array<SkiaLayerSpec["layer"]>;
+  /** Currently active background image (for live-magnifier). */
+  activeBgImage?: Image;
+}
+
 /**
- * Draws every layer active at time t, ordered background → below captions →
- * above captions. Returns the ids of the layers that drew.
+ * Draws every layer active at time t, ordered background → between-bg-and-fg →
+ * below-captions → above-captions. Returns the ids of the layers that drew.
  */
 export function drawSkiaLayers(
   ctx: CanvasRenderingContext2D,
   layers: SkiaLayerSpec[],
   t: number,
   brand: BrandKit,
-  mediaImages?: Map<string, Image>
+  mediaImages?: Map<string, Image>,
+  options?: DrawSkiaLayersOptions
 ): string[] {
+  const allowed = options?.onlyLayers ? new Set(options.onlyLayers) : null;
   const active = layers
-    .filter((l) => t >= l.startSec && t < l.endSec)
+    .filter((l) => t >= l.startSec && t < l.endSec && (!allowed || allowed.has(l.layer)))
     .sort((a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer]);
 
   const drawn: string[] = [];
   for (const layer of active) {
     const localT = t - layer.startSec;
     const durationSec = layer.endSec - layer.startSec;
-    const env = Math.min(
-      easeOutCubic(localT / Math.max(0.05, brand.motion.enterSec)),
-      easeOutCubic((durationSec - localT) / Math.max(0.05, brand.motion.exitSec))
-    );
+    const enterSec = Math.max(0.05, layer.enterSec ?? brand.motion.enterSec);
+    const exitSec = Math.max(0.05, layer.exitSec ?? brand.motion.exitSec);
+    const enterAnim: LayerAnimType = layer.enterAnim ?? "fade";
+    const exitAnim: LayerAnimType = layer.exitAnim ?? "fade";
+
+    const rawEnter = enterAnim === "none" ? 1 : clamp01(localT / enterSec);
+    const rawExit = exitAnim === "none" ? 1 : clamp01((durationSec - localT) / exitSec);
+    const enterP = easeOutCubic(rawEnter);
+    const exitP = easeOutCubic(rawExit);
+    const env = Math.min(enterP, exitP);
     if (env <= 0) continue;
 
     const renderer = resolveSnippetRenderer(layer.kind);
@@ -307,7 +343,94 @@ export function drawSkiaLayers(
       boxPadding: numProp("boxPadding") ?? numProp("padding"),
     });
     ctx.save();
-    ctx.globalAlpha = clamp01(env);
+    const baseOpacity = typeof layer.opacity === "number" ? clamp01(layer.opacity) : 1;
+    ctx.globalAlpha = clamp01(env * baseOpacity);
+    if (layer.blendMode && layer.blendMode !== "source-over") {
+      ctx.globalCompositeOperation = layer.blendMode;
+    }
+
+    // Apply entrance / exit transform choreography
+    const w = brand.width;
+    const h = brand.height;
+    let tx = 0;
+    let ty = 0;
+    let sc = 1;
+    if (rawEnter < 1) {
+      switch (enterAnim) {
+        case "pop-spring":
+          sc = Math.max(0.1, easeOutBack(rawEnter, 1.8));
+          break;
+        case "stamp-slam":
+          sc = 1.45 - 0.45 * easeOutExpo(rawEnter);
+          break;
+        case "slide-up":
+          ty = (1 - enterP) * 90;
+          break;
+        case "slide-down":
+          ty = -(1 - enterP) * 90;
+          break;
+        case "slide-rtl":
+          tx = (1 - enterP) * 140;
+          break;
+        case "slide-ltr":
+          tx = -(1 - enterP) * 140;
+          break;
+        case "wipe-rtl": {
+          const revealW = w * enterP;
+          ctx.beginPath();
+          ctx.rect(w - revealW, 0, revealW, h);
+          ctx.clip();
+          break;
+        }
+        case "blur-in": {
+          const blurPx = Math.round((1 - enterP) * 12);
+          if (blurPx > 0) (ctx as any).filter = `blur(${blurPx}px)`;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    if (rawExit < 1) {
+      switch (exitAnim) {
+        case "slide-up":
+          ty -= (1 - exitP) * 70;
+          break;
+        case "slide-down":
+          ty += (1 - exitP) * 70;
+          break;
+        case "slide-rtl":
+          tx -= (1 - exitP) * 120;
+          break;
+        case "slide-ltr":
+          tx += (1 - exitP) * 120;
+          break;
+        case "pop-spring":
+        case "stamp-slam":
+          sc *= 0.85 + 0.15 * exitP;
+          break;
+        case "wipe-rtl": {
+          const keepW = w * exitP;
+          ctx.beginPath();
+          ctx.rect(0, 0, keepW, h);
+          ctx.clip();
+          break;
+        }
+        case "blur-in": {
+          const blurPx = Math.round((1 - exitP) * 10);
+          if (blurPx > 0) (ctx as any).filter = `blur(${blurPx}px)`;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    if (tx !== 0 || ty !== 0 || sc !== 1) {
+      ctx.translate(w / 2 + tx, h / 2 + ty);
+      ctx.scale(sc, sc);
+      ctx.translate(-w / 2, -h / 2);
+    }
+
     if (layer.transparent) {
       ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
       ctx.shadowBlur = 10;
@@ -327,6 +450,7 @@ export function drawSkiaLayers(
         transparent: layer.transparent,
         anchor: layer.anchor,
         mediaImages,
+        activeBgImage: options?.activeBgImage,
       });
     } finally {
       clearActiveSnippetFontOverride();

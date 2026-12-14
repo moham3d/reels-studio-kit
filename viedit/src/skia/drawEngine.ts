@@ -67,6 +67,8 @@ export interface SnippetDrawContext {
   transparent?: boolean;
   anchor?: { x: number; y: number };
   mediaImages?: Map<string, Image>;
+  /** Currently active background b-roll image (if still), used by live-magnifier etc. */
+  activeBgImage?: Image;
 }
 
 /**

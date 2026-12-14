@@ -140,14 +140,15 @@ async function buildImageMap(
     }
     if (/\.(mp4|mov|webm|mkv)$/i.test(p)) {
       const local = Math.max(0, Math.min(t - b.startSec, Math.max(0, b.endSec - b.startSec - 0.05)));
-      const key = `${p}@${local.toFixed(2)}`;
+      const key = `${p}@${local.toFixed(2)}:${b.mode === "overlay" ? "rgba" : "rgb"}`;
       let img = cache.get(key);
       if (!img) {
         const stamp = crypto.createHash("sha1").update(key).digest("hex").slice(0, 12);
         const tmp = path.join(os.tmpdir(), `viedit_still_${stamp}.png`);
+        const pixArgs = b.mode === "overlay" ? ["-pix_fmt", "rgba"] : [];
         const res = spawnSync(
           ffmpegBin,
-          ["-y", "-ss", local.toFixed(3), "-i", p, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-f", "image2", "-vcodec", "png", tmp],
+          ["-y", "-ss", local.toFixed(3), "-i", p, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-f", "image2", "-vcodec", "png", ...pixArgs, tmp],
           { encoding: "utf8", timeout: 60000 }
         );
         if (res.status !== 0 || !fs.existsSync(tmp)) {
@@ -160,6 +161,12 @@ async function buildImageMap(
         cache.set(key, img);
       }
       map.set(b.asset, img);
+    }
+    if (b.fgCutoutAsset && !map.has(b.fgCutoutAsset)) {
+      const fgP = resolveAssetFile(b.fgCutoutAsset, rootDir, ["brolls", "work", "work/overlays", "work/gpu"]);
+      if (fgP && /\.(png|jpe?g|webp)$/i.test(fgP)) {
+        map.set(b.fgCutoutAsset, await loadImage(fgP));
+      }
     }
   }
   for (const s of plan.snippets) {

@@ -9,13 +9,14 @@ ProRes 4444 (`yuva444p10le`), and validates every output with
 
 from __future__ import annotations
 
+import base64
 import functools
 import http.server
 import os
 import shutil
 import subprocess
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from playwright.sync_api import sync_playwright
 
@@ -28,8 +29,13 @@ CHROME_TEMPLATES = (
     "pixi-god-rays",
     "pixi-ink-bleed",
     "pixi-old-film",
+    "pixi-ember-burst",
+    "pixi-water-caustics",
     "three-artifact-spin",
+    "three-compass-rose",
     "ogl-paper-fold",
+    "ogl-heat-shimmer",
+    "ogl-ink-wipe",
     "lottie-accent",
     "particles-sand",
 )
@@ -93,6 +99,7 @@ def render_chrome_overlay(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
+    on_progress: Optional[Callable[[int, str, str], None]] = None,
 ) -> Dict[str, Any]:
     """Render a transparent ProRes 4444 `.mov` overlay using isolated headless Chrome."""
     tpl = str(template or "").strip().lower()
@@ -168,10 +175,28 @@ def render_chrome_overlay(
                 )
 
                 assert ff_proc.stdin is not None
+                has_canvas = bool(page.evaluate("() => Boolean(document.querySelector('#stage canvas'))"))
                 for frame_idx in range(total_frames):
-                    page.evaluate("(i) => window.__seekFrame(i)", frame_idx)
-                    png_bytes = page.screenshot(type="png", omit_background=True)
+                    if has_canvas:
+                        data_url = page.evaluate(
+                            """async (i) => {
+                                await window.__seekFrame(i);
+                                const c = document.querySelector('#stage canvas');
+                                return c ? c.toDataURL('image/png') : null;
+                            }""",
+                            frame_idx,
+                        )
+                        if isinstance(data_url, str) and "," in data_url:
+                            png_bytes = base64.b64decode(data_url.split(",", 1)[1])
+                        else:
+                            png_bytes = page.screenshot(type="png", omit_background=True)
+                    else:
+                        page.evaluate("(i) => window.__seekFrame(i)", frame_idx)
+                        png_bytes = page.screenshot(type="png", omit_background=True)
                     ff_proc.stdin.write(png_bytes)
+                    if on_progress and (frame_idx % 5 == 0 or frame_idx == total_frames - 1):
+                        pct = 10 + int(80 * (frame_idx + 1) / total_frames)
+                        on_progress(pct, "rendering", f"Chrome overlay {tpl}: frame {frame_idx + 1}/{total_frames}")
 
                 if page_errors:
                     raise ChromeOverlayError(f"Page error in '{tpl}': {page_errors[0]}")

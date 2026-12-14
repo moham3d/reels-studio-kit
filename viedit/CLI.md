@@ -131,7 +131,7 @@ npx viedit frame-sheet "./ref.mp4" "./work/thumbs/ref_sheet.jpg" --start 0 --ste
 ```
 
 ### `capabilities`
-Print all available Remotion transitions, camera motions, Remotion video/visual effects, color presets, caption styles, SFX presets, and Motion-Copy moves.
+Print all available native Skia b-roll transitions (`brollTransitions`), Ken Burns modes (`kenBurnsModes`), blend modes (`blendModes`), layer entrance/exit animations (`layerAnimations`), layer buckets (`background`, `between-bg-and-fg`, `below-captions`, `above-captions`), camera motions & impact types, video/visual effects, 15 color presets, caption styles, and all 65 supported Skia snippet IDs.
 
 ```bash
 npx viedit capabilities
@@ -154,7 +154,7 @@ npx viedit apply-plan "./my-video" "./plan.json"
 ```
 
 ### `render <projectDir>`
-Render the final video using Remotion + 1,081+ modular `snippets[]` (`SnippetStageAdapter.tsx`) + HyperFrames overlays + captions + SFX.
+Render the final video using the Skia + FFmpeg NVENC engine (`viedit/src/skia/renderer.ts`): 65 built-in Skia `snippets[]` + `skia-canvas-draw`, native dual-broll transitions (`brollTransition`), per-broll `kenBurns`, `cameraMotion` + `cameraImpacts`, full RGBA alpha ProRes 4444 / WebM overlays (`mode: "overlay"`), `blendMode`, `enterAnim`/`exitAnim`, 2.5D behind-subject `fgCutoutAsset` layering, 12 `visualEffects` (including VO-RMS `audioPulse`), 15 `colorPreset` looks + `postGrade`, strict `lalezar` Pop Captions, RTL `progressBar`, `brandBadge`, and `autoSfx`.
 
 - `--out <path>` — Custom output MP4 path (default: `<projectDir>/output/final.mp4`)
 

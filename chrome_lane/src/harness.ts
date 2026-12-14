@@ -1,14 +1,31 @@
-import { createPixiGodRays, createPixiInkBleed, createPixiOldFilm } from "./templates/pixiTemplates.js";
-import { createLottieAccent, createOglPaperFold, createParticlesSand } from "./templates/shaderAndMotionTemplates.js";
-import { createThreeArtifactSpin } from "./templates/threeTemplates.js";
+import {
+  createPixiEmberBurst,
+  createPixiGodRays,
+  createPixiInkBleed,
+  createPixiOldFilm,
+  createPixiWaterCaustics,
+} from "./templates/pixiTemplates.js";
+import {
+  createLottieAccent,
+  createOglHeatShimmer,
+  createOglInkWipe,
+  createOglPaperFold,
+  createParticlesSand,
+} from "./templates/shaderAndMotionTemplates.js";
+import { createThreeArtifactSpin, createThreeCompassRose } from "./templates/threeTemplates.js";
 import type { OverlayController, OverlayTemplateFactory } from "./templates/types.js";
 
 const TEMPLATES: Record<string, OverlayTemplateFactory> = {
   "pixi-god-rays": createPixiGodRays,
   "pixi-ink-bleed": createPixiInkBleed,
   "pixi-old-film": createPixiOldFilm,
+  "pixi-ember-burst": createPixiEmberBurst,
+  "pixi-water-caustics": createPixiWaterCaustics,
   "three-artifact-spin": createThreeArtifactSpin,
+  "three-compass-rose": createThreeCompassRose,
   "ogl-paper-fold": createOglPaperFold,
+  "ogl-heat-shimmer": createOglHeatShimmer,
+  "ogl-ink-wipe": createOglInkWipe,
   "lottie-accent": createLottieAccent,
   "particles-sand": createParticlesSand,
 };
