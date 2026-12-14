@@ -2927,6 +2927,198 @@ def _execute_reel_reset_sync(slug: str, keep_list: List[str], archive: bool = Tr
     return {**manifest, "reel": _load_meta(slug)}
 
 
+def _dir_size_bytes(path: str) -> int:
+    total = 0
+    if os.path.isfile(path) or os.path.islink(path):
+        try:
+            return os.path.getsize(path) if not os.path.islink(path) else 0
+        except OSError:
+            return 0
+    if os.path.isdir(path):
+        for root_p, _, files in os.walk(path):
+            for fn in files:
+                fp = os.path.join(root_p, fn)
+                if not os.path.islink(fp):
+                    try:
+                        total += os.path.getsize(fp)
+                    except OSError:
+                        pass
+    return total
+
+
+def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
+    """After a reel is published, delete all intermediate/work data from disk while keeping
+    only metadata.json, final.mp4 (video), vo.wav (voiceover), and script.txt."""
+    rdir = _reel_dir(slug)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    kept_files: List[str] = ["metadata.json"]
+    if os.path.isdir(rdir):
+        vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+        final_name = _find_asset(rdir, "final", VIDEO_EXTS)
+        if final_name:
+            kept_files.append(final_name)
+        if vo_name:
+            kept_files.append(vo_name)
+        if os.path.isfile(os.path.join(rdir, "script.txt")):
+            kept_files.append("script.txt")
+
+    kept_set = set(kept_files)
+    removed_reel_entries: List[str] = []
+    freed_bytes = 0
+
+    if os.path.isdir(rdir):
+        for entry in sorted(os.listdir(rdir)):
+            if entry in kept_set:
+                continue
+            target = os.path.join(rdir, entry)
+            freed_bytes += _dir_size_bytes(target)
+            try:
+                if os.path.islink(target) or os.path.isfile(target):
+                    os.unlink(target)
+                elif os.path.isdir(target):
+                    shutil.rmtree(target)
+                removed_reel_entries.append(entry)
+            except OSError:
+                pass
+
+    removed_viedit_dir = False
+    if os.path.isdir(proj_dir):
+        freed_bytes += _dir_size_bytes(proj_dir)
+        try:
+            shutil.rmtree(proj_dir)
+            removed_viedit_dir = True
+        except OSError:
+            pass
+
+    return {
+        "reel_id": slug,
+        "kept_files": kept_files,
+        "removed_reel_entries": removed_reel_entries,
+        "removed_viedit_dir": removed_viedit_dir,
+        "freed_bytes": freed_bytes,
+    }
+
+
+def _collect_work_reset_vo_only_plan(slug: str) -> Dict[str, Any]:
+    """Dry-run manifest for work_vo_only reset: removes the entire viedit work/ and output/
+    folders (plus stale final.mp4/review cache) and keeps only vo.wav inside a fresh work/brolls/."""
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+
+    removed_viedit_entries: List[str] = []
+    if os.path.isdir(proj_dir):
+        for sub in ("work", "output"):
+            sub_path = os.path.join(proj_dir, sub)
+            if os.path.isdir(sub_path):
+                for root_p, _, files in os.walk(sub_path):
+                    for fn in sorted(files):
+                        rel = os.path.relpath(os.path.join(root_p, fn), proj_dir)
+                        removed_viedit_entries.append(rel)
+
+    removed_reel_entries: List[str] = []
+    for stale in ("final.mp4", "review.json"):
+        if os.path.isfile(os.path.join(rdir, stale)):
+            removed_reel_entries.append(stale)
+
+    kept_files: List[str] = ["metadata.json"]
+    if vo_name:
+        kept_files.append(vo_name)
+    if os.path.isfile(os.path.join(rdir, "script.txt")):
+        kept_files.append("script.txt")
+
+    active_jobs = job_queue.queue.active_jobs_for_reel(slug)
+    return {
+        "reel_id": slug,
+        "mode": "work_vo_only",
+        "kept_files": kept_files,
+        "kept_work_files": [f"work/brolls/{vo_name}"] if vo_name else [],
+        "removed_reel_entries": removed_reel_entries,
+        "removed_viedit_entries": removed_viedit_entries,
+        "active_jobs_to_cancel": [
+            {"id": j["id"], "type": j.get("type"), "lane": j.get("lane"), "status": j.get("status")}
+            for j in active_jobs
+        ],
+        "counts": {
+            "kept_files": len(kept_files),
+            "removed_reel_entries": len(removed_reel_entries),
+            "removed_viedit_entries": len(removed_viedit_entries),
+            "active_jobs_to_cancel": len(active_jobs),
+        },
+    }
+
+
+def _execute_work_reset_vo_only_sync(slug: str) -> Dict[str, Any]:
+    """Delete the entire viedit work/ and output/ folders (plus stale final.mp4/review.json),
+    then recreate a clean work/brolls/ containing only vo.wav ready to re-edit edit_plan.json
+    and re-render."""
+    rdir = _reel_dir(slug)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    plan_info = _collect_work_reset_vo_only_plan(slug)
+
+    cancelled_jobs = job_queue.queue.cancel_for_reel(slug)
+
+    freed_bytes = 0
+    if os.path.isdir(proj_dir):
+        for sub in ("work", "output"):
+            sub_path = os.path.join(proj_dir, sub)
+            if os.path.isdir(sub_path):
+                freed_bytes += _dir_size_bytes(sub_path)
+                shutil.rmtree(sub_path)
+
+    for stale in plan_info["removed_reel_entries"]:
+        target = os.path.join(rdir, stale)
+        if os.path.isfile(target):
+            freed_bytes += _dir_size_bytes(target)
+            try:
+                os.remove(target)
+            except OSError:
+                pass
+
+    # Recreate clean work/brolls/ and place ONLY vo.wav in it
+    _ensure_brolls_symlink(proj_dir)
+    vo_sync: Dict[str, Any] = {"synced": False}
+    vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
+    if vo_name:
+        src_vo = os.path.join(rdir, vo_name)
+        dst_vo = os.path.join(proj_dir, "work", "brolls", vo_name)
+        try:
+            shutil.copy2(src_vo, dst_vo)
+            vo_sync = {"synced": True, "asset": f"brolls/{vo_name}"}
+        except OSError as exc:
+            vo_sync = {"synced": False, "error": str(exc)}
+
+    cur = _load_meta(slug)
+    cur["render_job"] = {"status": "idle", "message": ""}
+    if cur.get("status") not in ("published", "scheduled"):
+        cur["status"] = "ready" if vo_name else "draft"
+    cur["updated_at"] = _now_iso()
+    _save_meta(slug, cur)
+
+    return {
+        "status": "reset",
+        "mode": "work_vo_only",
+        "reel_id": slug,
+        "reset_id": None,
+        "archived": False,
+        "freed_bytes": freed_bytes,
+        "cancelled_jobs": cancelled_jobs,
+        "removed": {
+            "reel_entries": plan_info["removed_reel_entries"],
+            "viedit_entries": plan_info["removed_viedit_entries"],
+        },
+        "kept": {
+            "files": plan_info["kept_files"],
+            "work_files": plan_info["kept_work_files"],
+        },
+        "vo_sync": vo_sync,
+        "counts": plan_info["counts"],
+        "reel": _load_meta(slug),
+    }
+
+
 def _list_resets_sync(slug: str) -> Dict[str, Any]:
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
@@ -3138,13 +3330,43 @@ async def api_reset_reel(reel_id: str, request: Request):
         body = {}
     if not isinstance(body, dict):
         body = {}
+    mode = str(body.get("mode") or "full").strip().lower()
+    if mode not in ("full", "work_vo_only"):
+        return Response(
+            content=json.dumps({"error": f"Invalid reset mode '{mode}'. Allowed: full, work_vo_only"}),
+            status_code=400,
+            media_type="application/json",
+        )
+
+    archive = bool(body.get("archive", True))
+    confirm = body.get("confirm") is True
+
+    if mode == "work_vo_only":
+        if not confirm:
+            manifest = await asyncio.to_thread(_collect_work_reset_vo_only_plan, slug)
+            return Response(
+                content=json.dumps({
+                    "dry_run": True,
+                    "confirm_required": True,
+                    "mode": "work_vo_only",
+                    "archive": False,
+                    "error": "Confirmation required: resend with confirm=true to execute work reset.",
+                    "manifest": manifest,
+                }),
+                status_code=400,
+                media_type="application/json",
+            )
+        try:
+            return await asyncio.to_thread(_execute_work_reset_vo_only_sync, slug)
+        except FileNotFoundError as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+        except Exception as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
     try:
         keep_list = _normalize_reset_keep(body.get("keep"))
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
-
-    archive = bool(body.get("archive", True))
-    confirm = body.get("confirm") is True
 
     if not confirm:
         manifest = await asyncio.to_thread(_collect_reset_plan, slug, keep_list)
@@ -3152,6 +3374,7 @@ async def api_reset_reel(reel_id: str, request: Request):
             content=json.dumps({
                 "dry_run": True,
                 "confirm_required": True,
+                "mode": "full",
                 "archive": archive,
                 "error": "Confirmation required: resend with confirm=true to execute reset.",
                 "manifest": manifest,
@@ -5290,6 +5513,13 @@ async def _publish_reel_impl(
         summary_msg = ", ".join(parts) or "Publish complete"
         all_failed = bool(err_count and ok_count == 0 and skip_count == 0)
 
+        disk_cleanup: Optional[Dict[str, Any]] = None
+        if not all_failed and ok_count > 0:
+            try:
+                disk_cleanup = await asyncio.to_thread(_cleanup_published_reel_disk_sync, slug)
+            except Exception as exc:
+                disk_cleanup = {"error": str(exc)}
+
         cur = _load_meta(slug)
         cur["publish_job"] = {
             "status": "error" if all_failed else "done",
@@ -5298,6 +5528,7 @@ async def _publish_reel_impl(
             "platforms": target_platforms,
             "results": results,
             "message": summary_msg,
+            **({"disk_cleanup": disk_cleanup} if disk_cleanup is not None else {}),
         }
         _save_meta(slug, cur)
         if all_failed:

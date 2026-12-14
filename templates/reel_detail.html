@@ -194,6 +194,7 @@
           <input type="file" id="planUploadInput" accept=".json,application/json" hidden>
           <hr class="menu-sep">
           <button type="button" data-action="open-reset">Reset to script + VO…</button>
+          <button type="button" data-action="open-reset-work">Reset work folder (keep VO only)…</button>
           <button type="button" data-action="open-restore">Restore snapshot…</button>
           <hr class="menu-sep">
           <button type="button" data-action="delete-reel" class="is-danger">Delete reel</button>
@@ -537,6 +538,7 @@
         <p class="danger-copy">Reset clears the edit plan, generated scenes, cover, post, review, and final video while keeping script, VO, and packaging (archived for undo). Deleting removes the reel permanently.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn--warning btn--sm" type="button" data-action="open-reset">Reset to script + VO</button>
+          <button class="btn btn--warning btn--sm" type="button" data-action="open-reset-work">Reset work (keep VO only)</button>
           <button class="btn btn--ghost btn--sm" type="button" data-action="open-restore">Restore snapshot</button>
           <button class="btn btn--danger btn--sm" type="button" data-action="delete-reel">
             <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-trash"></use></svg>
@@ -586,6 +588,7 @@
       </button>
     </div>
     <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">
+      <label class="checkbox-row"><input type="checkbox" id="resetWorkVoOnly"> Work folder only (delete all work/, keep vo.wav only)</label>
       <label class="checkbox-row"><input type="checkbox" id="resetKeepScript" checked> Keep script.txt</label>
       <label class="checkbox-row"><input type="checkbox" id="resetKeepVo" checked> Keep vo.wav</label>
       <label class="checkbox-row"><input type="checkbox" id="resetKeepThumbPrompt"> Keep cover_prompt.txt</label>
@@ -1728,12 +1731,33 @@
     $("planDialog").showModal();
   }
 
+  function syncResetCheckboxes() {
+    var workOnly = Boolean($("resetWorkVoOnly") && $("resetWorkVoOnly").checked);
+    ["resetKeepScript", "resetKeepVo", "resetKeepThumbPrompt", "resetArchive"].forEach(function (cid) {
+      var el = $(cid);
+      if (el) el.disabled = workOnly;
+    });
+    var titleEl = $("resetTitle");
+    if (titleEl) {
+      titleEl.textContent = workOnly
+        ? "Reset work folder (keep vo.wav only)"
+        : "Reset reel to script + VO";
+    }
+  }
+
   function resetPayload(confirm) {
+    if ($("resetWorkVoOnly") && $("resetWorkVoOnly").checked) {
+      return {
+        mode: "work_vo_only",
+        confirm: Boolean(confirm)
+      };
+    }
     var keep = [];
     if ($("resetKeepScript") && $("resetKeepScript").checked) keep.push("script");
     if ($("resetKeepVo") && $("resetKeepVo").checked) keep.push("vo");
     if ($("resetKeepThumbPrompt") && $("resetKeepThumbPrompt").checked) keep.push("cover_prompt");
     return {
+      mode: "full",
       keep: keep,
       archive: $("resetArchive") ? $("resetArchive").checked : true,
       confirm: Boolean(confirm)
@@ -1741,6 +1765,7 @@
   }
 
   function refreshResetPreview() {
+    syncResetCheckboxes();
     var pre = $("resetPreviewPre");
     if (pre) pre.textContent = "Computing dry-run manifest…";
     fetch("/reels/api/" + encodeURIComponent(reelId) + "/reset", {
@@ -1757,7 +1782,9 @@
       });
   }
 
-  function openResetDialog() {
+  function openResetDialog(workVoOnly) {
+    if ($("resetWorkVoOnly")) $("resetWorkVoOnly").checked = Boolean(workVoOnly);
+    syncResetCheckboxes();
     $("resetDialog").showModal();
     refreshResetPreview();
   }
@@ -2139,7 +2166,8 @@
         if (action === "publish-platform") { event.preventDefault(); publishPlatform(actionEl.getAttribute("data-platform") || "all"); return; }
         if (action === "publish-selected") { event.preventDefault(); publishPlatform("selected"); return; }
         if (action === "copy-caption") { event.preventDefault(); copyCaption(); return; }
-        if (action === "open-reset") { event.preventDefault(); openResetDialog(); return; }
+        if (action === "open-reset") { event.preventDefault(); openResetDialog(false); return; }
+        if (action === "open-reset-work") { event.preventDefault(); openResetDialog(true); return; }
         if (action === "close-reset") { event.preventDefault(); $("resetDialog").close(); return; }
         if (action === "confirm-reset") { event.preventDefault(); confirmReset(); return; }
         if (action === "open-restore") { event.preventDefault(); openRestoreDialog(); return; }
@@ -2160,7 +2188,7 @@
       else closeMenus(menu);
     });
 
-    ["resetKeepScript", "resetKeepVo", "resetKeepThumbPrompt", "resetArchive"].forEach(function (cid) {
+    ["resetWorkVoOnly", "resetKeepScript", "resetKeepVo", "resetKeepThumbPrompt", "resetArchive"].forEach(function (cid) {
       if ($(cid)) $(cid).addEventListener("change", refreshResetPreview);
     });
 

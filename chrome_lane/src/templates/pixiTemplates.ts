@@ -52,95 +52,136 @@ function createSoftRadialTexture(
   return Texture.from(c);
 }
 
+function createSoftBeamTexture(
+  width: number,
+  height: number,
+  hexColor: string
+): Texture {
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext("2d");
+  if (ctx) {
+    const clean = hexColor.replace(/^#/, "").trim();
+    const r = Number.parseInt(clean.slice(0, 2), 16) || 245;
+    const g = Number.parseInt(clean.slice(2, 4), 16) || 158;
+    const b = Number.parseInt(clean.slice(4, 6), 16) || 11;
+    // Horizontally feathered shaft (0 -> 1 -> 0) and vertically faded from top to bottom
+    const hGrad = ctx.createLinearGradient(0, 0, width, 0);
+    hGrad.addColorStop(0.0, `rgba(${r},${g},${b},0)`);
+    hGrad.addColorStop(0.28, `rgba(${r},${g},${b},0.22)`);
+    hGrad.addColorStop(0.5, `rgba(255,244,214,0.42)`);
+    hGrad.addColorStop(0.72, `rgba(${r},${g},${b},0.22)`);
+    hGrad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Multiply by vertical fade so top and bottom edges are 100% smooth
+    ctx.globalCompositeOperation = "destination-in";
+    const vGrad = ctx.createLinearGradient(0, 0, 0, height);
+    vGrad.addColorStop(0.0, "rgba(255,255,255,0)");
+    vGrad.addColorStop(0.14, "rgba(255,255,255,1)");
+    vGrad.addColorStop(0.68, "rgba(255,255,255,0.45)");
+    vGrad.addColorStop(1.0, "rgba(255,255,255,0)");
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+  return Texture.from(c);
+}
+
 /**
- * 1. pixi-god-rays: Volumetric golden god rays + bloom over the upper-center art band,
- * with soft radial feathering so there is no rectangular bounding box and outer margins stay alpha=0.
+ * 1. pixi-god-rays: Clean, premultiplied-safe volumetric golden sunbeams over the upper-center
+ * art band. Uses feathered radial/linear gradient textures (no shader alpha-overflow or box edges)
+ * so ProRes 4444 straight-alpha compositing is spotless and fast.
  */
 export async function createPixiGodRays(opts: OverlayInitOptions): Promise<OverlayController> {
   const app = await createTransparentPixiApp(opts);
   const { width, height, props } = opts;
   const colorHex = strProp(props, "color", "#F59E0B");
-  const color = hexToInt(colorHex, 0xf59e0b);
-  const gain = numProp(props, "gain", 0.42);
-  const angle = numProp(props, "angle", 28);
+  const gain = Math.min(1.0, Math.max(0.15, numProp(props, "gain", 0.42)));
+  const baseAngleRad = ((numProp(props, "angle", 18) - 18) * Math.PI) / 180;
 
   const root = new Container();
-  root.filterArea = app.screen;
 
-  // Soft feathered radial glow (no hard circle edge)
+  // Soft warm atmospheric glow centered in upper art band
   const glowTex = createSoftRadialTexture(
     width,
     height,
     width * 0.5,
-    height * 0.28,
-    Math.min(width, height) * 0.52,
+    height * 0.26,
+    Math.min(width, height) * 0.48,
     colorHex,
-    0.34
+    0.26 * (gain / 0.42)
   );
   const glowSprite = new Sprite(glowTex);
+  root.addChild(glowSprite);
 
-  // Soft volumetric light shafts fanning downward from upper-center
-  const rays = new Graphics();
-  for (let i = 0; i < 9; i++) {
-    const spread = (i - 4) * (width * 0.085);
-    const halfW = 28 + (i % 3) * 14;
-    rays.moveTo(width * 0.5 + spread * 0.18, height * 0.10);
-    rays.lineTo(width * 0.5 + spread - halfW, height * 0.78);
-    rays.lineTo(width * 0.5 + spread + halfW, height * 0.78);
-    rays.closePath();
-    rays.fill({ color, alpha: 0.11 });
+  // 7 softly feathered volumetric light beams fanning gently from upper-center
+  const beamTex = createSoftBeamTexture(180, Math.round(height * 0.64), colorHex);
+  const beams: Array<{ sprite: Sprite; baseRot: number; phase: number; baseAlpha: number }> = [];
+  const beamCount = 7;
+  for (let i = 0; i < beamCount; i++) {
+    const t = (i / (beamCount - 1)) * 2 - 1; // -1 .. +1
+    const sp = new Sprite(beamTex);
+    sp.anchor.set(0.5, 0.0);
+    sp.position.set(width * 0.5 + t * width * 0.10, height * 0.08);
+    sp.scale.set(0.75 + (1 - Math.abs(t)) * 0.65, 0.85 + (i % 2) * 0.16);
+    const rot = baseAngleRad + t * 0.34;
+    sp.rotation = rot;
+    const baseAlpha = (0.34 - Math.abs(t) * 0.14) * (gain / 0.42);
+    sp.alpha = baseAlpha;
+    root.addChild(sp);
+    beams.push({ sprite: sp, baseRot: rot, phase: i * 1.17, baseAlpha });
   }
 
-  // Soft feathered alpha mask so GodrayFilter output fades smoothly to transparent at all edges
-  const maskTex = createSoftRadialTexture(
-    width,
-    height,
-    width * 0.5,
-    height * 0.36,
-    Math.min(width, height) * 0.58,
-    "#FFFFFF",
-    1.0
-  );
-  const maskSprite = new Sprite(maskTex);
+  // Subtle floating warm dust motes inside the sunbeams
+  const rng = mulberry32(4848);
+  const moteTex = createSoftRadialTexture(32, 32, 16, 16, 14, "#FFF6D6", 0.75);
+  const motes: Array<{ sprite: Sprite; x0: number; y0: number; vx: number; vy: number; phase: number }> = [];
+  for (let i = 0; i < 24; i++) {
+    const sp = new Sprite(moteTex);
+    sp.anchor.set(0.5);
+    const sc = 0.25 + rng() * 0.45;
+    sp.scale.set(sc);
+    const x0 = width * (0.22 + rng() * 0.56);
+    const y0 = height * (0.16 + rng() * 0.52);
+    sp.position.set(x0, y0);
+    root.addChild(sp);
+    motes.push({
+      sprite: sp,
+      x0,
+      y0,
+      vx: (rng() - 0.5) * 14,
+      vy: -8 - rng() * 14,
+      phase: rng() * Math.PI * 2,
+    });
+  }
 
-  const filtered = new Container();
-  filtered.filterArea = app.screen;
-  filtered.addChild(glowSprite);
-  filtered.addChild(rays);
-
-  const godray = new GodrayFilter({
-    angle,
-    gain,
-    lacunarity: 2.4,
-    parallel: false,
-    center: { x: width * 0.5, y: height * 0.12 },
-    time: 0,
-  });
-  const bloom = new AdvancedBloomFilter({
-    threshold: 0.25,
-    bloomScale: 0.7,
-    brightness: 1.08,
-    blur: 8,
-  });
-  filtered.filters = [godray, bloom];
-  filtered.mask = maskSprite;
-
-  root.addChild(filtered);
-  root.addChild(maskSprite);
   app.stage.addChild(root);
 
   return {
     seekFrame(_frame, timeSec, durationSec) {
       const p = Math.min(1, timeSec / Math.max(0.1, durationSec));
       const env = Math.sin(Math.min(1, p / 0.15) * (Math.PI / 2)) * Math.sin(Math.min(1, (1 - p) / 0.15) * (Math.PI / 2));
-      godray.time = timeSec * 0.75;
       root.alpha = Math.max(0.05, env);
-      rays.rotation = Math.sin(timeSec * 0.6) * 0.015;
+      glowSprite.alpha = 0.88 + 0.12 * Math.sin(timeSec * 1.4);
+      for (const b of beams) {
+        b.sprite.rotation = b.baseRot + Math.sin(timeSec * 0.75 + b.phase) * 0.025;
+        b.sprite.alpha = b.baseAlpha * (0.72 + 0.28 * Math.sin(timeSec * 1.3 + b.phase));
+      }
+      for (const m of motes) {
+        m.sprite.position.set(
+          m.x0 + m.vx * timeSec + Math.sin(timeSec * 1.5 + m.phase) * 8,
+          m.y0 + m.vy * timeSec
+        );
+        m.sprite.alpha = 0.28 + 0.35 * (0.5 + 0.5 * Math.sin(timeSec * 2.2 + m.phase));
+      }
       app.render();
     },
     destroy() {
       glowTex.destroy(true);
-      maskTex.destroy(true);
+      beamTex.destroy(true);
+      moteTex.destroy(true);
       app.destroy(true);
     },
   };
