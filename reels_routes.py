@@ -2896,7 +2896,7 @@ async def api_upload_reel_asset(
         # so work/asr.json exists by default without altering edit_plan.json silently.
         try:
             async def _auto_asr_runner(job: Dict[str, Any]) -> Optional[str]:
-                job_queue.queue.update(job["id"], progress=20, stage="transcribing", message="Running background CUDA Whisper ASR…")
+                job_queue.queue.update_progress(job["id"], 20, "Running background CUDA Whisper ASR…", stage="transcribing")
                 async with job_queue.acquire_gpu_vram_lock():
                     res = await asyncio.to_thread(
                         _transcribe_reel_audio_sync,
@@ -2907,13 +2907,14 @@ async def api_upload_reel_asset(
                     )
                 return f"ASR cached: {len(res.get('segments') or [])} segments (apply_captions=false)"
 
-            asr_job = job_queue.queue.enqueue(
+            enq_asr = job_queue.queue.enqueue(
                 lane="gpu",
                 job_type=f"asr:{slug}",
                 reel_id=slug,
                 title=f"{slug} auto-ASR",
                 runner=_auto_asr_runner,
             )
+            asr_job = enq_asr.get("job") if isinstance(enq_asr, dict) else None
         except Exception:
             asr_job = None
     meta = _load_meta(slug)
@@ -5398,7 +5399,7 @@ async def _enqueue_overlay_render(
 
     async def _runner(job: Dict[str, Any]) -> Optional[str]:
         job_id = job["id"]
-        job_queue.queue.update(job_id, progress=5, stage="starting", message=f"Starting overlay {template or safe_scene}…")
+        job_queue.queue.update_progress(job_id, 5, f"Starting overlay {template or safe_scene}…", stage="starting")
         res = await _render_overlay_impl(
             slug=slug,
             scene_id=safe_scene,
@@ -5410,28 +5411,30 @@ async def _enqueue_overlay_render(
             comp=comp,
             fps=fps,
             engine=engine,
-            on_progress=lambda pct, st, msg: job_queue.queue.update(job_id, progress=pct, stage=st, message=msg),
+            on_progress=lambda pct, st, msg: job_queue.queue.update_progress(job_id, pct, msg, stage=st),
         )
         result_holder["result"] = res
         return f"Overlay ready: {res['asset']} ({res['pix_fmt']}, alpha_verified={res['alpha_verified']})"
 
-    job = job_queue.queue.enqueue(
+    enq = job_queue.queue.enqueue(
         lane="render",
         job_type=f"overlay:{safe_scene}",
         reel_id=slug,
         title=f"{slug} overlay ({template or safe_scene})",
         runner=_runner,
     )
+    qjob = enq["job"]
     if should_wait:
-        final_job = await job_queue.queue.wait_for(job["id"], timeout=300.0)
-        if final_job.get("status") != "done":
-            raise RuntimeError(final_job.get("message") or f"Overlay render failed ({final_job.get('status')})")
-        return {"job_id": job["id"], "job": final_job, **result_holder.get("result", {})}
+        final_job = await job_queue.queue.wait_for(qjob["id"], timeout=300.0)
+        if not final_job or final_job.get("status") != "done":
+            raise RuntimeError((final_job or {}).get("message") or f"Overlay render failed ({(final_job or {}).get('status')})")
+        return {"job_id": qjob["id"], "job": final_job, **result_holder.get("result", {})}
 
     return {
         "status": "queued",
-        "job_id": job["id"],
-        "job": job,
+        "deduplicated": bool(enq.get("deduplicated")),
+        "job_id": qjob["id"],
+        "job": qjob,
         "reel_id": slug,
         "scene_id": safe_scene,
         "template": template or "",

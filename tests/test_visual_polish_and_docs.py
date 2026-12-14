@@ -187,6 +187,53 @@ class VisualPolishAndDocsParityTests(unittest.TestCase):
         self.assertIn("CAPTION_READING_SPEED_FAST", warn_codes)
         self.assertIn("CAPTION_LEAD_IN_EARLY", warn_codes)
 
+    def test_enqueue_chrome_overlay_returns_job_id_and_updates_progress(self):
+        import asyncio
+        import job_queue
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                reel_dir = os.path.join(tmpdir, "reel_ov")
+                os.makedirs(reel_dir, exist_ok=True)
+                q = job_queue.DualLaneQueue(persist_path=os.path.join(tmpdir, "q.json"))
+
+                async def fake_render_impl(**kwargs):
+                    cb = kwargs.get("on_progress")
+                    if cb:
+                        cb(50, "rendering", "frame 15/30")
+                    return {
+                        "status": "ok",
+                        "reel_id": "reel_ov",
+                        "scene_id": "scene_01",
+                        "asset": "overlays/scene_01.mov",
+                        "pix_fmt": "yuva444p12le",
+                        "alpha_verified": True,
+                    }
+
+                with (
+                    mock.patch.object(reels_routes, "_reel_dir", return_value=reel_dir),
+                    mock.patch.object(reels_routes, "_render_overlay_impl", side_effect=fake_render_impl),
+                    mock.patch.object(job_queue, "queue", q),
+                ):
+                    resp = await reels_routes._dispatch_mcp_tool(
+                        "render_overlay",
+                        {
+                            "reel_id": "reel_ov",
+                            "scene_id": "scene_01",
+                            "duration_sec": 3.0,
+                            "template": "pixi-god-rays",
+                        },
+                    )
+                    self.assertEqual(resp["status"], "queued")
+                    self.assertTrue(resp["job_id"])
+                    self.assertEqual(resp["asset"], "overlays/scene_01.mov")
+                    done = await q.wait_for(resp["job_id"], timeout=10.0)
+                    self.assertIsNotNone(done)
+                    self.assertEqual(done["status"], "done")
+                    self.assertIn("alpha_verified=True", done["message"])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
