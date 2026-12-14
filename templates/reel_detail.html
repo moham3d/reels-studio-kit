@@ -1162,6 +1162,7 @@
       publishResults(d.publish_job && d.publish_job.results ? d.publish_job : null);
       await loadPlan();
       await loadReview();
+      await loadBrolls();
       ensurePollingForJobs(d);
     } catch (e) {
       if (e.status === 401) {
@@ -1245,6 +1246,7 @@
         setVal("f_tt", d.tiktok_url);
       }
       await loadPlan();
+      await loadBrolls();
     } catch (e) {
       if (e.status !== 401) App.toast("Could not refresh the reel", "error");
     }
@@ -2232,8 +2234,10 @@
     var badgeEl = $("brollsCountBadge");
     if (!listEl) return;
     try {
-      var res = await App.api("/reels/api/" + encodeURIComponent(reelId) + "/brolls");
-      var items = (res && res.brolls) || [];
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/brolls");
+      var data = await res.json();
+      if (!res.ok) throw new Error((data && data.error) || "Could not load b-rolls.");
+      var items = (data && data.brolls) || [];
       if (badgeEl) badgeEl.textContent = String(items.length);
       if (!items.length) {
         listEl.innerHTML = '<div class="panel-sub" style="grid-column:1/-1;margin:0">No b-rolls in work/brolls/ yet.</div>';
@@ -2243,9 +2247,10 @@
         var dims = (b.width && b.height) ? (b.width + "×" + b.height) : "";
         var dur = b.duration ? (" · " + b.duration + "s") : "";
         var kb = b.size_bytes ? (" · " + (b.size_bytes > 1048576 ? (b.size_bytes / 1048576).toFixed(1) + " MB" : Math.round(b.size_bytes / 1024) + " KB")) : "";
+        var mediaSrc = App.mediaUrl(b.url);
         var thumb = b.media_type === "video"
-          ? '<video src="' + App.esc(b.url) + '" muted preload="metadata" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#000"></video>'
-          : '<img src="' + App.esc(b.url) + '" alt="' + App.esc(b.filename) + '" loading="lazy" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#111">';
+          ? '<video src="' + App.esc(mediaSrc) + '" muted preload="metadata" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#000"></video>'
+          : '<img src="' + App.esc(mediaSrc) + '" alt="' + App.esc(b.filename) + '" loading="lazy" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#111">';
         return '<div style="border:1px solid var(--border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2,rgba(255,255,255,0.03))">'
           + thumb
           + '<div style="font-size:12px;font-weight:600;word-break:break-all">' + App.esc(b.filename) + '</div>'
@@ -2256,6 +2261,7 @@
           + '</div></div>';
       }).join("");
     } catch (err) {
+      if (err && err.status === 401) return;
       listEl.innerHTML = '<div class="panel-sub" style="grid-column:1/-1;margin:0">Could not load b-rolls.</div>';
     }
   }
@@ -2263,7 +2269,7 @@
   async function uploadBrolls(button) {
     var input = $("up_brolls");
     if (!input || !input.files || !input.files.length) {
-      App.toast("Choose one or more image/video files first", "warn");
+      App.toast("Choose one or more image/video files first", "error");
       return;
     }
     if (button) button.disabled = true;
@@ -2273,14 +2279,22 @@
         var fd = new FormData();
         fd.append("kind", "broll");
         fd.append("file", input.files[i]);
-        await App.api("/reels/api/" + encodeURIComponent(reelId) + "/upload", { method: "POST", body: fd });
+        var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/upload", { method: "POST", body: fd });
+        var data = {};
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok) {
+          throw new Error((data && data.error) || ("Upload failed (" + res.status + ")"));
+        }
         okCount++;
       }
       input.value = "";
       App.toast("Uploaded " + okCount + " b-roll(s) to work/brolls/", "ok");
       await loadBrolls();
     } catch (err) {
-      App.toast((err && err.message) || "B-roll upload failed", "err");
+      if (okCount > 0) await loadBrolls();
+      if (!err || err.status !== 401) {
+        App.toast((err && err.message) || "B-roll upload failed", "error");
+      }
     } finally {
       if (button) button.disabled = false;
     }
@@ -2288,14 +2302,22 @@
 
   async function deleteBroll(filename, button) {
     if (!filename) return;
-    if (!confirm("Delete b-roll '" + filename + "' from work/brolls/?")) return;
+    var ok = await App.confirm("Delete b-roll '" + filename + "' from work/brolls/?", "Delete");
+    if (!ok) return;
     if (button) button.disabled = true;
     try {
-      await App.api("/reels/api/" + encodeURIComponent(reelId) + "/brolls/" + encodeURIComponent(filename), { method: "DELETE" });
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/brolls/" + encodeURIComponent(filename), { method: "DELETE" });
+      var data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) {
+        throw new Error((data && data.error) || "Delete failed");
+      }
       App.toast("Deleted " + filename, "ok");
       await loadBrolls();
     } catch (err) {
-      App.toast((err && err.message) || "Delete failed", "err");
+      if (!err || err.status !== 401) {
+        App.toast((err && err.message) || "Delete failed", "error");
+      }
     } finally {
       if (button) button.disabled = false;
     }
@@ -2303,7 +2325,6 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     init();
-    loadBrolls();
   });
 })();
 </script>
