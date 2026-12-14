@@ -88,6 +88,23 @@ export function resolveAnchorPoint(
   };
 }
 
+export interface SnippetBoxOverride {
+  boxScale?: number;
+  boxWidth?: number;
+  boxHeight?: number;
+  boxPadding?: number;
+}
+
+let activeSnippetBoxOverride: SnippetBoxOverride | null = null;
+
+export function setActiveSnippetBoxOverride(ov: SnippetBoxOverride | null): void {
+  activeSnippetBoxOverride = ov;
+}
+
+export function clearActiveSnippetBoxOverride(): void {
+  activeSnippetBoxOverride = null;
+}
+
 export function resolvePlacementBox(
   brand: BrandKit,
   height: number,
@@ -97,19 +114,40 @@ export function resolvePlacementBox(
     return { x: 0, y: 0, w: brand.width, h: brand.height };
   }
   const bands = getScaledBands(brand.width, brand.height);
-  const w = Math.min(bands.maxLineWidth, brand.width - brand.safeZone.side * 2);
-  const x = Math.round((brand.width - w) / 2);
+  let w = Math.min(bands.maxLineWidth, brand.width - brand.safeZone.side * 2);
   const artHeight = Math.max(220, bands.art.yMax - bands.art.yMin);
-  const clampedH = Math.max(220, Math.min(artHeight, height));
+  let h = Math.max(220, Math.min(artHeight, height));
+
+  const ov = activeSnippetBoxOverride;
+  if (ov) {
+    if (ov.boxWidth && Number.isFinite(ov.boxWidth) && ov.boxWidth > 0) {
+      w = ov.boxWidth <= 1 ? Math.round(brand.width * ov.boxWidth) : Math.round(ov.boxWidth);
+    }
+    if (ov.boxHeight && Number.isFinite(ov.boxHeight) && ov.boxHeight > 0) {
+      h = ov.boxHeight <= 1 ? Math.round(brand.height * ov.boxHeight) : Math.round(ov.boxHeight);
+    }
+    if (ov.boxScale && Number.isFinite(ov.boxScale) && ov.boxScale > 0) {
+      w = Math.round(w * ov.boxScale);
+      h = Math.round(h * ov.boxScale);
+    }
+    if (ov.boxPadding && Number.isFinite(ov.boxPadding) && ov.boxPadding > 0) {
+      w = Math.max(160, w - Math.round(ov.boxPadding * 2));
+      h = Math.max(120, h - Math.round(ov.boxPadding * 2));
+    }
+    w = Math.max(160, Math.min(brand.width, w));
+    h = Math.max(120, Math.min(brand.height, h));
+  }
+
+  const x = Math.round((brand.width - w) / 2);
   let y: number;
   if (placement === "top") {
     y = bands.art.yMin;
   } else if (placement === "bottom") {
-    y = Math.max(bands.art.yMin, bands.art.yMax - clampedH);
+    y = Math.max(bands.art.yMin, bands.art.yMax - h);
   } else {
-    y = Math.max(bands.art.yMin, Math.round(bands.art.yMin + (artHeight - clampedH) / 2));
+    y = Math.max(0, Math.round(bands.art.yMin + (artHeight - h) / 2));
   }
-  return { x, y, w, h: clampedH };
+  return { x, y, w, h };
 }
 
 export const PALETTES: Record<string, SnippetPalette> = {

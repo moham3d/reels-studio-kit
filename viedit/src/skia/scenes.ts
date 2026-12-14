@@ -5,6 +5,7 @@ import type { MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
 import {
   clamp01,
+  clearActiveSnippetFontOverride,
   drawGlassCard,
   drawKicker,
   drawRoundedRect,
@@ -13,6 +14,7 @@ import {
   easeOutExpo,
   isRtlText,
   resolveSkiaFontFamily,
+  setActiveSnippetFontOverride,
 } from "./layout.js";
 import {
   isSnippetSupported,
@@ -20,7 +22,11 @@ import {
   resolveSnippetRenderer,
   type SnippetDrawContext,
 } from "./snippets.js";
-import type { SkiaPlacement } from "./drawEngine.js";
+import {
+  clearActiveSnippetBoxOverride,
+  setActiveSnippetBoxOverride,
+  type SkiaPlacement,
+} from "./drawEngine.js";
 
 interface CustomSnippetEntry {
   id: string;
@@ -144,6 +150,10 @@ export function inferSkiaLayersFromPlan(
 
   (plan.motionOverlays ?? []).forEach((m, i) => {
     const kind = motionKind(m.template);
+    const mProps = motionProps(m, kind);
+    for (const k of ["fontScale", "fontSize", "titleFontSize", "bodyFontSize", "boxScale", "boxWidth", "boxHeight", "boxPadding"] as const) {
+      if (m[k] !== undefined && mProps[k] === undefined) mProps[k] = m[k];
+    }
     layers.push({
       id: `motion_${i}_${m.template}`,
       source: "motion",
@@ -151,7 +161,7 @@ export function inferSkiaLayersFromPlan(
       startSec: m.startSec,
       endSec: m.endSec,
       layer: m.layer,
-      props: motionProps(m, kind),
+      props: mProps,
       fontFamily: resolveSkiaFontFamily(m.font ?? undefined),
       paletteName: m.theme === "dark" ? "dark" : "editorial",
       placement: m.placement,
@@ -173,6 +183,9 @@ export function inferSkiaLayersFromPlan(
     if (s.stageTitle) mergedProps.title = mergedProps.title ?? s.stageTitle;
     if (s.stageSubtitle) mergedProps.subtitle = mergedProps.subtitle ?? s.stageSubtitle;
     if (s.stageKicker) mergedProps.kicker = mergedProps.kicker ?? s.stageKicker;
+    for (const k of ["fontScale", "fontSize", "titleFontSize", "bodyFontSize", "boxScale", "boxWidth", "boxHeight", "boxPadding"] as const) {
+      if (s[k] !== undefined && mergedProps[k] === undefined) mergedProps[k] = s[k];
+    }
 
     const isTransparent = Boolean(
       s.transparent ||
@@ -276,6 +289,23 @@ export function drawSkiaLayers(
     if (env <= 0) continue;
 
     const renderer = resolveSnippetRenderer(layer.kind);
+    const p = layer.props || {};
+    const numProp = (k: string): number | undefined => {
+      const v = p[k];
+      return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+    };
+    setActiveSnippetFontOverride({
+      fontScale: numProp("fontScale"),
+      fontSize: numProp("fontSize"),
+      titleFontSize: numProp("titleFontSize"),
+      bodyFontSize: numProp("bodyFontSize"),
+    });
+    setActiveSnippetBoxOverride({
+      boxScale: numProp("boxScale"),
+      boxWidth: numProp("boxWidth"),
+      boxHeight: numProp("boxHeight"),
+      boxPadding: numProp("boxPadding") ?? numProp("padding"),
+    });
     ctx.save();
     ctx.globalAlpha = clamp01(env);
     if (layer.transparent) {
@@ -284,20 +314,25 @@ export function drawSkiaLayers(
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 2;
     }
-    renderer({
-      ctx,
-      props: layer.props,
-      localT,
-      durationSec,
-      brand,
-      fontFamily: layer.fontFamily,
-      palette: paletteFor(layer, brand),
-      placement: layer.placement,
-      transparent: layer.transparent,
-      anchor: layer.anchor,
-      mediaImages,
-    });
-    ctx.restore();
+    try {
+      renderer({
+        ctx,
+        props: layer.props,
+        localT,
+        durationSec,
+        brand,
+        fontFamily: layer.fontFamily,
+        palette: paletteFor(layer, brand),
+        placement: layer.placement,
+        transparent: layer.transparent,
+        anchor: layer.anchor,
+        mediaImages,
+      });
+    } finally {
+      clearActiveSnippetFontOverride();
+      clearActiveSnippetBoxOverride();
+      ctx.restore();
+    }
     drawn.push(layer.id);
   }
   return drawn;

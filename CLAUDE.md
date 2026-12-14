@@ -171,3 +171,13 @@ Rules:
 ### Reporting
 - Report only observed file paths, symbol names, command outputs, and exact measured numbers.
 - If a test or check fails or cannot run, report the exact error and stop — never relax assertions to force a pass.
+
+
+---
+
+## Custom B-Roll Uploads, `snippet-only` Profile & Snippet Sizing
+- **Upload B-rolls (images & videos)** directly to `work/brolls/`:
+  - REST: `POST /reels/api/{reel_id}/upload` (`kind=broll`, optional `name`), `GET /reels/api/{reel_id}/brolls`, `DELETE /reels/api/{reel_id}/brolls/{filename}`.
+  - MCP: `upload_reel_broll` (`data_base64`, or `file_path` / `url` with `api_key`), `list_reel_brolls`, `delete_reel_broll`.
+- **Profile `snippet-only`**: allowed alongside `flow-images` and `flow-videos`. Renders from `snippets[]`/`motionOverlays[]` + optional `bg` without requiring `brolls[]`.
+- **Universal Snippet Sizing** (top-level or `props{}` on any Skia snippet/motionOverlay): `fontScale`, `fontSize`, `titleFontSize`, `bodyFontSize`, `boxScale`, `boxWidth` (px or `0..1`), `boxHeight` (px or `0..1`), `boxPadding`. Non-blocking `SNIPPET_SIZING_WARN` in validator if sizes risk safe-zone overlap.

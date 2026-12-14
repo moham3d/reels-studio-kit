@@ -196,7 +196,7 @@ def _normalize_background_source(val: Any) -> str:
     return "flow" if str(val or "").strip().lower() == "flow" else "default"
 
 
-VALID_PROFILE_TEMPLATE_IDS = ("flow-images", "flow-videos")
+VALID_PROFILE_TEMPLATE_IDS = ("flow-images", "flow-videos", "snippet-only")
 
 
 def _normalize_template_id(val: Any) -> str:
@@ -1122,6 +1122,35 @@ TEMPLATES_CATALOG = [
         ),
         "preview_url": "/reels/templates-assets/cinematic-flow.png",
     },
+    {
+        "id": "snippet-only",
+        "name": "Snippet-Only (Canvas / Parchment + Skia/Chrome Snippets + Pop Captions)",
+        "desc": "Profile 3: Render directly from Skia/Chrome snippets, motion overlays, and an optional background plate/color (reel_bg or backgroundColor) without requiring Flow b-rolls in work/brolls/. Optional custom b-rolls uploaded via kind=broll or upload_reel_broll are still supported.",
+        "tools": "Skia Snippets + Chrome Overlays + Optional Uploaded B-rolls/Background + Pop Captions (lalezar)",
+        "visual_source": "snippets_and_optional_brolls",
+        "ken_burns": False,
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
+        "skia_transparent_required": False,
+        "overlays": [
+            "snippets[] (opaque cards or transparent overlays with optional fontScale/fontSize/boxScale/boxWidth/boxHeight)",
+            "brolls[] (optional — not required for render)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
+        ],
+        "caption_style": "lalezar_pop",
+        "cover_family": "editorial-paper",
+        "font_spec": "STRICT: lalezar ONLY for captions; snippets support fontScale / fontSize / titleFontSize / bodyFontSize",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
+        "motion_spec": "Skia vector motion graphics, charts, callouts, and optional custom b-rolls",
+        "best_for": "Explainers, Infographics, Parchment Editorial Cards, No-Flow Reels",
+        "agent_recipe": (
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing -> "
+            "2) Optionally upload a background (kind=bg) or custom b-rolls (kind=broll / MCP upload_reel_broll) -> "
+            "3) Author edit_plan.json with snippets[] (customize fontScale/fontSize/boxScale/boxWidth/boxHeight as needed) + Pop Captions -> "
+            "4) validate_reel_plan -> review -> render."
+        ),
+        "preview_url": "/reels/templates-assets/editorial-paper.png",
+    },
 ]
 
 STUDIO_VERSION = "4.0"
@@ -1140,7 +1169,27 @@ SERVER_CAPABILITIES = {
         "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
     },
     "smart_template": "flow-images",
-    "brand_themes": ["flow-images", "flow-videos"],
+    "brand_themes": ["flow-images", "flow-videos", "snippet-only"],
+    "broll_upload": {
+        "rest_upload": "POST /reels/api/{reel_id}/upload with kind=broll (and optional form field name)",
+        "rest_list": "GET /reels/api/{reel_id}/brolls",
+        "rest_delete": "DELETE /reels/api/{reel_id}/brolls/{filename}",
+        "mcp_tools": ["upload_reel_broll", "list_reel_brolls", "delete_reel_broll"],
+        "mcp_sources": ["data_base64 (image or video)", "file_path (requires api_key)", "url (requires api_key)"],
+    },
+    "snippet_sizing": {
+        "supported_props": [
+            "fontScale (number, e.g. 0.5..2.5)",
+            "fontSize (number px)",
+            "titleFontSize (number px)",
+            "bodyFontSize (number px)",
+            "boxScale (number, e.g. 0.5..2.0)",
+            "boxWidth (number px or 0..1 ratio)",
+            "boxHeight (number px or 0..1 ratio)",
+            "boxPadding (number px)",
+        ],
+        "scope": "Accepted on top-level snippet/motionOverlay or inside props{} for all Skia and Chrome templates; validator emits non-blocking warnings if sizes risk safe-zone overlap.",
+    },
     "effectcraft_overlay": {
         "endpoint": "POST /reels/api/{reel_id}/overlays/render",
         "mcp_tool": "render_overlay",
@@ -1692,7 +1741,7 @@ _REASON_CODE_HINTS: Dict[str, str] = {
     "INVALID_CAPTION_FONT": "Only the bundled lalezar face is allowed for captions.",
     "INVALID_CAPTION_PRESET": "Use preset 'word-pill' (or 'none' to disable captions).",
     "UNKNOWN_CAPTION_STYLE": "Use caption_style lalezar_pop or none.",
-    "INVALID_TEMPLATE_PROFILE": "template_id must be flow-images or flow-videos.",
+    "INVALID_TEMPLATE_PROFILE": "template_id must be flow-images, flow-videos, or snippet-only.",
     "UNKNOWN_SNIPPET_ID": "Snippet id is not in the engine registry: search the catalog first and copy the id exactly.",
     "WIDE_SNIPPET_IN_VERTICAL": "This snippet is 16:9-native and cannot render in a 9:16 reel: pick a 1080x1920-native or responsive snippet.",
     "NON_TRANSPARENT_SNIPPET": "Overlay snippets must have a transparent background.",
@@ -2571,9 +2620,10 @@ async def _ensure_flow_bg_for_auto_plan(
 @router.post("/reels/api/{reel_id}/upload")
 async def api_upload_reel_asset(
     reel_id: str,
-    kind: str = Form(...),  # vo | script | thumb_prompt | thumb | post | video
+    kind: str = Form(...),  # vo | script | thumb_prompt | thumb | post | cover | bg | video | broll
     file: UploadFile = File(...),
     force: bool = Form(False),
+    name: Optional[str] = Form(None),
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
@@ -2589,7 +2639,35 @@ async def api_upload_reel_asset(
         os.makedirs(rdir, exist_ok=True)
 
     ext = os.path.splitext(file.filename or "")[1].lower()
-    if kind == "vo":
+    if kind == "broll":
+        if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS:
+            return Response(
+                content=json.dumps({"error": f"Invalid b-roll file type '{ext}'. Allowed images: {sorted(IMAGE_EXTS)}, videos: {sorted(VIDEO_EXTS)}"}),
+                status_code=400,
+                media_type="application/json",
+            )
+        raw_stem = (name or "").strip() or os.path.splitext(os.path.basename(file.filename or ""))[0]
+        safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_")
+        if not safe_stem or safe_stem.lower() in ("vo", "vo_bgm"):
+            safe_stem = f"broll_{int(time.time())}"
+        proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+        brolls_dir = _ensure_brolls_symlink(proj_dir)
+        dest_name = f"{safe_stem}{ext}"
+        dest = os.path.join(brolls_dir, dest_name)
+        await _save_upload_file(file, dest)
+        media_info = await asyncio.to_thread(_probe_broll_meta, dest)
+        return {
+            "status": "ok",
+            "kind": "broll",
+            "filename": dest_name,
+            "asset": f"brolls/{dest_name}",
+            "path": f"viedit/work/brolls/{dest_name}",
+            "url": f"/reels/files/{slug}/work/brolls/{dest_name}",
+            "media_type": "video" if ext in VIDEO_EXTS else "image",
+            "size_bytes": os.path.getsize(dest),
+            **media_info,
+        }
+    elif kind == "vo":
         ext = ext if ext in VOICE_EXTS else ".wav"
         _remove_existing_prefix(rdir, "vo", VOICE_EXTS)
         dest = os.path.join(rdir, f"vo{ext}")
@@ -2624,6 +2702,101 @@ async def api_upload_reel_asset(
         meta["status"] = "rendered"
     saved = _save_meta(slug, meta)
     return {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
+
+
+def _probe_broll_meta(path: str) -> Dict[str, Any]:
+    ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+    out: Dict[str, Any] = {"width": None, "height": None, "duration": None, "codec": None}
+    try:
+        pr = subprocess.run(
+            [ffprobe_bin, "-v", "quiet", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height,codec_name:format=duration", "-of", "json", path],
+            capture_output=True, text=True, timeout=15,
+        )
+        if pr.returncode == 0:
+            data = json.loads(pr.stdout or "{}")
+            streams = data.get("streams") or []
+            if streams:
+                st = streams[0]
+                out["width"] = st.get("width")
+                out["height"] = st.get("height")
+                out["codec"] = st.get("codec_name")
+            fmt = data.get("format") or {}
+            if fmt.get("duration") not in (None, "", "N/A"):
+                try:
+                    out["duration"] = round(float(fmt["duration"]), 2)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return out
+
+
+def _list_reel_brolls(slug: str) -> List[Dict[str, Any]]:
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = os.path.join(proj_dir, "work", "brolls")
+    if not os.path.isdir(brolls_dir):
+        return []
+    items: List[Dict[str, Any]] = []
+    allowed_exts = set(IMAGE_EXTS) | set(VIDEO_EXTS)
+    for fname in sorted(os.listdir(brolls_dir)):
+        if fname.startswith("."):
+            continue
+        ext = os.path.splitext(fname)[1].lower()
+        if ext not in allowed_exts:
+            continue
+        fpath = os.path.join(brolls_dir, fname)
+        if not os.path.isfile(fpath):
+            continue
+        st = os.stat(fpath)
+        meta_b = _probe_broll_meta(fpath)
+        items.append({
+            "filename": fname,
+            "asset": f"brolls/{fname}",
+            "path": f"viedit/work/brolls/{fname}",
+            "url": f"/reels/files/{slug}/work/brolls/{fname}?v={int(st.st_mtime_ns // 1_000_000)}",
+            "media_type": "video" if ext in VIDEO_EXTS else "image",
+            "size_bytes": st.st_size,
+            **meta_b,
+        })
+    return items
+
+
+def _delete_reel_broll(slug: str, filename: str) -> Dict[str, Any]:
+    clean_name = os.path.basename(str(filename or "").strip())
+    if not clean_name or clean_name != str(filename or "").strip() or clean_name.startswith("."):
+        raise ValueError("Invalid b-roll filename")
+    if clean_name.lower() in ("vo.wav", "vo_bgm.wav"):
+        raise ValueError("Cannot delete protected voiceover audio file")
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = os.path.join(proj_dir, "work", "brolls")
+    target = os.path.join(brolls_dir, clean_name)
+    if not os.path.isfile(target):
+        raise FileNotFoundError(f"B-roll not found: {clean_name}")
+    os.remove(target)
+    return {"status": "ok", "deleted": clean_name, "asset": f"brolls/{clean_name}"}
+
+
+@router.get("/reels/api/{reel_id}/brolls")
+async def api_list_reel_brolls(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    items = await asyncio.to_thread(_list_reel_brolls, slug)
+    return {"status": "ok", "reel_id": slug, "count": len(items), "brolls": items}
+
+
+@router.delete("/reels/api/{reel_id}/brolls/{filename}")
+async def api_delete_reel_broll(reel_id: str, filename: str):
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    try:
+        return await asyncio.to_thread(_delete_reel_broll, slug, filename)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
 
 
 def _probe_image_meta(path: str) -> Dict[str, Any]:
@@ -5732,7 +5905,7 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {
                 "snippet_ids": {"type": "array", "items": {"type": "string"}, "description": "List of snippet IDs from search_snippets"},
-                "theme": {"type": "string", "enum": ["flow-images", "flow-videos"], "description": "Strict visual profile (default flow-images)"},
+                "theme": {"type": "string", "enum": ["flow-images", "flow-videos", "snippet-only"], "description": "Visual profile (default flow-images)"},
                 "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
             },
             "required": ["snippet_ids"],
@@ -6102,6 +6275,52 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "upload_reel_broll",
+        "description": (
+            "Upload a custom b-roll image (jpg/png/webp) or video (mp4/mov/webm/mkv) directly into work/brolls/ so it can be referenced as brolls/<filename> in edit_plan.json. "
+            "Supports 3 sources (provide exactly one): (1) data_base64 (raw base64 or data URI), "
+            "(2) file_path (local path on server — REQUIRES api_key), or "
+            "(3) url (http/https URL — REQUIRES api_key). "
+            "REST equivalent: POST /reels/api/{reel_id}/upload with kind=broll."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "name": {"type": "string", "description": "Optional filename stem (e.g. 'scene_01' or 'parchment_bg')"},
+                "ext": {"type": "string", "description": "Optional file extension hint (e.g. '.png', '.jpg', '.mp4') when using data_base64"},
+                "data_base64": {"type": "string", "description": "Base64-encoded image or video bytes, or data:<mime>;base64,... URI"},
+                "file_path": {"type": "string", "description": "Absolute local file path on server (requires api_key)"},
+                "url": {"type": "string", "description": "Public HTTP/HTTPS URL to download (requires api_key)"},
+                "api_key": {"type": "string", "description": "Server REELS_API_KEY (required when using file_path or url)"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "list_reel_brolls",
+        "description": "List all uploaded/generated b-roll images and videos in work/brolls/ for a reel, with dimensions, duration, size, and asset paths.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "delete_reel_broll",
+        "description": "Delete a b-roll image or video from work/brolls/ by filename.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "filename": {"type": "string", "description": "Filename inside work/brolls/ (e.g. 'scene_01.png')"},
+            },
+            "required": ["reel_id", "filename"],
+        },
+    },
+    {
         "name": "build_reel_plan",
         "description": "DEPRECATED alias of build_reel_scaffold. Heuristic timings scaffold only (keyword-matched scenes/plates): prefer get_reel_brief + authoring edit_plan.json + validate_reel_plan. Builds edit_plan.json from script + VO + presets with Pop Captions (lalezar ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
         "inputSchema": {
@@ -6380,6 +6599,161 @@ def _decode_mcp_image(image_base64: str) -> Tuple[bytes, str]:
     return data, ext
 
 
+def _verify_mcp_api_key(provided_key: Optional[str]) -> None:
+    expected = (os.environ.get("REELS_API_KEY") or "").strip()
+    if not expected:
+        raise PermissionError("Server REELS_API_KEY is not configured; privileged b-roll source is disabled.")
+    candidate = str(provided_key or "").strip()
+    if not candidate or not secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8")):
+        raise PermissionError("Valid api_key is required for file_path or url b-roll uploads.")
+
+
+def _detect_media_ext(data: bytes, hint_ext: str = "") -> str:
+    h = hint_ext.lower().strip()
+    if h and not h.startswith("."):
+        h = "." + h
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand == b"qt  ":
+            return ".mov"
+        return ".mp4"
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm" if h == ".webm" else ".mkv"
+    if h in IMAGE_EXTS or h in VIDEO_EXTS:
+        return h
+    raise ValueError("Unsupported media format; expected jpg/png/webp image or mp4/mov/webm/mkv video.")
+
+
+def _mcp_upload_broll(
+    slug: str,
+    name: Optional[str] = None,
+    ext_hint: Optional[str] = None,
+    data_base64: Optional[str] = None,
+    file_path: Optional[str] = None,
+    url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise ValueError(f"Reel not found: {slug}")
+    sources = [bool(data_base64), bool(file_path), bool(url)]
+    if sum(sources) != 1:
+        raise ValueError("Provide exactly one of: data_base64, file_path, or url.")
+
+    max_bytes = int(os.environ.get("REELS_MAX_UPLOAD_MB", "500")) * 1024 * 1024
+    raw_bytes: bytes = b""
+    inferred_stem = ""
+    inferred_ext = str(ext_hint or "").strip().lower()
+
+    if data_base64:
+        b64_str = str(data_base64).strip()
+        if b64_str.startswith("data:") and ";base64," in b64_str:
+            header, b64_str = b64_str.split(";base64,", 1)
+            mime = header[5:].split(";")[0].strip().lower()
+            mime_map = {
+                "image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/webp": ".webp",
+                "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "video/x-matroska": ".mkv",
+            }
+            if not inferred_ext and mime in mime_map:
+                inferred_ext = mime_map[mime]
+        raw_bytes = base64.b64decode(b64_str, validate=False)
+        if len(raw_bytes) > max_bytes:
+            raise ValueError(f"Uploaded b-roll exceeds max size ({max_bytes} bytes).")
+    elif file_path:
+        _verify_mcp_api_key(api_key)
+        abs_path = os.path.realpath(str(file_path).strip())
+        blocked_prefixes = ("/etc/", "/proc/", "/sys/", "/dev/", "/root/.ssh/")
+        if any(abs_path.startswith(p) for p in blocked_prefixes) or os.path.basename(abs_path) in (".env", "oauth_store.json"):
+            raise PermissionError("Access to this server path is blocked.")
+        if "/credentials/" in abs_path:
+            raise PermissionError("Access to credentials directory is blocked.")
+        if not os.path.isfile(abs_path):
+            raise FileNotFoundError(f"Local file not found: {abs_path}")
+        if os.path.getsize(abs_path) > max_bytes:
+            raise ValueError(f"Local file exceeds max size ({max_bytes} bytes).")
+        inferred_stem = os.path.splitext(os.path.basename(abs_path))[0]
+        if not inferred_ext:
+            inferred_ext = os.path.splitext(abs_path)[1].lower()
+        with open(abs_path, "rb") as fh:
+            raw_bytes = fh.read()
+    elif url:
+        _verify_mcp_api_key(api_key)
+        import ipaddress
+        import socket
+        import urllib.parse
+        import urllib.request
+
+        parsed = urllib.parse.urlparse(str(url).strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("url must be a valid http:// or https:// URL.")
+        try:
+            addrs = socket.getaddrinfo(parsed.hostname, None)
+            for _, _, _, _, sockaddr in addrs:
+                ip = ipaddress.ip_address(sockaddr[0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise PermissionError(f"Blocked non-public URL host: {parsed.hostname}")
+        except PermissionError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Could not resolve URL host: {exc}")
+        inferred_stem = os.path.splitext(os.path.basename(parsed.path))[0]
+        if not inferred_ext:
+            inferred_ext = os.path.splitext(parsed.path)[1].lower()
+        req = urllib.request.Request(str(url).strip(), headers={"User-Agent": "ReelsStudio/4.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            chunks = []
+            total = 0
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"Downloaded b-roll exceeds max size ({max_bytes} bytes).")
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
+
+    final_ext = _detect_media_ext(raw_bytes, inferred_ext)
+    raw_stem = str(name or "").strip() or inferred_stem
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_")
+    if not safe_stem or safe_stem.lower() in ("vo", "vo_bgm"):
+        safe_stem = f"broll_{int(time.time())}"
+
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    brolls_dir = _ensure_brolls_symlink(proj_dir)
+    dest_name = f"{safe_stem}{final_ext}"
+    dest = os.path.join(brolls_dir, dest_name)
+    fd, tmp_path = tempfile.mkstemp(prefix=".broll-", dir=brolls_dir)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_bytes)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    media_info = _probe_broll_meta(dest)
+    return {
+        "status": "ok",
+        "kind": "broll",
+        "filename": dest_name,
+        "asset": f"brolls/{dest_name}",
+        "path": f"viedit/work/brolls/{dest_name}",
+        "url": f"/reels/files/{slug}/work/brolls/{dest_name}",
+        "media_type": "video" if final_ext in VIDEO_EXTS else "image",
+        "size_bytes": len(raw_bytes),
+        **media_info,
+    }
+
+
 def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]:
     if kind not in ("cover", "thumb", "post"):
         raise ValueError("kind must be 'cover'")
@@ -6648,6 +7022,27 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             "cover",
             str(args["image_base64"]),
         )
+    if name == "upload_reel_broll":
+        _mcp_require(args, "reel_id")
+        return await asyncio.to_thread(
+            _mcp_upload_broll,
+            _sanitize_reel_id(args["reel_id"]),
+            args.get("name"),
+            args.get("ext"),
+            args.get("data_base64"),
+            args.get("file_path"),
+            args.get("url"),
+            args.get("api_key"),
+        )
+    if name == "list_reel_brolls":
+        _mcp_require(args, "reel_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        items = await asyncio.to_thread(_list_reel_brolls, slug)
+        return {"status": "ok", "reel_id": slug, "count": len(items), "brolls": items}
+    if name == "delete_reel_broll":
+        _mcp_require(args, "reel_id", "filename")
+        slug = _sanitize_reel_id(args["reel_id"])
+        return await asyncio.to_thread(_delete_reel_broll, slug, str(args["filename"]))
     if name in ("build_reel_plan", "build_reel_scaffold"):
         _mcp_require(args, "reel_id")
         slug = _sanitize_reel_id(args["reel_id"])

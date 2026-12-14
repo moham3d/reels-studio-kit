@@ -55,3 +55,12 @@ When `viedit` is invoked on a video project:
 - **Shared Remotion browser:** `resolveBrowserExecutable()` resolves `chrome-headless-shell` from `Viedit/.remotion` (installed via `postinstall`) so project folders stay clean.
 - **Bundled `vfx-js` shaders:** `@vfx-js/core` is installed locally and copied by `scaffoldHyperframeScene` into `<sceneDir>/assets/vendor/vfx-core/` so `buildVfxOverlayHtml` runs offline with deterministic GSAP uniforms (`uTime`, `uGlitch`, `uPixel`).
 - **Build & test:** Run `npm run build` (regenerates `snippetAspectMap.ts` via `prebuild`, then `tsc`) after editing `src/` and `npm test` (`vitest run`) to verify. Reload the `viedit` MCP server if `dist/mcp.js` changed.
+
+
+---
+
+## Universal Snippet Font & Box Sizing (`snippets[]` & `motionOverlays[]`)
+Every Skia snippet and motion overlay accepts optional sizing overrides either top-level or inside `props`:
+- `fontScale` (0.25..4), `fontSize` (px), `titleFontSize` (px), `bodyFontSize` (px)
+- `boxScale` (0.25..3), `boxWidth` (px or 0..1 ratio of frame width), `boxHeight` (px or 0..1 ratio of frame height), `boxPadding` (px)
+Text automatically wraps to the resolved box width.

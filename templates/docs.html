@@ -433,6 +433,18 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
       </section>
     </article>
   </div>
+  <section class="doc-section" id="brolls-and-sizing">
+    <h2>Custom B-Roll Uploads, <code>snippet-only</code> Profile &amp; Snippet Sizing</h2>
+    <h3>1. Direct B-Roll Upload (<code>work/brolls/</code>)</h3>
+    <ul>
+      <li><strong>REST API</strong>: <code>POST /reels/api/{reel_id}/upload</code> with <code>kind=broll</code> (images: jpg/png/webp; videos: mp4/mov/webm/mkv; optional form field <code>name</code>). Manage via <code>GET /reels/api/{reel_id}/brolls</code> and <code>DELETE /reels/api/{reel_id}/brolls/{filename}</code>.</li>
+      <li><strong>MCP Tools</strong>: <code>upload_reel_broll</code> (accepts <code>data_base64</code>, or <code>file_path</code> / <code>url</code> protected by <code>api_key</code>), <code>list_reel_brolls</code>, and <code>delete_reel_broll</code>.</li>
+    </ul>
+    <h3>2. <code>snippet-only</code> Profile</h3>
+    <p>Use <code>template_id: "snippet-only"</code> to render directly from Skia/Chrome <code>snippets[]</code> and <code>motionOverlays[]</code> (with optional <code>reel_bg</code> or <code>backgroundColor</code>) without requiring Flow b-rolls in <code>work/brolls/</code>.</p>
+    <h3>3. Universal Snippet Font &amp; Box Sizing</h3>
+    <p>Every Skia snippet and motion overlay accepts optional overrides either top-level or inside <code>props{}</code>: <code>fontScale</code>, <code>fontSize</code>, <code>titleFontSize</code>, <code>bodyFontSize</code>, <code>boxScale</code>, <code>boxWidth</code> (px or <code>0..1</code> ratio), <code>boxHeight</code> (px or <code>0..1</code> ratio), and <code>boxPadding</code>. Text auto-wraps to the box width; the validator emits non-blocking <code>SNIPPET_SIZING_WARN</code> warnings if sizes risk safe-zone or caption overlap.</p>
+  </section>
 </main>
 
 <script>

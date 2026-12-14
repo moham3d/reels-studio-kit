@@ -497,6 +497,19 @@
         </div>
       </section>
 
+      <section class="panel" id="brollsPanel">
+        <div class="panel-head">
+          <h2 class="panel-title">B-rolls (work/brolls/)</h2>
+          <span class="badge" id="brollsCountBadge">0</span>
+        </div>
+        <p class="panel-sub">Upload custom images or videos directly to <code>work/brolls/</code> for use in <code>edit_plan.json</code>.</p>
+        <div class="upload-row" style="margin-bottom:10px">
+          <input class="input" type="file" id="up_brolls" accept="image/*,video/*" multiple>
+          <button class="btn btn--primary btn--sm" type="button" data-action="upload-brolls" id="uploadBrollsBtn">Upload B-rolls</button>
+        </div>
+        <div id="brollsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px"></div>
+      </section>
+
       <section class="panel">
         <div class="panel-head"><h2 class="panel-title">Edit plan</h2></div>
         <p class="panel-sub" id="planState">Checking for edit_plan.json…</p>
@@ -2156,6 +2169,21 @@
           uploadAsset(actionEl.getAttribute("data-kind"), actionEl.getAttribute("data-input"), actionEl);
           return;
         }
+        if (action === "upload-brolls") {
+          event.preventDefault();
+          uploadBrolls(actionEl);
+          return;
+        }
+        if (action === "delete-broll") {
+          event.preventDefault();
+          deleteBroll(actionEl.getAttribute("data-filename"), actionEl);
+          return;
+        }
+        if (action === "copy-broll-path") {
+          event.preventDefault();
+          App.copy(actionEl.getAttribute("data-asset") || "");
+          return;
+        }
         if (action === "view-plan") { event.preventDefault(); showPlan(); return; }
         if (action === "close-plan") { event.preventDefault(); $("planDialog").close(); return; }
         if (action === "copy-plan") {
@@ -2199,7 +2227,84 @@
     });
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  async function loadBrolls() {
+    var listEl = $("brollsList");
+    var badgeEl = $("brollsCountBadge");
+    if (!listEl) return;
+    try {
+      var res = await App.api("/reels/api/" + encodeURIComponent(reelId) + "/brolls");
+      var items = (res && res.brolls) || [];
+      if (badgeEl) badgeEl.textContent = String(items.length);
+      if (!items.length) {
+        listEl.innerHTML = '<div class="panel-sub" style="grid-column:1/-1;margin:0">No b-rolls in work/brolls/ yet.</div>';
+        return;
+      }
+      listEl.innerHTML = items.map(function (b) {
+        var dims = (b.width && b.height) ? (b.width + "×" + b.height) : "";
+        var dur = b.duration ? (" · " + b.duration + "s") : "";
+        var kb = b.size_bytes ? (" · " + (b.size_bytes > 1048576 ? (b.size_bytes / 1048576).toFixed(1) + " MB" : Math.round(b.size_bytes / 1024) + " KB")) : "";
+        var thumb = b.media_type === "video"
+          ? '<video src="' + App.esc(b.url) + '" muted preload="metadata" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#000"></video>'
+          : '<img src="' + App.esc(b.url) + '" alt="' + App.esc(b.filename) + '" loading="lazy" style="width:100%;height:110px;object-fit:cover;border-radius:6px;background:#111">';
+        return '<div style="border:1px solid var(--border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--surface-2,rgba(255,255,255,0.03))">'
+          + thumb
+          + '<div style="font-size:12px;font-weight:600;word-break:break-all">' + App.esc(b.filename) + '</div>'
+          + '<div style="font-size:11px;opacity:.75">' + App.esc(dims + dur + kb) + '</div>'
+          + '<div style="display:flex;gap:6px;margin-top:auto">'
+          + '<button class="btn btn--ghost btn--sm" type="button" data-action="copy-broll-path" data-asset="' + App.esc(b.asset) + '" style="flex:1">Copy path</button>'
+          + '<button class="btn btn--ghost btn--sm" type="button" data-action="delete-broll" data-filename="' + App.esc(b.filename) + '" style="color:#ef4444">Delete</button>'
+          + '</div></div>';
+      }).join("");
+    } catch (err) {
+      listEl.innerHTML = '<div class="panel-sub" style="grid-column:1/-1;margin:0">Could not load b-rolls.</div>';
+    }
+  }
+
+  async function uploadBrolls(button) {
+    var input = $("up_brolls");
+    if (!input || !input.files || !input.files.length) {
+      App.toast("Choose one or more image/video files first", "warn");
+      return;
+    }
+    if (button) button.disabled = true;
+    var okCount = 0;
+    try {
+      for (var i = 0; i < input.files.length; i++) {
+        var fd = new FormData();
+        fd.append("kind", "broll");
+        fd.append("file", input.files[i]);
+        await App.api("/reels/api/" + encodeURIComponent(reelId) + "/upload", { method: "POST", body: fd });
+        okCount++;
+      }
+      input.value = "";
+      App.toast("Uploaded " + okCount + " b-roll(s) to work/brolls/", "ok");
+      await loadBrolls();
+    } catch (err) {
+      App.toast((err && err.message) || "B-roll upload failed", "err");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function deleteBroll(filename, button) {
+    if (!filename) return;
+    if (!confirm("Delete b-roll '" + filename + "' from work/brolls/?")) return;
+    if (button) button.disabled = true;
+    try {
+      await App.api("/reels/api/" + encodeURIComponent(reelId) + "/brolls/" + encodeURIComponent(filename), { method: "DELETE" });
+      App.toast("Deleted " + filename, "ok");
+      await loadBrolls();
+    } catch (err) {
+      App.toast((err && err.message) || "Delete failed", "err");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    init();
+    loadBrolls();
+  });
 })();
 </script>
 </body>

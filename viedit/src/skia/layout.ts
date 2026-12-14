@@ -71,8 +71,39 @@ export function resolveSkiaFontFamily(_font?: string, _fallback = BUNDLED_FONT_F
   return BUNDLED_FONT_FAMILY;
 }
 
+export interface SnippetFontOverride {
+  fontScale?: number;
+  fontSize?: number;
+  titleFontSize?: number;
+  bodyFontSize?: number;
+}
+
+let activeSnippetFontOverride: SnippetFontOverride | null = null;
+
+export function setActiveSnippetFontOverride(ov: SnippetFontOverride | null): void {
+  activeSnippetFontOverride = ov;
+}
+
+export function clearActiveSnippetFontOverride(): void {
+  activeSnippetFontOverride = null;
+}
+
 export function skiaFont(sizePx: number, weight: number | string = 400): string {
-  return `${weight} ${Math.max(10, Math.round(sizePx))}px "${BUNDLED_FONT_FAMILY}"`;
+  let effective = sizePx;
+  const ov = activeSnippetFontOverride;
+  if (ov) {
+    if (ov.titleFontSize && sizePx >= 44) {
+      effective = ov.titleFontSize;
+    } else if (ov.bodyFontSize && sizePx < 44) {
+      effective = ov.bodyFontSize;
+    } else if (ov.fontSize) {
+      effective = sizePx * (ov.fontSize / 42);
+    }
+    if (ov.fontScale) {
+      effective *= ov.fontScale;
+    }
+  }
+  return `${weight} ${Math.max(10, Math.min(240, Math.round(effective)))}px "${BUNDLED_FONT_FAMILY}"`;
 }
 
 export const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));

@@ -123,3 +123,13 @@ The manual steps below are only needed when you want Flow scene art or custom ov
 - On `needs_changes`, the render returns **HTTP 409** with `reason_codes` and `review`. Fix the failing checks, rerun the review, and only then render. Intentional minimalist renders may set `style_override` in `edit_plan.json` (logged in `review.json` and `render_job.style_override`; audio/sync/BGM/aspect checks never downgrade). Use `force: true` only with explicit user approval.
 - `review: "skip"` exists for emergencies; do not use it silently.
 - Results are stored at `data/reels/<slug>/review.json` and shown in the reel detail Review panel.
+
+
+---
+
+## Custom B-Roll Uploads, `snippet-only` Profile & Snippet Sizing
+- **Upload B-rolls (images/videos -> `work/brolls/`)**:
+  - REST: `POST /reels/api/{reel_id}/upload` with `kind=broll` (+ optional `name`), `GET /reels/api/{reel_id}/brolls`, `DELETE /reels/api/{reel_id}/brolls/{filename}`.
+  - MCP: `upload_reel_broll` (supports `data_base64`, or `file_path` / `url` with `api_key`), `list_reel_brolls`, `delete_reel_broll`.
+- **`snippet-only` profile**: renders from `snippets[]` / `motionOverlays[]` + optional background without requiring `brolls[]`.
+- **Universal Snippet Sizing** (top-level or in `props{}`): `fontScale`, `fontSize`, `titleFontSize`, `bodyFontSize`, `boxScale`, `boxWidth` (px or `0..1`), `boxHeight` (px or `0..1`), `boxPadding`.

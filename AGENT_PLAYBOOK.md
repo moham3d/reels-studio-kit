@@ -227,3 +227,31 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
 - **TikTok (`https://www.tiktok.com/@taaraf.eg`):** Chrome CDP `9223` (`tiktok.com/tiktokstudio/upload`), single-video upload/schedule only (for `format == "reel"`).
 - **Sync Reels Studio immediately after:**
   `PUT http://127.0.0.1:8000/reels/api/{reel_id}` with `status` (`rendered` / `scheduled` / `published`), `scheduled_at` (ISO-8601 `+02:00`), `youtube_url`, `facebook_url`, `instagram_url`, `tiktok_url`.
+
+
+---
+
+## Custom B-Roll Uploads, `snippet-only` Profile & Universal Snippet Sizing
+
+### 1. Direct B-Roll Upload (Images & Videos -> `work/brolls/`)
+Agents can upload custom images (`jpg/png/webp`) or videos (`mp4/mov/webm/mkv`) directly into `work/brolls/` without generating Flow scenes:
+- **REST API**:
+  - `POST /reels/api/{reel_id}/upload` with `kind=broll` and optional `name=<stem>` -> saves to `work/brolls/<stem>.<ext>` and returns `asset: "brolls/<stem>.<ext>"`.
+  - `GET /reels/api/{reel_id}/brolls` -> lists all b-roll images/videos with dimensions, duration, size, and asset paths.
+  - `DELETE /reels/api/{reel_id}/brolls/{filename}` -> deletes a b-roll file.
+- **MCP Tools**:
+  - `upload_reel_broll(reel_id, name?, ext?, data_base64? | file_path? | url?, api_key?)`
+    - `data_base64`: raw base64 or `data:<mime>;base64,...` URI (images or videos).
+    - `file_path` (local server path) and `url` (public HTTP/HTTPS URL): **require `api_key`** matching `REELS_API_KEY` (with path and SSRF protections).
+  - `list_reel_brolls(reel_id)`
+  - `delete_reel_broll(reel_id, filename)`
+
+### 2. `snippet-only` Profile
+- Set `template_id: "snippet-only"` to render reels directly from Skia/Chrome `snippets[]` / `motionOverlays[]` and an optional background (`reel_bg` or `backgroundColor`) **without** requiring Flow b-rolls in `work/brolls/`.
+- Both opaque parchment/dark cards and transparent snippets are allowed; optional uploaded b-rolls still work if provided.
+
+### 3. Universal Snippet Font & Box Sizing Overrides
+All Skia snippets (`snippets[]` and `motionOverlays[]`) accept optional sizing overrides (either top-level or inside `props{}`):
+- **Font**: `fontScale` (multiplier, e.g. `0.5`–`2.5`), `fontSize` (px), `titleFontSize` (px), `bodyFontSize` (px).
+- **Box**: `boxScale` (multiplier, e.g. `0.5`–`2.0`), `boxWidth` (px or `0..1` frame width ratio), `boxHeight` (px or `0..1` frame height ratio), `boxPadding` (px).
+- Text auto-wraps to the resized box width. `reel_review.py` emits non-blocking `SNIPPET_SIZING_WARN` warnings if sizes risk safe-zone or caption overlap.

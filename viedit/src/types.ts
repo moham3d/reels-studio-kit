@@ -384,6 +384,14 @@ export const MotionOverlaySchema = z
     bgColor: z.string().optional(),
     accentColor: z.string().optional(),
     inkColor: z.string().optional(),
+    fontScale: z.number().min(0.25).max(4).optional(),
+    fontSize: z.number().min(10).max(240).optional(),
+    titleFontSize: z.number().min(10).max(240).optional(),
+    bodyFontSize: z.number().min(10).max(240).optional(),
+    boxScale: z.number().min(0.25).max(3).optional(),
+    boxWidth: z.number().positive().optional(),
+    boxHeight: z.number().positive().optional(),
+    boxPadding: z.number().min(0).max(200).optional(),
   })
   .refine((m) => m.endSec > m.startSec, {
     message: "MotionOverlay endSec must be greater than startSec.",
@@ -420,6 +428,14 @@ export const SnippetSceneSchema = z
     stageTitle: z.string().optional(),
     stageSubtitle: z.string().optional(),
     opacity: z.number().min(0).max(1).default(1),
+    fontScale: z.number().min(0.25).max(4).optional(),
+    fontSize: z.number().min(10).max(240).optional(),
+    titleFontSize: z.number().min(10).max(240).optional(),
+    bodyFontSize: z.number().min(10).max(240).optional(),
+    boxScale: z.number().min(0.25).max(3).optional(),
+    boxWidth: z.number().positive().optional(),
+    boxHeight: z.number().positive().optional(),
+    boxPadding: z.number().min(0).max(200).optional(),
     props: z.record(z.unknown()).default({}),
   })
   .refine((s) => s.endSec > s.startSec, {
