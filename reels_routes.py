@@ -33,6 +33,7 @@ from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import auto_plan
+import chrome_overlay_renderer
 import flow_media
 import gpu_preprocess
 import job_queue
@@ -4602,6 +4603,7 @@ async def _render_overlay_impl(
     commands: Optional[list] = None,
     comp: str = "Overlay",
     fps: int = 30,
+    engine: Optional[str] = None,
 ) -> dict:
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
@@ -4623,19 +4625,35 @@ async def _render_overlay_impl(
     os.makedirs(overlays_dir, exist_ok=True)
     out_abs = os.path.join(overlays_dir, f"{safe_scene}.mov")
 
-    res = await asyncio.to_thread(
-        overlay_renderer.render_overlay,
-        template,
-        values,
-        out_abs,
-        duration_sec=dur,
-        width=width,
-        height=height,
-        fps=int(fps or 30),
-        jsx=jsx,
-        commands=commands,
-        comp=comp or "Overlay",
+    use_chrome = (
+        str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
+        or chrome_overlay_renderer.is_chrome_template(template)
     )
+    if use_chrome:
+        res = await asyncio.to_thread(
+            chrome_overlay_renderer.render_chrome_overlay,
+            str(template or ""),
+            values,
+            out_abs,
+            duration_sec=dur,
+            width=width,
+            height=height,
+            fps=int(fps or 30),
+        )
+    else:
+        res = await asyncio.to_thread(
+            overlay_renderer.render_overlay,
+            template,
+            values,
+            out_abs,
+            duration_sec=dur,
+            width=width,
+            height=height,
+            fps=int(fps or 30),
+            jsx=jsx,
+            commands=commands,
+            comp=comp or "Overlay",
+        )
 
     # Copy into data/reels/{slug}/overlays/{safe_scene}.mov so it is listed in reel_files and served at /reels/files/
     reel_overlays_dir = os.path.join(rdir, "overlays")
@@ -4648,7 +4666,7 @@ async def _render_overlay_impl(
     ov_record = {
         "template": res["template"],
         "mode": res["mode"],
-        "renderer": "effectcraft",
+        "renderer": res.get("renderer", "effectcraft"),
         "asset": f"overlays/{safe_scene}.mov",
         "duration_sec": res["duration_sec"],
         "pix_fmt": res["pix_fmt"],
@@ -4981,6 +4999,7 @@ async def api_render_overlay(reel_id: str, request: Request):
             commands=body.get("commands") if isinstance(body.get("commands"), list) else None,
             comp=str(body.get("comp") or "Overlay"),
             fps=int(body.get("fps") or 30),
+            engine=body.get("engine"),
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
@@ -5600,7 +5619,8 @@ MCP_TOOLS_SPEC = [
                 "duration_sec": {"type": "number", "description": "Shot duration in seconds (must match end_sec - start_sec)."},
                 "jsx": {"type": "string", "description": "Custom EffectCraft After Effects-style JSX drawing & animation script."},
                 "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of EffectCraft CLI {command, params} objects."},
-                "template": {"type": "string", "description": "Optional reusable template id (lens, water, strata, map, timeline, number)."},
+                "template": {"type": "string", "description": "Optional reusable template id (EffectCraft: lens, water, strata, map, timeline, number; Chrome WebGL lane: pixi-god-rays, pixi-ink-bleed, pixi-old-film, three-artifact-spin, ogl-paper-fold, lottie-accent, particles-sand)."},
+                "engine": {"type": "string", "enum": ["effectcraft", "chrome"], "description": "Optional renderer engine (auto-routed to 'chrome' for pixi-*/three-*/ogl-*/lottie-*/particles-* templates)."},
                 "values": {"type": "object", "description": "Template parameter values."},
                 "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
                 "fps": {"type": "integer", "default": 30},
@@ -6265,6 +6285,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
             comp=str(args.get("comp") or "Overlay"),
             fps=int(args.get("fps") or 30),
+            engine=args.get("engine"),
         )
     if name == "generate_reel_cover":
         _mcp_require(args, "reel_id")

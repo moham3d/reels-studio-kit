@@ -1,0 +1,25 @@
+{
+  "name": "reels-chrome-lane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/harness.ts --bundle --format=esm --platform=browser --outfile=dist/harness.js --sourcemap",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rive-app/canvas": "^2.26.0",
+    "@tsparticles/engine": "^3.8.1",
+    "@tsparticles/slim": "^3.8.1",
+    "lottie-web": "^5.12.2",
+    "ogl": "^1.0.11",
+    "pixi-filters": "^6.1.0",
+    "pixi.js": "^8.9.1",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.175.0",
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.2"
+  }
+}

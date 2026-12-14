@@ -13,3 +13,5 @@ data/
 viedit/node_modules/
 viedit/.remotion/
 viedit/dist/
+chrome_lane/node_modules/
+chrome_lane/dist/
