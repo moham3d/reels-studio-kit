@@ -1,3 +1,6 @@
+import { getIconData, iconToSVG } from "@iconify/utils";
+import { icons as phIcons } from "@iconify-json/ph";
+import { icons as tablerIcons } from "@iconify-json/tabler";
 import { curveCatmullRom, line as d3Line } from "d3-shape";
 import * as lucideIcons from "lucide-static";
 import rough from "roughjs";
@@ -15,6 +18,8 @@ import {
   PLATE_BANDS,
   type SkiaEasing,
 } from "./layout.js";
+import { PARCHMENT_PALETTES } from "./paletteUtils.js";
+import { drawPartialSvgPath, morphSvgPath } from "./pathEffects.js";
 
 export type MotionTone = "joy-delight" | "elegance-editorial" | "urgency-action" | "trust-clarity";
 
@@ -109,6 +114,7 @@ export function resolvePlacementBox(
 
 export const PALETTES: Record<string, SnippetPalette> = {
   parchment: { ink: "#1F1812", paper: "#EADBC0", accent: "#B45309", accent2: "#DC2626", muted: "#6B5B45" },
+  ...PARCHMENT_PALETTES,
   dark: { ink: "#F8FAFC", paper: "#0B1220", accent: "#38BDF8", accent2: "#F472B6", muted: "#94A3B8" },
   editorial: { ink: "#111827", paper: "#F9FAFB", accent: "#DC2626", accent2: "#1D4ED8", muted: "#6B7280" },
   cyber: { ink: "#E0F2FE", paper: "#090D16", accent: "#22D3EE", accent2: "#A855F7", muted: "#7DD3FC" },
@@ -341,9 +347,37 @@ export function resolveStoryIconName(iconName: string): string {
   return "Sparkles";
 }
 
+function resolveIconifySvg(iconName: string): { body: string; viewBoxSize: number; fillMode: boolean } | null {
+  const raw = String(iconName || "").trim();
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx <= 0) return null;
+  const prefix = raw.slice(0, colonIdx).toLowerCase();
+  const name = raw.slice(colonIdx + 1).trim().toLowerCase().replace(/[_\s]+/g, "-");
+  if (!name) return null;
+
+  const iconSet =
+    prefix === "tabler"
+      ? tablerIcons
+      : prefix === "ph" || prefix === "phosphor"
+        ? phIcons
+        : null;
+  if (!iconSet) return null;
+
+  const data = getIconData(iconSet, name);
+  if (!data) return null;
+
+  const built = iconToSVG(data, { height: "auto" });
+  const vb = built.attributes.viewBox || "0 0 24 24";
+  const parts = vb.split(/\s+/).map(Number);
+  const viewBoxSize = parts.length === 4 && Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 24;
+  // Phosphor icons are fill-based (viewBox 0 0 256 256); Tabler icons are stroke-based (0 0 24 24)
+  const fillMode = prefix === "ph" || prefix === "phosphor";
+  return { body: built.body, viewBoxSize, fillMode };
+}
+
 /**
- * Renders any `lucide-static` icon (or friendly story-icon alias like "pin", "compass", "clock",
- * "crown", "warning", "check", "search", "flame") centered at (cx, cy) at the requested pixel `size`.
+ * Renders any `lucide-static` icon, friendly story-icon alias, or Iconify icon
+ * (`tabler:<name>`, `ph:<name>`) centered at (cx, cy) at the requested pixel `size`.
  */
 export function drawLucideIcon(
   ctx: CanvasRenderingContext2D,
@@ -354,17 +388,29 @@ export function drawLucideIcon(
   color: string,
   lineWidth = 2
 ): void {
-  const iconsMap = lucideIcons as unknown as Record<string, string>;
-  const resolved = resolveStoryIconName(iconName);
-  const svgRaw = iconsMap[resolved] || iconsMap.Sparkles || "";
+  const iconify = resolveIconifySvg(iconName);
+  let svgRaw = "";
+  let viewBoxSize = 24;
+  let fillMode = false;
+
+  if (iconify) {
+    svgRaw = iconify.body;
+    viewBoxSize = iconify.viewBoxSize;
+    fillMode = iconify.fillMode;
+  } else {
+    const iconsMap = lucideIcons as unknown as Record<string, string>;
+    const resolved = resolveStoryIconName(iconName);
+    svgRaw = iconsMap[resolved] || iconsMap.Sparkles || "";
+  }
   if (!svgRaw) return;
 
-  const scale = size / 24;
+  const scale = size / viewBoxSize;
   ctx.save();
   ctx.translate(cx - size / 2, cy - size / 2);
   ctx.scale(scale, scale);
   ctx.strokeStyle = color;
-  ctx.lineWidth = lineWidth;
+  ctx.fillStyle = color;
+  ctx.lineWidth = lineWidth * (viewBoxSize / 24);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
@@ -373,13 +419,19 @@ export function drawLucideIcon(
   while ((m = elemRe.exec(svgRaw)) !== null) {
     const tag = m[1];
     const attrs = m[2];
+    const useFill = fillMode || (/\bfill="currentColor"/.test(attrs) && !/\bstroke="currentColor"/.test(attrs));
     if (tag === "path") {
       const dm = /\bd="([^"]+)"/.exec(attrs);
-      if (dm) ctx.stroke(new Path2D(dm[1]));
+      if (dm) {
+        const p2d = new Path2D(dm[1]);
+        if (useFill) ctx.fill(p2d);
+        else ctx.stroke(p2d);
+      }
     } else if (tag === "circle") {
       ctx.beginPath();
       ctx.arc(attr(attrs, "cx"), attr(attrs, "cy"), attr(attrs, "r"), 0, Math.PI * 2);
-      ctx.stroke();
+      if (useFill) ctx.fill();
+      else ctx.stroke();
     } else if (tag === "rect") {
       const x = attr(attrs, "x");
       const y = attr(attrs, "y");
@@ -389,7 +441,8 @@ export function drawLucideIcon(
       ctx.beginPath();
       if (rx > 0) ctx.roundRect(x, y, w, h, rx);
       else ctx.rect(x, y, w, h);
-      ctx.stroke();
+      if (useFill) ctx.fill();
+      else ctx.stroke();
     } else if (tag === "line") {
       ctx.beginPath();
       ctx.moveTo(attr(attrs, "x1"), attr(attrs, "y1"));
@@ -406,7 +459,8 @@ export function drawLucideIcon(
             ctx.lineTo(nums[i], nums[i + 1]);
           }
           if (tag === "polygon") ctx.closePath();
-          ctx.stroke();
+          if (useFill) ctx.fill();
+          else ctx.stroke();
         }
       }
     }
@@ -444,6 +498,7 @@ export interface DrawCommand {
   x2?: number;
   y2?: number;
   d?: string;
+  morphTo?: string;
   points?: Array<[number, number] | { x: number; y: number }>;
   startDeg?: number;
   endDeg?: number;
@@ -809,7 +864,21 @@ function renderCommand(
     case "path": {
       const d = typeof cmd.d === "string" ? cmd.d.trim() : "";
       if (!d) break;
-      if (cmd.rough) {
+      const morphTo = typeof cmd.morphTo === "string" ? cmd.morphTo.trim() : "";
+      if (morphTo) {
+        const p2d = morphSvgPath(d, morphTo, drawProg);
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill(p2d);
+        }
+        if (stroke || !fill) {
+          ctx.strokeStyle = stroke ?? palette.accent;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke(p2d);
+        }
+      } else if (cmd.rough) {
         const drawable = gen.path(d, {
           roughness: 1.6,
           stroke: stroke ?? palette.accent,
@@ -818,6 +887,11 @@ function renderCommand(
           seed: index + 31,
         });
         drawRoughOp(ctx, gen, drawable, fill, stroke ?? palette.accent, lineWidth);
+      } else if (drawProg < 0.999 && !fill) {
+        drawPartialSvgPath(ctx, d, drawProg, {
+          strokeStyle: stroke ?? palette.accent,
+          lineWidth,
+        });
       } else {
         const p2d = new Path2D(d);
         if (fill) {

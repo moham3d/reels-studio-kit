@@ -30,6 +30,7 @@ import {
   skiaFont,
 } from "./layout.js";
 import { SUPPORTED_SNIPPET_IDS } from "./supportedSnippets.js";
+import { SNIPPET_V2_REGISTRY } from "./snippetsV2.js";
 
 export { PALETTES, resolveSnippetPalette, type SnippetDrawContext, type SnippetPalette };
 export type SnippetRenderer = (c: SnippetDrawContext) => void;
@@ -2196,6 +2197,8 @@ export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "skia-verdict-stamp": verdictStamp,
   "skia-alert-toast": alertToast,
   "skia-pointer-callout": pointerCallout,
+  // Pack D: v2 Typography, Path, Geo, Data-Viz & Physics
+  ...SNIPPET_V2_REGISTRY,
 };
 
 export function resolveSnippetRenderer(snippetId: string): SnippetRenderer {
