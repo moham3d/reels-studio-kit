@@ -395,7 +395,30 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "list_bgm",
-        "description": "List available BGM tracks with acoustic measurements (kind: bed|sting, duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution), how_measured, and selection rules. Only kind='bed' tracks may be used as bgm_track.",
+        "description": "List available BGM tracks with acoustic measurements (kind: bed|sting, duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution; stings include measured t_hit, audible_start, audible_end, peak_dbfs, suggested_volume; beds include peak_window and quiet_window), how_measured, and selection rules. Only kind='bed' tracks may be used as bgm_track.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "place_sting",
+        "description": "Compute a ready bgm_segments entry so a measured BGM sting's hit (t_hit) lands exactly on reveal_sec. Automatically trims long builds via offset_sec when reveal_sec < t_hit or max_build_sec < t_hit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sting": {"type": "string", "description": "Exact sting filename from list_bgm, or unique substring (e.g. 'panned-sweep', 'riser-wildfire')."},
+                "reveal_sec": {"type": "number", "description": "Reel timestamp (seconds) where the main hit must land."},
+                "max_build_sec": {"type": ["number", "null"], "description": "Optional max build seconds before the hit; excess build is trimmed via offset_sec."},
+                "tail_sec": {"type": ["number", "null"], "description": "Optional tail seconds to keep after the hit (defaults to full audible tail)."},
+                "volume": {"type": ["number", "null"], "description": "Optional volume override (defaults to loudness-calibrated suggested_volume)."},
+                "fade_in_sec": {"type": "number", "default": 0.0, "description": "Fade-in seconds (default 0.0)."},
+                "fade_out_sec": {"type": "number", "default": 0.4, "description": "Fade-out seconds (default 0.4)."},
+            },
+            "required": ["sting", "reveal_sec"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_sfx",
+        "description": "List all bundled SFX clips (viedit/assets/sfx) with measured duration_s, t_hit, audible_start, audible_end, level_dbfs, peak_dbfs, brightness, and raw WAV download URLs (/reels/sfx/<filename>).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -1393,6 +1416,20 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         )
     if name == "list_bgm":
         return await api_list_bgm()
+    if name == "place_sting":
+        _mcp_require(args, "sting", "reveal_sec")
+        return await asyncio.to_thread(
+            bgm_catalog.place_sting,
+            str(args["sting"]),
+            float(args["reveal_sec"]),
+            float(args["max_build_sec"]) if args.get("max_build_sec") is not None else None,
+            float(args["tail_sec"]) if args.get("tail_sec") is not None else None,
+            float(args["volume"]) if args.get("volume") is not None else None,
+            float(args.get("fade_in_sec", 0.0)),
+            float(args.get("fade_out_sec", 0.4)),
+        )
+    if name == "list_sfx":
+        return await asyncio.to_thread(bgm_catalog.sfx_catalog)
     if name == "update_bgm_metadata":
         _mcp_require(args, "filename")
         updates = {k: args[k] for k in bgm_catalog.PRESERVE_FIELDS if k in args}
@@ -1442,7 +1479,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return await api_get_reel(args["reel_id"])
     if name == "get_reel_brief":
         _mcp_require(args, "reel_id")
-        return _brief_payload(_sanitize_reel_id(args["reel_id"]))
+        return await asyncio.to_thread(_brief_payload, _sanitize_reel_id(args["reel_id"]))
     if name == "preview_reel_plan":
         _mcp_require(args, "reel_id")
         plan_obj = args.get("plan")

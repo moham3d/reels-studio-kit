@@ -15,7 +15,14 @@
       "end_level_pct",
       "loopable",
       "kind",
-      "character"
+      "character",
+      "t_hit",
+      "audible_start",
+      "audible_end",
+      "peak_dbfs",
+      "suggested_volume",
+      "peak_window",
+      "quiet_window"
     ],
     "preserve_fields": [
       "mood",
@@ -31,13 +38,22 @@
     "brightness": "zero crossings per second, first 14 s. Higher = more cymbals, snares, air.",
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
-    "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly."
+    "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
+    "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact (stings). Place at start_sec = reveal_sec - t_hit, or use offset_sec to trim long builds.",
+    "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
+    "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
+    "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
+    "suggested_volume": "loudness-calibrated default mix volume for bgm_segments (stings).",
+    "peak_window": "loudest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
+    "quiet_window": "quietest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step)."
   },
   "rules": [
     "Single bed vs multi-segment: set bgm_track for a single full-reel bed, OR set bgm_segments[] ([{track, start_sec, end_sec, offset_sec?, fade_in_sec?, fade_out_sec?, volume?}]) to mix multiple beds and timed stings across the reel timeline.",
     "Use kind=bed for full-reel bgm_track. Never use kind=sting as bgm_track: stings are short (<45 s) and would loop repeatedly. Stings ARE allowed inside bgm_segments[] when end_sec - start_sec <= track.duration_s.",
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
+    "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
+    "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
     "duckDuringSpeech is a boolean on that one track and is the only ducking control in the schema. Its depth and ratio are not configurable."
   ],
   "tracks": [
@@ -67,6 +83,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Calm-Minimal-Daf-Instrumental-.wav",
+      "peak_window": {
+        "start_sec": 90,
+        "end_sec": 110,
+        "level_dbfs": -19.9
+      },
+      "quiet_window": {
+        "start_sec": 150,
+        "end_sec": 170,
+        "level_dbfs": -25.4
+      },
       "_file_size": 33680002,
       "_mtime_ns": 1796766125742927321
     },
@@ -96,6 +122,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Catastrophic-Impact.mp3",
+      "peak_window": {
+        "start_sec": 70,
+        "end_sec": 90,
+        "level_dbfs": -15.3
+      },
+      "quiet_window": {
+        "start_sec": 100,
+        "end_sec": 120,
+        "level_dbfs": -20.5
+      },
       "_file_size": 2484886,
       "_mtime_ns": 1796766125756927398
     },
@@ -125,6 +161,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Cinematic-Ancient-Temple-Remix-Take-1-1.mp3",
+      "peak_window": {
+        "start_sec": 140,
+        "end_sec": 160,
+        "level_dbfs": -16.2
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -23.4
+      },
       "_file_size": 3932456,
       "_mtime_ns": 1796766125775927501
     },
@@ -154,6 +200,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Drifting-Choir-Heartbeat.mp3",
+      "peak_window": {
+        "start_sec": 130,
+        "end_sec": 150,
+        "level_dbfs": -14.6
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -22.9
+      },
       "_file_size": 3823406,
       "_mtime_ns": 1796766125793927599
     },
@@ -183,6 +239,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Egypt.wav",
+      "peak_window": {
+        "start_sec": 140,
+        "end_sec": 160,
+        "level_dbfs": -16.7
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -23.8
+      },
       "_file_size": 35091058,
       "_mtime_ns": 1796766125999928722
     },
@@ -212,6 +278,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Great-Pyramid-Mystery-.mp3",
+      "peak_window": {
+        "start_sec": 80,
+        "end_sec": 100,
+        "level_dbfs": -16.7
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -22.7
+      },
       "_file_size": 3449465,
       "_mtime_ns": 1796766126018928826
     },
@@ -241,6 +317,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Heartbeat-Pulse-.mp3",
+      "peak_window": {
+        "start_sec": 130,
+        "end_sec": 150,
+        "level_dbfs": -16.8
+      },
+      "quiet_window": {
+        "start_sec": 160,
+        "end_sec": 180,
+        "level_dbfs": -26.8
+      },
       "_file_size": 3735082,
       "_mtime_ns": 1796766126033928908
     },
@@ -270,6 +356,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Ominous-Percussion-Swell.mp3",
+      "peak_window": {
+        "start_sec": 80,
+        "end_sec": 100,
+        "level_dbfs": -16.9
+      },
+      "quiet_window": {
+        "start_sec": 30,
+        "end_sec": 50,
+        "level_dbfs": -22.1
+      },
       "_file_size": 3760543,
       "_mtime_ns": 1796766126047928984
     },
@@ -299,6 +395,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Relentless-Frame-Drums.mp3",
+      "peak_window": {
+        "start_sec": 140,
+        "end_sec": 160,
+        "level_dbfs": -16.8
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -19.5
+      },
       "_file_size": 3663205,
       "_mtime_ns": 1796766126062929066
     },
@@ -328,6 +434,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Rhythmic-Tension-Percussion.mp3",
+      "peak_window": {
+        "start_sec": 70,
+        "end_sec": 90,
+        "level_dbfs": -16.5
+      },
+      "quiet_window": {
+        "start_sec": 40,
+        "end_sec": 60,
+        "level_dbfs": -21.6
+      },
       "_file_size": 3740370,
       "_mtime_ns": 1796766126079929159
     },
@@ -357,6 +473,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/Solemn-Aftermath.mp3",
+      "peak_window": {
+        "start_sec": 120,
+        "end_sec": 140,
+        "level_dbfs": -16.2
+      },
+      "quiet_window": {
+        "start_sec": 140,
+        "end_sec": 160,
+        "level_dbfs": -23.8
+      },
       "_file_size": 3640014,
       "_mtime_ns": 1796766126094929241
     },
@@ -386,6 +512,11 @@
       "licence": "Pixabay Content License",
       "attribution": "alex_kizenkov (Pixabay #642183)",
       "url": "/reels/bgm/alex_kizenkov-panned-reverbed-hit-642183.mp3",
+      "t_hit": 1.68,
+      "audible_start": 0.52,
+      "audible_end": 4.87,
+      "peak_dbfs": -7.0,
+      "suggested_volume": 0.35,
       "_file_size": 216576,
       "_mtime_ns": 1797330968259009435
     },
@@ -415,6 +546,11 @@
       "licence": "Pixabay Content License",
       "attribution": "alex_kizenkov (Pixabay #642184)",
       "url": "/reels/bgm/alex_kizenkov-panned-sweep-punchy-hit-642184.mp3",
+      "t_hit": 1.98,
+      "audible_start": 0.57,
+      "audible_end": 5.1,
+      "peak_dbfs": -5.7,
+      "suggested_volume": 0.31,
       "_file_size": 274944,
       "_mtime_ns": 1797330963326983617
     },
@@ -444,6 +580,11 @@
       "licence": "Pixabay Content License",
       "attribution": "audiocopper (Pixabay #633003)",
       "url": "/reels/bgm/audiocopper-stomp-percussion-logo-633003.mp3",
+      "t_hit": 12.97,
+      "audible_start": 0.66,
+      "audible_end": 17.27,
+      "peak_dbfs": -5.5,
+      "suggested_volume": 0.3,
       "_file_size": 631954,
       "_mtime_ns": 1797330986650445745
     },
@@ -473,6 +614,11 @@
       "licence": "Pixabay Content License",
       "attribution": "audioknap (Pixabay #647169)",
       "url": "/reels/bgm/audioknap-destruction-647169.mp3",
+      "t_hit": 29.39,
+      "audible_start": 0.21,
+      "audible_end": 29.8,
+      "peak_dbfs": -2.8,
+      "suggested_volume": 0.22,
       "_file_size": 962978,
       "_mtime_ns": 1797330949374910582
     },
@@ -502,6 +648,11 @@
       "licence": "Pixabay Content License",
       "attribution": "audiopapkin (Pixabay #289802)",
       "url": "/reels/bgm/audiopapkin-riser-hit-sfx-001-289802.mp3",
+      "t_hit": 1.71,
+      "audible_start": 0.14,
+      "audible_end": 4.05,
+      "peak_dbfs": -8.3,
+      "suggested_volume": 0.41,
       "_file_size": 143778,
       "_mtime_ns": 1797332481373764916
     },
@@ -531,6 +682,11 @@
       "licence": "Pixabay Content License",
       "attribution": "cloudsystem (Pixabay #642017)",
       "url": "/reels/bgm/cloudsystem-get-out-thriller-horror-21s-642017.mp3",
+      "t_hit": 9.99,
+      "audible_start": 0.33,
+      "audible_end": 20.79,
+      "peak_dbfs": -5.9,
+      "suggested_volume": 0.31,
       "_file_size": 699648,
       "_mtime_ns": 1797330957973310217
     },
@@ -560,6 +716,11 @@
       "licence": "Pixabay Content License",
       "attribution": "fronbondi_skegs (Pixabay #608306)",
       "url": "/reels/bgm/fronbondi_skegs-sfx-aggressive-low-frequency-growl-sound-effects-608306.mp3",
+      "t_hit": 0.3,
+      "audible_start": 0.24,
+      "audible_end": 36.21,
+      "peak_dbfs": -8.6,
+      "suggested_volume": 0.43,
       "_file_size": 1185024,
       "_mtime_ns": 1797332262734953847
     },
@@ -589,6 +750,11 @@
       "licence": "Pixabay Content License",
       "attribution": "hitslab (Pixabay #629029)",
       "url": "/reels/bgm/hitslab-tension-suspense-mystery-629029.mp3",
+      "t_hit": 20.16,
+      "audible_start": 0.01,
+      "audible_end": 24.28,
+      "peak_dbfs": -5.3,
+      "suggested_volume": 0.29,
       "_file_size": 908643,
       "_mtime_ns": 1797330989830122354
     },
@@ -618,6 +784,11 @@
       "licence": "Pixabay Content License",
       "attribution": "loka_music (Pixabay #635114)",
       "url": "/reels/bgm/loka_music-aggressive-hybrid-trailer-ident-635114.mp3",
+      "t_hit": 1.66,
+      "audible_start": 1.04,
+      "audible_end": 24.54,
+      "peak_dbfs": -6.5,
+      "suggested_volume": 0.34,
       "_file_size": 801645,
       "_mtime_ns": 1797330976870395161
     },
@@ -647,6 +818,11 @@
       "licence": "Pixabay Content License",
       "attribution": "luminewave (Pixabay #642815)",
       "url": "/reels/bgm/luminewave-true-evil-short-version-642815.mp3",
+      "t_hit": 6.59,
+      "audible_start": 0.3,
+      "audible_end": 14.18,
+      "peak_dbfs": -3.7,
+      "suggested_volume": 0.24,
       "_file_size": 503222,
       "_mtime_ns": 1797330953936934463
     },
@@ -676,6 +852,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/pharaohs.wav",
+      "peak_window": {
+        "start_sec": 120,
+        "end_sec": 140,
+        "level_dbfs": -15.5
+      },
+      "quiet_window": {
+        "start_sec": 0,
+        "end_sec": 20,
+        "level_dbfs": -21.5
+      },
       "_file_size": 34456562,
       "_mtime_ns": 1796766126279930249
     },
@@ -705,6 +891,16 @@
       "licence": null,
       "attribution": null,
       "url": "/reels/bgm/quite_duf.mp3",
+      "peak_window": {
+        "start_sec": 50,
+        "end_sec": 70,
+        "level_dbfs": -22.9
+      },
+      "quiet_window": {
+        "start_sec": 140,
+        "end_sec": 160,
+        "level_dbfs": -25.7
+      },
       "_file_size": 3473841,
       "_mtime_ns": 1796766126295930336
     },
@@ -734,6 +930,11 @@
       "licence": "Pixabay Content License",
       "attribution": "soundreality (Pixabay #645942)",
       "url": "/reels/bgm/soundreality-boom-impact-645942.mp3",
+      "t_hit": 0.15,
+      "audible_start": 0.04,
+      "audible_end": 3.74,
+      "peak_dbfs": -3.4,
+      "suggested_volume": 0.24,
       "_file_size": 257280,
       "_mtime_ns": 1797330696741236268
     },
@@ -763,6 +964,11 @@
       "licence": "Pixabay Content License",
       "attribution": "soundreality (Pixabay #285209)",
       "url": "/reels/bgm/soundreality-riser-wildfire-285209.mp3",
+      "t_hit": 6.04,
+      "audible_start": 0.36,
+      "audible_end": 8.55,
+      "peak_dbfs": -9.9,
+      "suggested_volume": 0.5,
       "_file_size": 384768,
       "_mtime_ns": 1797332484281500211
     },
@@ -792,6 +998,11 @@
       "licence": "Pixabay Content License",
       "attribution": "soundreality (Pixabay #620360)",
       "url": "/reels/bgm/soundreality-whoosh-bright-panning-6-620360.mp3",
+      "t_hit": 4.05,
+      "audible_start": 2.2,
+      "audible_end": 6.46,
+      "peak_dbfs": -9.1,
+      "suggested_volume": 0.45,
       "_file_size": 321024,
       "_mtime_ns": 1797332107183354606
     }

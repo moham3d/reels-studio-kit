@@ -33,6 +33,74 @@ async def api_list_bgm():
     return await asyncio.to_thread(bgm_catalog.public_catalog)
 
 
+@router.get("/reels/api/bgm/place-sting")
+async def api_place_sting_get(
+    sting: str,
+    reveal_sec: float,
+    max_build_sec: Optional[float] = None,
+    tail_sec: Optional[float] = None,
+    volume: Optional[float] = None,
+    fade_in_sec: float = 0.0,
+    fade_out_sec: float = 0.4,
+):
+    """Compute a ready bgm_segments entry so a sting's measured t_hit lands on reveal_sec."""
+    try:
+        return await asyncio.to_thread(
+            bgm_catalog.place_sting,
+            sting,
+            reveal_sec,
+            max_build_sec,
+            tail_sec,
+            volume,
+            fade_in_sec,
+            fade_out_sec,
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/bgm/place-sting")
+async def api_place_sting_post(request: Request):
+    """Compute a ready bgm_segments entry so a sting's measured t_hit lands on reveal_sec."""
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    if "reveal_sec" not in body:
+        return Response(content='{"error":"reveal_sec is required"}', status_code=400, media_type="application/json")
+    try:
+        return await asyncio.to_thread(
+            bgm_catalog.place_sting,
+            str(body.get("sting") or body.get("track") or ""),
+            float(body["reveal_sec"]),
+            float(body["max_build_sec"]) if body.get("max_build_sec") is not None else None,
+            float(body["tail_sec"]) if body.get("tail_sec") is not None else None,
+            float(body["volume"]) if body.get("volume") is not None else None,
+            float(body.get("fade_in_sec", 0.0)),
+            float(body.get("fade_out_sec", 0.4)),
+        )
+    except (TypeError, ValueError) as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.get("/reels/api/sfx")
+async def api_list_sfx():
+    """List bundled SFX with measured duration, peak hit timing (t_hit), audible bounds, and download URLs."""
+    return await asyncio.to_thread(bgm_catalog.sfx_catalog)
+
+
+@router.get("/reels/sfx/{file_name}")
+async def api_serve_sfx(file_name: str):
+    """Download a bundled SFX audio file (accepts 'whoosh-in' or 'whoosh-in.wav')."""
+    target = bgm_catalog.get_sfx_file_path(file_name)
+    if target and os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "audio/wav")
+    return Response(content='{"error":"SFX not found"}', status_code=404, media_type="application/json")
+
+
 @router.post("/reels/api/bgm/upload")
 async def api_upload_bgm(file: UploadFile = File(...)):
     os.makedirs(BGM_DIR, exist_ok=True)

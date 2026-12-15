@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional, Tuple
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(BASE_DIR, "catalog", "bgm-catalog.json")
 BGM_DIR = os.path.join(BASE_DIR, "static", "bgm")
+SFX_DIR = os.path.join(BASE_DIR, "viedit", "assets", "sfx")
+SFX_CATALOG_PATH = os.path.join(BASE_DIR, "catalog", "sfx-catalog.json")
 AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".ogg")
 
 PRESERVE_FIELDS = ("mood", "notes", "tags", "licence", "attribution")
@@ -24,6 +26,8 @@ _PIXABAY_NAME_RE = re.compile(r"^([a-zA-Z0-9_]+)-(.+)-(\d{5,8})\.[a-zA-Z0-9]+$")
 
 _LOCK = threading.Lock()
 _LAST_FINGERPRINT: Optional[Tuple[Tuple[str, int, int], ...]] = None
+_SFX_LOCK = threading.Lock()
+_LAST_SFX_FINGERPRINT: Optional[Tuple[Tuple[str, int, int], ...]] = None
 
 HOW_MEASURED: Dict[str, str] = {
     "onsets_per_sec": "sharp energy rises (>4 dB in 10 ms) per second, first 14 s. Higher = more percussive.",
@@ -31,6 +35,13 @@ HOW_MEASURED: Dict[str, str] = {
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
     "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
+    "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact (stings). Place at start_sec = reveal_sec - t_hit, or use offset_sec to trim long builds.",
+    "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
+    "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
+    "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
+    "suggested_volume": "loudness-calibrated default mix volume for bgm_segments (stings).",
+    "peak_window": "loudest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
+    "quiet_window": "quietest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
 }
 
 RULES: List[str] = [
@@ -38,6 +49,8 @@ RULES: List[str] = [
     "Use kind=bed for full-reel bgm_track. Never use kind=sting as bgm_track: stings are short (<45 s) and would loop repeatedly. Stings ARE allowed inside bgm_segments[] when end_sec - start_sec <= track.duration_s.",
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
+    "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
+    "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
     "duckDuringSpeech is a boolean on that one track and is the only ducking control in the schema. Its depth and ratio are not configurable.",
 ]
 
@@ -48,6 +61,8 @@ AUTOSCAN_SPEC: Dict[str, Any] = {
     "rebuild_fields": [
         "duration_s", "size_mb", "level_dbfs", "onsets_per_sec",
         "brightness", "end_level_pct", "loopable", "kind", "character",
+        "t_hit", "audible_start", "audible_end", "peak_dbfs",
+        "suggested_volume", "peak_window", "quiet_window",
     ],
     "preserve_fields": list(PRESERVE_FIELDS),
     "merge_key": "filename",
@@ -114,11 +129,94 @@ def _normalize_track(entry: Dict[str, Any], fpath: Optional[str] = None) -> Dict
         "attribution": entry["attribution"] if "attribution" in entry else defaults["attribution"],
         "url": f"/reels/bgm/{fname}",
     }
+    if out["kind"] == "sting":
+        for fk, digits in (("t_hit", 2), ("audible_start", 2), ("audible_end", 2), ("peak_dbfs", 1), ("suggested_volume", 2)):
+            if entry.get(fk) is not None:
+                out[fk] = round(float(entry[fk]), digits)
+    else:
+        for wk in ("peak_window", "quiet_window"):
+            if isinstance(entry.get(wk), dict):
+                out[wk] = entry[wk]
     if fpath and os.path.isfile(fpath):
         st = os.stat(fpath)
         out["_file_size"] = st.st_size
         out["_mtime_ns"] = int(st.st_mtime_ns)
     return out
+
+
+def _suggested_sting_volume(peak_dbfs: float) -> float:
+    """Loudness-calibrated default mix volume for a sting (targets ~-16 dBFS peak)."""
+    raw = 10.0 ** ((-16.0 - peak_dbfs) / 20.0)
+    return round(max(0.18, min(0.75, raw)), 2)
+
+
+def _measure_short_envelope(samples: array.array, sr: int, duration_s: float, precision: int = 2) -> Dict[str, Any]:
+    """Measure peak hit timing (t_hit), peak_dbfs, and audible bounds on a short clip."""
+    n = len(samples)
+    if n == 0:
+        return {
+            "t_hit": 0.0,
+            "audible_start": 0.0,
+            "audible_end": round(duration_s, precision),
+            "peak_dbfs": -60.0,
+            "suggested_volume": 0.45,
+        }
+    win = max(1, int(sr * 0.02))
+    hop = max(1, int(sr * 0.01))
+    env: List[Tuple[float, float]] = []
+    if n <= win:
+        rms = math.sqrt(sum(s * s for s in samples) / n) / 32768.0
+        db = 20.0 * math.log10(max(rms, 1e-6))
+        env.append((0.0, db))
+    else:
+        for i in range(0, n - win + 1, hop):
+            seg = samples[i:i + win]
+            rms = math.sqrt(sum(s * s for s in seg) / win) / 32768.0
+            db = 20.0 * math.log10(max(rms, 1e-6))
+            env.append((i / sr, db))
+    peak_t, peak_db = max(env, key=lambda x: x[1])
+    t_hit = min(duration_s, peak_t + (win / (2.0 * sr)))
+    if peak_t == 0.0 and duration_s < 1.0:
+        t_hit = 0.0
+    thresh = max(-48.0, peak_db - 30.0)
+    aud = [t for t, db in env if db >= thresh]
+    aud_start = aud[0] if aud else 0.0
+    aud_end = min(duration_s, (aud[-1] + (win / sr)) if aud else duration_s)
+    return {
+        "t_hit": round(max(0.0, t_hit), precision),
+        "audible_start": round(max(0.0, aud_start), precision),
+        "audible_end": round(max(aud_start, aud_end), precision),
+        "peak_dbfs": round(peak_db, 1),
+        "suggested_volume": _suggested_sting_volume(peak_db),
+    }
+
+
+def _measure_bed_windows(samples: array.array, sr: int, win_sec: int = 20, step_sec: int = 10) -> Dict[str, Any]:
+    """Find loudest and quietest 20 s energy windows in a long bed track."""
+    n = len(samples)
+    win = win_sec * sr
+    step = step_sec * sr
+    if n < win or win <= 0:
+        return {}
+    stride = 8
+    windows: List[Dict[str, Any]] = []
+    for i in range(0, n - win + 1, step):
+        seg = samples[i:i + win:stride]
+        if not seg:
+            continue
+        rms = math.sqrt(sum(s * s for s in seg) / len(seg)) / 32768.0
+        db = round(20.0 * math.log10(max(rms, 1e-6)), 1)
+        windows.append({
+            "start_sec": int(round(i / sr)),
+            "end_sec": int(round((i + win) / sr)),
+            "level_dbfs": db,
+        })
+    if not windows:
+        return {}
+    return {
+        "peak_window": max(windows, key=lambda w: w["level_dbfs"]),
+        "quiet_window": min(windows, key=lambda w: w["level_dbfs"]),
+    }
 
 
 def _auto_character(kind: str, onsets: float, brightness: int, level_dbfs: float) -> str:
@@ -206,6 +304,12 @@ def measure_audio_file(fpath: str) -> Dict[str, Any]:
     loopable = end_level_pct >= 15
     character = _auto_character(kind, onsets_per_sec, brightness, level_dbfs)
 
+    extra: Dict[str, Any] = {}
+    if kind == "sting":
+        extra.update(_measure_short_envelope(samples, sr, duration_s, precision=2))
+    else:
+        extra.update(_measure_bed_windows(samples, sr))
+
     return _normalize_track({
         "filename": fname,
         "kind": kind,
@@ -216,6 +320,7 @@ def measure_audio_file(fpath: str) -> Dict[str, Any]:
         "end_level_pct": end_level_pct,
         "loopable": loopable,
         "character": character,
+        **extra,
     }, fpath=fpath)
 
 
@@ -281,11 +386,28 @@ def sync_catalog(force: bool = False) -> Dict[str, Any]:
         for fname, fsize, mtime_ns in fp:
             fpath = os.path.join(BGM_DIR, fname)
             prev = by_name.get(fname)
+            has_timing = (
+                bool(prev)
+                and (
+                    (prev.get("kind") == "sting" and prev.get("t_hit") is not None and prev.get("audible_end") is not None)
+                    or (prev.get("kind") == "bed" and isinstance(prev.get("peak_window"), dict))
+                )
+            )
             if prev and prev.get("_file_size") == fsize and prev.get("_mtime_ns") == mtime_ns:
-                merged_tracks.append(_normalize_track(prev, fpath=fpath))
+                if has_timing:
+                    merged_tracks.append(_normalize_track(prev, fpath=fpath))
+                    continue
+                # Backfill only missing timing/energy fields without altering existing measurements
+                measured = measure_audio_file(fpath)
+                enriched = dict(prev)
+                for tk in ("t_hit", "audible_start", "audible_end", "peak_dbfs", "suggested_volume", "peak_window", "quiet_window"):
+                    if tk in measured and enriched.get(tk) is None:
+                        enriched[tk] = measured[tk]
+                merged_tracks.append(_normalize_track(enriched, fpath=fpath))
+                changed = True
                 continue
 
-            if prev and prev.get("filename") in seed_by_name and "_file_size" not in prev:
+            if prev and has_timing and prev.get("filename") in seed_by_name and "_file_size" not in prev:
                 # First-time stamp of seeded track on disk
                 merged = _normalize_track(prev, fpath=fpath)
                 merged_tracks.append(merged)
@@ -443,3 +565,261 @@ def update_track_metadata(filename: str, updates: Dict[str, Any]) -> Dict[str, A
             raise FileNotFoundError(f"BGM track not found: {filename}")
         _write_catalog(cat)
         return found
+
+
+def place_sting(
+    sting: str,
+    reveal_sec: float,
+    max_build_sec: Optional[float] = None,
+    tail_sec: Optional[float] = None,
+    volume: Optional[float] = None,
+    fade_in_sec: float = 0.0,
+    fade_out_sec: float = 0.4,
+) -> Dict[str, Any]:
+    """Compute a ready bgm_segments entry so a sting's measured t_hit lands on reveal_sec."""
+    query = str(sting or "").strip()
+    if not query:
+        raise ValueError("sting is required (filename or unique substring from list_bgm).")
+    reveal = float(reveal_sec)
+    if reveal < 0:
+        raise ValueError(f"reveal_sec must be >= 0 (got {reveal}).")
+    if max_build_sec is not None and float(max_build_sec) < 0:
+        raise ValueError(f"max_build_sec must be >= 0 (got {max_build_sec}).")
+    if tail_sec is not None and float(tail_sec) < 0:
+        raise ValueError(f"tail_sec must be >= 0 (got {tail_sec}).")
+
+    cat = public_catalog()
+    tracks = cat.get("tracks") or []
+    stings = [t for t in tracks if t.get("kind") == "sting"]
+    q_low = query.lower()
+
+    matches = [t for t in tracks if t["filename"] == query]
+    if not matches:
+        matches = [t for t in stings if os.path.splitext(t["filename"])[0].lower() == q_low]
+    if not matches:
+        matches = [
+            t for t in stings
+            if q_low in t["filename"].lower() or q_low in str(t.get("name") or "").lower()
+        ]
+    if len(matches) != 1:
+        avail = [t["filename"] for t in (matches or stings)]
+        kind_msg = "Unknown" if not matches else "Ambiguous"
+        raise ValueError(f"{kind_msg} sting {query!r}. Candidates: {', '.join(avail)}")
+
+    t = matches[0]
+    if t.get("kind") != "sting":
+        raise ValueError(f"Track '{t['filename']}' is kind='{t.get('kind')}', expected kind='sting'.")
+
+    t_hit = float(t.get("t_hit") or 0.0)
+    duration_s = float(t.get("duration_s") or 0.0)
+    audible_end = float(t.get("audible_end") if t.get("audible_end") is not None else duration_s)
+
+    build = t_hit
+    offset = 0.0
+    allowed = reveal if max_build_sec is None else min(float(max_build_sec), reveal)
+    if build > allowed:
+        offset = round(build - allowed, 2)
+        build = allowed
+    start_sec = round(max(0.0, reveal - build), 2)
+    audible_tail = max(0.0, audible_end - t_hit)
+    keep_tail = audible_tail if tail_sec is None else min(float(tail_sec), audible_tail)
+    end_sec = round(reveal + keep_tail, 2)
+    if end_sec <= start_sec:
+        end_sec = round(min(start_sec + max(0.2, duration_s - offset), start_sec + 0.5), 2)
+
+    vol = float(volume) if volume is not None else float(t.get("suggested_volume") or 0.35)
+    vol = round(max(0.0, min(1.5, vol)), 4)
+
+    segment = {
+        "track": t["filename"],
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "offset_sec": offset,
+        "fade_in_sec": round(max(0.0, float(fade_in_sec)), 3),
+        "fade_out_sec": round(max(0.0, float(fade_out_sec)), 3),
+        "volume": vol,
+    }
+    return {
+        "segment": segment,
+        "hit_at_sec": round(reveal, 2),
+        "t_hit": round(t_hit, 2),
+        "build_sec": round(build, 2),
+        "tail_sec": round(keep_tail, 2),
+        "offset_sec": offset,
+        "track": {
+            "filename": t["filename"],
+            "name": t.get("name"),
+            "duration_s": duration_s,
+            "t_hit": t.get("t_hit"),
+            "audible_start": t.get("audible_start"),
+            "audible_end": t.get("audible_end"),
+            "suggested_volume": t.get("suggested_volume"),
+            "mood": t.get("mood"),
+            "notes": t.get("notes"),
+        },
+    }
+
+
+def _sfx_dir_fingerprint() -> Tuple[Tuple[str, int, int], ...]:
+    if not os.path.isdir(SFX_DIR):
+        return ()
+    items: List[Tuple[str, int, int]] = []
+    for fname in sorted(os.listdir(SFX_DIR)):
+        if fname.lower().endswith(AUDIO_EXTS):
+            fpath = os.path.join(SFX_DIR, fname)
+            if os.path.isfile(fpath):
+                st = os.stat(fpath)
+                items.append((fname, st.st_size, int(st.st_mtime_ns)))
+    return tuple(items)
+
+
+def _measure_sfx_file(fpath: str) -> Dict[str, Any]:
+    fname = os.path.basename(fpath)
+    stem = os.path.splitext(fname)[0]
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+
+    pr = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", fpath],
+        capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+    )
+    duration_s = 0.0
+    try:
+        duration_s = round(float((pr.stdout or "").strip() or 0.0), 3)
+    except Exception:
+        duration_s = 0.0
+
+    sr = 22050
+    proc = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", fpath, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+        capture_output=True, timeout=30, stdin=subprocess.DEVNULL,
+    )
+    samples = array.array("h")
+    if proc.returncode == 0 and proc.stdout:
+        usable = len(proc.stdout) - (len(proc.stdout) % 2)
+        samples.frombytes(proc.stdout[:usable])
+
+    n = len(samples)
+    if duration_s <= 0 and n > 0:
+        duration_s = round(n / sr, 3)
+
+    if n > 0:
+        rms = math.sqrt(sum(s * s for s in samples) / n) / 32768.0
+        level_dbfs = round(20.0 * math.log10(max(rms, 1e-6)), 1)
+        zc = 0
+        prev = samples[0]
+        for s in samples[1:]:
+            if (prev < 0 <= s) or (prev >= 0 > s):
+                zc += 1
+            prev = s
+        brightness = int(round(zc / max(n / sr, 0.01)))
+    else:
+        level_dbfs, brightness = -60.0, 0
+
+    env = _measure_short_envelope(samples, sr, duration_s, precision=3)
+    st = os.stat(fpath)
+    return {
+        "id": stem,
+        "filename": fname,
+        "duration_s": round(duration_s, 3),
+        "size_kb": round(st.st_size / 1024.0, 1),
+        "level_dbfs": level_dbfs,
+        "peak_dbfs": env["peak_dbfs"],
+        "t_hit": env["t_hit"],
+        "audible_start": env["audible_start"],
+        "audible_end": env["audible_end"],
+        "brightness": brightness,
+        "url": f"/reels/sfx/{fname}",
+        "_file_size": st.st_size,
+        "_mtime_ns": int(st.st_mtime_ns),
+    }
+
+
+def sfx_catalog(force: bool = False) -> Dict[str, Any]:
+    """Return the measured bundled SFX catalog (cached in catalog/sfx-catalog.json)."""
+    global _LAST_SFX_FINGERPRINT
+    with _SFX_LOCK:
+        fp = _sfx_dir_fingerprint()
+        if not force and _LAST_SFX_FINGERPRINT == fp and os.path.isfile(SFX_CATALOG_PATH):
+            try:
+                with open(SFX_CATALOG_PATH, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                return {
+                    **cached,
+                    "sfx": [{k: v for k, v in x.items() if not k.startswith("_")} for x in cached.get("sfx", [])],
+                }
+            except Exception:
+                pass
+
+        existing_by_name: Dict[str, Dict[str, Any]] = {}
+        if os.path.isfile(SFX_CATALOG_PATH):
+            try:
+                with open(SFX_CATALOG_PATH, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                for item in old.get("sfx") or []:
+                    if isinstance(item, dict) and item.get("filename"):
+                        existing_by_name[item["filename"]] = item
+            except Exception:
+                pass
+
+        items: List[Dict[str, Any]] = []
+        changed = not os.path.isfile(SFX_CATALOG_PATH)
+        for fname, fsize, mtime_ns in fp:
+            prev = existing_by_name.get(fname)
+            if (
+                not force
+                and prev
+                and prev.get("_file_size") == fsize
+                and prev.get("_mtime_ns") == mtime_ns
+                and prev.get("t_hit") is not None
+            ):
+                items.append(prev)
+                continue
+            items.append(_measure_sfx_file(os.path.join(SFX_DIR, fname)))
+            changed = True
+
+        if len(items) != len(existing_by_name):
+            changed = True
+
+        full = {
+            "version": 1,
+            "library": "reel-studio bundled SFX library",
+            "generated_on": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "how_measured": {
+                "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact. Place in edit_plan.sfx[] at atSec = max(0, reveal_sec - t_hit).",
+                "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB).",
+                "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB).",
+                "level_dbfs": "full-clip RMS in dBFS.",
+                "peak_dbfs": "maximum 20 ms RMS in dBFS.",
+                "brightness": "zero crossings per second.",
+            },
+            "placement_rule": "Use id (e.g. 'whoosh-in') in edit_plan.sfx[] as {asset: id, atSec: max(0, reveal_sec - t_hit), volume: 0.35}. Download raw WAV via url (/reels/sfx/<filename>).",
+            "count": len(items),
+            "sfx": items,
+        }
+        if changed or force:
+            os.makedirs(os.path.dirname(SFX_CATALOG_PATH), exist_ok=True)
+            tmp = f"{SFX_CATALOG_PATH}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(full, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, SFX_CATALOG_PATH)
+        _LAST_SFX_FINGERPRINT = fp
+        return {
+            **full,
+            "sfx": [{k: v for k, v in x.items() if not k.startswith("_")} for x in items],
+        }
+
+
+def get_sfx_file_path(file_name: str) -> Optional[str]:
+    """Resolve a bundled SFX filename or id (e.g. 'whoosh-in' or 'whoosh-in.wav') safely."""
+    safe = os.path.basename(str(file_name or "").strip())
+    if not safe or not os.path.isdir(SFX_DIR):
+        return None
+    direct = os.path.join(SFX_DIR, safe)
+    if os.path.isfile(direct) and safe.lower().endswith(AUDIO_EXTS):
+        return direct
+    for ext in AUDIO_EXTS:
+        cand = os.path.join(SFX_DIR, f"{safe}{ext}")
+        if os.path.isfile(cand):
+            return cand
+    return None
