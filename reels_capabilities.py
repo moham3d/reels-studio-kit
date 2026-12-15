@@ -238,6 +238,12 @@ SERVER_CAPABILITIES = {
             "procedural_effectcraft": "effectcraft_steps/jsx -> prores/webm (also available via render_overlay)",
         },
         "note": "Use craft_animated_element for custom 2D vector art, Lottie/WebP stickers, or full Vector->AniCraft->EffectCraft RGBA overlays. Also supported via render_overlay with engine='artcraft'.",
+        "vector_library": {
+            "endpoints": "GET /reels/api/vectors?q=... (MCP: list_vectors), POST /reels/api/vectors, POST /reels/api/vectors/upload, DELETE /reels/api/vectors/{file_name}",
+            "custom_dir": "libraries/vectors/",
+            "built_in_lucide": "2,500+ Lucide icons addressable as 'lucide:<name>' (e.g. 'lucide:compass')",
+            "job_input": "Pass vector_assets: ['lucide:compass', 'my_icon.svg'] or [{name, color?}] into craft_animated_element or render_overlay(engine='artcraft').",
+        },
     },
     "bgm_library": {
         "endpoints": {

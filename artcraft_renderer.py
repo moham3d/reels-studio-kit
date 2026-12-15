@@ -19,6 +19,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 import overlay_renderer
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+VECTOR_LIB_DIR = os.path.join(BASE_DIR, "libraries", "vectors")
+LUCIDE_ICONS_DIR = os.path.join(BASE_DIR, "viedit", "node_modules", "lucide-static", "icons")
+
 DEFAULT_VECTORCRAFT_CLI = "/home/mohamed/.local/bin/vectorcraft-cli"
 DEFAULT_ANICRAFT_CLI = "/home/mohamed/.local/bin/anicraft-cli"
 DEFAULT_QA_SCRIPT = "/home/mohamed/.gemini/config/skills/craft-animated-elements/scripts/qa_contact_sheet.sh"
@@ -168,6 +172,12 @@ def guide_payload(tool: Optional[str] = None, filter_str: str = "") -> Dict[str,
             ],
         },
         "supported_output_formats": list(SUPPORTED_OUTPUT_FORMATS),
+        "vector_library": {
+            "custom_dir": VECTOR_LIB_DIR,
+            "lucide_dir": LUCIDE_ICONS_DIR,
+            "endpoints": "GET /reels/api/vectors?q=... (MCP: list_vectors), POST /reels/api/vectors, POST /reels/api/vectors/upload",
+            "usage": "Pass vector_assets: ['lucide:compass', 'my_icon.svg'] (or {name, color?}) into craft_animated_element / render_overlay(engine='artcraft') to import existing SVGs directly into AniCraft/EffectCraft without redrawing from scratch.",
+        },
         "discovery": "Call get_artcraft_guide (or GET /reels/api/artcraft/guide) with tool='vectorcraft'|'anicraft'|'effectcraft' and optional filter='...' to inspect live CLI command schemas.",
     }
     if tool:
@@ -278,6 +288,120 @@ def _output_ext(output_format: str) -> str:
     return mapping[fmt]
 
 
+def list_vectors(q: str = "", source: str = "all", limit: int = 100) -> Dict[str, Any]:
+    """List custom SVGs in libraries/vectors/ and built-in Lucide SVGs."""
+    os.makedirs(VECTOR_LIB_DIR, exist_ok=True)
+    needle = str(q or "").strip().lower()
+    src = str(source or "all").strip().lower()
+    items: List[Dict[str, Any]] = []
+
+    if src in ("all", "custom"):
+        for fname in sorted(os.listdir(VECTOR_LIB_DIR)):
+            if not fname.lower().endswith(".svg"):
+                continue
+            if needle and needle not in fname.lower():
+                continue
+            fpath = os.path.join(VECTOR_LIB_DIR, fname)
+            items.append({
+                "name": fname,
+                "source": "custom",
+                "path": fpath,
+                "url": f"/reels/vectors/{fname}",
+                "size_bytes": os.path.getsize(fpath),
+            })
+
+    if src in ("all", "lucide") and os.path.isdir(LUCIDE_ICONS_DIR):
+        for fname in sorted(os.listdir(LUCIDE_ICONS_DIR)):
+            if not fname.lower().endswith(".svg"):
+                continue
+            stem = fname[:-4]
+            ref = f"lucide:{stem}"
+            if needle and needle not in stem.lower() and needle not in ref:
+                continue
+            fpath = os.path.join(LUCIDE_ICONS_DIR, fname)
+            items.append({
+                "name": ref,
+                "source": "lucide",
+                "path": fpath,
+                "url": f"/reels/vectors/lucide/{fname}",
+                "size_bytes": os.path.getsize(fpath),
+            })
+
+    total = len(items)
+    if limit > 0:
+        items = items[:limit]
+    return {
+        "custom_dir": VECTOR_LIB_DIR,
+        "lucide_dir": LUCIDE_ICONS_DIR,
+        "total": total,
+        "returned": len(items),
+        "vectors": items,
+    }
+
+
+def resolve_vector_asset(spec: Any, tmp_dir: str, idx: int = 0) -> str:
+    """Resolve a vector_assets entry (name, 'lucide:<icon>', or {name, color?}) to a local .svg path."""
+    color = None
+    if isinstance(spec, dict):
+        raw_name = str(spec.get("name") or spec.get("path") or "").strip()
+        color = str(spec.get("color") or "").strip() or None
+    else:
+        raw_name = str(spec or "").strip()
+    if not raw_name:
+        raise ValueError(f"vector_assets[{idx}] is empty.")
+
+    src_path: Optional[str] = None
+    if raw_name.startswith("lucide:"):
+        icon_name = re.sub(r"[^a-zA-Z0-9_-]+", "", raw_name.split(":", 1)[1].removesuffix(".svg"))
+        cand = os.path.join(LUCIDE_ICONS_DIR, f"{icon_name}.svg")
+        if os.path.isfile(cand):
+            src_path = cand
+    else:
+        safe_name = os.path.basename(raw_name)
+        if not safe_name.lower().endswith(".svg"):
+            safe_name += ".svg"
+        cand = os.path.join(VECTOR_LIB_DIR, safe_name)
+        if os.path.isfile(cand):
+            src_path = cand
+        elif os.path.isabs(raw_name) and os.path.isfile(raw_name) and raw_name.lower().endswith(".svg"):
+            # Allow explicit path inside repo/libraries/data
+            real = os.path.realpath(raw_name)
+            if real.startswith(os.path.realpath(BASE_DIR) + os.sep):
+                src_path = real
+
+    if not src_path:
+        raise ValueError(
+            f"Vector asset '{raw_name}' not found. Check GET /reels/api/vectors (MCP: list_vectors) for custom SVGs or 'lucide:<name>'."
+        )
+
+    if not color:
+        return src_path
+
+    # Apply simple stroke/currentColor tint into a temporary SVG
+    svg_txt = open(src_path, "r", encoding="utf-8").read()
+    svg_txt = svg_txt.replace("currentColor", color)
+    out_svg = os.path.join(tmp_dir, f"lib_vec_{idx}.svg")
+    with open(out_svg, "w", encoding="utf-8") as f:
+        f.write(svg_txt)
+    return out_svg
+
+
+def save_vector_svg(name: str, svg_content: str) -> Dict[str, Any]:
+    """Save a custom SVG into libraries/vectors/<name>.svg."""
+    os.makedirs(VECTOR_LIB_DIR, exist_ok=True)
+    stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(str(name or "").strip())).strip("-")
+    if not stem:
+        raise ValueError("Vector name is required.")
+    if not stem.lower().endswith(".svg"):
+        stem += ".svg"
+    if "<svg" not in str(svg_content or "").lower():
+        raise ValueError("Content does not appear to be valid SVG (<svg> tag missing).")
+    dest = os.path.join(VECTOR_LIB_DIR, stem)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(svg_content)
+    return {"name": stem, "source": "custom", "path": dest, "url": f"/reels/vectors/{stem}", "size_bytes": os.path.getsize(dest)}
+
+
 def render_artcraft_pipeline(
     *,
     output_path: str,
@@ -288,6 +412,7 @@ def render_artcraft_pipeline(
     duration_sec: float = 3.0,
     vectorcraft_steps: Optional[List[Dict[str, Any]]] = None,
     parts: Optional[List[Dict[str, Any]]] = None,
+    vector_assets: Optional[List[Any]] = None,
     anicraft_steps: Optional[List[Dict[str, Any]]] = None,
     effectcraft_steps: Optional[List[Dict[str, Any]]] = None,
     jsx: Optional[str] = None,
@@ -302,17 +427,22 @@ def render_artcraft_pipeline(
         raise ValueError(f"Unsupported output_format '{fmt}'. Expected: {', '.join(SUPPORTED_OUTPUT_FORMATS)}")
 
     has_vc = bool(vectorcraft_steps) or bool(parts)
+    has_lib = bool(vector_assets)
     has_ani = bool(anicraft_steps) or fmt in ANICRAFT_EXPORT_FORMATS
     has_ec = bool(effectcraft_steps) or bool(jsx and str(jsx).strip()) or fmt in VIDEO_OUTPUT_FORMATS
 
-    if not (has_vc or has_ani or has_ec):
-        raise ValueError("Provide at least one stage: vectorcraft_steps/parts, anicraft_steps, or effectcraft_steps/jsx.")
+    if not (has_vc or has_lib or has_ani or has_ec):
+        raise ValueError("Provide at least one stage: vectorcraft_steps/parts, vector_assets, anicraft_steps, or effectcraft_steps/jsx.")
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     stages_run: List[str] = []
 
     with tempfile.TemporaryDirectory(prefix="artcraft_") as tmp:
         svg_paths: List[str] = []
+        if has_lib and vector_assets:
+            for idx, vspec in enumerate(vector_assets):
+                svg_paths.append(resolve_vector_asset(vspec, tmp, idx=idx))
+            stages_run.append("vector_library")
         lottie_path: Optional[str] = None
 
         # ---------------- Stage 1: VectorCraft ----------------
@@ -366,7 +496,7 @@ def render_artcraft_pipeline(
                 }
 
         # ---------------- Stage 2: AniCraft ----------------
-        run_ani = bool(anicraft_steps) or (has_vc and fmt in ANICRAFT_EXPORT_FORMATS) or (has_vc and has_ec and bool(anicraft_steps))
+        run_ani = bool(anicraft_steps) or ((has_vc or has_lib) and fmt in ANICRAFT_EXPORT_FORMATS) or ((has_vc or has_lib) and has_ec and bool(anicraft_steps))
         if run_ani or (fmt in ANICRAFT_EXPORT_FORMATS):
             if on_progress:
                 on_progress(40, "anicraft", "Running AniCraft 2D animation…")

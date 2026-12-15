@@ -4384,6 +4384,7 @@ async def _render_overlay_impl(
     engine: Optional[str] = None,
     vectorcraft_steps: Optional[list] = None,
     parts: Optional[list] = None,
+    vector_assets: Optional[list] = None,
     anicraft_steps: Optional[list] = None,
     on_progress: Optional[Any] = None,
 ) -> dict:
@@ -4400,6 +4401,7 @@ async def _render_overlay_impl(
         str(engine or "").strip().lower() == "artcraft"
         or bool(vectorcraft_steps)
         or bool(parts)
+        or bool(vector_assets)
         or bool(anicraft_steps)
     )
     if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
@@ -4436,6 +4438,7 @@ async def _render_overlay_impl(
             duration_sec=dur,
             vectorcraft_steps=vectorcraft_steps,
             parts=parts,
+            vector_assets=vector_assets,
             anicraft_steps=anicraft_steps,
             effectcraft_steps=commands,
             jsx=jsx,
@@ -4540,6 +4543,7 @@ async def _enqueue_overlay_render(
     engine: Optional[str] = None,
     vectorcraft_steps: Optional[list] = None,
     parts: Optional[list] = None,
+    vector_assets: Optional[list] = None,
     anicraft_steps: Optional[list] = None,
     wait: Optional[bool] = None,
 ) -> Dict[str, Any]:
@@ -4556,6 +4560,7 @@ async def _enqueue_overlay_render(
         str(engine or "").strip().lower() == "artcraft"
         or bool(vectorcraft_steps)
         or bool(parts)
+        or bool(vector_assets)
         or bool(anicraft_steps)
     )
     if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
@@ -4601,6 +4606,7 @@ async def _enqueue_overlay_render(
             engine=engine,
             vectorcraft_steps=vectorcraft_steps,
             parts=parts,
+            vector_assets=vector_assets,
             anicraft_steps=anicraft_steps,
             on_progress=lambda pct, st, msg: job_queue.queue.update_progress(job_id, pct, msg, stage=st),
         )
@@ -4927,6 +4933,7 @@ async def api_render_overlay(reel_id: str, request: Request):
             engine=body.get("engine"),
             vectorcraft_steps=body.get("vectorcraft_steps") if isinstance(body.get("vectorcraft_steps"), list) else None,
             parts=body.get("parts") if isinstance(body.get("parts"), list) else None,
+            vector_assets=body.get("vector_assets") if isinstance(body.get("vector_assets"), list) else None,
             anicraft_steps=body.get("anicraft_steps") if isinstance(body.get("anicraft_steps"), list) else None,
             wait=body.get("wait") if "wait" in body else None,
         )
@@ -4947,6 +4954,7 @@ async def _enqueue_artcraft_render(
     duration_sec: float = 3.0,
     vectorcraft_steps: Optional[list] = None,
     parts: Optional[list] = None,
+    vector_assets: Optional[list] = None,
     anicraft_steps: Optional[list] = None,
     effectcraft_steps: Optional[list] = None,
     jsx: Optional[str] = None,
@@ -4991,7 +4999,7 @@ async def _enqueue_artcraft_render(
         qa_url = f"/reels/files/artcraft/{job_tag}/qa_sheet.png" if qa_sheet else None
 
     is_video = fmt in artcraft_renderer.VIDEO_OUTPUT_FORMATS
-    is_multi = sum(bool(x) for x in (vectorcraft_steps or parts, anicraft_steps, effectcraft_steps or jsx)) > 1
+    is_multi = sum(bool(x) for x in (vectorcraft_steps or parts or vector_assets, anicraft_steps, effectcraft_steps or jsx)) > 1
     should_wait = (not is_video and not is_multi) if wait is None else bool(wait)
 
     async def _run_sync(on_progress: Optional[Any] = None) -> Dict[str, Any]:
@@ -5005,6 +5013,7 @@ async def _enqueue_artcraft_render(
             duration_sec=float(duration_sec or 3.0),
             vectorcraft_steps=vectorcraft_steps,
             parts=parts,
+            vector_assets=vector_assets,
             anicraft_steps=anicraft_steps,
             effectcraft_steps=effectcraft_steps,
             jsx=jsx,
@@ -5122,6 +5131,7 @@ async def api_artcraft_render(request: Request):
             duration_sec=float(body.get("duration_sec") or 3.0),
             vectorcraft_steps=body.get("vectorcraft_steps") if isinstance(body.get("vectorcraft_steps"), list) else None,
             parts=body.get("parts") if isinstance(body.get("parts"), list) else None,
+            vector_assets=body.get("vector_assets") if isinstance(body.get("vector_assets"), list) else None,
             anicraft_steps=body.get("anicraft_steps") if isinstance(body.get("anicraft_steps"), list) else None,
             effectcraft_steps=body.get("effectcraft_steps") if isinstance(body.get("effectcraft_steps"), list) else None,
             jsx=body.get("jsx"),

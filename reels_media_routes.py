@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, File, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
+import artcraft_renderer
 import bgm_catalog
 import snippet_catalog
 
@@ -146,6 +147,75 @@ async def api_delete_font(file_name: str):
         os.remove(target)
         return {"deleted": safe_name}
     return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/api/vectors")
+async def api_list_vectors(q: str = "", source: str = "all", limit: int = 100):
+    """List custom SVGs in libraries/vectors/ and built-in Lucide SVGs."""
+    return await asyncio.to_thread(artcraft_renderer.list_vectors, q, source, limit)
+
+
+@router.post("/reels/api/vectors")
+async def api_save_vector(request: Request):
+    """Save a custom SVG string into libraries/vectors/<name>.svg."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        saved = await asyncio.to_thread(
+            artcraft_renderer.save_vector_svg,
+            str(body.get("name") or ""),
+            str(body.get("svg") or ""),
+        )
+        return {"status": "ok", "vector": saved}
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/vectors/upload")
+async def api_upload_vector(file: UploadFile = File(...)):
+    """Upload a .svg file into libraries/vectors/."""
+    raw = await file.read()
+    try:
+        saved = await asyncio.to_thread(
+            artcraft_renderer.save_vector_svg,
+            file.filename or "vector.svg",
+            raw.decode("utf-8", errors="replace"),
+        )
+        return {"status": "ok", "vector": saved}
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.get("/reels/vectors/lucide/{file_name}")
+async def api_serve_lucide_vector(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(artcraft_renderer.LUCIDE_ICONS_DIR, safe_name)
+    if os.path.isfile(target) and safe_name.lower().endswith(".svg"):
+        return FileResponse(target, media_type="image/svg+xml")
+    return Response(content='{"error":"Vector not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/vectors/{file_name}")
+async def api_serve_custom_vector(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(artcraft_renderer.VECTOR_LIB_DIR, safe_name)
+    if os.path.isfile(target) and safe_name.lower().endswith(".svg"):
+        return FileResponse(target, media_type="image/svg+xml")
+    return Response(content='{"error":"Vector not found"}', status_code=404, media_type="application/json")
+
+
+@router.delete("/reels/api/vectors/{file_name}")
+async def api_delete_custom_vector(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(artcraft_renderer.VECTOR_LIB_DIR, safe_name)
+    if os.path.isfile(target) and safe_name.lower().endswith(".svg"):
+        os.remove(target)
+        return {"deleted": safe_name}
+    return Response(content='{"error":"Vector not found"}', status_code=404, media_type="application/json")
 
 
 @router.get("/reels/api/catalog/categories")

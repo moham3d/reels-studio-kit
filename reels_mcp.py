@@ -254,6 +254,7 @@ MCP_TOOLS_SPEC = [
                 "engine": {"type": "string", "enum": ["effectcraft", "chrome", "artcraft"], "description": "Optional renderer engine (auto-routed to 'chrome' for pixi-*/three-*/ogl-*/lottie-*/particles-* templates, or 'artcraft' when vectorcraft_steps/parts/anicraft_steps are provided)."},
                 "vectorcraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Optional Stage 1 VectorCraft {command, params} steps (when engine='artcraft')."},
                 "parts": {"type": "array", "items": {"type": "object"}, "description": "Optional multi-part VectorCraft SVGs [{name, steps}] (when engine='artcraft')."},
+                "vector_assets": {"type": "array", "items": {"type": ["string", "object"]}, "description": "Optional library SVGs by name (e.g. ['lucide:compass', 'my_icon.svg'] or [{name, color?}]) from list_vectors."},
                 "anicraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Optional Stage 2 AniCraft {cmd, params} steps (when engine='artcraft')."},
                 "values": {"type": "object", "description": "Template parameter values."},
                 "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
@@ -287,6 +288,7 @@ MCP_TOOLS_SPEC = [
                 "duration_sec": {"type": "number", "default": 3.0},
                 "vectorcraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Stage 1 VectorCraft {command, params} steps."},
                 "parts": {"type": "array", "items": {"type": "object"}, "description": "Stage 1 multi-part VectorCraft exports [{name, steps}]."},
+                "vector_assets": {"type": "array", "items": {"type": ["string", "object"]}, "description": "Optional library SVGs by name (e.g. ['lucide:compass', 'my_icon.svg'] or [{name, color?}]) from list_vectors."},
                 "anicraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Stage 2 AniCraft {cmd, params} steps (0-based frame indices)."},
                 "effectcraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Stage 3 EffectCraft {command, params} steps."},
                 "jsx": {"type": "string", "description": "Optional Stage 3 EffectCraft JSX script."},
@@ -377,6 +379,19 @@ MCP_TOOLS_SPEC = [
         "name": "list_fonts",
         "description": "List all built-in and uploaded Arabic/Latin fonts available for captions and motionOverlays.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_vectors",
+        "description": "Search/list reusable SVG vector assets in the vector library (custom SVGs in libraries/vectors/ and 2,500+ built-in Lucide icons as 'lucide:<name>'). Pass returned names into craft_animated_element.vector_assets[].",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Substring filter (e.g. 'compass', 'flame', 'scroll')."},
+                "source": {"type": "string", "enum": ["all", "custom", "lucide"], "default": "all"},
+                "limit": {"type": "integer", "default": 50},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "list_bgm",
@@ -1282,6 +1297,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             duration_sec=float(args.get("duration_sec") or 3.0),
             vectorcraft_steps=args.get("vectorcraft_steps") if isinstance(args.get("vectorcraft_steps"), list) else None,
             parts=args.get("parts") if isinstance(args.get("parts"), list) else None,
+            vector_assets=args.get("vector_assets") if isinstance(args.get("vector_assets"), list) else None,
             anicraft_steps=args.get("anicraft_steps") if isinstance(args.get("anicraft_steps"), list) else None,
             effectcraft_steps=args.get("effectcraft_steps") if isinstance(args.get("effectcraft_steps"), list) else None,
             jsx=args.get("jsx"),
@@ -1307,6 +1323,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             engine=args.get("engine"),
             vectorcraft_steps=args.get("vectorcraft_steps") if isinstance(args.get("vectorcraft_steps"), list) else None,
             parts=args.get("parts") if isinstance(args.get("parts"), list) else None,
+            vector_assets=args.get("vector_assets") if isinstance(args.get("vector_assets"), list) else None,
             anicraft_steps=args.get("anicraft_steps") if isinstance(args.get("anicraft_steps"), list) else None,
             wait=bool(args["wait"]) if "wait" in args and args["wait"] is not None else None,
         )
@@ -1361,6 +1378,13 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return await api_list_templates()
     if name == "list_fonts":
         return await api_list_fonts()
+    if name == "list_vectors":
+        return await asyncio.to_thread(
+            artcraft_renderer.list_vectors,
+            str(args.get("query") or ""),
+            str(args.get("source") or "all"),
+            int(args.get("limit") or 50),
+        )
     if name == "list_bgm":
         return await api_list_bgm()
     if name == "update_bgm_metadata":

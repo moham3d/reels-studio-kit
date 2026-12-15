@@ -81,3 +81,30 @@ def test_artcraft_vector_to_lottie_and_prores_end_to_end(tmp_path):
     assert "yuva" in res_mov["pix_fmt"].lower()
     assert os.path.isfile(mov_out) and os.path.getsize(mov_out) > 1000
     assert os.path.isfile(qa_out) and os.path.getsize(qa_out) > 1000
+
+
+def test_vector_library_and_vector_assets_pipeline(tmp_path):
+    res = artcraft_renderer.list_vectors(q="compass", source="lucide")
+    assert res["returned"] >= 1
+    assert any(v["name"] == "lucide:compass" for v in res["vectors"])
+
+    # Save and clean up custom SVG
+    saved = artcraft_renderer.save_vector_svg("test_badge.svg", "<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='10'/></svg>")
+    try:
+        assert os.path.isfile(saved["path"])
+        lottie_out = str(tmp_path / "compass.json")
+        out = artcraft_renderer.render_artcraft_pipeline(
+            output_path=lottie_out,
+            output_format="lottie",
+            width=256,
+            height=256,
+            fps=30,
+            duration_sec=1.0,
+            vector_assets=[{"name": "lucide:compass", "color": "#F59E0B"}],
+            anicraft_steps=[{"cmd": "timeline.insert_frame", "params": {"count": 29}}],
+        )
+        assert out["stages"] == ["vector_library", "anicraft"]
+        assert os.path.isfile(lottie_out) and os.path.getsize(lottie_out) > 100
+    finally:
+        if os.path.isfile(saved["path"]):
+            os.remove(saved["path"])
