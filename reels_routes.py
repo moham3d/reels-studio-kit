@@ -3373,7 +3373,7 @@ async def api_reel_brief(reel_id: str, request: Request):
     if limited:
         return limited
     try:
-        return _brief_payload(_sanitize_reel_id(reel_id))
+        return await asyncio.to_thread(_brief_payload, _sanitize_reel_id(reel_id))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except Exception as exc:
@@ -3751,7 +3751,8 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                     pass
             if plan_expects_audio:
                 ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
-                aprobe = subprocess.run(
+                aprobe = await asyncio.to_thread(
+                    subprocess.run,
                     [ffprobe_bin, "-v", "quiet", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "default=nw=1:nk=1", out_mp4],
                     capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
                 )
@@ -3761,7 +3762,8 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                     _save_meta(slug, cur)
                     raise RuntimeError(err_msg)
                 ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
-                vdet = subprocess.run(
+                vdet = await asyncio.to_thread(
+                    subprocess.run,
                     [ffmpeg_bin, "-v", "info", "-i", out_mp4, "-af", "volumedetect", "-f", "null", "-"],
                     capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
                 )
@@ -3777,7 +3779,7 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                     except ValueError:
                         pass
 
-            shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
+            await asyncio.to_thread(shutil.copy2, out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
             cur["locked"] = True
             msg = f"Rendered at {_now_iso()}"
