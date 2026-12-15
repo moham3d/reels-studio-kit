@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 import artcraft_renderer
 import bgm_catalog
+import motion_lane_renderer
 import chrome_overlay_renderer
 import job_queue
 import overlay_templates
@@ -420,6 +421,39 @@ MCP_TOOLS_SPEC = [
         "name": "list_sfx",
         "description": "List all bundled SFX clips (viedit/assets/sfx) with measured duration_s, t_hit, audible_start, audible_end, level_dbfs, peak_dbfs, brightness, and raw WAV download URLs (/reels/sfx/<filename>).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_motion_styles",
+        "description": "List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout), their templates, and the motion_plan.json schema.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "save_motion_plan",
+        "description": "Validate, optionally Whisper-ASR-align (-0.08s..-0.15s visual-leads-voice), and save motion_plan.json for a reel so render_reel uses the full-reel Playwright motion_lane renderer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "plan": {"type": "object", "description": "motion_plan.json object (style, lang, beats[])."},
+                "auto_align": {"type": "boolean", "default": True, "description": "Auto-align beats to Whisper ASR word timestamps if available."},
+            },
+            "required": ["reel_id", "plan"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "preview_motion_stills",
+        "description": "Render fast motion_lane preview stills + tiled contact sheet PNG for visual QA before full video render.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID with a saved motion_plan.json."},
+                "times": {"type": "array", "items": {"type": "number"}, "description": "Optional explicit timestamps (seconds) to capture."},
+                "scale": {"type": "number", "default": 0.5, "description": "Preview scale (0.25..1.0, default 0.5)."},
+            },
+            "required": ["reel_id"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "update_bgm_metadata",
@@ -1430,6 +1464,26 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         )
     if name == "list_sfx":
         return await asyncio.to_thread(bgm_catalog.sfx_catalog)
+    if name == "list_motion_styles":
+        return motion_lane_renderer.list_motion_styles()
+    if name == "save_motion_plan":
+        _mcp_require(args, "reel_id", "plan")
+        return await asyncio.to_thread(
+            _rr._save_motion_plan_sync,
+            str(args["reel_id"]),
+            dict(args["plan"]),
+            bool(args.get("auto_align", True)),
+        )
+    if name == "preview_motion_stills":
+        _mcp_require(args, "reel_id")
+        times = [float(x) for x in args["times"]] if isinstance(args.get("times"), list) else None
+        scale = float(args.get("scale", 0.5))
+        return await asyncio.to_thread(
+            _rr._preview_motion_stills_sync,
+            str(args["reel_id"]),
+            times,
+            scale,
+        )
     if name == "update_bgm_metadata":
         _mcp_require(args, "filename")
         updates = {k: args[k] for k in bgm_catalog.PRESERVE_FIELDS if k in args}

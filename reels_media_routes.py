@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 import artcraft_renderer
 import bgm_catalog
+import motion_lane_renderer
 import snippet_catalog
 
 router = APIRouter()
@@ -89,6 +90,12 @@ async def api_place_sting_post(request: Request):
 async def api_list_sfx():
     """List bundled SFX with measured duration, peak hit timing (t_hit), audible bounds, and download URLs."""
     return await asyncio.to_thread(bgm_catalog.sfx_catalog)
+
+
+@router.get("/reels/api/motion/styles")
+async def api_list_motion_styles():
+    """List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout) and schema."""
+    return motion_lane_renderer.list_motion_styles()
 
 
 @router.get("/reels/sfx/{file_name}")

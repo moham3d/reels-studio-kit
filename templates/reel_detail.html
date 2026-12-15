@@ -453,6 +453,26 @@
         </div>
       </section>
 
+      <section class="panel" id="motionLanePanel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Motion Lane</h2>
+            <p class="panel-sub">Full-reel deterministic HTML/CSS/SVG motion-graphic modes.</p>
+          </div>
+          <span class="badge" id="motionStyleBadge">Viedit</span>
+        </div>
+        <div class="upload-row" style="align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="motionStyleSelect" class="input" style="max-width:240px;">
+            <option value="evidence-board">Evidence Board Fly-Over</option>
+            <option value="glass-ui">Glass UI Explainer</option>
+            <option value="neon-glow">Neon Glow Explainer</option>
+            <option value="editorial-cutout">Editorial Cutout &amp; Grid</option>
+          </select>
+          <button class="btn btn--sm" type="button" id="motionPreviewBtn">Preview Stills</button>
+        </div>
+        <div id="motionPreviewBox" class="muted" style="margin-top:10px;">Save a motion_plan.json to preview stills or switch style.</div>
+      </section>
+
       <section class="panel" id="reviewPanel">
         <div class="panel-head">
           <div>
@@ -2385,8 +2405,70 @@
     }
   }
 
+  async function initMotionLanePanel() {
+    var sel = $("motionStyleSelect");
+    var badge = $("motionStyleBadge");
+    var btn = $("motionPreviewBtn");
+    var box = $("motionPreviewBox");
+    if (!sel || !btn || !box) return;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/motion-plan");
+      if (res.ok) {
+        var plan = await res.json();
+        if (plan && plan.style) {
+          sel.value = plan.style;
+          if (badge) badge.textContent = plan.style;
+          box.textContent = "Motion plan active (" + plan.style + ", " + (plan.beats || []).length + " beats).";
+        }
+      }
+    } catch (_) {}
+    sel.addEventListener("change", async function () {
+      try {
+        var r0 = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/motion-plan");
+        if (!r0.ok) return;
+        var pl = await r0.json();
+        pl.style = sel.value;
+        pl.beats = (pl.beats || []).map(function (b) { var c = Object.assign({}, b); delete c.template; return c; });
+        var r1 = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/motion-plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan: pl, auto_align: false }),
+        });
+        if (r1.ok) {
+          if (badge) badge.textContent = sel.value;
+          App.toast("Switched motion style to " + sel.value, "ok");
+        }
+      } catch (err) {
+        App.toast((err && err.message) || "Could not switch motion style", "error");
+      }
+    });
+    btn.addEventListener("click", async function () {
+      btn.disabled = true;
+      box.textContent = "Rendering preview stills…";
+      try {
+        var r = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/motion-preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scale: 0.45 }),
+        });
+        var d = await r.json();
+        if (!r.ok) throw new Error((d && d.error) || "Preview failed");
+        if (d.contact_sheet_url) {
+          box.innerHTML = '<img src="' + d.contact_sheet_url + '?t=' + Date.now() + '" style="width:100%;border-radius:10px;border:1px solid var(--border);" alt="Motion preview contact sheet" />';
+        } else {
+          box.textContent = "Rendered " + ((d.stills || []).length) + " stills.";
+        }
+      } catch (err) {
+        box.textContent = (err && err.message) || "Preview failed";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     init();
+    initMotionLanePanel();
   });
 })();
 </script>

@@ -35,6 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 import artcraft_renderer
 import auto_plan
 import bgm_catalog
+import motion_lane_renderer
 import chrome_overlay_renderer
 import flow_media
 import gpu_preprocess
@@ -3512,6 +3513,93 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     }
 
 
+async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, meta: dict):
+    """Queue and render a full-reel motion_lane video using Playwright -> FFmpeg + audio mix."""
+    with open(motion_plan_path, "r", encoding="utf-8") as f:
+        plan_obj = json.load(f)
+    norm_plan = motion_lane_renderer.validate_and_normalize_plan(plan_obj)
+
+    async def _run_motion_job(job: dict) -> str:
+        jid = job["id"]
+
+        def _on_prog(pct: int, stage: str, msg: str) -> None:
+            try:
+                cur = _load_meta(slug)
+                cur["render_job"] = {
+                    "status": "running",
+                    "job_id": jid,
+                    "progress": pct,
+                    "stage": stage,
+                    "message": msg,
+                }
+                _save_meta(slug, cur)
+            except Exception:
+                pass
+
+        _on_prog(5, "audio", f"Mixing motion_lane ({norm_plan['style']}) audio…")
+        cur_meta = _load_meta(slug)
+        audio_wav = os.path.join(rdir, "motion_mix.wav")
+        mixed = await asyncio.to_thread(
+            motion_lane_renderer.mix_motion_audio, rdir, norm_plan, cur_meta, audio_wav
+        )
+        out_mp4 = os.path.join(rdir, "final.mp4")
+        res = await asyncio.to_thread(
+            motion_lane_renderer.render_motion_video,
+            norm_plan,
+            out_mp4,
+            audio_path=mixed,
+            reel_dir=rdir,
+            on_progress=_on_prog,
+        )
+        cur = _load_meta(slug)
+        cur["status"] = "rendered"
+        cur["locked"] = True
+        cur["motion_qa"] = res.get("qa")
+        msg = f"Rendered motion_lane ({norm_plan['style']}) at {_now_iso()}"
+        cur["render_job"] = {
+            "status": "done",
+            "job_id": jid,
+            "progress": 100,
+            "stage": "done",
+            "message": msg,
+        }
+        _save_meta(slug, cur)
+        return msg
+
+    def _on_cancel_motion(job: dict) -> None:
+        cur = _load_meta(slug)
+        if cur.get("render_job", {}).get("status") in ("queued", "running"):
+            cur["render_job"] = {"status": "idle", "message": "Cancelled from queue"}
+            _save_meta(slug, cur)
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="render",
+        reel_id=slug,
+        title=meta.get("title") or slug,
+        runner=_run_motion_job,
+        on_cancel=_on_cancel_motion,
+    )
+    qjob = enq["job"]
+    if not enq["deduplicated"]:
+        meta["render_job"] = {
+            "status": qjob["status"],
+            "job_id": qjob["id"],
+            "progress": 0,
+            "stage": "queued" if qjob["position"] else "preparing",
+            "message": f"Queued motion_lane ({norm_plan['style']}) at {_now_iso()}",
+        }
+        _save_meta(slug, meta)
+    return {
+        "status": qjob["status"],
+        "job_id": qjob["id"],
+        "reel_id": slug,
+        "render_lane": "motion",
+        "motion_style": norm_plan["style"],
+        "deduplicated": enq["deduplicated"],
+    }
+
+
 async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False,
                             auto_plan: bool = False):
     slug = _assert_reel_unlocked(slug)
@@ -3520,6 +3608,9 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     edit_plan = os.path.join(proj_dir, "work", "edit_plan.json")
+    motion_plan_path = os.path.join(rdir, "motion_plan.json")
+    if os.path.isfile(motion_plan_path) and (meta.get("render_lane") == "motion" or not os.path.isfile(edit_plan)):
+        return await _render_motion_reel_impl(slug, motion_plan_path, rdir, meta)
     if not os.path.isfile(edit_plan) and auto_plan:
         try:
             bg_img_path = await _ensure_flow_bg_for_auto_plan(slug)
@@ -5719,6 +5810,118 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
     except Exception:
         pass
     return await _publish_reel_impl(reel_id, [plat], force=force, privacy=privacy, async_mode=async_mode)
+
+
+def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: bool = True) -> dict:
+    slug = _assert_reel_unlocked(slug)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel '{slug}' not found.")
+    norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj)
+    if auto_align:
+        proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+        asr_words = motion_lane_renderer.load_asr_words(rdir, proj_dir)
+        if asr_words:
+            norm = motion_lane_renderer.align_plan_to_asr(norm, asr_words)
+    plan_path = os.path.join(rdir, "motion_plan.json")
+    with open(plan_path, "w", encoding="utf-8") as f:
+        json.dump(norm, f, indent=2, ensure_ascii=False)
+    meta = _load_meta(slug)
+    meta["render_lane"] = "motion"
+    meta["motion_style"] = norm["style"]
+    _save_meta(slug, meta)
+    sfx_events = motion_lane_renderer.build_motion_sfx_events(norm)
+    qa = motion_lane_renderer.qa_motion_plan_and_video(norm)
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "render_lane": "motion",
+        "motion_style": norm["style"],
+        "plan": norm,
+        "sfx_events_count": len(sfx_events),
+        "qa": qa,
+    }
+
+
+def _preview_motion_stills_sync(slug: str, times: Optional[list] = None, scale: float = 0.5) -> dict:
+    slug = _sanitize_reel_id(slug)
+    rdir = _reel_dir(slug)
+    plan_path = os.path.join(rdir, "motion_plan.json")
+    if not os.path.isfile(plan_path):
+        raise FileNotFoundError(f"No motion_plan.json found for reel '{slug}'. Save one via POST /reels/api/{slug}/motion-plan first.")
+    with open(plan_path, "r", encoding="utf-8") as f:
+        plan_obj = json.load(f)
+    out_dir = os.path.join(rdir, "motion_preview")
+    res = motion_lane_renderer.render_motion_stills(
+        plan_obj, out_dir, times=times, contact_sheet=True, reel_dir=rdir, scale=scale
+    )
+    stills_out = [
+        {
+            "time_sec": s["time_sec"],
+            "filename": s["filename"],
+            "url": f"/reels/media/{slug}/motion_preview/{s['filename']}",
+        }
+        for s in res["stills"]
+    ]
+    sheet_url = f"/reels/media/{slug}/motion_preview/contact_sheet.png" if res.get("contact_sheet") else None
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "style": res["style"],
+        "contact_sheet_url": sheet_url,
+        "stills": stills_out,
+    }
+
+
+@router.get("/reels/api/{reel_id}/motion-plan")
+async def api_get_motion_plan(reel_id: str):
+    slug = _sanitize_reel_id(reel_id)
+    plan_path = os.path.join(_reel_dir(slug), "motion_plan.json")
+    if not os.path.isfile(plan_path):
+        return Response(content='{"error":"No motion_plan.json for this reel"}', status_code=404, media_type="application/json")
+    with open(plan_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@router.post("/reels/api/{reel_id}/motion-plan")
+async def api_save_motion_plan(reel_id: str, request: Request):
+    """Validate, optionally ASR-align, and save motion_plan.json for a reel."""
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    plan_obj = body.get("plan") if isinstance(body.get("plan"), dict) else body
+    auto_align = bool(body.get("auto_align", True))
+    try:
+        return await asyncio.to_thread(_save_motion_plan_sync, reel_id, plan_obj, auto_align)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/motion-preview")
+async def api_preview_motion_stills(reel_id: str, request: Request):
+    """Render fast motion_lane preview stills + contact sheet PNG for visual QA."""
+    times = None
+    scale = 0.5
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            if isinstance(body.get("times"), list):
+                times = [float(x) for x in body["times"]]
+            if body.get("scale") is not None:
+                scale = max(0.25, min(1.0, float(body["scale"])))
+    except Exception:
+        pass
+    try:
+        return await asyncio.to_thread(_preview_motion_stills_sync, reel_id, times, scale)
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
 
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------
