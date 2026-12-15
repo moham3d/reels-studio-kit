@@ -1960,6 +1960,40 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         ):
             _check(checks, "audio_ducking", "warn", "duckDuringSpeech is enabled on the voice track; verify it is not muting the VO.")
 
+        bgm_segments = meta.get("bgm_segments") if isinstance(meta.get("bgm_segments"), list) else []
+        bgm_name = str(meta.get("bgm_track") or "").strip()
+        if bgm_segments:
+            import bgm_catalog as _bgm_cat
+            try:
+                _bgm_cat.validate_bgm_segments(bgm_segments)
+                _check(checks, "bgm_segments", "pass",
+                       f"bgm_segments has {len(bgm_segments)} valid segment(s).",
+                       reason_code="BGM_SEGMENTS_OK")
+            except ValueError as exc:
+                _check(checks, "bgm_segments", "fail", str(exc), reason_code="BGM_SEGMENTS_INVALID")
+        elif bgm_name:
+            import bgm_catalog as _bgm_cat
+            btrack = _bgm_cat.get_track(bgm_name)
+            if not btrack:
+                _check(checks, "bgm_catalog", "fail",
+                       f"bgm_track '{bgm_name}' is not in catalog/bgm-catalog.json.",
+                       reason_code="BGM_NOT_FOUND")
+            elif btrack.get("kind") != "bed":
+                _check(checks, "bgm_catalog", "fail",
+                       f"bgm_track '{bgm_name}' is kind='{btrack.get('kind')}' ({btrack.get('duration_s')}s); only kind='bed' tracks may be used as bgm_track.",
+                       reason_code="BGM_STING_AS_BED")
+            else:
+                vo_dur = float(ctx.get("vo_duration_sec") or plan.get("durationSec") or 0)
+                bdur = float(btrack.get("duration_s") or 0)
+                if vo_dur > 0 and bdur > 0 and bdur + 0.5 < vo_dur:
+                    _check(checks, "bgm_duration", "warn",
+                           f"bgm_track '{bgm_name}' ({bdur:.1f}s) is shorter than reel/VO duration ({vo_dur:.1f}s) and would loop/fade early.",
+                           reason_code="BGM_SHORTER_THAN_VO")
+                else:
+                    _check(checks, "bgm_catalog", "pass",
+                           f"bgm_track '{bgm_name}' is a valid bed ({bdur:.1f}s).",
+                           reason_code="BGM_BED_OK")
+
     # Publishing
     if status == "published":
         urls = [meta.get("youtube_url"), meta.get("facebook_url"), meta.get("instagram_url"), meta.get("tiktok_url")]

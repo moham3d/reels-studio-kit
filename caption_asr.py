@@ -16,6 +16,7 @@ import difflib
 import json
 import os
 import re
+import signal
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -83,6 +84,30 @@ sys.stdout.write(json.dumps(payload, ensure_ascii=False))
 """
 
 
+def _terminate_proc_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+
+
 def transcribe_local_whisper(
     audio_path: str,
     *,
@@ -92,6 +117,8 @@ def transcribe_local_whisper(
     python_bin: str | None = None,
     out_json_path: str | None = None,
     timeout_sec: int = 180,
+    use_vram_lock: bool = True,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
     """Transcribe an audio file locally using CUDA whisper-large-v3-turbo via transcribe_cpp."""
     if not audio_path or not os.path.isfile(audio_path):
@@ -120,32 +147,52 @@ def transcribe_local_whisper(
         err = ff.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg PCM extraction failed: {err or 'empty output'}")
 
+    _jq = None
+    _vram_lock = None
     try:
-        import job_queue as _jq
-        _vram_lock = _jq.gpu_vram_lock
+        import job_queue as _jq_mod
+        _jq = _jq_mod
+        if use_vram_lock:
+            _vram_lock = _jq_mod.gpu_vram_lock
     except Exception:
+        _jq = None
         _vram_lock = None
+
+    def _run_whisper_proc() -> tuple[int, bytes, bytes]:
+        proc = subprocess.Popen(
+            [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        if job_id and _jq is not None:
+            _jq.queue.attach_process(job_id, proc)
+        try:
+            out_b, err_b = proc.communicate(input=ff.stdout, timeout=timeout_sec)
+            return proc.returncode, out_b or b"", err_b or b""
+        except subprocess.TimeoutExpired:
+            _terminate_proc_group(proc)
+            raise RuntimeError(f"transcribe_cpp timed out after {timeout_sec}s")
+        except BaseException:
+            if proc.poll() is None:
+                _terminate_proc_group(proc)
+            raise
+        finally:
+            if job_id and _jq is not None:
+                _jq.queue.detach_process(job_id)
 
     if _vram_lock is not None:
         with _vram_lock:
-            proc = subprocess.run(
-                [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
-                input=ff.stdout,
-                capture_output=True,
-                timeout=timeout_sec,
-            )
+            rc, stdout_b, stderr_b = _run_whisper_proc()
     else:
-        proc = subprocess.run(
-            [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
-            input=ff.stdout,
-            capture_output=True,
-            timeout=timeout_sec,
-        )
-    if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"transcribe_cpp failed (rc={proc.returncode}): {err[-600:]}")
+        rc, stdout_b, stderr_b = _run_whisper_proc()
 
-    stdout_txt = proc.stdout.decode("utf-8", errors="replace").strip()
+    if rc != 0:
+        err = stderr_b.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"transcribe_cpp failed (rc={rc}): {err[-600:]}")
+
+    stdout_txt = stdout_b.decode("utf-8", errors="replace").strip()
     if not stdout_txt:
         raise RuntimeError("transcribe_cpp returned empty stdout.")
 
@@ -248,6 +295,8 @@ def align_script_with_asr(
     asr_json_path: str,
     language: str = "ar",
     force_transcribe: bool = False,
+    use_vram_lock: bool = True,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
     """Transcribe (or reuse cached asr.json) and align script_text into caption entries."""
     need_run = force_transcribe or not os.path.isfile(asr_json_path)
@@ -260,7 +309,11 @@ def align_script_with_asr(
 
     if need_run:
         asr_data = transcribe_local_whisper(
-            audio_path, language=language, out_json_path=asr_json_path
+            audio_path,
+            language=language,
+            out_json_path=asr_json_path,
+            use_vram_lock=use_vram_lock,
+            job_id=job_id,
         )
     else:
         asr_data = json.load(open(asr_json_path, encoding="utf-8"))

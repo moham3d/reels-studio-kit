@@ -1,0 +1,546 @@
+"""Unified ArtCraft headless pipeline (VectorCraft -> AniCraft -> EffectCraft).
+
+Supports 1-, 2-, or 3-stage execution:
+  - Stage 1 (VectorCraft): vector artwork / outlined text -> transparent SVG/PNG
+  - Stage 2 (AniCraft): 2D timeline/tween/bone animation -> Lottie/WebP/APNG/sprite-sheet
+  - Stage 3 (EffectCraft): compositing/VFX/expressions -> ProRes 4444 (.mov) or VP9 WebM (.webm) RGBA
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
+from typing import Any, Callable, Dict, List, Optional
+
+import overlay_renderer
+
+DEFAULT_VECTORCRAFT_CLI = "/home/mohamed/.local/bin/vectorcraft-cli"
+DEFAULT_ANICRAFT_CLI = "/home/mohamed/.local/bin/anicraft-cli"
+DEFAULT_QA_SCRIPT = "/home/mohamed/.gemini/config/skills/craft-animated-elements/scripts/qa_contact_sheet.sh"
+
+SUPPORTED_OUTPUT_FORMATS = (
+    "prores",
+    "webm",
+    "lottie",
+    "webp",
+    "apng",
+    "svg",
+    "png",
+    "sprite-sheet",
+)
+
+VIDEO_OUTPUT_FORMATS = ("prores", "webm")
+ANICRAFT_EXPORT_FORMATS = ("lottie", "webp", "apng", "sprite-sheet")
+VECTORCRAFT_EXPORT_FORMATS = ("svg", "png")
+
+
+class ArtCraftError(RuntimeError):
+    """Raised when an ArtCraft CLI stage fails."""
+
+
+def _resolve_cli(env_name: str, default_path: str, bin_name: str) -> str:
+    configured = overlay_renderer._read_env_var(env_name)
+    candidates = [configured] if configured else []
+    candidates.extend([
+        default_path,
+        os.path.expanduser(f"~/.local/bin/{bin_name}"),
+        shutil.which(bin_name) or "",
+    ])
+    for cand in candidates:
+        if cand and os.path.isabs(cand) and os.path.isfile(cand):
+            return cand
+    raise ArtCraftError(
+        f"{bin_name} binary not found. Set {env_name} to the absolute path of {bin_name}."
+    )
+
+
+def get_vectorcraft_cli() -> str:
+    """Return the resolved absolute path to vectorcraft-cli."""
+    return _resolve_cli("VECTORCRAFT_CLI", DEFAULT_VECTORCRAFT_CLI, "vectorcraft-cli")
+
+
+def get_anicraft_cli() -> str:
+    """Return the resolved absolute path to anicraft-cli."""
+    return _resolve_cli("ANICRAFT_CLI", DEFAULT_ANICRAFT_CLI, "anicraft-cli")
+
+
+def get_effectcraft_cli() -> str:
+    """Return the resolved absolute path to effectcraft-cli."""
+    return overlay_renderer.get_effectcraft_cli()
+
+
+def verify_artcraft_clis() -> Dict[str, Any]:
+    """Check availability and versions of all three ArtCraft CLIs."""
+    out: Dict[str, Any] = {}
+    for name, getter, args in (
+        ("vectorcraft", get_vectorcraft_cli, ["--version"]),
+        ("anicraft", get_anicraft_cli, ["--version"]),
+        ("effectcraft", get_effectcraft_cli, ["info"]),
+    ):
+        try:
+            cli = getter()
+            proc = subprocess.run(
+                [cli, *args],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                stdin=subprocess.DEVNULL,
+            )
+            line = ((proc.stdout or proc.stderr) or "").strip().splitlines()[0] if (proc.stdout or proc.stderr) else ""
+            out[name] = {"ok": proc.returncode == 0, "cli": cli, "summary": line}
+        except Exception as exc:
+            out[name] = {"ok": False, "error": str(exc)}
+    return out
+
+
+def query_cli_commands(tool: str, filter_str: str = "", limit: int = 60) -> Dict[str, Any]:
+    """Query live command schemas from vectorcraft-cli, anicraft-cli, or effectcraft-cli."""
+    t = str(tool or "").strip().lower()
+    if t == "vectorcraft":
+        cli = get_vectorcraft_cli()
+        cmd = [cli, "commands"]
+    elif t == "anicraft":
+        cli = get_anicraft_cli()
+        cmd = [cli, "commands"]
+    elif t == "effectcraft":
+        cli = get_effectcraft_cli()
+        cmd = [cli, "commands", "--json"]
+        if filter_str:
+            cmd.extend(["--filter", filter_str])
+    else:
+        raise ValueError("tool must be one of: vectorcraft, anicraft, effectcraft")
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    if proc.returncode != 0:
+        raise ArtCraftError(f"{t}-cli commands failed: {(proc.stderr or proc.stdout).strip()}")
+
+    try:
+        items = json.loads(proc.stdout or "[]")
+    except Exception as exc:
+        raise ArtCraftError(f"Failed to parse {t}-cli commands JSON: {exc}") from exc
+
+    if isinstance(items, list) and filter_str and t != "effectcraft":
+        needle = filter_str.strip().lower()
+        items = [
+            it for it in items
+            if isinstance(it, dict) and needle in (
+                str(it.get("id") or "") + " " + str(it.get("label") or "")
+            ).lower()
+        ]
+    total = len(items) if isinstance(items, list) else 0
+    if isinstance(items, list) and limit > 0:
+        items = items[:limit]
+    return {"tool": t, "total": total, "returned": len(items) if isinstance(items, list) else 0, "commands": items}
+
+
+def guide_payload(tool: Optional[str] = None, filter_str: str = "") -> Dict[str, Any]:
+    """Return a compact ArtCraft production guide + optional live CLI command discovery."""
+    payload: Dict[str, Any] = {
+        "pipeline_routes": {
+            "route_a_sticker_lottie": "vectorcraft_steps/parts -> anicraft_steps -> output_format='lottie'|'webp'|'apng'|'sprite-sheet'",
+            "route_b_reels_overlay": "vectorcraft_steps/parts -> anicraft_steps -> effectcraft_steps/jsx -> output_format='prores' (.mov RGBA for viedit brolls[] mode='overlay') or 'webm' (VP9 RGBA)",
+            "route_c_procedural_effectcraft": "effectcraft_steps or jsx -> output_format='prores'|'webm' (also available via render_overlay)",
+        },
+        "critical_syntax_gotchas": {
+            "vectorcraft": [
+                "JSON step key is 'command' (e.g. {'command': 'shape.rectangle', 'params': {'x': 100, 'y': 100, 'width': 200, 'height': 200, 'radius': 24}}).",
+                "Draw shapes before styling (shape.rectangle selects the new shape, then paint.setFill styles it).",
+                "Colors in paint.setFill / paint.setStroke MUST be '#rrggbb' + separate 'opacity' (0-100); '#rrggbbaa' is refused.",
+                "Always run 'type.createOutlines' on text before exporting SVG for AniCraft.",
+                "Use 'parts': [{name, steps}] to export multiple independent SVGs for multi-layer AniCraft choreography.",
+            ],
+            "anicraft": [
+                "JSON step key is 'cmd' (NOT 'command') — e.g. {'cmd': 'file.import', 'params': {'path': '...'}}.",
+                "Frame indexing: timeline.goto and timeline.insert_keyframe are 0-based (0..59 for 2s@30fps), whereas motion.set_key's 'frame' param behaves 1-based (1..60) and CLI flags (--frame, --from, --to) are 1-based.",
+                "Motion tween span: timeline.create_motion_tween only grows a 1-frame span to 1 second by default. For longer animations, insert a keyframe at the target end frame first (timeline.insert_keyframe), then create_motion_tween, and animate properties with motion.set_key (otherwise only keyframes export without interpolation).",
+                "Stage 1 SVGs are auto-imported via file.import before your anicraft_steps run (unless auto_import_svg=false).",
+                "Avoid Linear easing on entrances/exits; prefer BackOut, CubicOut, SineInOut, BounceOut.",
+            ],
+            "effectcraft": [
+                "JSON step key is 'command' (or use 'jsx' for After Effects-style ExtendScript).",
+                "Stage 2 Lottie output is auto-imported via file.importLottie (which creates a comp named after the .json stem) unless effectcraft_steps already imports it.",
+                "For reel overlays, default output_format is 'prores' (.mov ProRes 4444 yuva444p10le) so viedit decodes full RGBA alpha.",
+            ],
+        },
+        "supported_output_formats": list(SUPPORTED_OUTPUT_FORMATS),
+        "discovery": "Call get_artcraft_guide (or GET /reels/api/artcraft/guide) with tool='vectorcraft'|'anicraft'|'effectcraft' and optional filter='...' to inspect live CLI command schemas.",
+    }
+    if tool:
+        payload["live_commands"] = query_cli_commands(tool, filter_str=filter_str)
+    return payload
+
+
+def _run_cli(cmd: List[str], label: str, timeout: int = 180) -> subprocess.CompletedProcess:
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        stdin=subprocess.DEVNULL,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        raise ArtCraftError(f"{label} failed (rc={proc.returncode}): {err[:1200]}")
+    return proc
+
+
+def _normalize_vc_steps(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    norm: List[Dict[str, Any]] = []
+    for st in steps:
+        if not isinstance(st, dict):
+            continue
+        item = dict(st)
+        if "command" not in item and "cmd" in item:
+            item["command"] = item.pop("cmd")
+        norm.append(item)
+    return norm
+
+
+def _normalize_ani_steps(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    norm: List[Dict[str, Any]] = []
+    for st in steps:
+        if not isinstance(st, dict):
+            continue
+        item = dict(st)
+        if "cmd" not in item and "command" in item:
+            item["cmd"] = item.pop("command")
+        norm.append(item)
+    return norm
+
+
+def generate_qa_contact_sheet(asset_path: str, out_png: str) -> str:
+    """Generate a 5-frame checkerboard QA contact sheet PNG for ``asset_path``."""
+    os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
+    if os.path.isfile(DEFAULT_QA_SCRIPT):
+        proc = subprocess.run(
+            ["bash", DEFAULT_QA_SCRIPT, asset_path, out_png],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
+            return out_png
+
+    # Fallback: single-command FFmpeg 5-frame checkerboard sheet
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    dur = 2.0
+    pr = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", asset_path],
+        capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+    )
+    try:
+        d = float((pr.stdout or "").strip())
+        if d > 0:
+            dur = d
+    except Exception:
+        pass
+
+    vf = (
+        f"fps=5/{max(0.2, dur):.4f},scale=270:-1:flags=lanczos,"
+        "format=rgba,split=2[fg][a];"
+        "[a]drawbox=x=0:y=0:w=iw:h=ih:color=white@0:t=fill[bg_base];"
+        "color=c=#cccccc:s=270x480[c1];color=c=#999999:s=270x480[c2];"
+        "[fg]tile=5x1:padding=6:color=0x222222ff"
+    )
+    # Simpler reliable checkerboard + tile filter via lavfi
+    cmd = [
+        ffmpeg, "-y", "-v", "error", "-i", asset_path,
+        "-vf", f"fps=5/{max(0.2, dur):.4f},scale=270:-1:flags=lanczos,tile=5x1:padding=6:color=0x222222ff",
+        "-frames:v", "1", out_png,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    if proc.returncode != 0 or not os.path.isfile(out_png):
+        raise ArtCraftError(f"QA contact sheet generation failed: {(proc.stderr or proc.stdout).strip()}")
+    return out_png
+
+
+def _output_ext(output_format: str) -> str:
+    fmt = output_format.strip().lower()
+    mapping = {
+        "prores": ".mov",
+        "webm": ".webm",
+        "lottie": ".json",
+        "webp": ".webp",
+        "apng": ".apng",
+        "svg": ".svg",
+        "png": ".png",
+        "sprite-sheet": ".png",
+    }
+    if fmt not in mapping:
+        raise ValueError(f"Unsupported output_format '{output_format}'. Expected one of: {', '.join(SUPPORTED_OUTPUT_FORMATS)}")
+    return mapping[fmt]
+
+
+def render_artcraft_pipeline(
+    *,
+    output_path: str,
+    output_format: str = "prores",
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    duration_sec: float = 3.0,
+    vectorcraft_steps: Optional[List[Dict[str, Any]]] = None,
+    parts: Optional[List[Dict[str, Any]]] = None,
+    anicraft_steps: Optional[List[Dict[str, Any]]] = None,
+    effectcraft_steps: Optional[List[Dict[str, Any]]] = None,
+    jsx: Optional[str] = None,
+    comp: str = "Overlay",
+    auto_import_svg: bool = True,
+    qa_sheet_path: Optional[str] = None,
+    on_progress: Optional[Callable[[int, str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Execute 1, 2, or 3 ArtCraft stages and write the final asset to ``output_path``."""
+    fmt = str(output_format or "prores").strip().lower()
+    if fmt not in SUPPORTED_OUTPUT_FORMATS:
+        raise ValueError(f"Unsupported output_format '{fmt}'. Expected: {', '.join(SUPPORTED_OUTPUT_FORMATS)}")
+
+    has_vc = bool(vectorcraft_steps) or bool(parts)
+    has_ani = bool(anicraft_steps) or fmt in ANICRAFT_EXPORT_FORMATS
+    has_ec = bool(effectcraft_steps) or bool(jsx and str(jsx).strip()) or fmt in VIDEO_OUTPUT_FORMATS
+
+    if not (has_vc or has_ani or has_ec):
+        raise ValueError("Provide at least one stage: vectorcraft_steps/parts, anicraft_steps, or effectcraft_steps/jsx.")
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    stages_run: List[str] = []
+
+    with tempfile.TemporaryDirectory(prefix="artcraft_") as tmp:
+        svg_paths: List[str] = []
+        lottie_path: Optional[str] = None
+
+        # ---------------- Stage 1: VectorCraft ----------------
+        if has_vc:
+            if on_progress:
+                on_progress(15, "vectorcraft", "Running VectorCraft vector generation…")
+            vc_cli = get_vectorcraft_cli()
+            if parts:
+                for idx, part in enumerate(parts):
+                    if not isinstance(part, dict):
+                        continue
+                    pname = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(part.get("name") or f"part_{idx}")).strip("_") or f"part_{idx}"
+                    psteps = _normalize_vc_steps(part.get("steps") or [])
+                    if not psteps:
+                        continue
+                    steps_file = os.path.join(tmp, f"vc_{pname}.json")
+                    with open(steps_file, "w", encoding="utf-8") as f:
+                        json.dump(psteps, f, ensure_ascii=False)
+                    svg_out = os.path.join(tmp, f"{pname}.svg")
+                    cmd = [vc_cli, "run", "--commands", steps_file, "--export", svg_out, "--background", "transparent"]
+                    _run_cli(cmd, f"vectorcraft-cli ({pname})")
+                    svg_paths.append(svg_out)
+            if vectorcraft_steps:
+                steps_file = os.path.join(tmp, "vc_steps.json")
+                with open(steps_file, "w", encoding="utf-8") as f:
+                    json.dump(_normalize_vc_steps(vectorcraft_steps), f, ensure_ascii=False)
+                out_ext = ".png" if fmt == "png" and not has_ani and not has_ec else ".svg"
+                vc_out = os.path.join(tmp, f"vector_art{out_ext}")
+                cmd = [vc_cli, "run", "--commands", steps_file, "--export", vc_out, "--background", "transparent"]
+                if out_ext == ".png":
+                    cmd.extend(["--width", str(int(width)), "--height", str(int(height))])
+                _run_cli(cmd, "vectorcraft-cli")
+                if out_ext == ".svg":
+                    svg_paths.append(vc_out)
+                elif fmt == "png" and not has_ani and not has_ec:
+                    shutil.copy2(vc_out, output_path)
+            stages_run.append("vectorcraft")
+
+            if fmt in VECTORCRAFT_EXPORT_FORMATS and not has_ani and not (bool(effectcraft_steps) or bool(jsx and str(jsx).strip())):
+                if fmt == "svg" and svg_paths:
+                    shutil.copy2(svg_paths[0], output_path)
+                alpha_info = overlay_renderer.verify_overlay_alpha(output_path) if fmt == "png" else None
+                return {
+                    "renderer": "artcraft",
+                    "stages": stages_run,
+                    "output_format": fmt,
+                    "output_path": output_path,
+                    "alpha_verified": bool(alpha_info),
+                    "alpha_stats": alpha_info,
+                    "size_bytes": os.path.getsize(output_path),
+                }
+
+        # ---------------- Stage 2: AniCraft ----------------
+        run_ani = bool(anicraft_steps) or (has_vc and fmt in ANICRAFT_EXPORT_FORMATS) or (has_vc and has_ec and bool(anicraft_steps))
+        if run_ani or (fmt in ANICRAFT_EXPORT_FORMATS):
+            if on_progress:
+                on_progress(40, "anicraft", "Running AniCraft 2D animation…")
+            ani_cli = get_anicraft_cli()
+            ani_doc = os.path.join(tmp, "anim.anicraft")
+            _run_cli([
+                ani_cli, "new", "--out", ani_doc,
+                "--width", str(int(width)), "--height", str(int(height)), "--fps", str(int(fps)),
+            ], "anicraft-cli new")
+
+            steps_to_run: List[Dict[str, Any]] = []
+            if auto_import_svg and svg_paths:
+                for sp in svg_paths:
+                    steps_to_run.append({"cmd": "file.import", "params": {"path": sp}})
+            if anicraft_steps:
+                steps_to_run.extend(_normalize_ani_steps(anicraft_steps))
+
+            if steps_to_run:
+                ani_steps_file = os.path.join(tmp, "ani_steps.json")
+                with open(ani_steps_file, "w", encoding="utf-8") as f:
+                    json.dump(steps_to_run, f, ensure_ascii=False)
+                _run_cli([
+                    ani_cli, "run", ani_doc, ani_steps_file, "--save", ani_doc, "--in-place",
+                ], "anicraft-cli run")
+
+            stages_run.append("anicraft")
+
+            if fmt in ANICRAFT_EXPORT_FORMATS:
+                _run_cli([
+                    ani_cli, "export", "--format", fmt, "--out", output_path, "--overwrite", "yes", ani_doc,
+                ], f"anicraft-cli export ({fmt})")
+                warnings: List[str] = []
+                if fmt == "lottie" and os.path.isfile(output_path):
+                    try:
+                        ldata = json.loads(open(output_path, encoding="utf-8").read())
+                        lframes = float(ldata.get("op", 0)) - float(ldata.get("ip", 0))
+                        expected = float(fps) * float(duration_sec)
+                        if duration_sec >= 0.5 and lframes <= 2:
+                            warnings.append(
+                                f"Exported Lottie has only {int(lframes)} frame(s) (expected ~{int(expected)} for {duration_sec}s @ {fps}fps). "
+                                "If you expected a tweened animation, insert a keyframe at the end frame first, create_motion_tween, and use motion.set_key."
+                            )
+                    except Exception:
+                        pass
+                qa_out = None
+                if qa_sheet_path:
+                    qa_out = generate_qa_contact_sheet(ani_doc, qa_sheet_path)
+                res_ani: Dict[str, Any] = {
+                    "renderer": "artcraft",
+                    "stages": stages_run,
+                    "output_format": fmt,
+                    "output_path": output_path,
+                    "alpha_verified": fmt in ("lottie", "webp", "apng", "sprite-sheet"),
+                    "qa_sheet_path": qa_out,
+                    "size_bytes": os.path.getsize(output_path),
+                }
+                if warnings:
+                    res_ani["warnings"] = warnings
+                return res_ani
+
+            # Export Lottie for Stage 3 EffectCraft
+            lottie_path = os.path.join(tmp, "anim_stage2.json")
+            _run_cli([
+                ani_cli, "export", "--format", "lottie", "--out", lottie_path, "--overwrite", "yes", ani_doc,
+            ], "anicraft-cli export (lottie)")
+
+        # ---------------- Stage 3: EffectCraft ----------------
+        if on_progress:
+            on_progress(68, "effectcraft", "Compositing & rendering RGBA video via EffectCraft…")
+        ec_cli = get_effectcraft_cli()
+        ecproj = os.path.join(tmp, "element.ecproj")
+
+        if jsx and str(jsx).strip():
+            # If Stage 2 produced a Lottie, pre-import it before running JSX
+            if lottie_path and os.path.isfile(lottie_path):
+                pre_steps = [{"command": "file.importLottie", "params": {"path": lottie_path}}]
+                pre_file = os.path.join(tmp, "ec_pre.json")
+                with open(pre_file, "w", encoding="utf-8") as f:
+                    json.dump(pre_steps, f, ensure_ascii=False)
+                _run_cli([ec_cli, "--empty", "run", "--commands", pre_file, "--save-as", ecproj], "effectcraft-cli importLottie")
+                jsx_file = os.path.join(tmp, "build.jsx")
+                with open(jsx_file, "w", encoding="utf-8") as f:
+                    f.write(jsx)
+                _run_cli([ec_cli, "--project", ecproj, "script", jsx_file, "--save"], "effectcraft-cli script")
+            else:
+                jsx_file = os.path.join(tmp, "build.jsx")
+                with open(jsx_file, "w", encoding="utf-8") as f:
+                    f.write(jsx)
+                _run_cli([ec_cli, "--empty", "script", jsx_file, "--save-as", ecproj], "effectcraft-cli script")
+        else:
+            ec_cmds: List[Dict[str, Any]] = []
+            already_imports = any(
+                isinstance(c, dict) and str(c.get("command") or c.get("id") or "") in ("file.importLottie", "file.import")
+                for c in (effectcraft_steps or [])
+            )
+            if lottie_path and os.path.isfile(lottie_path) and not already_imports:
+                ec_cmds.append({"command": "file.importLottie", "params": {"path": lottie_path}})
+            elif svg_paths and not already_imports and not (effectcraft_steps):
+                ec_cmds.append({"command": "comp.new", "params": {"name": comp, "width": int(width), "height": int(height), "fps": int(fps), "duration": float(duration_sec)}})
+                ec_cmds.append({"command": "file.import", "params": {"paths": svg_paths, "addToComp": True}})
+            if effectcraft_steps:
+                for st in effectcraft_steps:
+                    if isinstance(st, dict):
+                        item = dict(st)
+                        if "command" not in item and "cmd" in item:
+                            item["command"] = item.pop("cmd")
+                        ec_cmds.append(item)
+            if not ec_cmds:
+                raise ValueError("No EffectCraft commands or JSX provided for video render.")
+
+            ec_file = os.path.join(tmp, "ec_steps.json")
+            with open(ec_file, "w", encoding="utf-8") as f:
+                json.dump(ec_cmds, f, ensure_ascii=False)
+            _run_cli([ec_cli, "--empty", "run", "--commands", ec_file, "--save-as", ecproj], "effectcraft-cli run")
+
+        # Determine target composition
+        target_comp = comp
+        if lottie_path and os.path.isfile(lottie_path) and comp == "Overlay":
+            # file.importLottie creates a comp named after the .json stem ("anim_stage2")
+            target_comp = os.path.splitext(os.path.basename(lottie_path))[0]
+            info_proc = subprocess.run([ec_cli, "--project", ecproj, "info", "--json"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+            if info_proc.returncode == 0:
+                try:
+                    info_data = json.loads(info_proc.stdout or "{}")
+                    comps = info_data.get("compositions") or info_data.get("comps") or []
+                    if isinstance(comps, list) and comps:
+                        first_c = comps[0]
+                        cname = first_c.get("name") if isinstance(first_c, dict) else str(first_c)
+                        if cname:
+                            target_comp = cname
+                except Exception:
+                    pass
+
+        render_cmd = [
+            ec_cli, "--project", ecproj, "render",
+            "--comp", target_comp,
+            "--out", output_path,
+            "--channels", "rgba",
+            "--fps", str(int(fps)),
+        ]
+        if fmt == "webm":
+            render_cmd.extend(["--format", "webm", "--webm-codec", "vp9"])
+        else:
+            render_cmd.extend(["--format", "prores"])
+
+        _run_cli(render_cmd, f"effectcraft-cli render ({fmt})", timeout=300)
+        stages_run.append("effectcraft")
+
+    if on_progress:
+        on_progress(90, "verifying", "Verifying RGBA alpha channel…")
+    alpha_stats = overlay_renderer.verify_overlay_alpha(output_path)
+
+    qa_out = None
+    if qa_sheet_path:
+        qa_out = generate_qa_contact_sheet(output_path, qa_sheet_path)
+
+    if on_progress:
+        on_progress(100, "done", "ArtCraft render complete.")
+
+    return {
+        "renderer": "artcraft",
+        "stages": stages_run,
+        "output_format": fmt,
+        "output_path": output_path,
+        "comp": target_comp,
+        "duration_sec": float(duration_sec),
+        "pix_fmt": alpha_stats.get("pix_fmt", ""),
+        "alpha_verified": True,
+        "alpha_stats": alpha_stats,
+        "qa_sheet_path": qa_out,
+        "size_bytes": os.path.getsize(output_path),
+    }
+
+
+def make_job_id() -> str:
+    """Return a short URL-safe job ID for standalone ArtCraft outputs."""
+    return uuid.uuid4().hex[:12]

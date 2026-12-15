@@ -1,0 +1,796 @@
+"""Capabilities, template catalogs, cover templates, and system manifest for Reels Studio."""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Dict, List
+
+from fastapi import APIRouter
+
+import artcraft_renderer
+import bgm_catalog
+import chrome_overlay_renderer
+import flow_media
+import gpu_preprocess
+import overlay_templates
+import snippet_catalog
+
+router = APIRouter()
+MAX_IMAGE_UPLOAD_MB = max(1, int(os.environ.get("REELS_MAX_IMAGE_UPLOAD_MB", "10") or "10"))
+
+TEMPLATES_CATALOG = [
+    {
+        "id": "flow-images",
+        "name": "Flow-Images (Generated Images + Transparent Skia + Pop Captions)",
+        "desc": "Strict Profile 1: Generate any # of scene images via Google Flow with prompts tailored to leave clean negative space in the exact Skia placement zone, layer transparent Skia snippets on top in that exact placement, and burn Pop Captions (lalezar ONLY) highlighting spoken words.",
+        "tools": "Google Flow Images (CDP 9223) + ffmpeg Ken Burns + Transparent Skia Snippets + Pop Captions (lalezar)",
+        "visual_source": "google_flow_images_and_transparent_skia",
+        "ken_burns": True,
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
+        "skia_transparent_required": True,
+        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
+        "placement_zones": {
+            "9:16": {
+                "top": "Upper third (y: 150..720) — prompt must keep upper sky/space clean & uncluttered for transparent Skia",
+                "center": "Middle band (y: 560..1360) — prompt must frame subject at edges/background with clean center",
+                "bottom": "Lower-mid band (y: 1020..1540, above captions) — prompt must keep lower-mid clean",
+                "fullscreen": "Full frame with dark atmospheric scrim/negative space; keep y > 1620 clean for Pop Captions",
+            },
+            "16:9": {
+                "top": "Upper band (y: 80..420)",
+                "center": "Center band (y: 260..800)",
+                "bottom": "Lower-mid band (y: 520..880, above captions)",
+                "fullscreen": "Full frame with clean negative space",
+            },
+        },
+        "overlays": [
+            "brolls[] (any # of Flow-generated scene images animated via Ken Burns, covering speech)",
+            "snippets[] (transparent: true mandatory, exact placement matching image prompt negative space)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
+        ],
+        "caption_style": "lalezar_pop",
+        "cover_family": "dramatic-period-poster",
+        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
+        "motion_spec": "Ken Burns on Flow scene images + transparent Skia snippets in exact placement",
+        "best_for": "Explainers, Science, History & Storytelling with bespoke AI art + precise transparent Skia overlays",
+        "agent_recipe": (
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
+            "2) Design N scenes with explicit Skia placement (top/center/bottom/fullscreen) -> "
+            "3) Generate N scenes via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type resolved automatically; do NOT emit skia-canvas-draw text-rect cards over scenes with visual assets unless explicitCard=true) -> "
+            "4) Layer optional transparent: true Skia data/diagram snippets[] (no text cards) -> "
+            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
+        ),
+        "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
+    },
+    {
+        "id": "flow-videos",
+        "name": "Flow-Videos (3s-4s Generated Videos + Optional Transparent Skia + Pop Captions)",
+        "desc": "Strict Profile 2: Generate any # of 3s-4s scene videos via Google Flow based on the topic and agent scenes, burn Pop Captions (lalezar ONLY) highlighting spoken words, and layer transparent Skia snippets on top if needed.",
+        "tools": "Google Flow Videos 3s-4s (CDP 9223) + Optional Transparent Skia Snippets + Pop Captions (lalezar)",
+        "visual_source": "google_flow_videos_3_4s_and_optional_skia",
+        "ken_burns": False,
+        "clip_duration_range": [3.0, 4.0],
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
+        "skia_transparent_required": True,
+        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
+        "overlays": [
+            "brolls[] (any # of 3s-4s Flow-generated videos covering speech)",
+            "snippets[] (optional, transparent: true when layered on top of videos)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
+        ],
+        "caption_style": "lalezar_pop",
+        "cover_family": "dramatic-period-poster",
+        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
+        "motion_spec": "3s-4s Flow AI video clips + optional transparent Skia snippets",
+        "best_for": "Cinematic Storytelling, Dramatic History, Dynamic Motion Reels",
+        "agent_recipe": (
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
+            "2) Design N scenes (each 3s-4s) -> "
+            "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type='video' or auto-resolved from motion/lens/liquid framing; do NOT emit skia-canvas-draw text-rect cards over scenes) -> "
+            "4) Optionally layer transparent: true Skia data/diagram snippets[] on top if needed (no text cards) -> "
+            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
+        ),
+        "preview_url": "/reels/templates-assets/cinematic-flow.png",
+    },
+    {
+        "id": "snippet-only",
+        "name": "Snippet-Only (Canvas / Parchment + Skia/Chrome Snippets + Pop Captions)",
+        "desc": "Profile 3: Render directly from Skia/Chrome snippets, motion overlays, and an optional background plate/color (reel_bg or backgroundColor) without requiring Flow b-rolls in work/brolls/. Optional custom b-rolls uploaded via kind=broll or upload_reel_broll are still supported.",
+        "tools": "Skia Snippets + Chrome Overlays + Optional Uploaded B-rolls/Background + Pop Captions (lalezar)",
+        "visual_source": "snippets_and_optional_brolls",
+        "ken_burns": False,
+        "allowed_fonts": ["lalezar"],
+        "allowed_caption_styles": ["lalezar_pop", "none"],
+        "skia_transparent_required": False,
+        "overlays": [
+            "snippets[] (opaque cards or transparent overlays with optional fontScale/fontSize/boxScale/boxWidth/boxHeight)",
+            "brolls[] (optional — not required for render)",
+            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
+        ],
+        "caption_style": "lalezar_pop",
+        "cover_family": "editorial-paper",
+        "font_spec": "STRICT: lalezar ONLY for captions; snippets support fontScale / fontSize / titleFontSize / bodyFontSize",
+        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
+        "motion_spec": "Skia vector motion graphics, charts, callouts, and optional custom b-rolls",
+        "best_for": "Explainers, Infographics, Parchment Editorial Cards, No-Flow Reels",
+        "agent_recipe": (
+            "1) Inspect GET /reels/api/{reel_id}/audio-timing -> "
+            "2) Optionally upload a background (kind=bg) or custom b-rolls (kind=broll / MCP upload_reel_broll) -> "
+            "3) Author edit_plan.json with snippets[] (customize fontScale/fontSize/boxScale/boxWidth/boxHeight as needed) + Pop Captions -> "
+            "4) validate_reel_plan -> review -> render."
+        ),
+        "preview_url": "/reels/templates-assets/editorial-paper.png",
+    },
+]
+
+STUDIO_VERSION = "4.1"
+
+SERVER_CAPABILITIES = {
+    "service": "reels-studio + viedit",
+    "version": STUDIO_VERSION,
+    "changes": [
+        {
+            "version": "4.2",
+            "date": "2026-12-15",
+            "items": [
+                "Added full ArtCraft pipeline (VectorCraft -> AniCraft -> EffectCraft) via POST /reels/api/artcraft/render and MCP craft_animated_element (supports 1/2/3-stage jobs, standalone Lottie/SVG/WebP/APNG/PNG/sprite-sheet exports, and reel-scoped RGBA ProRes 4444 / VP9 WebM overlays with optional qa_sheet.png).",
+                "Added GET /reels/api/artcraft/guide and MCP get_artcraft_guide for compact syntax rules + live CLI command schema discovery (?tool=vectorcraft|anicraft|effectcraft).",
+                "Added engine='artcraft' support to render_overlay / POST /reels/api/{reel_id}/overlays/render.",
+            ],
+        },
+        {
+            "version": "4.1",
+            "date": "2026-12-14",
+            "items": [
+                "Fixed NameError in MCP build_flow_json_prompt & validate_flow_json_prompt.",
+                "Chrome render_overlay now runs asynchronously on the render job queue by default (returns job_id immediately; poll get_queue; pass wait=true to block) and uses fast canvas.toDataURL capture.",
+                "rve-end-card and skia-qr-cta now honor explicit handle='' (suppresses default @taaraf.eg so it never duplicates brandBadge).",
+                "Fixed drawWrappedBlock & skia-arabic-calligraphy vertical line spacing when fontScale > 1.",
+                "snippet_catalog search now tokenizes hyphens/punctuation ('before after' matches skia-before-after-wipe).",
+                "VO upload (kind=vo) automatically queues background Whisper transcription (apply_captions=false) so work/asr.json exists by default.",
+                "Added non-blocking caption advisories (CAPTION_READING_SPEED_FAST > 20 ch/s, CAPTION_LEAD_IN_EARLY < 0.12s), Chrome-in-motionOverlays redirect hint, between-bg-and-fg in VALID_LAYERS, snippet sizing in brief checklist, and /health deployment self-report.",
+            ],
+        },
+        {
+            "version": "4.0",
+            "date": "2026-12-14",
+            "items": [
+                "Fixed RGBA alpha video decoding for mode='overlay' ProRes 4444 / WebM streams.",
+                "Added 12 native Skia dual-broll transitions (ink-wash, paper-tear, light-leak-flash, whip-pan-*, zoom-through, iris-focus, crossfade, fade) and 9 per-broll Ken Burns modes with focusX/focusY.",
+                "Added cameraMotion, cameraImpacts[], backgroundFocusBlur, canvas blendMode, enterAnim/exitAnim choreography, and 2.5D behind-subject layering (fgCutoutAsset + layer='between-bg-and-fg').",
+                "Expanded Chrome WebGL lane to 12 templates (+pixi-ember-burst, pixi-water-caustics, ogl-heat-shimmer, ogl-ink-wipe, three-compass-rose) and Skia catalog to 65 snippets (+skia-live-magnifier, skia-before-after-wipe, skia-chapter-ribbon, skia-manuscript-quote).",
+                "Added 12 atmospheric/audio-reactive visualEffects (cached filmGrain, warmHalation, atmosphericHaze, waterCaustics, VO-RMS audioPulse), 15 colorPresets, RTL progressBar with chapterTicks, brandBadge, autoSfx, and 5 finishing_presets.",
+            ],
+        },
+    ],
+    "flow_json_prompts": {
+        "supported": True,
+        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
+        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
+                              "box_format": "center_x, center_y, width, height"},
+        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
+        "skill": "skills/flow-json-prompts/SKILL.md",
+        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
+        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
+    },
+    "smart_template": "flow-images",
+    "brand_themes": ["flow-images", "flow-videos", "snippet-only"],
+    "broll_upload": {
+        "rest_upload": "POST /reels/api/{reel_id}/upload with kind=broll (and optional form field name)",
+        "rest_list": "GET /reels/api/{reel_id}/brolls",
+        "rest_delete": "DELETE /reels/api/{reel_id}/brolls/{filename}",
+        "mcp_tools": ["upload_reel_broll", "list_reel_brolls", "delete_reel_broll"],
+        "mcp_sources": ["data_base64 (image or video)", "file_path (requires api_key)", "url (requires api_key)"],
+    },
+    "snippet_sizing": {
+        "supported_props": [
+            "fontScale (number, e.g. 0.5..2.5)",
+            "fontSize (number px)",
+            "titleFontSize (number px)",
+            "bodyFontSize (number px)",
+            "boxScale (number, e.g. 0.5..2.0)",
+            "boxWidth (number px or 0..1 ratio)",
+            "boxHeight (number px or 0..1 ratio)",
+            "boxPadding (number px)",
+        ],
+        "scope": "Accepted on top-level snippet/motionOverlay or inside props{} for all Skia and Chrome templates; validator emits non-blocking warnings if sizes risk safe-zone overlap.",
+    },
+    "effectcraft_overlay": {
+        "endpoint": "POST /reels/api/{reel_id}/overlays/render",
+        "mcp_tool": "render_overlay",
+        "engines": ["effectcraft", "chrome"],
+        "modes": ["jsx", "commands", "template", "chrome-template"],
+        "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
+        "effectcraft_template_props": overlay_templates.OVERLAY_TEMPLATE_PROPS,
+        "chrome_templates": list(chrome_overlay_renderer.CHROME_TEMPLATES),
+        "chrome_template_props": {
+            "pixi-god-rays": {"color": "#F59E0B", "gain": "0.15..1.0 (default 0.42)", "angle": "degrees (default 18)", "use": "Volumetric golden sunbeams + dust motes over upper art band"},
+            "pixi-ink-bleed": {"color": "#C2410C", "anchorX": "0..1 (default 0.5)", "anchorY": "0..1 (default 0.48)", "use": "Expanding shockwave ink-ripple accent rings on focal anchor"},
+            "pixi-old-film": {"color": "#5C4D3A", "seed": "int (default 1337)", "use": "Archival parchment dust specks & vertical film scratches"},
+            "pixi-ember-burst": {"color": "#F97316", "sparkColor": "#FDE047", "count": "24..180 (default 80)", "seed": "int", "use": "Warm rising fire embers & breathing torchlight glow"},
+            "pixi-water-caustics": {"color": "#BAE6FD", "accentColor": "#38BDF8", "speed": "number (default 1.0)", "use": "Shimmering translucent water caustic ripples (Nile / ancient sea)"},
+            "three-artifact-spin": {"modelUrl": "optional glTF URL (procedural gilded pyramid fallback)", "color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D artifact with transparent RGBA alpha"},
+            "three-compass-rose": {"color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D gilded brass cartography compass / astrolabe"},
+            "ogl-paper-fold": {"speed": "number (default 1.0)", "use": "WebGL GLSL generative ink-wash & parchment-fold wave"},
+            "ogl-heat-shimmer": {"speed": "number (default 1.0)", "use": "WebGL GLSL desert solar shimmer & warm heat haze"},
+            "ogl-ink-wipe": {"speed": "number (default 1.0)", "use": "WebGL GLSL procedural watercolor ink-bleed transition matte"},
+            "lottie-accent": {"lottieUrl": "optional Lottie JSON URL", "animationData": "optional inline Lottie JSON (golden compass ring fallback)", "use": "Deterministic frame-seeked SVG Lottie overlay"},
+            "particles-sand": {"count": "20..260 (default 110)", "seed": "int", "color": "#D97706", "color2": "#FDE68A", "wind": "number (default 1.0)", "use": "Seeded desert sandstorm / golden dust motes"},
+        },
+        "output_format": "ProRes 4444 (.mov) with verified RGBA alpha (decoded with full RGBA alpha when placed in brolls[] with mode='overlay')",
+        "async_queue": "Chrome WebGL templates default to wait=false (queued on 'render' lane -> returns job_id immediately; poll get_queue / GET /reels/api/queue until status=='done'). Fast EffectCraft templates default to wait=true. Pass wait=true/false explicitly to override.",
+        "note": "Agents can write custom EffectCraft JSX or CLI commands, reuse EffectCraft templates, or render isolated Headless-Chrome WebGL/PixiJS/Three.js/Lottie/GLSL/particle overlays (auto-routed by template or engine='chrome'). Do NOT place Chrome template names in motionOverlays[] — render them via render_overlay and reference the .mov in brolls[] with mode='overlay', blendMode ('screen'|'multiply'|'overlay'|'soft-light'), and layer ('background'|'between-bg-and-fg'|'below-captions'|'above-captions').",
+    },
+    "artcraft": {
+        "endpoint": "POST /reels/api/artcraft/render",
+        "mcp_tool": "craft_animated_element",
+        "guide": "GET /reels/api/artcraft/guide (MCP: get_artcraft_guide)",
+        "tools": ["vectorcraft-cli", "anicraft-cli", "effectcraft-cli"],
+        "output_formats": list(artcraft_renderer.SUPPORTED_OUTPUT_FORMATS),
+        "routes": {
+            "sticker_or_lottie": "vectorcraft_steps/parts -> anicraft_steps -> lottie/webp/apng/sprite-sheet",
+            "reels_rgba_overlay": "vectorcraft_steps/parts -> anicraft_steps -> effectcraft_steps/jsx -> prores (.mov) or webm (VP9 RGBA)",
+            "procedural_effectcraft": "effectcraft_steps/jsx -> prores/webm (also available via render_overlay)",
+        },
+        "note": "Use craft_animated_element for custom 2D vector art, Lottie/WebP stickers, or full Vector->AniCraft->EffectCraft RGBA overlays. Also supported via render_overlay with engine='artcraft'.",
+    },
+    "gpu_preprocessing": {
+        "lane": "gpu (serialized VRAM lock coordinated with CUDA Whisper)",
+        "endpoints": {
+            "parallax": "POST /reels/api/{reel_id}/preprocess/parallax (MCP: preprocess_reel_parallax — Depth Anything V2 + BiRefNet + LaMa -> 2.5D NVENC parallax clip)",
+            "cutout": "POST /reels/api/{reel_id}/preprocess/cutout (MCP: preprocess_reel_cutout — BiRefNet RGBA cutout + LaMa background inpainting)",
+            "interpolate": "POST /reels/api/{reel_id}/preprocess/interpolate (MCP: interpolate_reel_video — RIFE/MCI 30/60fps clip smoothing)",
+        },
+        "post_grade": {
+            "edit_plan_field": "postGrade",
+            "engine": "FFmpeg libplacebo (Vulkan) with automatic CPU fallback + built-in xfade transitions",
+            "options": ["lutPath", "shaderPath", "paperGrain", "chromaticAberration", "contrast", "saturation", "brightness"],
+        },
+        "runtime": gpu_preprocess.get_gpu_capabilities(),
+    },
+    "unified_visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
+    "visual_aspect_policy": {
+        "default_format": "reel",
+        "catalog_default_aspect": "9:16",
+        "reel": {
+            "format": "reel",
+            "aspect": "9:16",
+            "width": 1080,
+            "height": 1920,
+            "allowed_snippet_aspects": ["vertical", "responsive"],
+            "rejected_snippet_reason_code": "WIDE_SNIPPET_IN_VERTICAL",
+            "stage_mode": "fullscreen",
+        },
+        "long": {
+            "format": "long",
+            "aspect": "16:9",
+            "width": 1920,
+            "height": 1080,
+            "allowed_snippet_aspects": ["wide", "responsive"],
+            "rejected_snippet_reason_code": "VERTICAL_SNIPPET_IN_WIDE",
+            "stage_mode": "fullscreen",
+        },
+        "enforcement": [
+            "POST /reels/api/{reel_id}/edit-plan and MCP upload_edit_plan reject opposite-aspect snippets (409).",
+            "POST /reels/api/{reel_id}/render runs review first; snippet_aspect fails with WIDE_SNIPPET_IN_VERTICAL or VERTICAL_SNIPPET_IN_WIDE.",
+            "viedit render hard-fails opposite-aspect snippets even with review:'skip' or force:true.",
+            "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
+        ],
+    },
+    "mcp_image_upload": {
+        "tools": ["upload_reel_cover"],
+        "input": "image_base64 (raw base64 or data:image/...;base64,...)",
+        "formats": ["image/jpeg", "image/png", "image/webp"],
+        "max_mb": MAX_IMAGE_UPLOAD_MB,
+        "max_mb_env": "REELS_MAX_IMAGE_UPLOAD_MB",
+        "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=cover",
+    },
+    "snippet_catalog_endpoints": {
+        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 52),
+        "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
+        "drawing_guidance": snippet_catalog.DRAWING_GUIDANCE,
+        "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
+        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&narrative_role=<role>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
+        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
+        "list_custom": "GET /reels/api/catalog/custom (MCP: list_custom_snippets — list all custom agent-registered presets)",
+        "register_custom": "POST /reels/api/catalog/custom (MCP: register_custom_snippet — save reusable skia-canvas-draw presets + auto PNG preview)",
+        "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
+        "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
+        "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
+        "transcribe_audio": "POST /reels/api/{reel_id}/transcribe (MCP: transcribe_reel_audio — local CUDA whisper-large-v3-turbo)",
+        "ui_catalog": "/reels/catalog",
+    },
+    "flow_json_prompts": {
+        "supported": True,
+        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
+        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
+                              "box_format": "center_x, center_y, width, height"},
+        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
+        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
+        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
+        "skill": "skills/flow-json-prompts/SKILL.md",
+        "bands_fraction": {"title": [0.0, 0.135417], "art": [0.135417, 0.755208],
+                           "caption": [0.755208, 0.9375], "margin": [0.9375, 1.0]},
+        "rule": "baked text must sit inside title, caption or margin; caption-band text is flagged because the renderer draws VO captions there",
+    },
+    "recommended_workflow": [
+        "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
+        "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
+        "3. Design the plan: GET /reels/api/{reel_id}/brief (MCP get_reel_brief) returns script, VO speech phrases, recommended scene windows, bands/limits and per-code hints. Author edit_plan.json, then POST /reels/api/{reel_id}/plan/validate (MCP validate_reel_plan) until ok=true, then save with POST /reels/api/{reel_id}/edit-plan (MCP upload_edit_plan). POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) is only a timings scaffold. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
+        "4. Optional: refine the plan and upload it via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
+        "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
+        "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}. auto_plan is false by default: if no plan exists the API returns 400 with design guidance; pass {\"auto_plan\": true} only to accept the heuristic scaffold.",
+    ],
+    "aspect_presets": {
+        "9:16": {"width": 1080, "height": 1920, "use": "Reels / Shorts / TikTok"},
+        "16:9": {"width": 1920, "height": 1080, "use": "YouTube Long Videos"},
+        "4:5": {"width": 1080, "height": 1350, "use": "Instagram Feed"},
+        "1:1": {"width": 1080, "height": 1080, "use": "Square Social"},
+    },
+    "fonts": [
+        {"id": "lalezar", "family": "Lalezar", "best_for": "All captions, titles, snippet labels (bundled face, no fallbacks)"},
+    ],
+    "caption_presets": ["word-pill"],
+    "caption_animations": ["pop"],
+    "motion_snippets": [
+        {"template": "editorial-cover", "category": "Editorial", "fields": ["kicker", "metric", "title", "subtitle"], "description": "Newspaper/magazine masthead cover with animated rules."},
+        {"template": "chapter-title", "category": "Editorial", "fields": ["kicker", "title", "subtitle"], "description": "Section divider with kicker badge and expanding rule."},
+        {"template": "quote-highlight", "category": "Editorial", "fields": ["title", "highlightText", "subtitle"], "description": "Quote card with animated marker sweep over highlightText."},
+        {"template": "lower-third", "category": "Editorial", "fields": ["title", "subtitle"], "description": "Accent-bordered speaker/source lower-third bar."},
+        {"template": "subscribe-cta", "category": "CTA", "fields": ["title", "subtitle"], "description": "Spring-animated pulsing call-to-action pill."},
+        {"template": "stat-counter", "category": "Data Viz", "fields": ["kicker", "title", "subtitle", "values[0]", "metric"], "description": "easeOutExpo numeric counter with circular SVG ring."},
+        {"template": "donut-chart", "category": "Data Viz", "fields": ["kicker", "title", "values[0]", "metric"], "description": "Animated SVG ring percentage chart."},
+        {"template": "bar-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Staggered vertical bar chart with live labels."},
+        {"template": "comparison-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[2]", "values[2]", "metric"], "description": "Side-by-side 2-card comparison with progress bars."},
+        {"template": "funnel-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Stepped conversion/drop-off funnel bars."},
+        {"template": "bullet-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Metric bars measured against a vertical target marker."},
+        {"template": "progress-steps", "category": "Sequence", "fields": ["kicker", "title", "items[]"], "description": "Numbered sequential action cards sliding in with stagger."},
+        {"template": "timeline-era", "category": "Sequence", "fields": ["kicker", "title", "items[] ('Year | Event')"], "description": "Vertical milestone timeline with growing track."},
+        {"template": "explainer-flow", "category": "Sequence", "fields": ["kicker", "title", "items[] (max 4)"], "description": "Cause-and-effect node flow diagram with directional arrows."},
+        {"template": "grid-bg", "category": "Backdrop", "fields": ["title", "theme"], "description": "Animated parchment/dark parallax grid backdrop."},
+        {"template": "bokeh-bg", "category": "Backdrop", "fields": ["theme"], "description": "Deterministic seeded-random floating bokeh backdrop."},
+    ],
+    "motion_overlay_common_options": {
+        "layer": ["background", "between-bg-and-fg", "below-captions", "above-captions"],
+        "placement": ["top", "center", "bottom", "fullscreen"],
+        "blendMode": ["source-over", "screen", "multiply", "overlay", "soft-light", "lighter", "color-burn"],
+        "enterAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
+        "exitAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
+        "enterSec": "0.05..2.0 (override entrance duration)",
+        "exitSec": "0.05..2.0 (override exit duration)",
+        "opacity": "0..1 (honored on snippets[] and brolls[])",
+        "theme": ["editorial", "dark", "custom"],
+        "transparent": "boolean (true to overlay over brolls/video, false for full parchment/dark card)",
+        "rtl": "boolean (default true)",
+        "font": "lalezar ONLY (bundled face, no fallbacks)",
+        "custom_colors": ["bgColor", "accentColor", "inkColor"],
+    },
+    "ken_burns": {
+        "field": "brolls[].kenBurns",
+        "modes": ["none", "zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "zoom-pan-diag", "dramatic-push"],
+        "extra_fields": {
+            "kenBurnsIntensity": "0..2 (default 1.0)",
+            "focusX": "0..1 normalized horizontal focal anchor (default 0.5)",
+            "focusY": "0..1 normalized vertical focal anchor (default 0.45)",
+        },
+        "tip": "Alternate across consecutive still scenes (e.g. zoom-in -> pan-right -> zoom-out -> pan-left -> zoom-pan-diag) so every shot has distinct motion.",
+    },
+    "broll_transitions": {
+        "plan_default_field": "brollTransition: { type, durationSec }",
+        "per_broll_field": "brolls[].transition: { type, durationSec }",
+        "duration_range_sec": [0.08, 2.0],
+        "types": [
+            "none", "fade", "crossfade", "ink-wash",
+            "whip-pan-left", "whip-pan-right", "whip-pan-up", "whip-pan-down",
+            "zoom-through", "light-leak-flash", "paper-tear", "iris-focus",
+        ],
+        "recommended_documentary": ["ink-wash", "paper-tear", "light-leak-flash", "crossfade", "iris-focus"],
+    },
+    "camera_and_depth": {
+        "cameraMotion": ["none", "slow-zoom-in", "slow-zoom-out", "punch-in", "ken-burns", "handheld", "impact-shake"],
+        "cameraMotion_scope": "Top-level plan.cameraMotion or per-shot brolls[].cameraMotion",
+        "cameraImpacts": "Array of { atSec, type: 'punch'|'shake'|'flash'|'zoom-pulse', intensity: 0.05..2.0, durationSec: 0.08..2.0 } for dramatic reveals & thumps",
+        "backgroundFocusBlur": "boolean | { enabled: true, maxBlurPx: 0..24 (default 6) } — gently blurs background plate while foreground snippets are active",
+        "depth_sandwiching_2_5d": {
+            "how": "1) Run preprocess_reel_cutout (BiRefNet + LaMa) -> produces fg cutout PNG. 2) Set brolls[].fgCutoutAsset + optional fgParallaxScale (default 1.04). 3) Place Arabic titles, stats, or Chrome overlays on layer: 'between-bg-and-fg' so they render BEHIND the hero subject.",
+        },
+    },
+    "color_and_video_effects": {
+        "colorPresets": [
+            "none", "clean", "warm", "cinematic", "crisp", "bw", "vibrant", "moody",
+            "teal-orange", "vintage", "parchment-warm", "cinematic-sepia", "ancient-gold",
+            "indigo-mystery", "film-print",
+        ],
+        "videoEffects": [
+            "none", "chromatic-aberration", "zoom-blur", "lens-blur", "fisheye",
+            "duotone", "thermal-vision", "pixelate", "crt-glitch",
+        ],
+        "postGrade": {
+            "fields": ["enabled", "lutPath", "shaderPath", "paperGrain (0..1)", "chromaticAberration (0..10)", "contrast (0.5..2.0)", "saturation (0..2.5)", "brightness (-0.5..0.5)"],
+            "note": "Combines cleanly with colorPreset and videoEffect in the FFmpeg output filter chain.",
+        },
+    },
+    "retention_finishing": {
+        "progressBar": "{ enabled: true, position: 'top'|'bottom', color: '#D97706', trackColor: 'rgba(255,255,255,0.16)', heightPx: 2..24, rtl: true, chapterTicks: [0.25, 0.5, 0.75], glow: true }",
+        "brandBadge": "{ text: '@taaraf.eg', subtext?: 'تعرف', position: 'top-left'|'top-right'|'bottom-left'|'bottom-right', accentColor: '#F59E0B' }",
+        "caption_word_pill": "Set captionStyle.preset='word-pill' and optional captionStyle.pillColor (e.g. 'rgba(217, 119, 6, 0.34)') for a subtle brushstroke pill behind the currently spoken word.",
+        "autoSfx": "{ hookIn?: 'whoosh-in', brollIn?: 'paper-turn', transition?: 'paper-turn', snippetIn?: 'pop', hookOut?: 'shimmer', volume: 0.35 }",
+    },
+    "sfx_bundled": ["paper-turn", "paper-rustle", "whoosh-in", "whoosh-out", "pop", "shimmer", "tick", "thump", "ding", "swoosh-soft"],
+    "visual_effects": {
+        "vignette": {"enabled": "boolean", "amount": "0..1 (alias: strength)", "radius": "0..1 (default 0.62)", "color": "hex (auto sepia #2A1A0E on parchment)"},
+        "filmGrain": {"enabled": "boolean", "amount": "0..1 (cached seamless organic grain tile)"},
+        "lightLeak": {"enabled": "boolean", "seed": "number", "hueShift": "0..360", "opacity": "0..1", "atSec": "number", "durationSec": "number"},
+        "scanlines": {"enabled": "boolean", "opacity": "0..1"},
+        "paperTexture": {"enabled": "boolean", "opacity": "0..1 (default 0.14)"},
+        "lensStreak": {"enabled": "boolean", "opacity": "0..1", "color": "hex (default #FDE68A)", "atSec": "optional number", "durationSec": "number"},
+        "vignettePulse": {"enabled": "boolean", "bpm": "30..220", "amount": "0..1", "color": "hex"},
+        "atmosphericHaze": {"enabled": "boolean", "opacity": "0..1 (default 0.24)", "color": "hex (default #F5E6CC)", "speed": "0.1..3"},
+        "waterCaustics": {"enabled": "boolean", "opacity": "0..1 (default 0.20)", "color": "hex (default #BAE6FD)", "speed": "0.1..3"},
+        "warmHalation": {"enabled": "boolean", "opacity": "0..1 (default 0.22)", "color": "hex (default #EA580C)"},
+        "audioPulse": {"enabled": "boolean", "amount": "0..1 (default 0.24)", "color": "hex (default #F59E0B)", "mode": "vignette | glow | border (driven by real VO RMS envelope)"},
+        "particles": ["none", "snow", "rain", "starburst", "dust", "embers"],
+    },
+    "finishing_presets": {
+        "parchment-documentary": {
+            "description": "Signature Taaraf aged-parchment documentary look with ink-wash transitions, warm sepia vignette, floating dust, RTL golden progress thread, and auto paper-turn SFX.",
+            "colorPreset": "parchment-warm",
+            "brollTransition": {"type": "ink-wash", "durationSec": 0.45},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
+                "filmGrain": {"enabled": True, "amount": 0.06},
+                "warmHalation": {"enabled": True, "opacity": 0.16, "color": "#EA580C"},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#D97706", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "pop", "volume": 0.34},
+            "suggested_chrome_overlays": ["pixi-god-rays", "three-compass-rose", "pixi-old-film"],
+        },
+        "mystery-dramatic": {
+            "description": "High-tension historical mystery with embers, indigo grading, light-leak cuts, audio-reactive glow, and dramatic thump impacts.",
+            "colorPreset": "indigo-mystery",
+            "brollTransition": {"type": "light-leak-flash", "durationSec": 0.4},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.36, "color": "#120B08"},
+                "filmGrain": {"enabled": True, "amount": 0.08},
+                "audioPulse": {"enabled": True, "amount": 0.22, "color": "#F59E0B", "mode": "vignette"},
+                "particles": "embers",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#F97316", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "thump", "transition": "whoosh-in", "snippetIn": "shimmer", "volume": 0.36},
+            "suggested_chrome_overlays": ["pixi-ember-burst", "ogl-ink-wipe", "pixi-ink-bleed"],
+        },
+        "ancient-sea": {
+            "description": "Aquatic / Nile / fossil-ocean stories with shimmering water caustics, atmospheric haze, and smooth crossfade dissolves.",
+            "colorPreset": "cinematic",
+            "brollTransition": {"type": "crossfade", "durationSec": 0.5},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.26, "color": "#0C1E2E"},
+                "waterCaustics": {"enabled": True, "opacity": 0.2, "color": "#BAE6FD", "speed": 0.9},
+                "atmosphericHaze": {"enabled": True, "opacity": 0.18, "color": "#E0F2FE", "speed": 0.6},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#38BDF8", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "swoosh-soft", "transition": "swoosh-soft", "snippetIn": "shimmer", "volume": 0.32},
+            "suggested_chrome_overlays": ["pixi-water-caustics", "pixi-god-rays"],
+        },
+        "desert-epic": {
+            "description": "Sun-drenched Egyptian desert & temples with ancient-gold grading, warm halation, paper-tear wipes, and sand particles.",
+            "colorPreset": "ancient-gold",
+            "brollTransition": {"type": "paper-tear", "durationSec": 0.45},
+            "cameraMotion": "handheld",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
+                "warmHalation": {"enabled": True, "opacity": 0.24, "color": "#EA580C"},
+                "filmGrain": {"enabled": True, "amount": 0.06},
+                "particles": "dust",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#F59E0B", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
+            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "ding", "volume": 0.34},
+            "suggested_chrome_overlays": ["ogl-heat-shimmer", "particles-sand", "pixi-god-rays", "three-artifact-spin"],
+        },
+        "clean-minimal": {
+            "description": "Crisp modern explainer with subtle film print grade, iris-focus transitions, and minimal distraction.",
+            "colorPreset": "film-print",
+            "brollTransition": {"type": "iris-focus", "durationSec": 0.4},
+            "cameraMotion": "none",
+            "visualEffects": {
+                "vignette": {"enabled": True, "amount": 0.16, "color": "#1E140A"},
+                "filmGrain": {"enabled": True, "amount": 0.03},
+                "particles": "none",
+            },
+            "progressBar": {"enabled": True, "position": "top", "color": "#FACC15", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 5, "rtl": True, "glow": False},
+            "autoSfx": {"hookIn": "pop", "transition": "swoosh-soft", "volume": 0.3},
+            "suggested_chrome_overlays": ["lottie-accent"],
+        },
+    },
+    "edit_plan_endpoints": {
+        "get_plan": "GET /reels/api/{reel_id}/edit-plan",
+        "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — script, VO beats, windows, constraints, plan/review state, reason-code hints in one call)",
+        "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — validates a candidate plan with zero side effects; returns failures[] with hint plus non-blocking pending_assets[])",
+        "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
+        "plan_versions": "work/plans/plan_vN.json (previous plan archived on every save)",
+        "auto_plan_scaffold": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold only, NOT the creative path)",
+        "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool, auto_plan: bool}). auto_plan defaults to false: a missing plan returns 400 with design guidance instead of silently scaffolding.",
+    },
+    "pre_render_review": {
+        "rest": "POST/GET /reels/api/{reel_id}/review",
+        "mcp_tool": "review_reel",
+        "mode": "deterministic (0 tokens; external agent handles qualitative review)",
+        "render_gate": "POST /reels/api/{reel_id}/render defaults to review=require; needs_changes -> 409 + review; force=true overrides",
+        "artifacts": "data/reels/{reel_id}/review.json (0600)",
+        "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing"],
+    },
+    "flow_media": {
+        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> unified cover.jpg for both thumb & post; requires Flow JSON with large Arabic title + smaller Arabic description)",
+    },
+}
+
+
+# Same word-pill/pop style with spoken-word highlighting; lalezar only (bundled font).
+POP_CAPTION_STYLE = {
+    "preset": "word-pill",
+    "animation": "pop",
+    "position": "bottom",
+    "fontSize": 52,
+    "textColor": "#FFFFFF",
+    "highlightColor": "#FACC15",
+    "strokeColor": "rgba(0, 0, 0, 0.85)",
+    "strokeWidth": 1,
+    "backgroundColor": "rgba(10, 12, 18, 0.78)",
+}
+
+CAPTION_FONT_VARIANTS = [
+    {
+        "id": "lalezar_pop",
+        "name": "Lalezar · Pop (Spoken Highlight)",
+        "desc": "Pop Captions with Lalezar font highlighting spoken words in real time.",
+        "best_for": "Hooks, high-impact facts, social (flow-images & flow-videos)",
+        "captionStyle": {**POP_CAPTION_STYLE, "font": "lalezar"},
+    },
+]
+
+CAPTION_TEMPLATES = list(CAPTION_FONT_VARIANTS)
+
+COVER_PROMPT_TEMPLATES = [
+    {
+        "id": "vintage-parchment",
+        "name": "Vintage Illustration on Parchment (9:16 · flow-images)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "flow-images",
+        "desc": "رسمة توضيحية كاملة الكادر بالألوان والحبر على ورق البردي الدافئ (#EADBC0) بدون إطار خارجي أو كارت، مع ظلال 2.5D.",
+        "prompt_template": (
+            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling, with subtle layered paper-cut 2.5D drop shadows. "
+            "In the center, a symbolic, vivid colored editorial illustration representing: {title}. "
+            "Clean upper Arabic title \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline (optional subtle callout box around text only if needed for legibility), "
+            "and a clean second line \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no outer border, no card frame, no watermark."
+        ),
+    },
+    {
+        "id": "editorial-post-9x16",
+        "name": "Editorial Parchment Post (9:16 · Reel Teaser)",
+        "kind": "post",
+        "aspect_ratio": "9:16",
+        "recommended_template": "flow-images",
+        "desc": "بوست تشويقي رأسي 9:16 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0) للريلز والشورتس.",
+        "prompt_template": (
+            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Bold Arabic headline in the upper third: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
+            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
+            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
+        ),
+    },
+    {
+        "id": "editorial-post-16x9",
+        "name": "Editorial Parchment Post (16:9 · Teaser)",
+        "kind": "post",
+        "aspect_ratio": "16:9",
+        "recommended_template": "flow-images",
+        "desc": "بوست تشويقي أفقي 16:9 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0).",
+        "prompt_template": (
+            "Full-bleed landscape 16:9 editorial diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
+            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
+            "Bold Arabic headline on the left: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
+            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
+            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
+        ),
+    },
+    {
+        "id": "macro-crystal-parchment",
+        "name": "Macro Realistic Full-Bleed (9:16)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "flow-images",
+        "desc": "لقطة ماكرو واقعية عالية التباين كاملة الكادر بدون إطار خارجي مع نص عربي عريض في الثلث العلوي.",
+        "prompt_template": (
+            "Full-bleed vertical 9:16 documentary thumbnail with no outer border and no card frame. "
+            "Dramatic macro photograph representing {title}, moody natural lighting, crisp specular highlights and depth. "
+            "Large bold Arabic text in the upper third: \"{hook_line1}\" in thick white letters with a dark outline, and a smaller second line below: \"{hook_line2}\". "
+            "High contrast, no outer border, no watermark, no clutter."
+        ),
+    },
+    {
+        "id": "dramatic-period-poster",
+        "name": "Dramatic Period Illustration (9:16)",
+        "kind": "cover",
+        "aspect_ratio": "9:16",
+        "recommended_template": "flow-videos",
+        "desc": "رسم تاريخي/وثائقي درامي بإضاءة جانبية قوية وتدرج ذهبي.",
+        "prompt_template": (
+            "Vertical 9:16 hyper-realistic period documentary illustration depicting {title}, desaturated sepia-and-teal cinematic grade, dramatic rim light, atmospheric depth. "
+            "Large bold Arabic hook text at the top: \"{hook_line1}\" in thick golden-white letters with dark shadow, and second line: \"{hook_line2}\". "
+            "No watermark."
+        ),
+    },
+    {
+        "id": "minimal-editorial-diagram",
+        "name": "Colored Ink Diagram on Paper (9:16 / 16:9)",
+        "kind": "both",
+        "aspect_ratio": "9:16",
+        "recommended_template": "flow-images",
+        "desc": "رسم توضيحي علمي ملون بالحبر وألوان مائية على ورق البردي مع ظلال خفيفة.",
+        "prompt_template": (
+            "Editorial colored ink and watercolor scientific illustration on warm textured parchment paper (#EADBC0) with soft 2.5D paper-cut shadows explaining {title}. "
+            "Clean terracotta (#8B3A2B) and ocean blue (#2A5775) accents, bold Arabic title \"{hook_line1}\" and subtitle \"{hook_line2}\" at the top. "
+            "Crisp, uncluttered, no watermark."
+        ),
+    },
+]
+
+
+ART_STYLES = {
+    "dramatic-period": "hyper-realistic period illustration, desaturated sepia-and-brown cinematic grade, strong rim light, high contrast, atmospheric depth",
+    "cinematic-realistic": "photorealistic 35mm documentary photography, natural textures, dramatic volumetric lighting, shallow depth of field",
+    "ink-sketch": "hand-drawn ink and charcoal editorial sketch on warm textured paper, fine cross-hatching, classic illustration",
+    "vintage-painting": "classic museum oil painting style, rich visible brushstrokes, dramatic chiaroscuro lighting",
+    "stylized-3d": "stylized 3D cinematic render, soft studio rim light, rich textures, atmospheric lighting",
+    "minimal-editorial": "clean flat 2D editorial vector illustration, muted earthy tones, crisp dark ink outlines",
+}
+
+
+@router.get("/reels/api/templates")
+async def api_list_templates():
+    return {
+        "templates": TEMPLATES_CATALOG,
+        "caption_templates": CAPTION_TEMPLATES,
+        "caption_font_variants": CAPTION_FONT_VARIANTS,
+        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
+    }
+
+
+@router.get("/reels/api/capabilities")
+async def api_server_capabilities():
+    os.makedirs(BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    return {
+        **SERVER_CAPABILITIES,
+        "art_styles": ART_STYLES,
+        "bgm_tracks": bgm,
+        "installed_fonts": _list_fonts_catalog(),
+        "caption_templates": CAPTION_TEMPLATES,
+        "caption_font_variants": CAPTION_FONT_VARIANTS,
+        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
+        "templates_and_snippets": TEMPLATES_CATALOG,
+    }
+
+
+@router.get("/reels/api/system")
+async def api_system_manifest():
+    os.makedirs(BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    return {
+        "service": "reels-studio",
+        "version": STUDIO_VERSION,
+        "docs_ui": "/reels/docs",
+        "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
+        "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
+        "endpoints": {
+            "list_reels": "GET /reels/api/list",
+            "create_reel": "POST /reels/api/create",
+            "get_reel": "GET /reels/api/{reel_id}",
+            "update_reel": "PUT /reels/api/{reel_id}",
+            "upload_asset": "POST /reels/api/{reel_id}/upload",
+            "upload_scene_image": "POST /reels/api/{reel_id}/scenes/{scene_id}/image (multipart file -> scenes/{scene_id} + work/brolls/{scene_id}, records source dimensions)",
+            "get_file": "GET /reels/files/{reel_id}/{file_name}",
+            "list_reel_files": "GET /reels/api/{reel_id}/files (lists reel_files and viedit work_files with broll_asset paths and sizes)",
+            "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
+            "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
+            "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — design context in one call)",
+            "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — no side effects)",
+            "plan_versions": "work/plans/plan_vN.json (archived on every edit-plan save)",
+            "auto_plan": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold, NOT the creative path)",
+            "reset_reel": "POST /reels/api/{reel_id}/reset (dry-run without confirm=true; resets to script + VO, archives removed files)",
+            "restore_reel": "POST /reels/api/{reel_id}/restore/{reset_id} (restores archived snapshot)",
+            "list_resets": "GET /reels/api/{reel_id}/resets (lists available restore snapshots)",
+            "delete_reel": "DELETE /reels/api/{reel_id}",
+            "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
+            "review_reel": "POST /reels/api/{reel_id}/review",
+            "get_reel_review": "GET /reels/api/{reel_id}/review",
+            "generate_cover": "POST /reels/api/{reel_id}/generate-cover (unified cover.jpg for both thumb & post)",
+            "generate_bg": "POST /reels/api/{reel_id}/generate-bg",
+            "generate_scenes": "POST /reels/api/{reel_id}/generate-scenes (media_type=image|video, scenes[])",
+            "publish_all": "POST /reels/api/{reel_id}/publish/all",
+            "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
+            "list_templates": "GET /reels/api/templates",
+            "catalog_categories": "GET /reels/api/catalog/categories",
+            "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=&aspect=9:16|16:9 (default 9:16)",
+            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9",
+            "list_custom_snippets": "GET /reels/api/catalog/custom",
+            "register_custom_snippet": "POST /reels/api/catalog/custom",
+            "delete_custom_snippet": "DELETE /reels/api/catalog/custom/{snippet_id}",
+            "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
+            "capabilities": "GET /reels/api/capabilities",
+            "list_bgm": "GET /reels/api/bgm",
+            "upload_bgm": "POST /reels/api/bgm/upload",
+            "delete_bgm": "DELETE /reels/api/bgm/{file_name}",
+            "list_fonts": "GET /reels/api/fonts",
+            "upload_font": "POST /reels/api/fonts/upload",
+            "delete_font": "DELETE /reels/api/fonts/{file_name}",
+            "create_session": "POST /reels/api/session",
+            "delete_session": "DELETE /reels/api/session",
+            "get_queue": "GET /reels/api/queue",
+            "cancel_job": "POST /reels/api/queue/{job_id}/cancel",
+            "delete_queue_job": "DELETE /reels/api/queue/{job_id}",
+            "clear_queue": "POST /reels/api/queue/clear",
+            "system_manifest": "GET /reels/api/system",
+        },
+        "preset_fields": [
+            "format", "template_id", "art_style", "caption_style", "audience_tone",
+            "bgm_track", "bgm_offset_sec", "cover_mode", "hook_line1", "hook_line2",
+            "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
+        ],
+        "art_styles": ART_STYLES,
+        "finishing_presets": SERVER_CAPABILITIES.get("finishing_presets"),
+        "broll_transitions": SERVER_CAPABILITIES.get("broll_transitions"),
+        "ken_burns": SERVER_CAPABILITIES.get("ken_burns"),
+        "format_rules": {
+            "default": "reel",
+            "reel": {"aspect_ratio": "9:16", "dimensions": "1080x1920", "cover_aspect": "9:16", "post_image_aspect": "9:16"},
+            "long": {"aspect_ratio": "16:9", "dimensions": "1920x1080", "cover_aspect": "16:9", "post_image_aspect": "16:9"},
+        },
+        "templates": TEMPLATES_CATALOG,
+        "bgm_tracks": bgm,
+        "chrome_cdp": "http://127.0.0.1:9223",
+        "platforms": {
+            "youtube": "@taaraf_eg",
+            "facebook": "https://www.facebook.com/taaraf.eg/",
+            "instagram": "https://www.instagram.com/taaraf.eg/",
+            "tiktok": "https://www.tiktok.com/@taaraf.eg",
+        },
+        "audio_protocol": {
+            "sample_rate": 48000,
+            "channels": 2,
+            "lead_silence_sec": 0.15,
+            "bgm_volume": 0.25,
+            "bgm_generator": "https://www.flowmusic.app/ (CDP 9223)",
+            "bgm_style_rule": "Daf (frame drum) ONLY, ZERO musical instruments; wordless human vocals/humming allowed with NO lyrics.",
+        },
+        "rate_limits": {
+            "window_sec": 600,
+            "auto_plan": 60,
+            "review": 120,
+            "render": 60,
+            "flow_media": 60,
+            "publish": 60,
+            "mcp_tool": 120,
+        },
+        "cover_protocol": {
+            "source": "google_flow_from_thumb_prompt_txt",
+            "renderer": "make_reel_thumb.py",
+            "fallback": "keep existing thumb.jpg when cover_mode=keep",
+        },
+    }
+
+
+# ---------- Media session ----------
+

@@ -32,7 +32,9 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+import artcraft_renderer
 import auto_plan
+import bgm_catalog
 import chrome_overlay_renderer
 import flow_media
 import gpu_preprocess
@@ -50,6 +52,7 @@ UPLOADS_BASE = os.path.abspath(
     os.environ.get("REELS_UPLOADS_BASE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 )
 REELS_BASE = os.path.abspath(os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels")))
+ARTCRAFT_DIR = os.path.join(UPLOADS_BASE, "artcraft")
 DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
 VOICE_DIR = os.path.join(UPLOADS_BASE, "voice")
 VIDEOS_DIR = os.path.join(UPLOADS_BASE, "videos")
@@ -532,6 +535,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "template_id": _normalize_template_id(meta.get("template_id")),
         "bgm_track": meta.get("bgm_track", ""),
         "bgm_offset_sec": meta.get("bgm_offset_sec", "0"),
+        "bgm_segments": meta.get("bgm_segments") or [],
         "cover_mode": meta.get("cover_mode", "keep"),
         "hook_line1": meta.get("hook_line1", ""),
         "hook_line2": meta.get("hook_line2", ""),
@@ -884,7 +888,6 @@ async def api_create_reel(
         existing["hashtags"] = hashtags.strip()
     for pkey, pval in (
         ("template_id", template_id),
-        ("bgm_track", bgm_track),
         ("bgm_offset_sec", bgm_offset_sec),
         ("cover_mode", cover_mode),
         ("hook_line1", hook_line1),
@@ -900,6 +903,11 @@ async def api_create_reel(
     ):
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
+    if bgm_track is not None and bgm_track.strip() != "":
+        try:
+            existing["bgm_track"] = bgm_catalog.validate_bgm_track(bgm_track)
+        except ValueError as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     existing["format"] = _normalize_format(format if format.strip() else existing.get("format"))
     if background_source.strip():
         existing["background_source"] = _normalize_background_source(background_source)
@@ -917,842 +925,22 @@ async def api_create_reel(
 
 BGM_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "bgm")
 
-
-@router.get("/reels/api/bgm")
-async def api_list_bgm():
-    os.makedirs(BGM_DIR, exist_ok=True)
-    tracks = []
-    for fname in sorted(os.listdir(BGM_DIR)):
-        if fname.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
-            fpath = os.path.join(BGM_DIR, fname)
-            tracks.append({
-                "filename": fname,
-                "name": os.path.splitext(fname)[0].replace("-", " ").title(),
-                "size_kb": round(os.path.getsize(fpath) / 1024, 1),
-                "url": f"/reels/bgm/{fname}",
-            })
-    return {"tracks": tracks}
-
-
-@router.post("/reels/api/bgm/upload")
-async def api_upload_bgm(file: UploadFile = File(...)):
-    os.makedirs(BGM_DIR, exist_ok=True)
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "track.mp3")).strip("-")
-    stem, ext = os.path.splitext(safe_name)
-    if not stem or stem == ".":
-        safe_name = f"track-{int(datetime.now().timestamp())}{ext or '.mp3'}"
-    if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
-        return Response(content='{"error":"Only mp3/wav/m4a/ogg allowed"}', status_code=400, media_type="application/json")
-    dest = os.path.join(BGM_DIR, safe_name)
-    with open(dest, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-    return {"uploaded": safe_name, "url": f"/reels/bgm/{safe_name}"}
-
-
-@router.get("/reels/bgm/{file_name}")
-async def api_serve_bgm(file_name: str):
-    safe_name = os.path.basename(file_name)
-    target = os.path.join(BGM_DIR, safe_name)
-    if os.path.isfile(target):
-        mime_type, _ = mimetypes.guess_type(target)
-        return FileResponse(target, media_type=mime_type or "audio/mpeg")
-    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
-
-
-@router.delete("/reels/api/bgm/{file_name}")
-async def api_delete_bgm(file_name: str):
-    safe_name = os.path.basename(file_name)
-    target = os.path.join(BGM_DIR, safe_name)
-    if os.path.isfile(target):
-        os.remove(target)
-        return {"deleted": safe_name}
-    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
-
-
-FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viedit", "assets", "fonts")
-BUILTIN_FONT_MAP = {
-    "cairo-arabic.woff2": "cairo",
-    "Amiri-Bold.ttf": "amiri",
-    "Tajawal-Bold.ttf": "tajawal",
-    "IBMPlexSansArabic-Bold.ttf": "ibm-plex",
-    "Changa-Variable.ttf": "changa",
-    "Lalezar-Regular.ttf": "lalezar",
-    "PlaypenSansArabic[wght].ttf": "playpen",
-    "MarkaziText[wght].ttf": "markazi",
-}
-
-
-def _list_fonts_catalog():
-    os.makedirs(FONTS_DIR, exist_ok=True)
-    items = []
-    for fname in sorted(os.listdir(FONTS_DIR)):
-        if not fname.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
-            continue
-        fpath = os.path.join(FONTS_DIR, fname)
-        stem = os.path.splitext(fname)[0]
-        font_id = BUILTIN_FONT_MAP.get(fname, stem)
-        items.append({
-            "id": font_id,
-            "filename": fname,
-            "builtin": fname in BUILTIN_FONT_MAP,
-            "size_kb": round(os.path.getsize(fpath) / 1024, 1),
-            "url": f"/reels/fonts/{fname}",
-        })
-    return items
-
-
-@router.get("/reels/api/fonts")
-async def api_list_fonts():
-    return {"fonts": _list_fonts_catalog()}
-
-
-@router.post("/reels/api/fonts/upload")
-async def api_upload_font(file: UploadFile = File(...)):
-    os.makedirs(FONTS_DIR, exist_ok=True)
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "CustomFont.ttf")).strip("-")
-    stem, ext = os.path.splitext(safe_name)
-    if not stem or stem == ".":
-        safe_name = f"CustomFont-{int(datetime.now().timestamp())}{ext or '.ttf'}"
-        stem = os.path.splitext(safe_name)[0]
-    if not safe_name.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
-        return Response(content='{"error":"Only .ttf/.otf/.woff2/.woff font files allowed"}', status_code=400, media_type="application/json")
-    dest = os.path.join(FONTS_DIR, safe_name)
-    with open(dest, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-    return {"uploaded": safe_name, "id": stem, "url": f"/reels/fonts/{safe_name}"}
-
-
-@router.get("/reels/fonts/{file_name}")
-async def api_serve_font(file_name: str):
-    safe_name = os.path.basename(file_name)
-    target = os.path.join(FONTS_DIR, safe_name)
-    if os.path.isfile(target):
-        mime_type, _ = mimetypes.guess_type(target)
-        return FileResponse(target, media_type=mime_type or "font/ttf")
-    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
-
-
-@router.delete("/reels/api/fonts/{file_name}")
-async def api_delete_font(file_name: str):
-    safe_name = os.path.basename(file_name)
-    if safe_name in BUILTIN_FONT_MAP:
-        return Response(content='{"error":"Cannot delete built-in font"}', status_code=400, media_type="application/json")
-    target = os.path.join(FONTS_DIR, safe_name)
-    if os.path.isfile(target):
-        os.remove(target)
-        return {"deleted": safe_name}
-    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
-
-
-TEMPLATES_CATALOG = [
-    {
-        "id": "flow-images",
-        "name": "Flow-Images (Generated Images + Transparent Skia + Pop Captions)",
-        "desc": "Strict Profile 1: Generate any # of scene images via Google Flow with prompts tailored to leave clean negative space in the exact Skia placement zone, layer transparent Skia snippets on top in that exact placement, and burn Pop Captions (lalezar ONLY) highlighting spoken words.",
-        "tools": "Google Flow Images (CDP 9223) + ffmpeg Ken Burns + Transparent Skia Snippets + Pop Captions (lalezar)",
-        "visual_source": "google_flow_images_and_transparent_skia",
-        "ken_burns": True,
-        "allowed_fonts": ["lalezar"],
-        "allowed_caption_styles": ["lalezar_pop", "none"],
-        "skia_transparent_required": True,
-        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
-        "placement_zones": {
-            "9:16": {
-                "top": "Upper third (y: 150..720) — prompt must keep upper sky/space clean & uncluttered for transparent Skia",
-                "center": "Middle band (y: 560..1360) — prompt must frame subject at edges/background with clean center",
-                "bottom": "Lower-mid band (y: 1020..1540, above captions) — prompt must keep lower-mid clean",
-                "fullscreen": "Full frame with dark atmospheric scrim/negative space; keep y > 1620 clean for Pop Captions",
-            },
-            "16:9": {
-                "top": "Upper band (y: 80..420)",
-                "center": "Center band (y: 260..800)",
-                "bottom": "Lower-mid band (y: 520..880, above captions)",
-                "fullscreen": "Full frame with clean negative space",
-            },
-        },
-        "overlays": [
-            "brolls[] (any # of Flow-generated scene images animated via Ken Burns, covering speech)",
-            "snippets[] (transparent: true mandatory, exact placement matching image prompt negative space)",
-            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
-        ],
-        "caption_style": "lalezar_pop",
-        "cover_family": "dramatic-period-poster",
-        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
-        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
-        "motion_spec": "Ken Burns on Flow scene images + transparent Skia snippets in exact placement",
-        "best_for": "Explainers, Science, History & Storytelling with bespoke AI art + precise transparent Skia overlays",
-        "agent_recipe": (
-            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
-            "2) Design N scenes with explicit Skia placement (top/center/bottom/fullscreen) -> "
-            "3) Generate N scenes via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type resolved automatically; do NOT emit skia-canvas-draw text-rect cards over scenes with visual assets unless explicitCard=true) -> "
-            "4) Layer optional transparent: true Skia data/diagram snippets[] (no text cards) -> "
-            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
-        ),
-        "preview_url": "/reels/templates-assets/flow-images-ken-burns.png",
-    },
-    {
-        "id": "flow-videos",
-        "name": "Flow-Videos (3s-4s Generated Videos + Optional Transparent Skia + Pop Captions)",
-        "desc": "Strict Profile 2: Generate any # of 3s-4s scene videos via Google Flow based on the topic and agent scenes, burn Pop Captions (lalezar ONLY) highlighting spoken words, and layer transparent Skia snippets on top if needed.",
-        "tools": "Google Flow Videos 3s-4s (CDP 9223) + Optional Transparent Skia Snippets + Pop Captions (lalezar)",
-        "visual_source": "google_flow_videos_3_4s_and_optional_skia",
-        "ken_burns": False,
-        "clip_duration_range": [3.0, 4.0],
-        "allowed_fonts": ["lalezar"],
-        "allowed_caption_styles": ["lalezar_pop", "none"],
-        "skia_transparent_required": True,
-        "visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
-        "overlays": [
-            "brolls[] (any # of 3s-4s Flow-generated videos covering speech)",
-            "snippets[] (optional, transparent: true when layered on top of videos)",
-            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
-        ],
-        "caption_style": "lalezar_pop",
-        "cover_family": "dramatic-period-poster",
-        "font_spec": "STRICT: lalezar ONLY (Pop Captions highlighting spoken words)",
-        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
-        "motion_spec": "3s-4s Flow AI video clips + optional transparent Skia snippets",
-        "best_for": "Cinematic Storytelling, Dramatic History, Dynamic Motion Reels",
-        "agent_recipe": (
-            "1) Inspect GET /reels/api/{reel_id}/audio-timing for spoken phrases -> "
-            "2) Design N scenes (each 3s-4s) -> "
-            "3) Generate N 3s-4s videos via POST /reels/api/{reel_id}/generate-scenes (per-scene media_type='video' or auto-resolved from motion/lens/liquid framing; do NOT emit skia-canvas-draw text-rect cards over scenes) -> "
-            "4) Optionally layer transparent: true Skia data/diagram snippets[] on top if needed (no text cards) -> "
-            "5) Use Pop Captions (lalezar_pop ONLY) -> review -> render."
-        ),
-        "preview_url": "/reels/templates-assets/cinematic-flow.png",
-    },
-    {
-        "id": "snippet-only",
-        "name": "Snippet-Only (Canvas / Parchment + Skia/Chrome Snippets + Pop Captions)",
-        "desc": "Profile 3: Render directly from Skia/Chrome snippets, motion overlays, and an optional background plate/color (reel_bg or backgroundColor) without requiring Flow b-rolls in work/brolls/. Optional custom b-rolls uploaded via kind=broll or upload_reel_broll are still supported.",
-        "tools": "Skia Snippets + Chrome Overlays + Optional Uploaded B-rolls/Background + Pop Captions (lalezar)",
-        "visual_source": "snippets_and_optional_brolls",
-        "ken_burns": False,
-        "allowed_fonts": ["lalezar"],
-        "allowed_caption_styles": ["lalezar_pop", "none"],
-        "skia_transparent_required": False,
-        "overlays": [
-            "snippets[] (opaque cards or transparent overlays with optional fontScale/fontSize/boxScale/boxWidth/boxHeight)",
-            "brolls[] (optional — not required for render)",
-            "captions[] (Pop Captions using lalezar ONLY, highlighting spoken words)",
-        ],
-        "caption_style": "lalezar_pop",
-        "cover_family": "editorial-paper",
-        "font_spec": "STRICT: lalezar ONLY for captions; snippets support fontScale / fontSize / titleFontSize / bodyFontSize",
-        "caption_spec": "Pop Captions (word-pill + pop · spoken-word highlight · lalezar ONLY)",
-        "motion_spec": "Skia vector motion graphics, charts, callouts, and optional custom b-rolls",
-        "best_for": "Explainers, Infographics, Parchment Editorial Cards, No-Flow Reels",
-        "agent_recipe": (
-            "1) Inspect GET /reels/api/{reel_id}/audio-timing -> "
-            "2) Optionally upload a background (kind=bg) or custom b-rolls (kind=broll / MCP upload_reel_broll) -> "
-            "3) Author edit_plan.json with snippets[] (customize fontScale/fontSize/boxScale/boxWidth/boxHeight as needed) + Pop Captions -> "
-            "4) validate_reel_plan -> review -> render."
-        ),
-        "preview_url": "/reels/templates-assets/editorial-paper.png",
-    },
-]
-
-STUDIO_VERSION = "4.1"
-
-SERVER_CAPABILITIES = {
-    "service": "reels-studio + viedit",
-    "version": STUDIO_VERSION,
-    "changes": [
-        {
-            "version": "4.1",
-            "date": "2026-12-14",
-            "items": [
-                "Fixed NameError in MCP build_flow_json_prompt & validate_flow_json_prompt.",
-                "Chrome render_overlay now runs asynchronously on the render job queue by default (returns job_id immediately; poll get_queue; pass wait=true to block) and uses fast canvas.toDataURL capture.",
-                "rve-end-card and skia-qr-cta now honor explicit handle='' (suppresses default @taaraf.eg so it never duplicates brandBadge).",
-                "Fixed drawWrappedBlock & skia-arabic-calligraphy vertical line spacing when fontScale > 1.",
-                "snippet_catalog search now tokenizes hyphens/punctuation ('before after' matches skia-before-after-wipe).",
-                "VO upload (kind=vo) automatically queues background Whisper transcription (apply_captions=false) so work/asr.json exists by default.",
-                "Added non-blocking caption advisories (CAPTION_READING_SPEED_FAST > 20 ch/s, CAPTION_LEAD_IN_EARLY < 0.12s), Chrome-in-motionOverlays redirect hint, between-bg-and-fg in VALID_LAYERS, snippet sizing in brief checklist, and /health deployment self-report.",
-            ],
-        },
-        {
-            "version": "4.0",
-            "date": "2026-12-14",
-            "items": [
-                "Fixed RGBA alpha video decoding for mode='overlay' ProRes 4444 / WebM streams.",
-                "Added 12 native Skia dual-broll transitions (ink-wash, paper-tear, light-leak-flash, whip-pan-*, zoom-through, iris-focus, crossfade, fade) and 9 per-broll Ken Burns modes with focusX/focusY.",
-                "Added cameraMotion, cameraImpacts[], backgroundFocusBlur, canvas blendMode, enterAnim/exitAnim choreography, and 2.5D behind-subject layering (fgCutoutAsset + layer='between-bg-and-fg').",
-                "Expanded Chrome WebGL lane to 12 templates (+pixi-ember-burst, pixi-water-caustics, ogl-heat-shimmer, ogl-ink-wipe, three-compass-rose) and Skia catalog to 65 snippets (+skia-live-magnifier, skia-before-after-wipe, skia-chapter-ribbon, skia-manuscript-quote).",
-                "Added 12 atmospheric/audio-reactive visualEffects (cached filmGrain, warmHalation, atmosphericHaze, waterCaustics, VO-RMS audioPulse), 15 colorPresets, RTL progressBar with chapterTicks, brandBadge, autoSfx, and 5 finishing_presets.",
-            ],
-        },
-    ],
-    "flow_json_prompts": {
-        "supported": True,
-        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
-        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
-                              "box_format": "center_x, center_y, width, height"},
-        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
-        "skill": "skills/flow-json-prompts/SKILL.md",
-        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
-        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
-    },
-    "smart_template": "flow-images",
-    "brand_themes": ["flow-images", "flow-videos", "snippet-only"],
-    "broll_upload": {
-        "rest_upload": "POST /reels/api/{reel_id}/upload with kind=broll (and optional form field name)",
-        "rest_list": "GET /reels/api/{reel_id}/brolls",
-        "rest_delete": "DELETE /reels/api/{reel_id}/brolls/{filename}",
-        "mcp_tools": ["upload_reel_broll", "list_reel_brolls", "delete_reel_broll"],
-        "mcp_sources": ["data_base64 (image or video)", "file_path (requires api_key)", "url (requires api_key)"],
-    },
-    "snippet_sizing": {
-        "supported_props": [
-            "fontScale (number, e.g. 0.5..2.5)",
-            "fontSize (number px)",
-            "titleFontSize (number px)",
-            "bodyFontSize (number px)",
-            "boxScale (number, e.g. 0.5..2.0)",
-            "boxWidth (number px or 0..1 ratio)",
-            "boxHeight (number px or 0..1 ratio)",
-            "boxPadding (number px)",
-        ],
-        "scope": "Accepted on top-level snippet/motionOverlay or inside props{} for all Skia and Chrome templates; validator emits non-blocking warnings if sizes risk safe-zone overlap.",
-    },
-    "effectcraft_overlay": {
-        "endpoint": "POST /reels/api/{reel_id}/overlays/render",
-        "mcp_tool": "render_overlay",
-        "engines": ["effectcraft", "chrome"],
-        "modes": ["jsx", "commands", "template", "chrome-template"],
-        "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
-        "chrome_templates": list(chrome_overlay_renderer.CHROME_TEMPLATES),
-        "chrome_template_props": {
-            "pixi-god-rays": {"color": "#F59E0B", "gain": "0.15..1.0 (default 0.42)", "angle": "degrees (default 18)", "use": "Volumetric golden sunbeams + dust motes over upper art band"},
-            "pixi-ink-bleed": {"color": "#C2410C", "anchorX": "0..1 (default 0.5)", "anchorY": "0..1 (default 0.48)", "use": "Expanding shockwave ink-ripple accent rings on focal anchor"},
-            "pixi-old-film": {"color": "#5C4D3A", "seed": "int (default 1337)", "use": "Archival parchment dust specks & vertical film scratches"},
-            "pixi-ember-burst": {"color": "#F97316", "sparkColor": "#FDE047", "count": "24..180 (default 80)", "seed": "int", "use": "Warm rising fire embers & breathing torchlight glow"},
-            "pixi-water-caustics": {"color": "#BAE6FD", "accentColor": "#38BDF8", "speed": "number (default 1.0)", "use": "Shimmering translucent water caustic ripples (Nile / ancient sea)"},
-            "three-artifact-spin": {"modelUrl": "optional glTF URL (procedural gilded pyramid fallback)", "color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D artifact with transparent RGBA alpha"},
-            "three-compass-rose": {"color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D gilded brass cartography compass / astrolabe"},
-            "ogl-paper-fold": {"speed": "number (default 1.0)", "use": "WebGL GLSL generative ink-wash & parchment-fold wave"},
-            "ogl-heat-shimmer": {"speed": "number (default 1.0)", "use": "WebGL GLSL desert solar shimmer & warm heat haze"},
-            "ogl-ink-wipe": {"speed": "number (default 1.0)", "use": "WebGL GLSL procedural watercolor ink-bleed transition matte"},
-            "lottie-accent": {"lottieUrl": "optional Lottie JSON URL", "animationData": "optional inline Lottie JSON (golden compass ring fallback)", "use": "Deterministic frame-seeked SVG Lottie overlay"},
-            "particles-sand": {"count": "20..260 (default 110)", "seed": "int", "color": "#D97706", "color2": "#FDE68A", "wind": "number (default 1.0)", "use": "Seeded desert sandstorm / golden dust motes"},
-        },
-        "output_format": "ProRes 4444 (.mov) with verified RGBA alpha (decoded with full RGBA alpha when placed in brolls[] with mode='overlay')",
-        "async_queue": "Chrome WebGL templates default to wait=false (queued on 'render' lane -> returns job_id immediately; poll get_queue / GET /reels/api/queue until status=='done'). Fast EffectCraft templates default to wait=true. Pass wait=true/false explicitly to override.",
-        "note": "Agents can write custom EffectCraft JSX or CLI commands, reuse EffectCraft templates, or render isolated Headless-Chrome WebGL/PixiJS/Three.js/Lottie/GLSL/particle overlays (auto-routed by template or engine='chrome'). Do NOT place Chrome template names in motionOverlays[] — render them via render_overlay and reference the .mov in brolls[] with mode='overlay', blendMode ('screen'|'multiply'|'overlay'|'soft-light'), and layer ('background'|'between-bg-and-fg'|'below-captions'|'above-captions').",
-    },
-    "gpu_preprocessing": {
-        "lane": "gpu (serialized VRAM lock coordinated with CUDA Whisper)",
-        "endpoints": {
-            "parallax": "POST /reels/api/{reel_id}/preprocess/parallax (MCP: preprocess_reel_parallax — Depth Anything V2 + BiRefNet + LaMa -> 2.5D NVENC parallax clip)",
-            "cutout": "POST /reels/api/{reel_id}/preprocess/cutout (MCP: preprocess_reel_cutout — BiRefNet RGBA cutout + LaMa background inpainting)",
-            "interpolate": "POST /reels/api/{reel_id}/preprocess/interpolate (MCP: interpolate_reel_video — RIFE/MCI 30/60fps clip smoothing)",
-        },
-        "post_grade": {
-            "edit_plan_field": "postGrade",
-            "engine": "FFmpeg libplacebo (Vulkan) with automatic CPU fallback + built-in xfade transitions",
-            "options": ["lutPath", "shaderPath", "paperGrain", "chromaticAberration", "contrast", "saturation", "brightness"],
-        },
-        "runtime": gpu_preprocess.get_gpu_capabilities(),
-    },
-    "unified_visual_identity": flow_media.UNIFIED_VISUAL_IDENTITY,
-    "visual_aspect_policy": {
-        "default_format": "reel",
-        "catalog_default_aspect": "9:16",
-        "reel": {
-            "format": "reel",
-            "aspect": "9:16",
-            "width": 1080,
-            "height": 1920,
-            "allowed_snippet_aspects": ["vertical", "responsive"],
-            "rejected_snippet_reason_code": "WIDE_SNIPPET_IN_VERTICAL",
-            "stage_mode": "fullscreen",
-        },
-        "long": {
-            "format": "long",
-            "aspect": "16:9",
-            "width": 1920,
-            "height": 1080,
-            "allowed_snippet_aspects": ["wide", "responsive"],
-            "rejected_snippet_reason_code": "VERTICAL_SNIPPET_IN_WIDE",
-            "stage_mode": "fullscreen",
-        },
-        "enforcement": [
-            "POST /reels/api/{reel_id}/edit-plan and MCP upload_edit_plan reject opposite-aspect snippets (409).",
-            "POST /reels/api/{reel_id}/render runs review first; snippet_aspect fails with WIDE_SNIPPET_IN_VERTICAL or VERTICAL_SNIPPET_IN_WIDE.",
-            "viedit render hard-fails opposite-aspect snippets even with review:'skip' or force:true.",
-            "Catalog search/recipes default to aspect='9:16'; pass aspect='16:9' for long videos.",
-        ],
-    },
-    "mcp_image_upload": {
-        "tools": ["upload_reel_cover"],
-        "input": "image_base64 (raw base64 or data:image/...;base64,...)",
-        "formats": ["image/jpeg", "image/png", "image/webp"],
-        "max_mb": MAX_IMAGE_UPLOAD_MB,
-        "max_mb_env": "REELS_MAX_IMAGE_UPLOAD_MB",
-        "rest_equivalent": "POST /reels/api/{reel_id}/upload with kind=cover",
-    },
-    "snippet_catalog_endpoints": {
-        "total_snippets": snippet_catalog.get_categories_summary().get("total_snippets", 52),
-        "libraries": snippet_catalog.get_categories_summary().get("libraries", {}),
-        "drawing_guidance": snippet_catalog.DRAWING_GUIDANCE,
-        "browse_categories": "GET /reels/api/catalog/categories (MCP: browse_snippet_catalog)",
-        "semantic_search": "GET /reels/api/catalog/search?q=<arabic_or_english>&narrative_role=<role>&aspect=9:16|16:9&library=&category= (MCP: search_snippets; defaults to aspect=9:16 for reels)",
-        "get_recipe": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9 (MCP: get_snippet_recipe; defaults to aspect=9:16)",
-        "list_custom": "GET /reels/api/catalog/custom (MCP: list_custom_snippets — list all custom agent-registered presets)",
-        "register_custom": "POST /reels/api/catalog/custom (MCP: register_custom_snippet — save reusable skia-canvas-draw presets + auto PNG preview)",
-        "delete_custom": "DELETE /reels/api/catalog/custom/{snippet_id} (MCP: delete_custom_snippet)",
-        "aspect_rule": "Reels are 9:16 and accept only 1080x1920-native or responsive snippets; long videos are 16:9 and accept only 1920x1080-native or responsive snippets. Policies are enforced at edit-plan upload, review, and viedit render (WIDE_SNIPPET_IN_VERTICAL / VERTICAL_SNIPPET_IN_WIDE).",
-        "inspect_audio_timing": "GET /reels/api/{reel_id}/audio-timing (MCP: inspect_reel_audio)",
-        "transcribe_audio": "POST /reels/api/{reel_id}/transcribe (MCP: transcribe_reel_audio — local CUDA whisper-large-v3-turbo)",
-        "ui_catalog": "/reels/catalog",
-    },
-    "flow_json_prompts": {
-        "supported": True,
-        "schemas": ["A: typography_and_layout", "B: coordinate_system + elements[]"],
-        "coordinate_system": {"origin": "top_left", "range": "0.0_to_1.0",
-                              "box_format": "center_x, center_y, width, height"},
-        "guide": "/reels/api/flow-json/guide (MCP: get_flow_json_prompt_guide)",
-        "validate": "/reels/api/flow-json/validate (MCP: validate_flow_json_prompt)",
-        "build": "/reels/api/flow-json/build (MCP: build_flow_json_prompt)",
-        "skill": "skills/flow-json-prompts/SKILL.md",
-        "bands_fraction": {"title": [0.0, 0.135417], "art": [0.135417, 0.755208],
-                           "caption": [0.755208, 0.9375], "margin": [0.9375, 1.0]},
-        "rule": "baked text must sit inside title, caption or margin; caption-band text is flagged because the renderer draws VO captions there",
-    },
-    "recommended_workflow": [
-        "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
-        "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
-        "3. Design the plan: GET /reels/api/{reel_id}/brief (MCP get_reel_brief) returns script, VO speech phrases, recommended scene windows, bands/limits and per-code hints. Author edit_plan.json, then POST /reels/api/{reel_id}/plan/validate (MCP validate_reel_plan) until ok=true, then save with POST /reels/api/{reel_id}/edit-plan (MCP upload_edit_plan). POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) is only a timings scaffold. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
-        "4. Optional: refine the plan and upload it via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
-        "5. Run POST /reels/api/{reel_id}/review (or MCP review_reel) and apply the modification plan.",
-        "6. Trigger render via POST /reels/api/{reel_id}/render (review runs first; 409 + review if needs_changes) and poll GET /reels/api/{reel_id}. auto_plan is false by default: if no plan exists the API returns 400 with design guidance; pass {\"auto_plan\": true} only to accept the heuristic scaffold.",
-    ],
-    "aspect_presets": {
-        "9:16": {"width": 1080, "height": 1920, "use": "Reels / Shorts / TikTok"},
-        "16:9": {"width": 1920, "height": 1080, "use": "YouTube Long Videos"},
-        "4:5": {"width": 1080, "height": 1350, "use": "Instagram Feed"},
-        "1:1": {"width": 1080, "height": 1080, "use": "Square Social"},
-    },
-    "fonts": [
-        {"id": "lalezar", "family": "Lalezar", "best_for": "All captions, titles, snippet labels (bundled face, no fallbacks)"},
-    ],
-    "caption_presets": ["word-pill"],
-    "caption_animations": ["pop"],
-    "motion_snippets": [
-        {"template": "editorial-cover", "category": "Editorial", "fields": ["kicker", "metric", "title", "subtitle"], "description": "Newspaper/magazine masthead cover with animated rules."},
-        {"template": "chapter-title", "category": "Editorial", "fields": ["kicker", "title", "subtitle"], "description": "Section divider with kicker badge and expanding rule."},
-        {"template": "quote-highlight", "category": "Editorial", "fields": ["title", "highlightText", "subtitle"], "description": "Quote card with animated marker sweep over highlightText."},
-        {"template": "lower-third", "category": "Editorial", "fields": ["title", "subtitle"], "description": "Accent-bordered speaker/source lower-third bar."},
-        {"template": "subscribe-cta", "category": "CTA", "fields": ["title", "subtitle"], "description": "Spring-animated pulsing call-to-action pill."},
-        {"template": "stat-counter", "category": "Data Viz", "fields": ["kicker", "title", "subtitle", "values[0]", "metric"], "description": "easeOutExpo numeric counter with circular SVG ring."},
-        {"template": "donut-chart", "category": "Data Viz", "fields": ["kicker", "title", "values[0]", "metric"], "description": "Animated SVG ring percentage chart."},
-        {"template": "bar-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Staggered vertical bar chart with live labels."},
-        {"template": "comparison-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[2]", "values[2]", "metric"], "description": "Side-by-side 2-card comparison with progress bars."},
-        {"template": "funnel-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Stepped conversion/drop-off funnel bars."},
-        {"template": "bullet-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Metric bars measured against a vertical target marker."},
-        {"template": "progress-steps", "category": "Sequence", "fields": ["kicker", "title", "items[]"], "description": "Numbered sequential action cards sliding in with stagger."},
-        {"template": "timeline-era", "category": "Sequence", "fields": ["kicker", "title", "items[] ('Year | Event')"], "description": "Vertical milestone timeline with growing track."},
-        {"template": "explainer-flow", "category": "Sequence", "fields": ["kicker", "title", "items[] (max 4)"], "description": "Cause-and-effect node flow diagram with directional arrows."},
-        {"template": "grid-bg", "category": "Backdrop", "fields": ["title", "theme"], "description": "Animated parchment/dark parallax grid backdrop."},
-        {"template": "bokeh-bg", "category": "Backdrop", "fields": ["theme"], "description": "Deterministic seeded-random floating bokeh backdrop."},
-    ],
-    "motion_overlay_common_options": {
-        "layer": ["background", "between-bg-and-fg", "below-captions", "above-captions"],
-        "placement": ["top", "center", "bottom", "fullscreen"],
-        "blendMode": ["source-over", "screen", "multiply", "overlay", "soft-light", "lighter", "color-burn"],
-        "enterAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
-        "exitAnim": ["fade", "pop-spring", "slide-up", "slide-down", "slide-rtl", "slide-ltr", "wipe-rtl", "stamp-slam", "blur-in", "none"],
-        "enterSec": "0.05..2.0 (override entrance duration)",
-        "exitSec": "0.05..2.0 (override exit duration)",
-        "opacity": "0..1 (honored on snippets[] and brolls[])",
-        "theme": ["editorial", "dark", "custom"],
-        "transparent": "boolean (true to overlay over brolls/video, false for full parchment/dark card)",
-        "rtl": "boolean (default true)",
-        "font": "lalezar ONLY (bundled face, no fallbacks)",
-        "custom_colors": ["bgColor", "accentColor", "inkColor"],
-    },
-    "ken_burns": {
-        "field": "brolls[].kenBurns",
-        "modes": ["none", "zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "zoom-pan-diag", "dramatic-push"],
-        "extra_fields": {
-            "kenBurnsIntensity": "0..2 (default 1.0)",
-            "focusX": "0..1 normalized horizontal focal anchor (default 0.5)",
-            "focusY": "0..1 normalized vertical focal anchor (default 0.45)",
-        },
-        "tip": "Alternate across consecutive still scenes (e.g. zoom-in -> pan-right -> zoom-out -> pan-left -> zoom-pan-diag) so every shot has distinct motion.",
-    },
-    "broll_transitions": {
-        "plan_default_field": "brollTransition: { type, durationSec }",
-        "per_broll_field": "brolls[].transition: { type, durationSec }",
-        "duration_range_sec": [0.08, 2.0],
-        "types": [
-            "none", "fade", "crossfade", "ink-wash",
-            "whip-pan-left", "whip-pan-right", "whip-pan-up", "whip-pan-down",
-            "zoom-through", "light-leak-flash", "paper-tear", "iris-focus",
-        ],
-        "recommended_documentary": ["ink-wash", "paper-tear", "light-leak-flash", "crossfade", "iris-focus"],
-    },
-    "camera_and_depth": {
-        "cameraMotion": ["none", "slow-zoom-in", "slow-zoom-out", "punch-in", "ken-burns", "handheld", "impact-shake"],
-        "cameraMotion_scope": "Top-level plan.cameraMotion or per-shot brolls[].cameraMotion",
-        "cameraImpacts": "Array of { atSec, type: 'punch'|'shake'|'flash'|'zoom-pulse', intensity: 0.05..2.0, durationSec: 0.08..2.0 } for dramatic reveals & thumps",
-        "backgroundFocusBlur": "boolean | { enabled: true, maxBlurPx: 0..24 (default 6) } — gently blurs background plate while foreground snippets are active",
-        "depth_sandwiching_2_5d": {
-            "how": "1) Run preprocess_reel_cutout (BiRefNet + LaMa) -> produces fg cutout PNG. 2) Set brolls[].fgCutoutAsset + optional fgParallaxScale (default 1.04). 3) Place Arabic titles, stats, or Chrome overlays on layer: 'between-bg-and-fg' so they render BEHIND the hero subject.",
-        },
-    },
-    "color_and_video_effects": {
-        "colorPresets": [
-            "none", "clean", "warm", "cinematic", "crisp", "bw", "vibrant", "moody",
-            "teal-orange", "vintage", "parchment-warm", "cinematic-sepia", "ancient-gold",
-            "indigo-mystery", "film-print",
-        ],
-        "videoEffects": [
-            "none", "chromatic-aberration", "zoom-blur", "lens-blur", "fisheye",
-            "duotone", "thermal-vision", "pixelate", "crt-glitch",
-        ],
-        "postGrade": {
-            "fields": ["enabled", "lutPath", "shaderPath", "paperGrain (0..1)", "chromaticAberration (0..10)", "contrast (0.5..2.0)", "saturation (0..2.5)", "brightness (-0.5..0.5)"],
-            "note": "Combines cleanly with colorPreset and videoEffect in the FFmpeg output filter chain.",
-        },
-    },
-    "retention_finishing": {
-        "progressBar": "{ enabled: true, position: 'top'|'bottom', color: '#D97706', trackColor: 'rgba(255,255,255,0.16)', heightPx: 2..24, rtl: true, chapterTicks: [0.25, 0.5, 0.75], glow: true }",
-        "brandBadge": "{ text: '@taaraf.eg', subtext?: 'تعرف', position: 'top-left'|'top-right'|'bottom-left'|'bottom-right', accentColor: '#F59E0B' }",
-        "caption_word_pill": "Set captionStyle.preset='word-pill' and optional captionStyle.pillColor (e.g. 'rgba(217, 119, 6, 0.34)') for a subtle brushstroke pill behind the currently spoken word.",
-        "autoSfx": "{ hookIn?: 'whoosh-in', brollIn?: 'paper-turn', transition?: 'paper-turn', snippetIn?: 'pop', hookOut?: 'shimmer', volume: 0.35 }",
-    },
-    "sfx_bundled": ["paper-turn", "paper-rustle", "whoosh-in", "whoosh-out", "pop", "shimmer", "tick", "thump", "ding", "swoosh-soft"],
-    "visual_effects": {
-        "vignette": {"enabled": "boolean", "amount": "0..1 (alias: strength)", "radius": "0..1 (default 0.62)", "color": "hex (auto sepia #2A1A0E on parchment)"},
-        "filmGrain": {"enabled": "boolean", "amount": "0..1 (cached seamless organic grain tile)"},
-        "lightLeak": {"enabled": "boolean", "seed": "number", "hueShift": "0..360", "opacity": "0..1", "atSec": "number", "durationSec": "number"},
-        "scanlines": {"enabled": "boolean", "opacity": "0..1"},
-        "paperTexture": {"enabled": "boolean", "opacity": "0..1 (default 0.14)"},
-        "lensStreak": {"enabled": "boolean", "opacity": "0..1", "color": "hex (default #FDE68A)", "atSec": "optional number", "durationSec": "number"},
-        "vignettePulse": {"enabled": "boolean", "bpm": "30..220", "amount": "0..1", "color": "hex"},
-        "atmosphericHaze": {"enabled": "boolean", "opacity": "0..1 (default 0.24)", "color": "hex (default #F5E6CC)", "speed": "0.1..3"},
-        "waterCaustics": {"enabled": "boolean", "opacity": "0..1 (default 0.20)", "color": "hex (default #BAE6FD)", "speed": "0.1..3"},
-        "warmHalation": {"enabled": "boolean", "opacity": "0..1 (default 0.22)", "color": "hex (default #EA580C)"},
-        "audioPulse": {"enabled": "boolean", "amount": "0..1 (default 0.24)", "color": "hex (default #F59E0B)", "mode": "vignette | glow | border (driven by real VO RMS envelope)"},
-        "particles": ["none", "snow", "rain", "starburst", "dust", "embers"],
-    },
-    "finishing_presets": {
-        "parchment-documentary": {
-            "description": "Signature Taaraf aged-parchment documentary look with ink-wash transitions, warm sepia vignette, floating dust, RTL golden progress thread, and auto paper-turn SFX.",
-            "colorPreset": "parchment-warm",
-            "brollTransition": {"type": "ink-wash", "durationSec": 0.45},
-            "cameraMotion": "handheld",
-            "visualEffects": {
-                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
-                "filmGrain": {"enabled": True, "amount": 0.06},
-                "warmHalation": {"enabled": True, "opacity": 0.16, "color": "#EA580C"},
-                "particles": "dust",
-            },
-            "progressBar": {"enabled": True, "position": "top", "color": "#D97706", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
-            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "pop", "volume": 0.34},
-            "suggested_chrome_overlays": ["pixi-god-rays", "three-compass-rose", "pixi-old-film"],
-        },
-        "mystery-dramatic": {
-            "description": "High-tension historical mystery with embers, indigo grading, light-leak cuts, audio-reactive glow, and dramatic thump impacts.",
-            "colorPreset": "indigo-mystery",
-            "brollTransition": {"type": "light-leak-flash", "durationSec": 0.4},
-            "cameraMotion": "handheld",
-            "visualEffects": {
-                "vignette": {"enabled": True, "amount": 0.36, "color": "#120B08"},
-                "filmGrain": {"enabled": True, "amount": 0.08},
-                "audioPulse": {"enabled": True, "amount": 0.22, "color": "#F59E0B", "mode": "vignette"},
-                "particles": "embers",
-            },
-            "progressBar": {"enabled": True, "position": "top", "color": "#F97316", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
-            "autoSfx": {"hookIn": "thump", "transition": "whoosh-in", "snippetIn": "shimmer", "volume": 0.36},
-            "suggested_chrome_overlays": ["pixi-ember-burst", "ogl-ink-wipe", "pixi-ink-bleed"],
-        },
-        "ancient-sea": {
-            "description": "Aquatic / Nile / fossil-ocean stories with shimmering water caustics, atmospheric haze, and smooth crossfade dissolves.",
-            "colorPreset": "cinematic",
-            "brollTransition": {"type": "crossfade", "durationSec": 0.5},
-            "cameraMotion": "handheld",
-            "visualEffects": {
-                "vignette": {"enabled": True, "amount": 0.26, "color": "#0C1E2E"},
-                "waterCaustics": {"enabled": True, "opacity": 0.2, "color": "#BAE6FD", "speed": 0.9},
-                "atmosphericHaze": {"enabled": True, "opacity": 0.18, "color": "#E0F2FE", "speed": 0.6},
-                "particles": "dust",
-            },
-            "progressBar": {"enabled": True, "position": "top", "color": "#38BDF8", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 6, "rtl": True, "glow": True},
-            "autoSfx": {"hookIn": "swoosh-soft", "transition": "swoosh-soft", "snippetIn": "shimmer", "volume": 0.32},
-            "suggested_chrome_overlays": ["pixi-water-caustics", "pixi-god-rays"],
-        },
-        "desert-epic": {
-            "description": "Sun-drenched Egyptian desert & temples with ancient-gold grading, warm halation, paper-tear wipes, and sand particles.",
-            "colorPreset": "ancient-gold",
-            "brollTransition": {"type": "paper-tear", "durationSec": 0.45},
-            "cameraMotion": "handheld",
-            "visualEffects": {
-                "vignette": {"enabled": True, "amount": 0.24, "color": "#2A1A0E"},
-                "warmHalation": {"enabled": True, "opacity": 0.24, "color": "#EA580C"},
-                "filmGrain": {"enabled": True, "amount": 0.06},
-                "particles": "dust",
-            },
-            "progressBar": {"enabled": True, "position": "top", "color": "#F59E0B", "trackColor": "rgba(42,26,14,0.18)", "heightPx": 6, "rtl": True, "glow": True},
-            "autoSfx": {"hookIn": "whoosh-in", "transition": "paper-turn", "snippetIn": "ding", "volume": 0.34},
-            "suggested_chrome_overlays": ["ogl-heat-shimmer", "particles-sand", "pixi-god-rays", "three-artifact-spin"],
-        },
-        "clean-minimal": {
-            "description": "Crisp modern explainer with subtle film print grade, iris-focus transitions, and minimal distraction.",
-            "colorPreset": "film-print",
-            "brollTransition": {"type": "iris-focus", "durationSec": 0.4},
-            "cameraMotion": "none",
-            "visualEffects": {
-                "vignette": {"enabled": True, "amount": 0.16, "color": "#1E140A"},
-                "filmGrain": {"enabled": True, "amount": 0.03},
-                "particles": "none",
-            },
-            "progressBar": {"enabled": True, "position": "top", "color": "#FACC15", "trackColor": "rgba(255,255,255,0.16)", "heightPx": 5, "rtl": True, "glow": False},
-            "autoSfx": {"hookIn": "pop", "transition": "swoosh-soft", "volume": 0.3},
-            "suggested_chrome_overlays": ["lottie-accent"],
-        },
-    },
-    "edit_plan_endpoints": {
-        "get_plan": "GET /reels/api/{reel_id}/edit-plan",
-        "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — script, VO beats, windows, constraints, plan/review state, reason-code hints in one call)",
-        "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — validates a candidate plan with zero side effects; returns failures[] with hint plus non-blocking pending_assets[])",
-        "upload_or_update_plan": "POST /reels/api/{reel_id}/edit-plan (accepts JSON body or multipart file)",
-        "plan_versions": "work/plans/plan_vN.json (previous plan archived on every save)",
-        "auto_plan_scaffold": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold only, NOT the creative path)",
-        "trigger_render": "POST /reels/api/{reel_id}/render (body: {review: require|skip, force: bool, auto_plan: bool}). auto_plan defaults to false: a missing plan returns 400 with design guidance instead of silently scaffolding.",
-    },
-    "pre_render_review": {
-        "rest": "POST/GET /reels/api/{reel_id}/review",
-        "mcp_tool": "review_reel",
-        "mode": "deterministic (0 tokens; external agent handles qualitative review)",
-        "render_gate": "POST /reels/api/{reel_id}/render defaults to review=require; needs_changes -> 409 + review; force=true overrides",
-        "artifacts": "data/reels/{reel_id}/review.json (0600)",
-        "checks": ["metadata", "assets", "edit_plan", "captions", "audio", "video", "cover", "publishing"],
-    },
-    "flow_media": {
-        "generate_cover": "POST /reels/api/{reel_id}/generate-cover (Google Flow over CDP 9223 -> unified cover.jpg for both thumb & post; requires Flow JSON with large Arabic title + smaller Arabic description)",
-    },
-}
-
-
-# Same word-pill/pop style with spoken-word highlighting; lalezar only (bundled font).
-POP_CAPTION_STYLE = {
-    "preset": "word-pill",
-    "animation": "pop",
-    "position": "bottom",
-    "fontSize": 52,
-    "textColor": "#FFFFFF",
-    "highlightColor": "#FACC15",
-    "strokeColor": "rgba(0, 0, 0, 0.85)",
-    "strokeWidth": 1,
-    "backgroundColor": "rgba(10, 12, 18, 0.78)",
-}
-
-CAPTION_FONT_VARIANTS = [
-    {
-        "id": "lalezar_pop",
-        "name": "Lalezar · Pop (Spoken Highlight)",
-        "desc": "Pop Captions with Lalezar font highlighting spoken words in real time.",
-        "best_for": "Hooks, high-impact facts, social (flow-images & flow-videos)",
-        "captionStyle": {**POP_CAPTION_STYLE, "font": "lalezar"},
-    },
-]
-
-CAPTION_TEMPLATES = list(CAPTION_FONT_VARIANTS)
-
-COVER_PROMPT_TEMPLATES = [
-    {
-        "id": "vintage-parchment",
-        "name": "Vintage Illustration on Parchment (9:16 · flow-images)",
-        "kind": "cover",
-        "aspect_ratio": "9:16",
-        "recommended_template": "flow-images",
-        "desc": "رسمة توضيحية كاملة الكادر بالألوان والحبر على ورق البردي الدافئ (#EADBC0) بدون إطار خارجي أو كارت، مع ظلال 2.5D.",
-        "prompt_template": (
-            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
-            "edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling, with subtle layered paper-cut 2.5D drop shadows. "
-            "In the center, a symbolic, vivid colored editorial illustration representing: {title}. "
-            "Clean upper Arabic title \"{hook_line1}\" in bold dark ink Arabic letters (#1F1812) with subtle terracotta and gold outline (optional subtle callout box around text only if needed for legibility), "
-            "and a clean second line \"{hook_line2}\". Hand-drawn archival engraving texture, crisp focus, high contrast, no outer border, no card frame, no watermark."
-        ),
-    },
-    {
-        "id": "editorial-post-9x16",
-        "name": "Editorial Parchment Post (9:16 · Reel Teaser)",
-        "kind": "post",
-        "aspect_ratio": "9:16",
-        "recommended_template": "flow-images",
-        "desc": "بوست تشويقي رأسي 9:16 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0) للريلز والشورتس.",
-        "prompt_template": (
-            "Full-bleed vertical 9:16 editorial illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
-            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
-            "Bold Arabic headline in the upper third: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
-            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
-            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
-        ),
-    },
-    {
-        "id": "editorial-post-16x9",
-        "name": "Editorial Parchment Post (16:9 · Teaser)",
-        "kind": "post",
-        "aspect_ratio": "16:9",
-        "recommended_template": "flow-images",
-        "desc": "بوست تشويقي أفقي 16:9 كامل الكادر بدون إطار خارجي على ورق البردي (#EADBC0).",
-        "prompt_template": (
-            "Full-bleed landscape 16:9 editorial diptych illustration drawn in rich colored ink and watercolor on warm aged parchment paper (#EADBC0), "
-            "edge-to-edge composition with no outer border, no card frame, and soft 2.5D paper-cut drop shadows depicting: {title}. "
-            "Bold Arabic headline on the left: \"{hook_line1}\" in crisp dark ink with warm gold glow, and a smaller second line: \"{hook_line2}\". "
-            "Render both Arabic lines in the exact same style without tashkeel (both lines without diacritics/vocalisation); "
-            "no outer borders, no tarot-card styling, no empty decorative banners, ribbons, or blank plaques. High contrast, archival paper grain, no watermark, no clutter."
-        ),
-    },
-    {
-        "id": "macro-crystal-parchment",
-        "name": "Macro Realistic Full-Bleed (9:16)",
-        "kind": "cover",
-        "aspect_ratio": "9:16",
-        "recommended_template": "flow-images",
-        "desc": "لقطة ماكرو واقعية عالية التباين كاملة الكادر بدون إطار خارجي مع نص عربي عريض في الثلث العلوي.",
-        "prompt_template": (
-            "Full-bleed vertical 9:16 documentary thumbnail with no outer border and no card frame. "
-            "Dramatic macro photograph representing {title}, moody natural lighting, crisp specular highlights and depth. "
-            "Large bold Arabic text in the upper third: \"{hook_line1}\" in thick white letters with a dark outline, and a smaller second line below: \"{hook_line2}\". "
-            "High contrast, no outer border, no watermark, no clutter."
-        ),
-    },
-    {
-        "id": "dramatic-period-poster",
-        "name": "Dramatic Period Illustration (9:16)",
-        "kind": "cover",
-        "aspect_ratio": "9:16",
-        "recommended_template": "flow-videos",
-        "desc": "رسم تاريخي/وثائقي درامي بإضاءة جانبية قوية وتدرج ذهبي.",
-        "prompt_template": (
-            "Vertical 9:16 hyper-realistic period documentary illustration depicting {title}, desaturated sepia-and-teal cinematic grade, dramatic rim light, atmospheric depth. "
-            "Large bold Arabic hook text at the top: \"{hook_line1}\" in thick golden-white letters with dark shadow, and second line: \"{hook_line2}\". "
-            "No watermark."
-        ),
-    },
-    {
-        "id": "minimal-editorial-diagram",
-        "name": "Colored Ink Diagram on Paper (9:16 / 16:9)",
-        "kind": "both",
-        "aspect_ratio": "9:16",
-        "recommended_template": "flow-images",
-        "desc": "رسم توضيحي علمي ملون بالحبر وألوان مائية على ورق البردي مع ظلال خفيفة.",
-        "prompt_template": (
-            "Editorial colored ink and watercolor scientific illustration on warm textured parchment paper (#EADBC0) with soft 2.5D paper-cut shadows explaining {title}. "
-            "Clean terracotta (#8B3A2B) and ocean blue (#2A5775) accents, bold Arabic title \"{hook_line1}\" and subtitle \"{hook_line2}\" at the top. "
-            "Crisp, uncluttered, no watermark."
-        ),
-    },
-]
-
-
-ART_STYLES = {
-    "dramatic-period": "hyper-realistic period illustration, desaturated sepia-and-brown cinematic grade, strong rim light, high contrast, atmospheric depth",
-    "cinematic-realistic": "photorealistic 35mm documentary photography, natural textures, dramatic volumetric lighting, shallow depth of field",
-    "ink-sketch": "hand-drawn ink and charcoal editorial sketch on warm textured paper, fine cross-hatching, classic illustration",
-    "vintage-painting": "classic museum oil painting style, rich visible brushstrokes, dramatic chiaroscuro lighting",
-    "stylized-3d": "stylized 3D cinematic render, soft studio rim light, rich textures, atmospheric lighting",
-    "minimal-editorial": "clean flat 2D editorial vector illustration, muted earthy tones, crisp dark ink outlines",
-}
-
-
-@router.get("/reels/api/catalog/categories")
-async def api_catalog_categories(library: Optional[str] = None):
-    return snippet_catalog.get_categories_summary(library=library)
-
-
-@router.get("/reels/api/catalog/search")
-async def api_catalog_search(
-    q: str = "",
-    category: str = "",
-    library: str = "",
-    tags: str = "",
-    limit: int = 24,
-    aspect: str = "9:16",
-    include_incompatible: bool = False,
-    narrative_role: str = "",
-):
-    """Search snippets. Defaults to aspect=9:16 (reels); pass 16:9 only for long videos."""
-    tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
-    return snippet_catalog.search_snippets(
-        q=q, category=category, library=library, tags=tag_list, limit=limit,
-        aspect=aspect, include_incompatible=include_incompatible,
-        narrative_role=narrative_role,
-    )
-
-
-@router.get("/reels/api/catalog/snippets/{snippet_ids}")
-async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "flow-images", aspect: str = "9:16"):
-    """Fetch theme-ready recipes. Aspect defaults to 9:16; mismatches are flagged and staged explicitly."""
-    ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
-    res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme, aspect=aspect)
-    if res["count"] == 0 and res["not_found"]:
-        return Response(
-            content=json.dumps({"error": "Snippet(s) not found", "not_found": res["not_found"]}),
-            status_code=404,
-            media_type="application/json",
-        )
-    return res
-
-
-@router.get("/reels/api/catalog/custom")
-async def api_list_custom_snippets():
-    """List all custom agent-registered snippets from data/custom_snippets.json."""
-    return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
-
-
-@router.post("/reels/api/catalog/custom")
-async def api_register_custom_snippet(request: Request):
-    """Register or update a custom reusable skia-canvas-draw preset in the catalog and render its PNG preview."""
-    try:
-        payload = await request.json()
-    except Exception:
-        return Response(
-            content=json.dumps({"error": "Invalid JSON body"}),
-            status_code=400,
-            media_type="application/json",
-        )
-    if not isinstance(payload, dict):
-        return Response(
-            content=json.dumps({"error": "Request body must be a JSON object"}),
-            status_code=400,
-            media_type="application/json",
-        )
-    try:
-        res = await asyncio.to_thread(snippet_catalog.register_custom_snippet, payload, True)
-        return {"ok": True, **res}
-    except ValueError as exc:
-        return Response(
-            content=json.dumps({"error": str(exc)}),
-            status_code=400,
-            media_type="application/json",
-        )
-
-
-@router.delete("/reels/api/catalog/custom/{snippet_id}")
-async def api_delete_custom_snippet(snippet_id: str):
-    """Delete a custom agent-registered snippet from the catalog."""
-    try:
-        deleted = await asyncio.to_thread(snippet_catalog.delete_custom_snippet, snippet_id)
-    except ValueError as exc:
-        return Response(
-            content=json.dumps({"error": str(exc)}),
-            status_code=400,
-            media_type="application/json",
-        )
-    if not deleted:
-        return Response(
-            content=json.dumps({"error": f"Custom snippet '{snippet_id}' not found"}),
-            status_code=404,
-            media_type="application/json",
-        )
-    return {"ok": True, "deleted": snippet_id}
-
+from reels_media_routes import (
+    BGM_DIR, FONTS_DIR, CUSTOM_FONTS_DIR, BUILTIN_FONT_MAP,
+    _list_fonts_catalog, api_list_bgm, api_upload_bgm, api_patch_bgm,
+    api_serve_bgm, api_delete_bgm, api_list_fonts, api_upload_font,
+    api_serve_font, api_delete_font, api_catalog_categories,
+    api_catalog_search, api_catalog_snippet_recipes,
+    api_list_custom_snippets, api_register_custom_snippet,
+    api_delete_custom_snippet,
+    router as _media_router,
+)
+from reels_capabilities import (
+    STUDIO_VERSION, TEMPLATES_CATALOG, SERVER_CAPABILITIES,
+    CAPTION_FONT_VARIANTS, CAPTION_TEMPLATES, COVER_PROMPT_TEMPLATES, ART_STYLES,
+    api_list_templates, api_server_capabilities, api_system_manifest,
+    router as _capabilities_router,
+)
 
 DEFAULT_THUMB_PROMPT_PREFIX = (
     "Vertical 9:16 vintage card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
@@ -1765,7 +953,6 @@ DEFAULT_POST_PROMPT_PREFIX = (
     "Both Arabic lines must be rendered in the exact same style without tashkeel (both lines without diacritics/vocalisation), "
     "with no empty decorative banners or ribbons. Depicting:"
 )
-
 
 def _prompt_settings_path() -> str:
     return os.path.join(os.path.dirname(REELS_BASE), "prompt_settings.json")
@@ -2161,142 +1348,6 @@ async def api_save_prompt_settings(request: Request):
     }
 
 
-@router.get("/reels/api/templates")
-async def api_list_templates():
-    return {
-        "templates": TEMPLATES_CATALOG,
-        "caption_templates": CAPTION_TEMPLATES,
-        "caption_font_variants": CAPTION_FONT_VARIANTS,
-        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
-    }
-
-
-@router.get("/reels/api/capabilities")
-async def api_server_capabilities():
-    os.makedirs(BGM_DIR, exist_ok=True)
-    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
-    return {
-        **SERVER_CAPABILITIES,
-        "art_styles": ART_STYLES,
-        "bgm_tracks": bgm,
-        "installed_fonts": _list_fonts_catalog(),
-        "caption_templates": CAPTION_TEMPLATES,
-        "caption_font_variants": CAPTION_FONT_VARIANTS,
-        "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
-        "templates_and_snippets": TEMPLATES_CATALOG,
-    }
-
-
-@router.get("/reels/api/system")
-async def api_system_manifest():
-    os.makedirs(BGM_DIR, exist_ok=True)
-    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
-    return {
-        "service": "reels-studio",
-        "version": STUDIO_VERSION,
-        "docs_ui": "/reels/docs",
-        "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
-        "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
-        "endpoints": {
-            "list_reels": "GET /reels/api/list",
-            "create_reel": "POST /reels/api/create",
-            "get_reel": "GET /reels/api/{reel_id}",
-            "update_reel": "PUT /reels/api/{reel_id}",
-            "upload_asset": "POST /reels/api/{reel_id}/upload",
-            "upload_scene_image": "POST /reels/api/{reel_id}/scenes/{scene_id}/image (multipart file -> scenes/{scene_id} + work/brolls/{scene_id}, records source dimensions)",
-            "get_file": "GET /reels/files/{reel_id}/{file_name}",
-            "list_reel_files": "GET /reels/api/{reel_id}/files (lists reel_files and viedit work_files with broll_asset paths and sizes)",
-            "get_edit_plan": "GET /reels/api/{reel_id}/edit-plan",
-            "upload_edit_plan": "POST /reels/api/{reel_id}/edit-plan (rejects opposite-aspect snippets)",
-            "brief": "GET /reels/api/{reel_id}/brief (MCP: get_reel_brief — design context in one call)",
-            "validate_plan": "POST /reels/api/{reel_id}/plan/validate (MCP: validate_reel_plan — no side effects)",
-            "plan_versions": "work/plans/plan_vN.json (archived on every edit-plan save)",
-            "auto_plan": "POST /reels/api/{reel_id}/auto-plan (MCP: build_reel_plan — timings scaffold, NOT the creative path)",
-            "reset_reel": "POST /reels/api/{reel_id}/reset (dry-run without confirm=true; resets to script + VO, archives removed files)",
-            "restore_reel": "POST /reels/api/{reel_id}/restore/{reset_id} (restores archived snapshot)",
-            "list_resets": "GET /reels/api/{reel_id}/resets (lists available restore snapshots)",
-            "delete_reel": "DELETE /reels/api/{reel_id}",
-            "render_reel": "POST /reels/api/{reel_id}/render (body: review, force; aspect mismatch returns 409)",
-            "review_reel": "POST /reels/api/{reel_id}/review",
-            "get_reel_review": "GET /reels/api/{reel_id}/review",
-            "generate_cover": "POST /reels/api/{reel_id}/generate-cover (unified cover.jpg for both thumb & post)",
-            "generate_bg": "POST /reels/api/{reel_id}/generate-bg",
-            "generate_scenes": "POST /reels/api/{reel_id}/generate-scenes (media_type=image|video, scenes[])",
-            "publish_all": "POST /reels/api/{reel_id}/publish/all",
-            "publish_platform": "POST /reels/api/{reel_id}/publish/{youtube|facebook|instagram|tiktok}",
-            "list_templates": "GET /reels/api/templates",
-            "catalog_categories": "GET /reels/api/catalog/categories",
-            "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=&aspect=9:16|16:9 (default 9:16)",
-            "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9",
-            "list_custom_snippets": "GET /reels/api/catalog/custom",
-            "register_custom_snippet": "POST /reels/api/catalog/custom",
-            "delete_custom_snippet": "DELETE /reels/api/catalog/custom/{snippet_id}",
-            "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
-            "capabilities": "GET /reels/api/capabilities",
-            "list_bgm": "GET /reels/api/bgm",
-            "upload_bgm": "POST /reels/api/bgm/upload",
-            "delete_bgm": "DELETE /reels/api/bgm/{file_name}",
-            "list_fonts": "GET /reels/api/fonts",
-            "upload_font": "POST /reels/api/fonts/upload",
-            "delete_font": "DELETE /reels/api/fonts/{file_name}",
-            "create_session": "POST /reels/api/session",
-            "delete_session": "DELETE /reels/api/session",
-            "get_queue": "GET /reels/api/queue",
-            "cancel_job": "POST /reels/api/queue/{job_id}/cancel",
-            "delete_queue_job": "DELETE /reels/api/queue/{job_id}",
-            "clear_queue": "POST /reels/api/queue/clear",
-            "system_manifest": "GET /reels/api/system",
-        },
-        "preset_fields": [
-            "format", "template_id", "art_style", "caption_style", "audience_tone",
-            "bgm_track", "bgm_offset_sec", "cover_mode", "hook_line1", "hook_line2",
-            "publish_mode", "publish_platforms", "scheduled_at", "post_prompt",
-        ],
-        "art_styles": ART_STYLES,
-        "finishing_presets": SERVER_CAPABILITIES.get("finishing_presets"),
-        "broll_transitions": SERVER_CAPABILITIES.get("broll_transitions"),
-        "ken_burns": SERVER_CAPABILITIES.get("ken_burns"),
-        "format_rules": {
-            "default": "reel",
-            "reel": {"aspect_ratio": "9:16", "dimensions": "1080x1920", "cover_aspect": "9:16", "post_image_aspect": "9:16"},
-            "long": {"aspect_ratio": "16:9", "dimensions": "1920x1080", "cover_aspect": "16:9", "post_image_aspect": "16:9"},
-        },
-        "templates": TEMPLATES_CATALOG,
-        "bgm_tracks": bgm,
-        "chrome_cdp": "http://127.0.0.1:9223",
-        "platforms": {
-            "youtube": "@taaraf_eg",
-            "facebook": "https://www.facebook.com/taaraf.eg/",
-            "instagram": "https://www.instagram.com/taaraf.eg/",
-            "tiktok": "https://www.tiktok.com/@taaraf.eg",
-        },
-        "audio_protocol": {
-            "sample_rate": 48000,
-            "channels": 2,
-            "lead_silence_sec": 0.15,
-            "bgm_volume": 0.25,
-            "bgm_generator": "https://www.flowmusic.app/ (CDP 9223)",
-            "bgm_style_rule": "Daf (frame drum) ONLY, ZERO musical instruments; wordless human vocals/humming allowed with NO lyrics.",
-        },
-        "rate_limits": {
-            "window_sec": 600,
-            "auto_plan": 60,
-            "review": 120,
-            "render": 60,
-            "flow_media": 60,
-            "publish": 60,
-            "mcp_tool": 120,
-        },
-        "cover_protocol": {
-            "source": "google_flow_from_thumb_prompt_txt",
-            "renderer": "make_reel_thumb.py",
-            "fallback": "keep existing thumb.jpg when cover_mode=keep",
-        },
-    }
-
-
-# ---------- Media session ----------
-
 @router.get("/reels/api/session")
 async def api_get_session_not_allowed():
     return Response(
@@ -2513,7 +1564,7 @@ def _validate_prompt_version(meta: Dict[str, Any], prompt_version: Any) -> int:
 ALLOWED_PUT_FIELDS = {
     "title", "category", "description", "hashtags", "status",
     "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
-    "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+    "template_id", "bgm_track", "bgm_offset_sec", "bgm_segments", "cover_mode",
     "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
     "cover_prompt", "cover_prompt_text", "post_prompt",
     "art_style", "caption_style", "audience_tone", "bg_prompt",
@@ -2550,13 +1601,17 @@ async def api_update_reel(reel_id: str, request: Request):
         for key in (
             "title", "category", "description", "hashtags", "status",
             "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
-            "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
+            "template_id", "bgm_offset_sec", "cover_mode",
             "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
             "cover_prompt", "post_prompt",
             "art_style", "caption_style", "audience_tone", "bg_prompt",
         ):
             if key in body and body[key] is not None:
                 meta[key] = str(body[key])
+        if "bgm_track" in body:
+            meta["bgm_track"] = bgm_catalog.validate_bgm_track(body["bgm_track"])
+        if "bgm_segments" in body:
+            meta["bgm_segments"] = bgm_catalog.validate_bgm_segments(body["bgm_segments"])
 
         if "format" in body and body["format"] is not None:
             meta["format"] = _normalize_format(body["format"])
@@ -2580,7 +1635,7 @@ async def api_update_reel(reel_id: str, request: Request):
         meta["prompt_version"] = int(meta.get("prompt_version") or 1) + 1
         meta["prompt_dirty"] = False
         saved = _save_meta(slug, meta)
-        if ("bgm_track" in body or "bgm_offset_sec" in body) and _find_asset(rdir, "vo", VOICE_EXTS):
+        if ("bgm_track" in body or "bgm_offset_sec" in body or "bgm_segments" in body) and _find_asset(rdir, "vo", VOICE_EXTS):
             sync_info = await asyncio.to_thread(_sync_vo_to_viedit, slug)
             saved["audio_sync"] = sync_info
         saved["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
@@ -2669,8 +1724,63 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
     meta = _load_meta(slug)
     bgm_name = str(meta.get("bgm_track") or "").strip()
     bgm_path = os.path.join(BGM_DIR, os.path.basename(bgm_name)) if bgm_name else ""
+    bgm_segments = meta.get("bgm_segments") if isinstance(meta.get("bgm_segments"), list) else []
     vo_bgm_dst = os.path.join(brolls_dir, "vo_bgm.wav")
-    if bgm_name and os.path.isfile(bgm_path):
+    if bgm_segments:
+        cmd: List[str] = [ffmpeg, "-y", "-i", vo_dst]
+        filter_parts: List[str] = []
+        mix_inputs: List[str] = ["[0:a]"]
+        valid_count = 0
+        for seg in bgm_segments:
+            if not isinstance(seg, dict):
+                continue
+            tname = os.path.basename(str(seg.get("track") or "").strip())
+            tpath = os.path.join(BGM_DIR, tname)
+            if not tname or not os.path.isfile(tpath):
+                continue
+            start_s = max(0.0, float(seg.get("start_sec") or 0.0))
+            end_s = float(seg.get("end_sec") or 0.0)
+            dur_s = end_s - start_s
+            if dur_s <= 0:
+                continue
+            offset_s = max(0.0, float(seg.get("offset_sec") or 0.0))
+            fin = min(max(0.0, float(seg.get("fade_in_sec", 0.5))), dur_s * 0.5)
+            fout = min(max(0.0, float(seg.get("fade_out_sec", 0.8))), dur_s - fin)
+            vol = max(0.0, min(1.5, float(seg.get("volume", 0.22))))
+            valid_count += 1
+            cmd.extend(["-ss", f"{offset_s:.3f}", "-i", tpath])
+            chain = [f"atrim=0:{dur_s:.3f}", "asetpts=PTS-STARTPTS"]
+            if fin > 0.01:
+                chain.append(f"afade=t=in:st=0:d={fin:.3f}")
+            if fout > 0.01:
+                fout_st = max(0.0, dur_s - fout)
+                chain.append(f"afade=t=out:st={fout_st:.3f}:d={fout:.3f}")
+            chain.append(f"volume={vol:.4f}")
+            delay_ms = int(round(start_s * 1000.0))
+            if delay_ms > 0:
+                chain.append(f"adelay={delay_ms}:all=1")
+            lbl = f"s{valid_count}"
+            filter_parts.append(f"[{valid_count}:a]{','.join(chain)}[{lbl}]")
+            mix_inputs.append(f"[{lbl}]")
+        if valid_count > 0:
+            filter_parts.append(
+                f"{''.join(mix_inputs)}amix=inputs={1 + valid_count}:duration=first:dropout_transition=0:normalize=0[out]"
+            )
+            cmd.extend([
+                "-filter_complex", ";".join(filter_parts),
+                "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", vo_bgm_dst,
+            ])
+            mix = subprocess.run(cmd, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+            if mix.returncode != 0 or not os.path.isfile(vo_bgm_dst):
+                raise RuntimeError(f"Failed to mix bgm_segments into work/brolls/vo_bgm.wav: {(mix.stderr or '')[-300:]}")
+            updated = _set_plan_audio_track(proj_dir, "brolls/vo_bgm.wav")
+            out["vo_bgm_wav"] = vo_bgm_dst
+            out["audio_track_asset"] = "brolls/vo_bgm.wav"
+            out["bgm_segments_count"] = valid_count
+            out["edit_plan_updated"] = updated
+        else:
+            bgm_segments = []
+    if not bgm_segments and bgm_name and os.path.isfile(bgm_path):
         try:
             offset = max(0.0, float(meta.get("bgm_offset_sec") or 0))
         except Exception:
@@ -2691,7 +1801,7 @@ def _sync_vo_to_viedit(slug: str) -> Dict[str, Any]:
         out["vo_bgm_wav"] = vo_bgm_dst
         out["audio_track_asset"] = "brolls/vo_bgm.wav"
         out["edit_plan_updated"] = updated
-    elif not bgm_name:
+    elif not bgm_segments and not bgm_name:
         if os.path.isfile(vo_bgm_dst):
             try:
                 os.remove(vo_bgm_dst)
@@ -2904,6 +2014,8 @@ async def api_upload_reel_asset(
                         language="ar",
                         force=True,
                         apply_captions=False,
+                        use_vram_lock=False,
+                        job_id=job["id"],
                     )
                 return f"ASR cached: {len(res.get('segments') or [])} segments (apply_captions=false)"
 
@@ -3862,6 +2974,25 @@ async def api_serve_public_tmp(fname: str):
     if not target.startswith(tmp_dir + os.sep) or not os.path.isfile(target):
         return Response(content='{"error":"Not found"}', status_code=404, media_type="application/json")
     return FileResponse(target, media_type="video/mp4")
+
+
+@router.get("/reels/files/artcraft/{job_id}/{file_name:path}")
+async def api_serve_artcraft_file(job_id: str, file_name: str):
+    safe_job = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(job_id or "").strip()).strip("_")
+    rel = str(file_name or "").strip().lstrip("/").replace("\\", "/")
+    if not safe_job or not rel or ".." in rel.split("/"):
+        return Response(content='{"error":"Invalid file path"}', status_code=400, media_type="application/json")
+    jdir = os.path.realpath(os.path.join(ARTCRAFT_DIR, safe_job))
+    cand = os.path.realpath(os.path.join(jdir, rel))
+    if cand.startswith(jdir + os.sep) and os.path.isfile(cand):
+        mime_type, _ = mimetypes.guess_type(cand)
+        dl_name = os.path.basename(cand)
+        return FileResponse(
+            cand,
+            media_type=mime_type or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{dl_name}"'},
+        )
+    return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
 
 
 @router.get("/reels/files/{reel_id}/{file_name:path}")
@@ -5136,6 +4267,8 @@ def _transcribe_reel_audio_sync(
     language: str = "ar",
     force: bool = False,
     apply_captions: bool = False,
+    use_vram_lock: bool = True,
+    job_id: Optional[str] = None,
 ) -> dict:
     import caption_asr
 
@@ -5165,6 +4298,8 @@ def _transcribe_reel_audio_sync(
         asr_json_path=asr_path,
         language=language or "ar",
         force_transcribe=bool(force),
+        use_vram_lock=use_vram_lock,
+        job_id=job_id,
     )
     asr = aligned["asr"]
     captions = aligned["captions"]
@@ -5216,13 +4351,15 @@ async def api_reel_transcribe(reel_id: str, request: Request):
     force = bool(body.get("force", False))
     apply_captions = bool(body.get("apply_captions", False))
     try:
-        result = await asyncio.to_thread(
-            _transcribe_reel_audio_sync,
-            slug,
-            language=language,
-            force=force,
-            apply_captions=apply_captions,
-        )
+        async with job_queue.acquire_gpu_vram_lock():
+            result = await asyncio.to_thread(
+                _transcribe_reel_audio_sync,
+                slug,
+                language=language,
+                force=force,
+                apply_captions=apply_captions,
+                use_vram_lock=False,
+            )
         return JSONResponse(result)
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
@@ -5241,6 +4378,9 @@ async def _render_overlay_impl(
     comp: str = "Overlay",
     fps: int = 30,
     engine: Optional[str] = None,
+    vectorcraft_steps: Optional[list] = None,
+    parts: Optional[list] = None,
+    anicraft_steps: Optional[list] = None,
     on_progress: Optional[Any] = None,
 ) -> dict:
     rdir = _reel_dir(slug)
@@ -5252,7 +4392,13 @@ async def _render_overlay_impl(
     dur = float(duration_sec)
     if dur <= 0:
         raise ValueError("duration_sec must be > 0")
-    if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
+    use_artcraft = (
+        str(engine or "").strip().lower() == "artcraft"
+        or bool(vectorcraft_steps)
+        or bool(parts)
+        or bool(anicraft_steps)
+    )
+    if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
         raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
 
     meta = _load_meta(slug)
@@ -5263,11 +4409,38 @@ async def _render_overlay_impl(
     os.makedirs(overlays_dir, exist_ok=True)
     out_abs = os.path.join(overlays_dir, f"{safe_scene}.mov")
 
-    use_chrome = (
-        str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
-        or chrome_overlay_renderer.is_chrome_template(template)
+    use_artcraft = (
+        str(engine or "").strip().lower() == "artcraft"
+        or bool(vectorcraft_steps)
+        or bool(parts)
+        or bool(anicraft_steps)
     )
-    if use_chrome:
+    use_chrome = (
+        not use_artcraft and (
+            str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
+            or chrome_overlay_renderer.is_chrome_template(template)
+        )
+    )
+    if use_artcraft:
+        res = await asyncio.to_thread(
+            artcraft_renderer.render_artcraft_pipeline,
+            output_path=out_abs,
+            output_format="prores",
+            width=width,
+            height=height,
+            fps=int(fps or 30),
+            duration_sec=dur,
+            vectorcraft_steps=vectorcraft_steps,
+            parts=parts,
+            anicraft_steps=anicraft_steps,
+            effectcraft_steps=commands,
+            jsx=jsx,
+            comp=comp or "Overlay",
+            on_progress=on_progress,
+        )
+        res.setdefault("template", template or "artcraft-custom")
+        res.setdefault("mode", "+".join(res.get("stages") or ["artcraft"]))
+    elif use_chrome:
         res = await asyncio.to_thread(
             chrome_overlay_renderer.render_chrome_overlay,
             str(template or ""),
@@ -5361,6 +4534,9 @@ async def _enqueue_overlay_render(
     comp: str = "Overlay",
     fps: int = 30,
     engine: Optional[str] = None,
+    vectorcraft_steps: Optional[list] = None,
+    parts: Optional[list] = None,
+    anicraft_steps: Optional[list] = None,
     wait: Optional[bool] = None,
 ) -> Dict[str, Any]:
     rdir = _reel_dir(slug)
@@ -5372,16 +4548,24 @@ async def _enqueue_overlay_render(
     dur = float(duration_sec)
     if dur <= 0:
         raise ValueError("duration_sec must be > 0")
-    if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
+    use_artcraft = (
+        str(engine or "").strip().lower() == "artcraft"
+        or bool(vectorcraft_steps)
+        or bool(parts)
+        or bool(anicraft_steps)
+    )
+    if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
         raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
 
     use_chrome = (
-        str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
-        or chrome_overlay_renderer.is_chrome_template(template)
+        not use_artcraft and (
+            str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
+            or chrome_overlay_renderer.is_chrome_template(template)
+        )
     )
-    # Chrome WebGL renders default to async queued jobs (wait=False) so MCP requests never time out.
-    should_wait = (not use_chrome) if wait is None else bool(wait)
-    if should_wait and not use_chrome:
+    # Chrome WebGL & ArtCraft multi-stage renders default to async queued jobs (wait=False) so MCP requests never time out.
+    should_wait = (not use_chrome and not use_artcraft) if wait is None else bool(wait)
+    if should_wait and not use_chrome and not use_artcraft:
         return await _render_overlay_impl(
             slug=slug,
             scene_id=safe_scene,
@@ -5411,6 +4595,9 @@ async def _enqueue_overlay_render(
             comp=comp,
             fps=fps,
             engine=engine,
+            vectorcraft_steps=vectorcraft_steps,
+            parts=parts,
+            anicraft_steps=anicraft_steps,
             on_progress=lambda pct, st, msg: job_queue.queue.update_progress(job_id, pct, msg, stage=st),
         )
         result_holder["result"] = res
@@ -5438,7 +4625,7 @@ async def _enqueue_overlay_render(
         "reel_id": slug,
         "scene_id": safe_scene,
         "template": template or "",
-        "renderer": "chrome-lane" if use_chrome else "effectcraft",
+        "renderer": "artcraft" if use_artcraft else ("chrome-lane" if use_chrome else "effectcraft"),
         "asset": f"overlays/{safe_scene}.mov",
         "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done', then reference asset in brolls[] with mode='overlay'.",
     }
@@ -5734,8 +4921,214 @@ async def api_render_overlay(reel_id: str, request: Request):
             comp=str(body.get("comp") or "Overlay"),
             fps=int(body.get("fps") or 30),
             engine=body.get("engine"),
+            vectorcraft_steps=body.get("vectorcraft_steps") if isinstance(body.get("vectorcraft_steps"), list) else None,
+            parts=body.get("parts") if isinstance(body.get("parts"), list) else None,
+            anicraft_steps=body.get("anicraft_steps") if isinstance(body.get("anicraft_steps"), list) else None,
             wait=body.get("wait") if "wait" in body else None,
         )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+async def _enqueue_artcraft_render(
+    *,
+    output_format: str = "prores",
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+    fps: int = 30,
+    duration_sec: float = 3.0,
+    vectorcraft_steps: Optional[list] = None,
+    parts: Optional[list] = None,
+    anicraft_steps: Optional[list] = None,
+    effectcraft_steps: Optional[list] = None,
+    jsx: Optional[str] = None,
+    comp: str = "Overlay",
+    auto_import_svg: bool = True,
+    reel_id: Optional[str] = None,
+    scene_id: Optional[str] = None,
+    qa_sheet: bool = False,
+    wait: Optional[bool] = None,
+) -> Dict[str, Any]:
+    fmt = str(output_format or "prores").strip().lower()
+    ext = artcraft_renderer._output_ext(fmt)
+    slug = _sanitize_reel_id(reel_id) if reel_id else ""
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") if scene_id else ""
+
+    if slug:
+        rdir = _reel_dir(slug)
+        if not os.path.isdir(rdir):
+            raise FileNotFoundError(f"Reel not found: {slug}")
+        if width is None or height is None:
+            meta = _load_meta(slug)
+            w_def, h_def = (1920, 1080) if (meta.get("format") or "reel") == "long" else (1080, 1920)
+            width = width or w_def
+            height = height or h_def
+        base_name = safe_scene or f"artcraft_{artcraft_renderer.make_job_id()}"
+        out_rel = f"overlays/{base_name}{ext}" if fmt in artcraft_renderer.VIDEO_OUTPUT_FORMATS else f"assets/{base_name}{ext}"
+        out_abs = os.path.join(rdir, out_rel)
+        os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+        out_url = f"/reels/files/{slug}/{out_rel}"
+        qa_abs = os.path.join(os.path.dirname(out_abs), f"{base_name}_qa.png") if qa_sheet else None
+        qa_url = f"/reels/files/{slug}/{os.path.dirname(out_rel)}/{base_name}_qa.png" if qa_sheet else None
+    else:
+        job_tag = artcraft_renderer.make_job_id()
+        jdir = os.path.join(ARTCRAFT_DIR, job_tag)
+        os.makedirs(jdir, exist_ok=True)
+        width = width or 512
+        height = height or 512
+        fname = f"element{ext}"
+        out_abs = os.path.join(jdir, fname)
+        out_url = f"/reels/files/artcraft/{job_tag}/{fname}"
+        qa_abs = os.path.join(jdir, "qa_sheet.png") if qa_sheet else None
+        qa_url = f"/reels/files/artcraft/{job_tag}/qa_sheet.png" if qa_sheet else None
+
+    is_video = fmt in artcraft_renderer.VIDEO_OUTPUT_FORMATS
+    is_multi = sum(bool(x) for x in (vectorcraft_steps or parts, anicraft_steps, effectcraft_steps or jsx)) > 1
+    should_wait = (not is_video and not is_multi) if wait is None else bool(wait)
+
+    async def _run_sync(on_progress: Optional[Any] = None) -> Dict[str, Any]:
+        res = await asyncio.to_thread(
+            artcraft_renderer.render_artcraft_pipeline,
+            output_path=out_abs,
+            output_format=fmt,
+            width=int(width),
+            height=int(height),
+            fps=int(fps or 30),
+            duration_sec=float(duration_sec or 3.0),
+            vectorcraft_steps=vectorcraft_steps,
+            parts=parts,
+            anicraft_steps=anicraft_steps,
+            effectcraft_steps=effectcraft_steps,
+            jsx=jsx,
+            comp=comp or "Overlay",
+            auto_import_svg=bool(auto_import_svg),
+            qa_sheet_path=qa_abs,
+            on_progress=on_progress,
+        )
+        if slug and fmt in artcraft_renderer.VIDEO_OUTPUT_FORMATS:
+            work_ov = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", out_rel)
+            os.makedirs(os.path.dirname(work_ov), exist_ok=True)
+            shutil.copy2(out_abs, work_ov)
+            if safe_scene:
+                cur_meta = _load_meta(slug)
+                scenes_list = list(cur_meta.get("scenes") or []) if isinstance(cur_meta.get("scenes"), list) else []
+                ov_record = {
+                    "template": "artcraft-custom",
+                    "mode": "+".join(res.get("stages") or ["artcraft"]),
+                    "renderer": "artcraft",
+                    "asset": out_rel,
+                    "duration_sec": float(duration_sec or 3.0),
+                    "pix_fmt": res.get("pix_fmt", ""),
+                    "alpha_verified": bool(res.get("alpha_verified")),
+                    "alpha_stats": res.get("alpha_stats"),
+                }
+                found_idx = next(
+                    (i for i, sc in enumerate(scenes_list) if isinstance(sc, dict) and str(sc.get("scene_id") or sc.get("id") or "") == safe_scene),
+                    None,
+                )
+                if found_idx is not None:
+                    scenes_list[found_idx]["overlay"] = ov_record
+                else:
+                    scenes_list.append({"scene_id": safe_scene, "overlay": ov_record})
+                cur_meta["scenes"] = scenes_list
+                _save_meta(slug, cur_meta)
+        payload = {
+            "status": "ok",
+            "renderer": "artcraft",
+            "stages": res.get("stages"),
+            "output_format": fmt,
+            "url": out_url,
+            "asset": out_rel if slug else out_url,
+            "alpha_verified": res.get("alpha_verified"),
+            "alpha_stats": res.get("alpha_stats"),
+            "size_bytes": res.get("size_bytes"),
+        }
+        if slug:
+            payload["reel_id"] = slug
+        if safe_scene:
+            payload["scene_id"] = safe_scene
+        if res.get("qa_sheet_path") and qa_url:
+            payload["qa_sheet_url"] = qa_url
+        return payload
+
+    if should_wait:
+        return await _run_sync()
+
+    result_holder: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> Optional[str]:
+        job_id = job["id"]
+        job_queue.queue.update_progress(job_id, 5, "Starting ArtCraft pipeline…", stage="starting")
+        res = await _run_sync(
+            on_progress=lambda pct, st, msg: job_queue.queue.update_progress(job_id, pct, msg, stage=st)
+        )
+        result_holder["result"] = res
+        return f"ArtCraft ready: {res['url']} ({res['output_format']})"
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type=f"artcraft:{safe_scene or fmt}",
+        reel_id=slug or "artcraft",
+        title=f"ArtCraft ({fmt})",
+        runner=_runner,
+    )
+    qjob = enq["job"]
+    return {
+        "status": "queued",
+        "deduplicated": bool(enq.get("deduplicated")),
+        "job_id": qjob["id"],
+        "job": qjob,
+        "renderer": "artcraft",
+        "output_format": fmt,
+        "url": out_url,
+        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done'.",
+    }
+
+
+@router.get("/reels/api/artcraft/guide")
+async def api_artcraft_guide(tool: Optional[str] = None, filter: str = ""):
+    """Compact ArtCraft guide + optional live CLI command schema discovery."""
+    try:
+        return JSONResponse({"ok": True, **artcraft_renderer.guide_payload(tool=tool, filter_str=filter)})
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/artcraft/render")
+async def api_artcraft_render(request: Request):
+    """Run the 1/2/3-stage ArtCraft pipeline (VectorCraft -> AniCraft -> EffectCraft)."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        res = await _enqueue_artcraft_render(
+            output_format=str(body.get("output_format") or "prores"),
+            width=int(body["width"]) if body.get("width") is not None else None,
+            height=int(body["height"]) if body.get("height") is not None else None,
+            fps=int(body.get("fps") or 30),
+            duration_sec=float(body.get("duration_sec") or 3.0),
+            vectorcraft_steps=body.get("vectorcraft_steps") if isinstance(body.get("vectorcraft_steps"), list) else None,
+            parts=body.get("parts") if isinstance(body.get("parts"), list) else None,
+            anicraft_steps=body.get("anicraft_steps") if isinstance(body.get("anicraft_steps"), list) else None,
+            effectcraft_steps=body.get("effectcraft_steps") if isinstance(body.get("effectcraft_steps"), list) else None,
+            jsx=body.get("jsx"),
+            comp=str(body.get("comp") or "Overlay"),
+            auto_import_svg=bool(body.get("auto_import_svg", True)),
+            reel_id=body.get("reel_id"),
+            scene_id=body.get("scene_id"),
+            qa_sheet=bool(body.get("qa_sheet", False)),
+            wait=body.get("wait") if "wait" in body else None,
+        )
+        return JSONResponse(res)
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except ValueError as exc:
@@ -6158,1542 +5551,12 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------
 
-MCP_TOOLS_SPEC = [
-    {
-        "name": "get_flow_json_prompt_guide",
-        "description": "Canonical guide for writing Flow JSON plate prompts (schema A 'typography_and_layout' and schema B 'coordinate_system'+'elements[]'). Returns the guide text, the coordinate system, the reserved bands in fractions, and ready templates. Read this before hand-authoring a plate prompt with baked Arabic typography or explicit placement.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "build_flow_json_prompt",
-        "description": "Build a valid Flow JSON plate prompt from a subject/title/CTA. schema='B' (default) emits coordinate-controlled elements; schema='A' emits the sectioned shape. Placement is chosen to satisfy the band contract automatically.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "schema": {"type": "string", "enum": ["A", "B"]},
-                "title": {"type": "string"},
-                "cta": {"type": "string"},
-                "subject": {"type": "string"},
-                "ground": {"type": "string"},
-                "sky": {"type": "string"},
-            },
-            "required": [],
-        },
-    },
-    {
-        "name": "validate_flow_json_prompt",
-        "description": "Validate a Flow JSON prompt against the placement contract before spending a generation. Returns valid/errors plus reason codes FLOW_JSON_INVALID_BOX, FLOW_JSON_TEXT_OUT_OF_BAND, FLOW_JSON_TYPOGRAPHY_EMPTY, FLOW_JSON_MISSING_COORDINATE_SYSTEM.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"prompt": {"type": ["object", "string"]}},
-            "required": ["prompt"],
-        },
-    },
-    {
-        "name": "get_capabilities",
-        "description": (
-            "Get full server capabilities: strict visual profiles (flow-images, flow-videos, snippet-only), "
-            "Pop Caption presets (lalezar + optional word-pill), 12 native Skia b-roll transitions (ink-wash, paper-tear, "
-            "whip-pan, zoom-through, light-leak-flash, iris-focus), 9 Ken Burns modes, cameraMotion & cameraImpacts, "
-            "blendModes, layer choreography (enterAnim/exitAnim), 2.5D behind-subject fgCutoutAsset layering, "
-            "12 atmospheric/audio-reactive visualEffects, 15 colorPresets + postGrade, 12 Chrome WebGL/PixiJS/Three.js/OGL/Lottie "
-            "overlays with exact parameter schemas, GPU preprocessing lane (Depth Anything V2, BiRefNet, LaMa, 2.5D parallax, RIFE), "
-            "5 curated finishing_presets, RTL progressBar/brandBadge/autoSfx, and the 65 Skia Snippet Catalog."
-        ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "browse_snippet_catalog",
-        "description": "Browse all 65 Skia-rendered snippet libraries (core, rve, skia, dataviz, stories), categories, PNG previews, culori parchment palettes, Iconify icons, and skia-canvas-draw drawing guidance.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "library": {"type": "string", "description": "Optional library filter: core, rve, skia, dataviz, stories"}
-            },
-        },
-    },
-    {
-        "name": "search_snippets",
-        "description": "Search across the 65 Skia-rendered modular visual snippets (including skia-live-magnifier, skia-before-after-wipe, skia-chapter-ribbon, skia-manuscript-quote, Arabic calligraphy, Egypt/Nile geo maps, path trace/morph, D3 topo/Voronoi/Sankey/force, Matter.js physics, Editorial/Documentary overlays, Multi-Visual PiP/Split-Frame, Diegetic UI & hooks, and skia-canvas-draw) by concept, narrative_role, category, library, or id.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Optional Arabic or English concept query (e.g. 'timeline history', 'map pin', 'before after', 'fact check')"},
-                "narrative_role": {"type": "string", "enum": ["hook", "time-jump", "location", "proof", "compare", "reveal", "data", "atmosphere", "cta"], "description": "Filter by storytelling beat role"},
-                "category": {"type": "string", "description": "Optional category slug filter (e.g. editorial, compositing, ui, charts, diagrams)"},
-                "library": {"type": "string", "description": "Optional library filter"},
-                "tags": {"type": "array", "items": {"type": "string"}},
-                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
-                "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
-            },
-        },
-    },
-    {
-        "name": "get_snippet_recipe",
-        "description": "Get modifiable_props, real example props, agent guidance, native aspect, and transparent placement-ready edit_plan.json snippets for one or more snippet_ids. Defaults to aspect='9:16' for reels.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "snippet_ids": {"type": "array", "items": {"type": "string"}, "description": "List of snippet IDs from search_snippets"},
-                "theme": {"type": "string", "enum": ["flow-images", "flow-videos", "snippet-only"], "description": "Visual profile (default flow-images)"},
-                "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
-            },
-            "required": ["snippet_ids"],
-        },
-    },
-    {
-        "name": "list_custom_snippets",
-        "description": "List all custom agent-registered skia-canvas-draw presets saved in data/custom_snippets.json.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "register_custom_snippet",
-        "description": "Save a reusable custom skia-canvas-draw preset into the catalog (persisted to data/custom_snippets.json) and auto-render its PNG preview so any edit_plan can reference it by id.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string", "description": "Unique slug (^[a-z0-9][a-z0-9-]{1,63}$), e.g. 'dna-helix-diagram'"},
-                "title": {"type": "string", "description": "Human-readable title"},
-                "category": {"type": "string", "description": "Category (diagrams, charts, stats, quotes, backgrounds, outros)"},
-                "description": {"type": "string", "description": "Short description of what it visualizes"},
-                "palette": {"type": "string", "description": "Optional default palette: parchment, dark, editorial, cyber, emerald, sunset, minimal"},
-                "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of DrawCommand objects for skia-canvas-draw"},
-                "defaultProps": {"type": "object", "description": "Optional extra default props (title, kicker, coordSpace, accent, bgColor, etc.)"},
-            },
-            "required": ["id", "title", "commands"],
-        },
-    },
-    {
-        "name": "delete_custom_snippet",
-        "description": "Remove a custom agent-registered snippet from the catalog (built-in snippets cannot be deleted).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "snippet_id": {"type": "string", "description": "Custom snippet ID to delete"},
-            },
-            "required": ["snippet_id"],
-        },
-    },
-    {
-        "name": "inspect_reel_audio",
-        "description": "Analyze actual vo.wav duration, silence pauses, spoken phrases, and recommended 4-6s scene windows for a reel so captions and snippets sync with speech.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"reel_id": {"type": "string"}},
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "transcribe_reel_audio",
-        "description": (
-            "Transcribe a reel's vo.wav locally on GPU using whisper-large-v3-turbo (transcribe_cpp CUDA), "
-            "cache work/asr.json for deterministic CAPTION_ASR_DRIFT review governance, return timestamped "
-            "segments + script-aligned captions, and optionally write aligned captions directly into edit_plan.json."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "language": {"type": "string", "default": "ar", "description": "Spoken language code (default 'ar')."},
-                "force": {"type": "boolean", "default": False, "description": "Re-run Whisper even if cached work/asr.json is newer than vo.wav."},
-                "apply_captions": {"type": "boolean", "default": False, "description": "When true, write aligned captions directly to edit_plan.json."},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "preprocess_reel_parallax",
-        "description": (
-            "Generate a 2.5D depth-sliced parallax MP4 clip from a Flow still using Depth Anything V2 (small/base) "
-            "+ BiRefNet foreground cutout + LaMa background inpainting on the serialized GPU lane."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "asset": {"type": "string", "description": "Optional source image filename/path if different from scene_id."},
-                "depth_model": {"type": "string", "enum": ["small", "base"], "default": "small"},
-                "use_cutout_lama": {"type": "boolean", "default": True},
-                "duration_sec": {"type": "number", "default": 4.0},
-                "fps": {"type": "integer", "default": 30},
-                "motion": {"type": "string", "enum": ["dolly-pan", "orbit", "zoom-in", "vertical-drift"], "default": "dolly-pan"},
-                "strength": {"type": "number", "default": 1.0},
-                "wait": {"type": "boolean", "default": False},
-            },
-            "required": ["reel_id", "scene_id"],
-        },
-    },
-    {
-        "name": "preprocess_reel_cutout",
-        "description": "Extract a BiRefNet foreground RGBA cutout (*_fg.png) and LaMa-inpainted background from a scene still on the GPU lane. Reference the cutout in edit_plan.json via brolls[].fgCutoutAsset + place snippets/overlays on layer='between-bg-and-fg' for 2.5D behind-subject typography and effects.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "asset": {"type": "string"},
-                "inpaint_bg": {"type": "boolean", "default": True},
-                "dilate_px": {"type": "integer", "default": 14},
-                "wait": {"type": "boolean", "default": False},
-            },
-            "required": ["reel_id", "scene_id"],
-        },
-    },
-    {
-        "name": "interpolate_reel_video",
-        "description": "Smooth a 3-4s flow-videos clip to 30 or 60 fps via RIFE/MCI on the serialized GPU lane.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "asset": {"type": "string"},
-                "target_fps": {"type": "integer", "default": 60},
-                "wait": {"type": "boolean", "default": False},
-            },
-            "required": ["reel_id", "scene_id"],
-        },
-    },
-    {
-        "name": "render_overlay",
-        "description": (
-            "Render a transparent local EffectCraft motion overlay (ProRes 4444 .mov with verified RGBA alpha) "
-            "into work/overlays/{scene_id}.mov. Supports custom agent-authored EffectCraft JSX ('jsx'), "
-            "EffectCraft CLI command arrays ('commands'), or a reusable template ('template' + 'values')."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "duration_sec": {"type": "number", "description": "Shot duration in seconds (must match end_sec - start_sec)."},
-                "jsx": {"type": "string", "description": "Custom EffectCraft After Effects-style JSX drawing & animation script."},
-                "commands": {"type": "array", "items": {"type": "object"}, "description": "Array of EffectCraft CLI {command, params} objects."},
-                "template": {"type": "string", "description": "Optional reusable template id (EffectCraft: lens, water, strata, map, timeline, number; Chrome WebGL lane: pixi-god-rays, pixi-ink-bleed, pixi-old-film, pixi-ember-burst, pixi-water-caustics, three-artifact-spin, three-compass-rose, ogl-paper-fold, ogl-heat-shimmer, ogl-ink-wipe, lottie-accent, particles-sand)."},
-                "engine": {"type": "string", "enum": ["effectcraft", "chrome"], "description": "Optional renderer engine (auto-routed to 'chrome' for pixi-*/three-*/ogl-*/lottie-*/particles-* templates)."},
-                "values": {"type": "object", "description": "Template parameter values."},
-                "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
-                "fps": {"type": "integer", "default": 30},
-                "wait": {"type": "boolean", "description": "Wait synchronously for completion. Defaults to false for Chrome WebGL templates (returns job_id immediately; poll get_queue) and true for fast EffectCraft templates."},
-            },
-            "required": ["reel_id", "scene_id", "duration_sec"],
-        },
-    },
-    {
-        "name": "generate_reel_cover",
-        "description": "Generate unified cover.jpg (used for both thumbnail and social post) via Google Flow (Chrome CDP 9223) using cover_prompt.txt or custom Flow JSON prompt. Must include a large Arabic title AND a smaller Arabic description.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "prompt": {"type": "string"},
-                "prompt_version": {"type": "integer", "description": "Required prompt_version from GET/PUT reel."},
-                "wait": {"type": "boolean"},
-            },
-            "required": ["reel_id", "prompt_version"],
-        },
-    },
-    {
-        "name": "generate_reel_scenes",
-        "description": "Generate any # of Flow scene images or 3s-4s Flow scene videos via Chrome CDP 9223. Resolves media_type and duration_sec per scene after each scene is written (video when under a lens, inside a liquid, in motion, or a process happening; otherwise still). Accepts prose OR Flow JSON prompts; for JSON call MCP get_flow_json_prompt_guide (or GET /reels/api/flow-json/guide) and validate_flow_json_prompt first.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "media_type": {"type": "string", "enum": ["image", "video"], "description": "Optional batch fallback when a scene does not specify media_type or motion framing."},
-                "scenes": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "scene_id": {"type": "string"},
-                            "prompt": {"type": "string"},
-                            "media_type": {"type": "string", "enum": ["image", "video"]},
-                            "framing": {"type": "string"},
-                            "placement": {"type": "string", "enum": ["top", "center", "bottom", "fullscreen"]},
-                            "duration_sec": {"type": "number", "minimum": 3.0, "maximum": 4.0},
-                            "seed": {"type": "integer"},
-                        },
-                        "required": ["prompt"],
-                    },
-                },
-                "wait": {"type": "boolean"},
-            },
-            "required": ["reel_id", "scenes"],
-        },
-    },
-    {
-        "name": "regenerate_reel_scene",
-        "description": "Regenerate a single scene by scene_id from its stored per-scene record on the reel.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_id": {"type": "string"},
-                "wait": {"type": "boolean"},
-            },
-            "required": ["reel_id", "scene_id"],
-        },
-    },
-    {
-        "name": "generate_reel_bg",
-        "description": "Generate a separate reel_bg.jpg via Google Flow (Chrome CDP 9223) for use as the full-timeline Ken Burns video background when background_source='flow'. Aspect is derived from the reel format (9:16 reels, 16:9 long videos).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "prompt": {"type": "string", "description": "Background image prompt (saved to bg_prompt)"},
-                "wait": {"type": "boolean"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "list_templates",
-        "description": "List strict visual profiles (flow-images, flow-videos), strict Pop Caption templates (lalezar_pop), and cover_prompt_templates.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "list_fonts",
-        "description": "List all built-in and uploaded Arabic/Latin fonts available for captions and motionOverlays.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "list_bgm",
-        "description": "List all background music tracks available on the server.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "list_reels",
-        "description": "List reels or 16:9 videos on the server.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "format": {"type": "string", "enum": ["reel", "long", "all"], "description": "Filter by format"},
-                "status": {"type": "string", "description": "Optional status filter (draft, rendered, published, etc.)"},
-            },
-        },
-    },
-    {
-        "name": "create_reel",
-        "description": (
-            "Create (or update) a reel folder with metadata + production presets and optional "
-            "script_text / cover_prompt text. Binary media (vo, cover, video) must be uploaded via "
-            "POST /reels/api/{reel_id}/upload (or upload_reel_cover for cover)."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string", "description": "Reel id / slug (required)"},
-                "title": {"type": "string"},
-                "category": {"type": "string"},
-                "description": {"type": "string"},
-                "hashtags": {"type": "string"},
-                "script_text": {"type": "string", "description": "Narration script (written to script.txt)"},
-                "cover_prompt": {"type": "string", "description": "Unified cover Flow JSON prompt (written to cover_prompt.txt; must declare a large Arabic title + smaller Arabic description)"},
-                "thumb_prompt": {"type": "string", "description": "Deprecated alias of cover_prompt"},
-                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Use 'flow' to animate reel_bg.jpg via Ken Burns in brolls[] with transparent snippet overlays"},
-                "bg_prompt": {"type": "string", "description": "Prompt for generating reel_bg.jpg via Google Flow"},
-                "art_style": {"type": "string"},
-                "caption_style": {"type": "string"},
-                "audience_tone": {"type": "string"},
-                "format": {"type": "string", "enum": ["reel", "long"]},
-                "template_id": {"type": "string"},
-                "bgm_track": {"type": "string"},
-                "bgm_offset_sec": {"type": "string"},
-                "cover_mode": {"type": "string"},
-                "hook_line1": {"type": "string"},
-                "hook_line2": {"type": "string"},
-                "publish_mode": {"type": "string"},
-                "publish_platforms": {"type": "string"},
-                "scheduled_at": {"type": "string"},
-                "force": {"type": "boolean", "description": "Overwrite script/thumb prompt on published/scheduled reels"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "get_reel",
-        "description": "Get metadata, script_text, and cover_prompt_text for a specific reel_id.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"reel_id": {"type": "string"}},
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "get_reel_brief",
-        "description": (
-            "One call with everything needed to DESIGN a reel: script, VO speech phrases and "
-            "recommended scene windows, format/aspect, caption bands and limits, allowed fonts/styles, "
-            "the plate no-text clause, current plan/review state, per-reason-code fix hints, and the "
-            "workflow. Use this instead of assembling context from several tools."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"reel_id": {"type": "string"}},
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "preview_reel_plan",
-        "description": (
-            "Render preview PNG stills of a plan (hook/mid/cta by default) using the exact encoder "
-            "drawing path, so you can SEE the design before rendering. Pass plan to preview a candidate "
-            "without saving it; validation results are returned alongside. Frames come back as data_uri."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "plan": {"type": "object", "description": "Optional candidate plan; omitted = preview the saved plan."},
-                "at": {"type": "array", "items": {"type": "number"}, "description": "Explicit timestamps in seconds (wins over frames)."},
-                "frames": {"type": "array", "items": {"type": "string"}, "enum": ["hook", "mid", "cta"]},
-                "scale": {"type": "number", "description": "0.1-1, default 0.5"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "validate_reel_plan",
-        "description": (
-            "Validate a candidate edit_plan.json WITHOUT saving or rendering. Returns blocking "
-            "failures (schema precheck + review reason codes) with per-code fix hints, plan-independent "
-            "pending asset checks, and warnings. Iterate here until ok=true, then upload_edit_plan."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "plan": {"type": "object", "description": "The full edit_plan.json object to validate."},
-            },
-            "required": ["reel_id", "plan"],
-        },
-    },
-    {
-        "name": "get_edit_plan",
-        "description": "Fetch work/edit_plan.json for a reel_id.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"reel_id": {"type": "string"}},
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "upload_edit_plan",
-        "description": "Save or replace work/edit_plan.json for a reel_id. Rejects (409-style) any snippets[] whose native aspect does not match the reel's format: 9:16 reels may only use 1080x1920-native or responsive snippets; 16:9 long videos may only use 1920x1080-native or responsive snippets.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "plan": {"type": "object", "description": "Complete EditPlan JSON object"},
-            },
-            "required": ["reel_id", "plan"],
-        },
-    },
-    {
-        "name": "upload_reel_cover",
-        "description": f"Upload an existing unified cover image (used for both thumb & post) as cover.<ext> (JPEG/PNG/WebP, max {MAX_IMAGE_UPLOAD_MB} MB). Accepts raw base64 or a data:image/...;base64,... URI. Use this for OAuth-only MCP clients; REST clients can use POST /reels/api/{{reel_id}}/upload with kind=cover.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "image_base64": {"type": "string", "description": "Base64-encoded JPEG/PNG/WebP bytes, optionally a data URI"},
-                "mime_type": {"type": "string", "description": "Optional MIME hint (image/jpeg, image/png, image/webp); magic bytes are authoritative"},
-            },
-            "required": ["reel_id", "image_base64"],
-        },
-    },
-    {
-        "name": "upload_reel_broll",
-        "description": (
-            "Upload a custom b-roll image (jpg/png/webp) or video (mp4/mov/webm/mkv) directly into work/brolls/ so it can be referenced as brolls/<filename> in edit_plan.json. "
-            "Supports 3 sources (provide exactly one): (1) data_base64 (raw base64 or data URI), "
-            "(2) file_path (local path on server — REQUIRES api_key), or "
-            "(3) url (http/https URL — REQUIRES api_key). "
-            "REST equivalent: POST /reels/api/{reel_id}/upload with kind=broll."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "name": {"type": "string", "description": "Optional filename stem (e.g. 'scene_01' or 'parchment_bg')"},
-                "ext": {"type": "string", "description": "Optional file extension hint (e.g. '.png', '.jpg', '.mp4') when using data_base64"},
-                "data_base64": {"type": "string", "description": "Base64-encoded image or video bytes, or data:<mime>;base64,... URI"},
-                "file_path": {"type": "string", "description": "Absolute local file path on server (requires api_key)"},
-                "url": {"type": "string", "description": "Public HTTP/HTTPS URL to download (requires api_key)"},
-                "api_key": {"type": "string", "description": "Server REELS_API_KEY (required when using file_path or url)"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "list_reel_brolls",
-        "description": "List all uploaded/generated b-roll images and videos in work/brolls/ for a reel, with dimensions, duration, size, and asset paths.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "delete_reel_broll",
-        "description": "Delete a b-roll image or video from work/brolls/ by filename.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "filename": {"type": "string", "description": "Filename inside work/brolls/ (e.g. 'scene_01.png')"},
-            },
-            "required": ["reel_id", "filename"],
-        },
-    },
-    {
-        "name": "build_reel_plan",
-        "description": "DEPRECATED alias of build_reel_scaffold. Heuristic timings scaffold only (keyword-matched scenes/plates): prefer get_reel_brief + authoring edit_plan.json + validate_reel_plan. Builds edit_plan.json from script + VO + presets with Pop Captions (lalezar ONLY) timed to the voiceover. Pass force=true to overwrite an existing plan.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
-                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background with transparent snippet overlays"},
-                "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
-                "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
-                "wait": {"type": "boolean", "description": "Wait synchronously for completion (default false; returns job_id immediately)"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "build_reel_scaffold",
-        "description": "Heuristic timings scaffold: builds a renderable edit_plan.json from script + VO + presets (keyword-matched scenes/plates, VO-synced lalezar captions). NOT the creative path — prefer get_reel_brief + authoring edit_plan.json + validate_reel_plan. Pass force=true to overwrite an existing plan.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "scene_count": {"type": "integer", "description": "Optional number of scenes (defaults to 2-6 based on VO duration)"},
-                "background_source": {"type": "string", "enum": ["default", "flow"], "description": "Optional override: 'flow' generates/uses reel_bg.jpg as Ken Burns background"},
-                "bg_prompt": {"type": "string", "description": "Optional Flow prompt if reel_bg.jpg needs to be generated"},
-                "force": {"type": "boolean", "description": "Overwrite an existing edit_plan.json"},
-                "wait": {"type": "boolean", "description": "Wait synchronously for completion (default false)"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "render_reel",
-        "description": (
-            "Run the pre-render review (default) and trigger a background Viedit render. "
-            "If the review needs changes the call returns a 409-style error with the modification plan; "
-            "pass force=true to render anyway."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "review": {"type": "string", "enum": ["require", "skip"], "description": "Review mode (default require)"},
-                "force": {"type": "boolean", "description": "Render even when the review needs changes"},
-                "auto_plan": {"type": "boolean", "description": "Build edit_plan.json automatically when missing (default true)"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "publish_reel",
-        "description": "Publish rendered final.mp4 to all platforms (YouTube, Facebook, Instagram, TikTok) or selected platforms.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "platforms": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": ["youtube", "facebook", "instagram", "tiktok"]},
-                    "description": "Optional list of platforms (default: all 4 for reel, youtube+facebook for long)",
-                },
-                "force": {"type": "boolean", "description": "Re-publish even if a URL already exists"},
-                "async": {"type": "boolean", "description": "Run asynchronously via queue (default true)"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "reset_reel",
-        "description": (
-            "Reset a reel back to script + VO, keeping packaging fields, archiving removed assets, "
-            "cancelling active jobs, re-normalizing VO to 0.15s lead silence, and returning to draft. "
-            "Without confirm=true, returns a dry-run manifest without mutating anything."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "keep": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": ["script", "vo", "cover_prompt", "thumb_prompt"]},
-                    "description": "Explicit allow-list of files to keep (default: ['script', 'vo'])",
-                },
-                "archive": {"type": "boolean", "description": "Archive removed assets under .trash/{reset_id} (default true)"},
-                "confirm": {"type": "boolean", "description": "Must be true to execute; false/omitted returns a dry-run manifest"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "restore_reel",
-        "description": "Restore a reel (or specific files via `files`) from an archived reset snapshot (.trash/{reset_id}).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "reset_id": {"type": "string"},
-                "files": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional list of archived relative paths (e.g. ['reel/thumb_prompt.txt']) to copy back without overwriting the rest of the reel or deleting the archive.",
-                },
-            },
-            "required": ["reel_id", "reset_id"],
-        },
-    },
-    {
-        "name": "list_reset_files",
-        "description": "List all files inside an archived reset snapshot (.trash/{reset_id}) without restoring.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "reset_id": {"type": "string"},
-            },
-            "required": ["reel_id", "reset_id"],
-        },
-    },
-    {
-        "name": "read_reset_file",
-        "description": "Read a single archived file from a reset snapshot (.trash/{reset_id}) without restoring.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "reset_id": {"type": "string"},
-                "path": {"type": "string", "description": "Relative path inside the snapshot (e.g. 'reel/thumb_prompt.txt')"},
-            },
-            "required": ["reel_id", "reset_id", "path"],
-        },
-    },
-    {
-        "name": "review_reel",
-        "description": (
-            "Run the deterministic pre-render review (0 tokens) on a reel. Returns a structured verdict "
-            "(ok or needs_changes) and checks. Read-only; never modifies the reel."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "reel_id": {"type": "string"},
-                "strict": {"type": "boolean"},
-            },
-            "required": ["reel_id"],
-        },
-    },
-    {
-        "name": "get_queue",
-        "description": "Inspect the background render and Flow image queue (running, queued, and recent jobs).",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "cancel_job",
-        "description": "Cancel a queued or currently running job in the render or Flow image queue.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"job_id": {"type": "string"}},
-            "required": ["job_id"],
-        },
-    },
-]
 
-
-def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
-    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
-    work_dir = os.path.join(proj_dir, "work")
-    _ensure_brolls_symlink(proj_dir)
-    vo_bgm_file = os.path.join(work_dir, "brolls", "vo_bgm.wav")
-    if os.path.isfile(vo_bgm_file) and os.path.getsize(vo_bgm_file) > 0:
-        if not isinstance(plan_obj.get("audioTrack"), dict):
-            plan_obj["audioTrack"] = {}
-        plan_obj["audioTrack"]["asset"] = "brolls/vo_bgm.wav"
-
-    plan_path = os.path.join(work_dir, "edit_plan.json")
-    if os.path.isfile(plan_path):
-        shutil.copy2(plan_path, os.path.join(work_dir, "edit_plan.prev.json"))
-    with open(plan_path, "w", encoding="utf-8") as f:
-        json.dump(plan_obj, f, ensure_ascii=False, indent=2)
-    return {
-        "status": "saved",
-        "reel_id": slug,
-        "path": plan_path,
-        "render_endpoint": f"/reels/api/{slug}/render",
-    }
-
-
-def _mcp_create_reel(args: dict) -> dict:
-    """MCP counterpart of POST /reels/api/create (text/metadata only, no binary uploads)."""
-    reel_id = str(args.get("reel_id") or "").strip()
-    if not reel_id:
-        raise ValueError("reel_id is required")
-    slug = _sanitize_reel_id(reel_id)
-    rdir = _reel_dir(slug)
-    force = bool(args.get("force", False))
-    script_text = str(args.get("script_text") or "")
-    cover_prompt = str(
-        args.get("cover_prompt")
-        or args.get("thumb_prompt")
-        or args.get("post_prompt")
-        or ""
-    )
-
-    if os.path.isdir(rdir) and not force:
-        cur_st = _load_meta(slug).get("status", "")
-        if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
-            return {"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite script/cover prompt."}
-    os.makedirs(rdir, exist_ok=True)
-
-    if script_text.strip():
-        with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
-            f.write(script_text)
-    if cover_prompt.strip():
-        with open(os.path.join(rdir, "cover_prompt.txt"), "w", encoding="utf-8") as f:
-            f.write(cover_prompt)
-
-    existing = _load_meta(slug)
-    for key in ("title", "category", "description", "hashtags"):
-        val = str(args.get(key) or "").strip()
-        if val:
-            existing[key] = val
-    for pkey in (
-        "template_id", "bgm_track", "bgm_offset_sec", "cover_mode",
-        "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "scheduled_at",
-        "cover_prompt", "post_prompt", "bg_prompt", "art_style", "caption_style", "audience_tone",
-    ):
-        pval = args.get(pkey)
-        if pval is not None and str(pval).strip() != "":
-            existing[pkey] = str(pval).strip()
-    if args.get("format"):
-        existing["format"] = _normalize_format(args.get("format"))
-    if args.get("background_source") is not None:
-        existing["background_source"] = _normalize_background_source(args.get("background_source"))
-    if existing.get("status") not in ("published", "scheduled"):
-        existing["status"] = ""  # recompute from assets
-
-    saved = _save_meta(slug, existing)
-    if ("bgm_track" in args or "bgm_offset_sec" in args) and _find_asset(rdir, "vo", VOICE_EXTS):
-        _sync_vo_to_viedit(slug)
-    return {"status": "ok", "reel_id": slug, "page_url": f"/reels/{slug}", "reel": saved}
-
-
-def _sniff_image_ext(data: bytes) -> str:
-    if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    return ""
-
-
-def _decode_mcp_image(image_base64: str) -> Tuple[bytes, str]:
-    text = str(image_base64 or "").strip()
-    if text.startswith("data:"):
-        try:
-            header, text = text.split(",", 1)
-        except ValueError:
-            raise ValueError("Invalid data URI in image_base64")
-        if ";base64" not in header.lower():
-            raise ValueError("image_base64 data URI must be base64-encoded")
-    text = "".join(text.split())
-    if not text:
-        raise ValueError("image_base64 is empty")
-    estimated = (len(text) * 3) // 4
-    if estimated > MAX_IMAGE_UPLOAD_BYTES:
-        raise ValueError(f"Image exceeds the {MAX_IMAGE_UPLOAD_MB} MB limit")
-    try:
-        data = base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError):
-        raise ValueError("image_base64 is not valid base64")
-    if len(data) > MAX_IMAGE_UPLOAD_BYTES:
-        raise ValueError(f"Image exceeds the {MAX_IMAGE_UPLOAD_MB} MB limit")
-    ext = _sniff_image_ext(data)
-    if not ext:
-        raise ValueError("Unsupported image format; expected JPEG, PNG, or WebP")
-    return data, ext
-
-
-def _verify_mcp_api_key(provided_key: Optional[str]) -> None:
-    expected = (os.environ.get("REELS_API_KEY") or "").strip()
-    if not expected:
-        raise PermissionError("Server REELS_API_KEY is not configured; privileged b-roll source is disabled.")
-    candidate = str(provided_key or "").strip()
-    if not candidate or not secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8")):
-        raise PermissionError("Valid api_key is required for file_path or url b-roll uploads.")
-
-
-def _detect_media_ext(data: bytes, hint_ext: str = "") -> str:
-    h = hint_ext.lower().strip()
-    if h and not h.startswith("."):
-        h = "." + h
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return ".png"
-    if data[:3] == b"\xff\xd8\xff":
-        return ".jpg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if len(data) >= 12 and data[4:8] == b"ftyp":
-        brand = data[8:12]
-        if brand == b"qt  ":
-            return ".mov"
-        return ".mp4"
-    if data[:4] == b"\x1a\x45\xdf\xa3":
-        return ".webm" if h == ".webm" else ".mkv"
-    if h in IMAGE_EXTS or h in VIDEO_EXTS:
-        return h
-    raise ValueError("Unsupported media format; expected jpg/png/webp image or mp4/mov/webm/mkv video.")
-
-
-def _mcp_upload_broll(
-    slug: str,
-    name: Optional[str] = None,
-    ext_hint: Optional[str] = None,
-    data_base64: Optional[str] = None,
-    file_path: Optional[str] = None,
-    url: Optional[str] = None,
-    api_key: Optional[str] = None,
-) -> Dict[str, Any]:
-    rdir = _reel_dir(slug)
-    if not os.path.isdir(rdir):
-        raise ValueError(f"Reel not found: {slug}")
-    sources = [bool(data_base64), bool(file_path), bool(url)]
-    if sum(sources) != 1:
-        raise ValueError("Provide exactly one of: data_base64, file_path, or url.")
-
-    max_bytes = int(os.environ.get("REELS_MAX_UPLOAD_MB", "500")) * 1024 * 1024
-    raw_bytes: bytes = b""
-    inferred_stem = ""
-    inferred_ext = str(ext_hint or "").strip().lower()
-
-    if data_base64:
-        b64_str = str(data_base64).strip()
-        if b64_str.startswith("data:") and ";base64," in b64_str:
-            header, b64_str = b64_str.split(";base64,", 1)
-            mime = header[5:].split(";")[0].strip().lower()
-            mime_map = {
-                "image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/webp": ".webp",
-                "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "video/x-matroska": ".mkv",
-            }
-            if not inferred_ext and mime in mime_map:
-                inferred_ext = mime_map[mime]
-        raw_bytes = base64.b64decode(b64_str, validate=False)
-        if len(raw_bytes) > max_bytes:
-            raise ValueError(f"Uploaded b-roll exceeds max size ({max_bytes} bytes).")
-    elif file_path:
-        _verify_mcp_api_key(api_key)
-        abs_path = os.path.realpath(str(file_path).strip())
-        blocked_prefixes = ("/etc/", "/proc/", "/sys/", "/dev/", "/root/.ssh/")
-        if any(abs_path.startswith(p) for p in blocked_prefixes) or os.path.basename(abs_path) in (".env", "oauth_store.json"):
-            raise PermissionError("Access to this server path is blocked.")
-        if "/credentials/" in abs_path:
-            raise PermissionError("Access to credentials directory is blocked.")
-        if not os.path.isfile(abs_path):
-            raise FileNotFoundError(f"Local file not found: {abs_path}")
-        if os.path.getsize(abs_path) > max_bytes:
-            raise ValueError(f"Local file exceeds max size ({max_bytes} bytes).")
-        inferred_stem = os.path.splitext(os.path.basename(abs_path))[0]
-        if not inferred_ext:
-            inferred_ext = os.path.splitext(abs_path)[1].lower()
-        with open(abs_path, "rb") as fh:
-            raw_bytes = fh.read()
-    elif url:
-        _verify_mcp_api_key(api_key)
-        import ipaddress
-        import socket
-        import urllib.parse
-        import urllib.request
-
-        parsed = urllib.parse.urlparse(str(url).strip())
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError("url must be a valid http:// or https:// URL.")
-        try:
-            addrs = socket.getaddrinfo(parsed.hostname, None)
-            for _, _, _, _, sockaddr in addrs:
-                ip = ipaddress.ip_address(sockaddr[0])
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                    raise PermissionError(f"Blocked non-public URL host: {parsed.hostname}")
-        except PermissionError:
-            raise
-        except Exception as exc:
-            raise ValueError(f"Could not resolve URL host: {exc}")
-        inferred_stem = os.path.splitext(os.path.basename(parsed.path))[0]
-        if not inferred_ext:
-            inferred_ext = os.path.splitext(parsed.path)[1].lower()
-        req = urllib.request.Request(str(url).strip(), headers={"User-Agent": "ReelsStudio/4.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            chunks = []
-            total = 0
-            while True:
-                chunk = resp.read(1024 * 256)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError(f"Downloaded b-roll exceeds max size ({max_bytes} bytes).")
-                chunks.append(chunk)
-            raw_bytes = b"".join(chunks)
-
-    final_ext = _detect_media_ext(raw_bytes, inferred_ext)
-    raw_stem = str(name or "").strip() or inferred_stem
-    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_stem).strip("_")
-    if not safe_stem or safe_stem.lower() in ("vo", "vo_bgm"):
-        safe_stem = f"broll_{int(time.time())}"
-
-    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
-    brolls_dir = _ensure_brolls_symlink(proj_dir)
-    dest_name = f"{safe_stem}{final_ext}"
-    dest = os.path.join(brolls_dir, dest_name)
-    fd, tmp_path = tempfile.mkstemp(prefix=".broll-", dir=brolls_dir)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(raw_bytes)
-        os.replace(tmp_path, dest)
-    except Exception:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
-    media_info = _probe_broll_meta(dest)
-    return {
-        "status": "ok",
-        "kind": "broll",
-        "filename": dest_name,
-        "asset": f"brolls/{dest_name}",
-        "path": f"viedit/work/brolls/{dest_name}",
-        "url": f"/reels/files/{slug}/work/brolls/{dest_name}",
-        "media_type": "video" if final_ext in VIDEO_EXTS else "image",
-        "size_bytes": len(raw_bytes),
-        **media_info,
-    }
-
-
-def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]:
-    if kind not in ("cover", "thumb", "post"):
-        raise ValueError("kind must be 'cover'")
-    rdir = _reel_dir(slug)
-    if not os.path.isdir(rdir):
-        raise ValueError(f"Reel not found: {slug}")
-    data, ext = _decode_mcp_image(image_base64)
-    _remove_existing_prefix(rdir, "cover", IMAGE_EXTS)
-    dest = os.path.join(rdir, f"cover{ext}")
-    fd, tmp_path = tempfile.mkstemp(prefix=f".{kind}-", dir=rdir)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp_path, dest)
-    except Exception:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
-    saved = _save_meta(slug, _load_meta(slug))
-    return {
-        "status": "ok",
-        "kind": kind,
-        "asset": os.path.basename(dest),
-        "size_bytes": len(data),
-        "max_bytes": MAX_IMAGE_UPLOAD_BYTES,
-        "reel": saved,
-    }
-
-
-def _mcp_require(args: dict, *keys: str) -> None:
-    missing = [k for k in keys if args.get(k) in (None, "")]
-    if missing:
-        raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
-
-
-async def _dispatch_mcp_tool(name: str, args: dict):
-    if name in ("render_reel", "review_reel", "build_reel_plan"):
-        if not rate_limit.allow("mcp:" + name, "global", 120, 600):
-            return {"error": "Too many requests. Try again later."}
-    if name == "get_flow_json_prompt_guide":
-        import flow_json_prompt as _fj
-        return {"ok": True, **_fj.guide_payload()}
-
-    if name == "build_flow_json_prompt":
-        import flow_json_prompt as _fj
-        plan = _fj.build_flow_json_prompt(
-            str(args.get("schema") or "B"),
-            title=str(args.get("title") or ""),
-            cta=str(args.get("cta") or ""),
-            subject=str(args.get("subject") or ""),
-            ground=str(args.get("ground") or ""),
-            sky=str(args.get("sky") or ""),
-        )
-        return {"ok": True, "prompt": plan, "validation": _fj.validate_flow_json_prompt(plan)}
-
-    if name == "validate_flow_json_prompt":
-        import flow_json_prompt as _fj
-        res = _fj.validate_flow_json_prompt(args.get("prompt"))
-        return {"ok": bool(res.get("valid")), **res}
-
-    if name == "get_capabilities":
-        return await api_server_capabilities()
-    if name == "browse_snippet_catalog":
-        return snippet_catalog.get_categories_summary(library=args.get("library"))
-    if name == "search_snippets":
-        return snippet_catalog.search_snippets(
-            q=str(args.get("query") or ""),
-            category=str(args.get("category") or ""),
-            library=str(args.get("library") or ""),
-            narrative_role=str(args.get("narrative_role") or ""),
-            tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
-            aspect=str(args.get("aspect") or "9:16"),
-            limit=int(args.get("limit") or 20),
-        )
-    if name == "get_snippet_recipe":
-        sids = args.get("snippet_ids")
-        if isinstance(sids, str):
-            sids = [s.strip() for s in sids.split(",") if s.strip()]
-        if not isinstance(sids, list) or not sids:
-            raise ValueError("snippet_ids must be a non-empty list of snippet IDs")
-        return snippet_catalog.get_snippet_recipes(
-            [str(x) for x in sids],
-            brand_theme=str(args.get("theme") or "flow-images"),
-            aspect=str(args.get("aspect") or "9:16"),
-        )
-    if name == "list_custom_snippets":
-        return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
-    if name == "register_custom_snippet":
-        _mcp_require(args, "id", "title", "commands")
-        return await asyncio.to_thread(snippet_catalog.register_custom_snippet, args, True)
-    if name == "delete_custom_snippet":
-        _mcp_require(args, "snippet_id")
-        deleted = await asyncio.to_thread(snippet_catalog.delete_custom_snippet, str(args["snippet_id"]))
-        return {"ok": deleted, "deleted": str(args["snippet_id"]) if deleted else None}
-    if name == "inspect_reel_audio":
-        _mcp_require(args, "reel_id")
-        return await asyncio.to_thread(_inspect_audio_timing_sync, _sanitize_reel_id(args["reel_id"]))
-    if name == "transcribe_reel_audio":
-        _mcp_require(args, "reel_id")
-        return await asyncio.to_thread(
-            _transcribe_reel_audio_sync,
-            _sanitize_reel_id(args["reel_id"]),
-            language=str(args.get("language") or "ar").strip(),
-            force=bool(args.get("force", False)),
-            apply_captions=bool(args.get("apply_captions", False)),
-        )
-    if name == "preprocess_reel_parallax":
-        _mcp_require(args, "reel_id", "scene_id")
-        return await _enqueue_gpu_parallax(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scene_id=str(args["scene_id"]),
-            asset=str(args.get("asset") or ""),
-            depth_model=str(args.get("depth_model") or "small"),
-            use_cutout_lama=bool(args.get("use_cutout_lama", True)),
-            duration_sec=float(args.get("duration_sec") or 4.0),
-            fps=int(args.get("fps") or 30),
-            motion=str(args.get("motion") or "dolly-pan"),
-            strength=float(args.get("strength") or 1.0),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "preprocess_reel_cutout":
-        _mcp_require(args, "reel_id", "scene_id")
-        return await _enqueue_gpu_cutout(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scene_id=str(args["scene_id"]),
-            asset=str(args.get("asset") or ""),
-            inpaint_bg=bool(args.get("inpaint_bg", True)),
-            dilate_px=int(args.get("dilate_px") or 14),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "interpolate_reel_video":
-        _mcp_require(args, "reel_id", "scene_id")
-        return await _enqueue_gpu_interpolate(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scene_id=str(args["scene_id"]),
-            asset=str(args.get("asset") or ""),
-            target_fps=int(args.get("target_fps") or 60),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "render_overlay":
-        _mcp_require(args, "reel_id", "scene_id", "duration_sec")
-        return await _enqueue_overlay_render(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scene_id=str(args["scene_id"]),
-            duration_sec=float(args["duration_sec"]),
-            template=args.get("template"),
-            values=args.get("values") if isinstance(args.get("values"), dict) else None,
-            jsx=args.get("jsx"),
-            commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
-            comp=str(args.get("comp") or "Overlay"),
-            fps=int(args.get("fps") or 30),
-            engine=args.get("engine"),
-            wait=bool(args["wait"]) if "wait" in args and args["wait"] is not None else None,
-        )
-    if name == "generate_reel_cover":
-        _mcp_require(args, "reel_id")
-        return await _enqueue_cover_generation(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            prompt=args.get("prompt"),
-            wait=bool(args.get("wait", False)),
-            prompt_version=args.get("prompt_version"),
-        )
-    if name == "generate_reel_post":
-        _mcp_require(args, "reel_id")
-        return await _enqueue_post_generation(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            prompt=args.get("prompt"),
-            wait=bool(args.get("wait", False)),
-            prompt_version=args.get("prompt_version"),
-        )
-    if name == "generate_reel_scenes":
-        _mcp_require(args, "reel_id", "scenes")
-        raw_mt = args.get("media_type")
-        return await _enqueue_scenes_generation(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            scenes=list(args.get("scenes") or []),
-            media_type=str(raw_mt).strip().lower() if raw_mt else None,
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "regenerate_reel_scene":
-        _mcp_require(args, "reel_id", "scene_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        scene_id = str(args["scene_id"]).strip()
-        meta = _load_meta(slug)
-        stored_scenes = meta.get("scenes") if isinstance(meta.get("scenes"), list) else []
-        target = next((s for s in stored_scenes if isinstance(s, dict) and str(s.get("scene_id") or "") == scene_id), None)
-        if not target:
-            raise FileNotFoundError(f"Scene '{scene_id}' not found on reel '{slug}'.")
-        return await _enqueue_scenes_generation(
-            slug=slug,
-            scenes=[dict(target)],
-            media_type=target.get("media_type"),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "generate_reel_bg":
-        _mcp_require(args, "reel_id")
-        return await _enqueue_bg_generation(
-            slug=_sanitize_reel_id(args["reel_id"]),
-            prompt=args.get("prompt"),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "list_templates":
-        return await api_list_templates()
-    if name == "list_fonts":
-        return await api_list_fonts()
-    if name == "list_bgm":
-        return await api_list_bgm()
-    if name == "list_reels":
-        fmt = args.get("format")
-        if fmt == "all":
-            fmt = None
-        return await api_list_reels(format=fmt, status=args.get("status"))
-    if name == "create_reel":
-        return _mcp_create_reel(args)
-    if name == "get_reel":
-        _mcp_require(args, "reel_id")
-        return await api_get_reel(args["reel_id"])
-    if name == "get_reel_brief":
-        _mcp_require(args, "reel_id")
-        return _brief_payload(_sanitize_reel_id(args["reel_id"]))
-    if name == "preview_reel_plan":
-        _mcp_require(args, "reel_id")
-        plan_obj = args.get("plan")
-        return await _preview_payload(
-            _sanitize_reel_id(args["reel_id"]),
-            plan_obj if isinstance(plan_obj, dict) else None,
-            args.get("at") if isinstance(args.get("at"), list) else None,
-            args.get("frames") if isinstance(args.get("frames"), list) else None,
-            float(args.get("scale") or 0.5),
-        )
-    if name == "validate_reel_plan":
-        _mcp_require(args, "reel_id")
-        plan = args.get("plan")
-        if not isinstance(plan, dict):
-            raise ValueError("plan must be a JSON object")
-        return _validate_plan_payload(_sanitize_reel_id(args["reel_id"]), plan)
-    if name == "get_edit_plan":
-        _mcp_require(args, "reel_id")
-        return await api_get_edit_plan(args["reel_id"])
-    if name == "upload_edit_plan":
-        _mcp_require(args, "reel_id")
-        plan = args.get("plan")
-        if not isinstance(plan, dict):
-            raise ValueError("plan must be a JSON object")
-        slug = _sanitize_reel_id(args["reel_id"])
-        try:
-            fmt = _load_meta(slug).get("format") or "reel"
-        except Exception:
-            fmt = "reel"
-        aspect_error = _plan_aspect_error(plan, fmt)
-        if aspect_error:
-            return aspect_error
-        card_error = _plan_card_over_asset_error(plan)
-        if card_error:
-            return card_error
-        overlay_error = _plan_scene_overlay_error(plan)
-        if overlay_error:
-            return overlay_error
-        return _save_edit_plan_obj(slug, plan)
-    if name in ("upload_reel_cover", "upload_reel_thumb", "upload_reel_post"):
-        _mcp_require(args, "reel_id", "image_base64")
-        return await asyncio.to_thread(
-            _mcp_upload_image,
-            _sanitize_reel_id(args["reel_id"]),
-            "cover",
-            str(args["image_base64"]),
-        )
-    if name == "upload_reel_broll":
-        _mcp_require(args, "reel_id")
-        return await asyncio.to_thread(
-            _mcp_upload_broll,
-            _sanitize_reel_id(args["reel_id"]),
-            args.get("name"),
-            args.get("ext"),
-            args.get("data_base64"),
-            args.get("file_path"),
-            args.get("url"),
-            args.get("api_key"),
-        )
-    if name == "list_reel_brolls":
-        _mcp_require(args, "reel_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        items = await asyncio.to_thread(_list_reel_brolls, slug)
-        return {"status": "ok", "reel_id": slug, "count": len(items), "brolls": items}
-    if name == "delete_reel_broll":
-        _mcp_require(args, "reel_id", "filename")
-        slug = _sanitize_reel_id(args["reel_id"])
-        return await asyncio.to_thread(_delete_reel_broll, slug, str(args["filename"]))
-    if name in ("build_reel_plan", "build_reel_scaffold"):
-        _mcp_require(args, "reel_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        raw_count = args.get("scene_count")
-        try:
-            scene_count = int(raw_count) if raw_count not in (None, "") else None
-        except Exception:
-            scene_count = None
-        return await _enqueue_auto_plan(
-            slug,
-            scene_count=scene_count,
-            force=bool(args.get("force", False)),
-            bg_src=args.get("background_source"),
-            bg_prompt=args.get("bg_prompt"),
-            wait=bool(args.get("wait", False)),
-        )
-    if name == "render_reel":
-        _mcp_require(args, "reel_id")
-        review_mode = str(args.get("review") or "require").strip().lower()
-        if review_mode not in ("require", "skip"):
-            raise ValueError("review must be 'require' or 'skip'")
-        return await _render_reel_impl(
-            args["reel_id"], review_mode, bool(args.get("force", False)),
-            auto_plan=bool(args.get("auto_plan", True)),
-        )
-    if name == "publish_reel":
-        _mcp_require(args, "reel_id")
-        raw_p = args.get("platforms")
-        plist = None
-        if isinstance(raw_p, list) and raw_p:
-            plist = [str(x).strip().lower() for x in raw_p if str(x).strip()]
-        elif isinstance(raw_p, str) and raw_p.strip() and raw_p.strip().lower() != "all":
-            plist = [x.strip().lower() for x in raw_p.split(",") if x.strip()]
-        return await _publish_reel_impl(
-            args["reel_id"],
-            plist,
-            force=bool(args.get("force", False)),
-            async_mode=bool(args.get("async", True)),
-        )
-    if name == "reset_reel":
-        _mcp_require(args, "reel_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        keep_list = _normalize_reset_keep(args.get("keep"))
-        archive = bool(args.get("archive", True))
-        confirm = args.get("confirm") is True
-        if not confirm:
-            manifest = await asyncio.to_thread(_collect_reset_plan, slug, keep_list)
-            return {
-                "dry_run": True,
-                "confirm_required": True,
-                "archive": archive,
-                "error": "Confirmation required: resend with confirm=true to execute reset.",
-                "manifest": manifest,
-            }
-        return await asyncio.to_thread(_execute_reel_reset_sync, slug, keep_list, archive)
-    if name == "restore_reel":
-        _mcp_require(args, "reel_id", "reset_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        files = args.get("files") if isinstance(args.get("files"), list) else None
-        return await asyncio.to_thread(_restore_reel_sync, slug, str(args["reset_id"]), files)
-    if name == "list_reset_files":
-        _mcp_require(args, "reel_id", "reset_id")
-        slug = _sanitize_reel_id(args["reel_id"])
-        return await asyncio.to_thread(_list_reset_files_sync, slug, str(args["reset_id"]))
-    if name == "read_reset_file":
-        _mcp_require(args, "reel_id", "reset_id", "path")
-        slug = _sanitize_reel_id(args["reel_id"])
-        return await asyncio.to_thread(_read_reset_file_sync, slug, str(args["reset_id"]), str(args["path"]))
-    if name == "review_reel":
-        _mcp_require(args, "reel_id")
-        return await asyncio.to_thread(
-            reel_review.run_review,
-            _sanitize_reel_id(args["reel_id"]),
-            bool(args.get("strict", False)),
-        )
-    if name == "get_queue":
-        return await api_get_queue()
-    if name == "cancel_job":
-        _mcp_require(args, "job_id")
-        return await api_cancel_queue_job(str(args["job_id"]))
-    raise KeyError(f"Unknown tool: {name}")
-
-
-MCP_PROTOCOL_VERSION = "2025-03-26"
-MCP_SUPPORTED_PROTOCOL_VERSIONS = (
-    "2025-03-26",
-    "2025-06-18",
-    "2025-11-25",
-    "2026-07-28",
+from reels_mcp import (
+    MCP_TOOLS_SPEC, _mcp_require, _dispatch_mcp_tool, mcp_jsonrpc_endpoint,
+    router as _mcp_router,
 )
 
-
-def _mcp_origin_forbidden(request: Request) -> Optional[Response]:
-    """Reject cross-origin browser requests (MCP DNS-rebinding protection)."""
-    origin = (request.headers.get("origin") or "").strip()
-    if not origin:
-        return None
-    allowed = {
-        value.strip().rstrip("/")
-        for value in (os.environ.get("REELS_ALLOWED_ORIGINS") or "").split(",")
-        if value.strip()
-    }
-    try:
-        origin_host = (urlparse(origin).hostname or "").lower()
-    except Exception:
-        origin_host = ""
-    host_header = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
-    request_host = host_header.split(",")[0].split(":")[0].strip().lower()
-    if origin.rstrip("/") in allowed or (origin_host and origin_host == request_host):
-        return None
-    return Response(
-        content=json.dumps({
-            "jsonrpc": "2.0",
-            "id": None,
-            "error": {"code": -32600, "message": "Forbidden origin"},
-        }),
-        status_code=403,
-        media_type="application/json",
-    )
-
-
-def _mcp_version_error(request: Request) -> Optional[Response]:
-    """Reject unsupported MCP-Protocol-Version values (Streamable HTTP spec)."""
-    version = (request.headers.get("mcp-protocol-version") or "").strip()
-    if version and version not in MCP_SUPPORTED_PROTOCOL_VERSIONS:
-        return Response(
-            content=json.dumps({
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32600, "message": f"Unsupported MCP-Protocol-Version: {version}"},
-            }),
-            status_code=400,
-            media_type="application/json",
-        )
-    return None
-
-
-def _mcp_rpc_error(req_id: Any, code: int, message: str) -> dict:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
-
-
-async def _mcp_handle_message(message: Any) -> Optional[dict]:
-    """Handle one JSON-RPC message. Returns None for notifications/client responses."""
-    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
-        return _mcp_rpc_error(None, -32600, "Invalid Request")
-
-    method = message.get("method")
-    req_id = message.get("id")
-
-    # Client responses (e.g. sampling/elicitation results) need no reply.
-    if method is None:
-        return None
-    # Notifications (notifications/initialized, notifications/cancelled, ...) get 202.
-    # Tolerate a stray id from non-compliant clients.
-    if isinstance(method, str) and method.startswith("notifications/"):
-        return None
-    if "id" not in message:
-        return None
-    if not isinstance(method, str):
-        return _mcp_rpc_error(req_id, -32600, "Invalid Request")
-
-    params = message.get("params") or {}
-    if not isinstance(params, dict):
-        return _mcp_rpc_error(req_id, -32602, "Invalid params")
-
-    if method == "initialize":
-        requested = str(params.get("protocolVersion") or "").strip()
-        version = requested if requested in MCP_SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
-            },
-        }
-
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
-
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS_SPEC}}
-
-    if method == "tools/call":
-        tool_name = params.get("name", "")
-        tool_args = params.get("arguments") or {}
-        if not isinstance(tool_name, str) or not tool_name:
-            return _mcp_rpc_error(req_id, -32602, "Missing tool name")
-        if not isinstance(tool_args, dict):
-            return _mcp_rpc_error(req_id, -32602, "Tool arguments must be an object")
-
-        try:
-            out = await _dispatch_mcp_tool(tool_name, tool_args)
-        except KeyError as exc:
-            return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
-        except ValueError as exc:
-            return _mcp_rpc_error(req_id, -32602, str(exc))
-        except Exception as exc:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
-            }
-
-        if isinstance(out, Response):
-            text = out.body.decode("utf-8", errors="replace")
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"content": [{"type": "text", "text": text}], "isError": out.status_code >= 400},
-            }
-        is_error = isinstance(out, dict) and set(out.keys()) == {"error"}
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}],
-                "isError": is_error,
-            },
-        }
-
-    return _mcp_rpc_error(req_id, -32601, f"Method not found: {method}")
-
-
-def _mcp_server_info_payload(request: Request):
-    for guard in (_mcp_origin_forbidden(request), _mcp_version_error(request)):
-        if guard is not None:
-            return guard
-    # MCP clients open the optional server->client SSE stream with this GET.
-    # This server is POST-only, so the spec requires 405 (not a JSON body).
-    # Also return 405 to JSON-accepting clients so they never try to parse the
-    # human-readable info document as a JSON-RPC message.
-    accept = (request.headers.get("accept") or "").lower()
-    if "text/event-stream" in accept or "application/json" in accept:
-        return Response(status_code=405, headers={"Allow": "POST"})
-    return {
-        "name": "reels-studio-mcp",
-        "version": "2.2.0",
-        "transport": "streamable-http (POST-only)",
-        "protocol_versions": list(MCP_SUPPORTED_PROTOCOL_VERSIONS),
-        "endpoint": "/reels/mcp",
-        "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
-        "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
-        "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
-        "tools": [t["name"] for t in MCP_TOOLS_SPEC],
-    }
-
-
-@router.post("/reels/mcp")
-async def mcp_jsonrpc_endpoint(request: Request):
-    for guard in (_mcp_origin_forbidden(request), _mcp_version_error(request)):
-        if guard is not None:
-            return guard
-
-    try:
-        payload = await request.json()
-    except Exception:
-        return Response(
-            content=json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}),
-            status_code=400,
-            media_type="application/json",
-        )
-
-    if isinstance(payload, list):
-        if not payload:
-            return Response(
-                content=json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}),
-                status_code=400,
-                media_type="application/json",
-            )
-        responses = [out for out in [await _mcp_handle_message(m) for m in payload] if out is not None]
-        if not responses:
-            return Response(status_code=202)
-        return Response(content=json.dumps(responses, ensure_ascii=False), media_type="application/json")
-
-    out = await _mcp_handle_message(payload)
-    if out is None:
-        return Response(status_code=202)
-    return Response(content=json.dumps(out, ensure_ascii=False), media_type="application/json")
-
-
-# ---------------------------------------------------------------- Flow JSON
-@router.get("/reels/api/flow-json/guide")
-async def flow_json_guide():
-    """Canonical Flow JSON prompt guide (same payload as the MCP tool)."""
-    import flow_json_prompt as _fj
-    return JSONResponse(_fj.guide_payload())
-
-
-@router.post("/reels/api/flow-json/validate")
-async def flow_json_validate(request: Request):
-    """Validate a Flow JSON prompt before spending a generation."""
-    import flow_json_prompt as _fj
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    prompt = body.get("prompt") if isinstance(body, dict) else None
-    res = _fj.validate_flow_json_prompt(prompt)
-    return JSONResponse({"ok": bool(res.get("valid")), **res})
-
-
-@router.post("/reels/api/flow-json/build")
-async def flow_json_build(request: Request):
-    """Build a band-compliant Flow JSON plate prompt."""
-    import flow_json_prompt as _fj
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    body = body if isinstance(body, dict) else {}
-    prompt = _fj.build_flow_json_prompt(
-        str(body.get("schema") or "B"),
-        title=str(body.get("title") or ""),
-        cta=str(body.get("cta") or ""),
-        subject=str(body.get("subject") or ""),
-        ground=str(body.get("ground") or ""),
-        sky=str(body.get("sky") or ""),
-    )
-    return JSONResponse({"ok": True, "prompt": prompt,
-                         "validation": _fj.validate_flow_json_prompt(prompt)})
+router.include_router(_capabilities_router)
+router.include_router(_media_router)
+router.include_router(_mcp_router)

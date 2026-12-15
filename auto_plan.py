@@ -494,8 +494,58 @@ _TEMPLATE_RULES: List[Tuple[str, re.Pattern[str]]] = [
         r"مليون|سنة|سنين|عام|عصر|تاريخ|قرن|قديم|طباشيري|متأخر|٢٠٠٢",
         re.IGNORECASE,
     )),
+    ("radar", re.compile(
+        r"radar|sonar|signal|detect|scan|pulse|seismic|quake|frequency|satellite|"
+        r"رادار|سونار|إشارة|كشف|مسح|نبض|زلزال|تردد|قمر صناعي",
+        re.IGNORECASE,
+    )),
+    ("lightning", re.compile(
+        r"lightning|thunder|electric|volt|energy|bolt|shock|power|surge|spark|"
+        r"برق|رعد|كهرباء|طاقة|صاعقة|شرارة|انفجار",
+        re.IGNORECASE,
+    )),
+    ("rain", re.compile(
+        r"rain|storm|downpour|monsoon|drizzle|flood|"
+        r"مطر|أمطار|عاصفة|فيضان|سيول",
+        re.IGNORECASE,
+    )),
+    ("snow", re.compile(
+        r"snow|blizzard|ice|frost|ash|volcan|winter|freeze|"
+        r"ثلج|ثلوج|جليد|رماد|بركان|شتاء|تجمد",
+        re.IGNORECASE,
+    )),
+    ("sparks", re.compile(
+        r"fire|flame|ember|burn|lava|magma|torch|heat|inferno|"
+        r"نار|لهب|جمر|حريق|حمم|بركان|شعلة|حرارة",
+        re.IGNORECASE,
+    )),
+    ("blueprint", re.compile(
+        r"blueprint|architect|engineer|structure|design|plan|diagram|temple|pyramid|chamber|"
+        r"مخطط|هندسة|بناء|تصميم|هيكل|معبد|هرم|غرفة|معماري",
+        re.IGNORECASE,
+    )),
+    ("gauge", re.compile(
+        r"percent|%|ratio|rate|probability|chance|temperature|pressure|degree|"
+        r"نسبة|معدل|احتمال|درجة|ضغط|بالمئة",
+        re.IGNORECASE,
+    )),
+    ("progress", re.compile(
+        r"progress|stage|step|level|growth|increase|capacity|limit|"
+        r"تقدم|مرحلة|خطوة|مستوى|نمو|زيادة|قدرة",
+        re.IGNORECASE,
+    )),
+    ("spotlight", re.compile(
+        r"discover|reveal|secret|hidden|mystery|clue|focus|highlight|artifact|"
+        r"اكتشاف|سر|مخفي|غموض|لغز|دليل|أثر|كنز",
+        re.IGNORECASE,
+    )),
+    ("quote", re.compile(
+        r"said|quote|wrote|inscription|text|book|manuscript|papyrus|legend|"
+        r"قال|مقولة|كتب|نقش|بردية|مخطوطة|أسطورة|كتاب",
+        re.IGNORECASE,
+    )),
     ("number", re.compile(
-        r"\d+|[٠-٩]+|percent|%|stat|count|figure|نسبة|عدد|كم|متر|مليار|ألف",
+        r"\d+|[٠-٩]+|stat|count|figure|عدد|كم|متر|مليار|ألف",
         re.IGNORECASE,
     )),
 ]
@@ -541,6 +591,28 @@ def select_overlay_template(text: str) -> Tuple[str, Dict[str, Any]]:
         if "million" in clean.lower() or "مليون" in clean:
             date_str = f"{date_str}M"
         return "timeline", {"date": date_str, "label": short_label, "accent": "#F2C759"}
+    if matched_tpl == "radar":
+        return "radar", {"label": short_label, "accent": "#38BDF8"}
+    if matched_tpl == "lightning":
+        return "lightning", {"accent": "#60A5FA"}
+    if matched_tpl == "rain":
+        return "rain", {"accent": "#CBD5E1"}
+    if matched_tpl == "snow":
+        return "snow", {"accent": "#F8FAFC"}
+    if matched_tpl == "sparks":
+        return "sparks", {"style": "fire", "accent": "#FBBF24", "accent2": "#EA580C"}
+    if matched_tpl == "blueprint":
+        return "blueprint", {"label": short_label, "accent": "#38BDF8"}
+    if matched_tpl == "gauge":
+        val = float(num_match.group(1)) if num_match else 78.0
+        return "gauge", {"value": min(100.0, val), "label": short_label, "accent": "#F2C759"}
+    if matched_tpl == "progress":
+        val = float(num_match.group(1)) if num_match else 75.0
+        return "progress", {"value": min(100.0, val), "label": short_label, "accent": "#F2C759"}
+    if matched_tpl == "spotlight":
+        return "spotlight", {"label": short_label, "accent": "#F2C759"}
+    if matched_tpl == "quote":
+        return "quote", {"label": short_label, "accent": "#F2C759"}
     # number
     val = float(num_match.group(1)) if num_match else 100.0
     return "number", {"value": val, "label": short_label, "accent": "#F2C759"}

@@ -1,0 +1,243 @@
+"""BGM, Fonts, and Snippet Catalog routes for Reels Studio."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import os
+import re
+import shutil
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, File, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+
+import bgm_catalog
+import snippet_catalog
+
+router = APIRouter()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BGM_DIR = os.path.join(BASE_DIR, "static", "bgm")
+FONTS_DIR = os.path.join(BASE_DIR, "viedit", "assets", "fonts")
+CUSTOM_FONTS_DIR = os.path.join(BASE_DIR, "data", "fonts")
+BUILTIN_FONT_MAP = {
+    "lalezar": "Lalezar-Regular.ttf",
+}
+
+
+@router.get("/reels/api/bgm")
+async def api_list_bgm():
+    return await asyncio.to_thread(bgm_catalog.public_catalog)
+
+
+@router.post("/reels/api/bgm/upload")
+async def api_upload_bgm(file: UploadFile = File(...)):
+    os.makedirs(BGM_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "track.mp3")).strip("-")
+    stem, ext = os.path.splitext(safe_name)
+    if not stem or stem == ".":
+        safe_name = f"track-{int(datetime.now().timestamp())}{ext or '.mp3'}"
+    if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
+        return Response(content='{"error":"Only mp3/wav/m4a/ogg allowed"}', status_code=400, media_type="application/json")
+    dest = os.path.join(BGM_DIR, safe_name)
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    await asyncio.to_thread(bgm_catalog.sync_catalog, True)
+    track = await asyncio.to_thread(bgm_catalog.get_track, safe_name)
+    return {"uploaded": safe_name, "url": f"/reels/bgm/{safe_name}", "track": track}
+
+
+@router.patch("/reels/api/bgm/{file_name}")
+async def api_patch_bgm(file_name: str, request: Request):
+    safe_name = os.path.basename(file_name)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        updated = await asyncio.to_thread(bgm_catalog.update_track_metadata, safe_name, body)
+        return {"status": "ok", "track": updated}
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+@router.get("/reels/bgm/{file_name}")
+async def api_serve_bgm(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(BGM_DIR, safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "audio/mpeg")
+    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
+
+
+@router.delete("/reels/api/bgm/{file_name}")
+async def api_delete_bgm(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(BGM_DIR, safe_name)
+    if os.path.isfile(target):
+        os.remove(target)
+        await asyncio.to_thread(bgm_catalog.sync_catalog, True)
+        return {"deleted": safe_name}
+    return Response(content='{"error":"BGM not found"}', status_code=404, media_type="application/json")
+
+
+def _list_fonts_catalog():
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    items = []
+    for fname in sorted(os.listdir(FONTS_DIR)):
+        if not fname.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
+            continue
+        fpath = os.path.join(FONTS_DIR, fname)
+        stem = os.path.splitext(fname)[0]
+        font_id = BUILTIN_FONT_MAP.get(fname, stem)
+        items.append({
+            "id": font_id,
+            "filename": fname,
+            "builtin": fname in BUILTIN_FONT_MAP,
+            "size_kb": round(os.path.getsize(fpath) / 1024, 1),
+            "url": f"/reels/fonts/{fname}",
+        })
+    return items
+
+
+@router.get("/reels/api/fonts")
+async def api_list_fonts():
+    return {"fonts": _list_fonts_catalog()}
+
+
+@router.post("/reels/api/fonts/upload")
+async def api_upload_font(file: UploadFile = File(...)):
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "CustomFont.ttf")).strip("-")
+    stem, ext = os.path.splitext(safe_name)
+    if not stem or stem == ".":
+        safe_name = f"CustomFont-{int(datetime.now().timestamp())}{ext or '.ttf'}"
+        stem = os.path.splitext(safe_name)[0]
+    if not safe_name.lower().endswith((".ttf", ".otf", ".woff2", ".woff")):
+        return Response(content='{"error":"Only .ttf/.otf/.woff2/.woff font files allowed"}', status_code=400, media_type="application/json")
+    dest = os.path.join(FONTS_DIR, safe_name)
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"uploaded": safe_name, "id": stem, "url": f"/reels/fonts/{safe_name}"}
+
+
+@router.get("/reels/fonts/{file_name}")
+async def api_serve_font(file_name: str):
+    safe_name = os.path.basename(file_name)
+    target = os.path.join(FONTS_DIR, safe_name)
+    if os.path.isfile(target):
+        mime_type, _ = mimetypes.guess_type(target)
+        return FileResponse(target, media_type=mime_type or "font/ttf")
+    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
+
+
+@router.delete("/reels/api/fonts/{file_name}")
+async def api_delete_font(file_name: str):
+    safe_name = os.path.basename(file_name)
+    if safe_name in BUILTIN_FONT_MAP:
+        return Response(content='{"error":"Cannot delete built-in font"}', status_code=400, media_type="application/json")
+    target = os.path.join(FONTS_DIR, safe_name)
+    if os.path.isfile(target):
+        os.remove(target)
+        return {"deleted": safe_name}
+    return Response(content='{"error":"Font not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/api/catalog/categories")
+async def api_catalog_categories(library: Optional[str] = None):
+    return snippet_catalog.get_categories_summary(library=library)
+
+
+@router.get("/reels/api/catalog/search")
+async def api_catalog_search(
+    q: str = "",
+    category: str = "",
+    library: str = "",
+    tags: str = "",
+    limit: int = 24,
+    aspect: str = "9:16",
+    include_incompatible: bool = False,
+    narrative_role: str = "",
+):
+    """Search snippets. Defaults to aspect=9:16 (reels); pass 16:9 only for long videos."""
+    tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
+    return snippet_catalog.search_snippets(
+        q=q, category=category, library=library, tags=tag_list, limit=limit,
+        aspect=aspect, include_incompatible=include_incompatible,
+        narrative_role=narrative_role,
+    )
+
+
+@router.get("/reels/api/catalog/snippets/{snippet_ids}")
+async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "flow-images", aspect: str = "9:16"):
+    """Fetch theme-ready recipes. Aspect defaults to 9:16; mismatches are flagged and staged explicitly."""
+    ids = [s.strip() for s in snippet_ids.split(",") if s.strip()]
+    res = snippet_catalog.get_snippet_recipes(ids, brand_theme=theme, aspect=aspect)
+    if res["count"] == 0 and res["not_found"]:
+        return Response(
+            content=json.dumps({"error": "Snippet(s) not found", "not_found": res["not_found"]}),
+            status_code=404,
+            media_type="application/json",
+        )
+    return res
+
+
+@router.get("/reels/api/catalog/custom")
+async def api_list_custom_snippets():
+    """List all custom agent-registered snippets from data/custom_snippets.json."""
+    return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
+
+
+@router.post("/reels/api/catalog/custom")
+async def api_register_custom_snippet(request: Request):
+    """Register or update a custom reusable skia-canvas-draw preset in the catalog and render its PNG preview."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(
+            content=json.dumps({"error": "Invalid JSON body"}),
+            status_code=400,
+            media_type="application/json",
+        )
+    if not isinstance(payload, dict):
+        return Response(
+            content=json.dumps({"error": "Request body must be a JSON object"}),
+            status_code=400,
+            media_type="application/json",
+        )
+    try:
+        res = await asyncio.to_thread(snippet_catalog.register_custom_snippet, payload, True)
+        return {"ok": True, **res}
+    except ValueError as exc:
+        return Response(
+            content=json.dumps({"error": str(exc)}),
+            status_code=400,
+            media_type="application/json",
+        )
+
+
+@router.delete("/reels/api/catalog/custom/{snippet_id}")
+async def api_delete_custom_snippet(snippet_id: str):
+    """Delete a custom agent-registered snippet from the catalog."""
+    try:
+        deleted = await asyncio.to_thread(snippet_catalog.delete_custom_snippet, snippet_id)
+    except ValueError as exc:
+        return Response(
+            content=json.dumps({"error": str(exc)}),
+            status_code=400,
+            media_type="application/json",
+        )
+    if not deleted:
+        return Response(
+            content=json.dumps({"error": f"Custom snippet '{snippet_id}' not found"}),
+            status_code=404,
+            media_type="application/json",
+        )
+    return {"ok": True, "deleted": snippet_id}
+
+

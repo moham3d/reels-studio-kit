@@ -188,6 +188,23 @@ async def root():
 app.include_router(oauth_router)
 app.include_router(reels_router)
 
+
+@app.on_event("startup")
+async def _start_bgm_autoscan():
+    import asyncio
+    import bgm_catalog
+
+    async def _bgm_rescan_loop():
+        while True:
+            try:
+                await asyncio.to_thread(bgm_catalog.sync_catalog)
+            except Exception as exc:
+                logging.getLogger("uvicorn.error").warning("BGM autoscan error: %s", exc)
+            await asyncio.sleep(3600)
+
+    asyncio.create_task(_bgm_rescan_loop())
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=HOST, port=PORT)

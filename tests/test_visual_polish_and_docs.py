@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import chrome_overlay_renderer
+import overlay_templates
 import reel_review
 import reels_routes
 import snippet_catalog
@@ -37,6 +38,41 @@ class VisualPolishAndDocsParityTests(unittest.TestCase):
         tpl_desc = render_tool["inputSchema"]["properties"]["template"]["description"]
         for name in expected:
             self.assertIn(name, tpl_desc)
+
+    def test_effectcraft_templates_parity_and_jsx_build(self):
+        expected = {
+            "lens",
+            "water",
+            "strata",
+            "map",
+            "timeline",
+            "number",
+            "radar",
+            "lightning",
+            "rain",
+            "snow",
+            "sparks",
+            "spotlight",
+            "blueprint",
+            "callout",
+            "gauge",
+            "progress",
+            "frame",
+            "quote",
+        }
+        self.assertEqual(set(overlay_templates.OVERLAY_TEMPLATES), expected)
+        self.assertEqual(set(overlay_templates.OVERLAY_TEMPLATE_PROPS.keys()), expected)
+        caps = reels_routes.SERVER_CAPABILITIES["effectcraft_overlay"]
+        self.assertEqual(set(caps["reusable_templates"]), expected)
+        self.assertEqual(set(caps["effectcraft_template_props"].keys()), expected)
+
+        render_tool = next(t for t in reels_routes.MCP_TOOLS_SPEC if t["name"] == "render_overlay")
+        tpl_desc = render_tool["inputSchema"]["properties"]["template"]["description"]
+        for name in expected:
+            self.assertIn(name, tpl_desc)
+            jsx = overlay_templates.build_overlay_jsx(name, {"label": "Test"}, duration_sec=2.0)
+            self.assertIn('app.project.items.addComp("Overlay"', jsx)
+            self.assertIn('"ok";', jsx)
 
     def test_new_skia_snippets_registered_in_catalog_and_json(self):
         new_ids = {
