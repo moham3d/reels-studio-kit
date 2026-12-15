@@ -127,7 +127,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.1"
+STUDIO_VERSION = "4.2"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -140,6 +140,7 @@ SERVER_CAPABILITIES = {
                 "Added full ArtCraft pipeline (VectorCraft -> AniCraft -> EffectCraft) via POST /reels/api/artcraft/render and MCP craft_animated_element (supports 1/2/3-stage jobs, standalone Lottie/SVG/WebP/APNG/PNG/sprite-sheet exports, and reel-scoped RGBA ProRes 4444 / VP9 WebM overlays with optional qa_sheet.png).",
                 "Added GET /reels/api/artcraft/guide and MCP get_artcraft_guide for compact syntax rules + live CLI command schema discovery (?tool=vectorcraft|anicraft|effectcraft).",
                 "Added engine='artcraft' support to render_overlay / POST /reels/api/{reel_id}/overlays/render.",
+                "Upgraded BGM library to v2 (catalog/bgm-catalog.json) with ffmpeg PCM acoustic measurements (kind: bed|sting, duration_s, onsets_per_sec, brightness, level_dbfs), autoscan, PATCH /reels/api/bgm/{file_name}, strict kind='bed' bgm_track validation, and multi-track bgm_segments[] timeline mixing.",
             ],
         },
         {
@@ -237,6 +238,19 @@ SERVER_CAPABILITIES = {
             "procedural_effectcraft": "effectcraft_steps/jsx -> prores/webm (also available via render_overlay)",
         },
         "note": "Use craft_animated_element for custom 2D vector art, Lottie/WebP stickers, or full Vector->AniCraft->EffectCraft RGBA overlays. Also supported via render_overlay with engine='artcraft'.",
+    },
+    "bgm_library": {
+        "endpoints": {
+            "list": "GET /reels/api/bgm (MCP: list_bgm) — returns version, how_measured, rules, and tracks[] with kind (bed|sting), duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution",
+            "patch_metadata": "PATCH /reels/api/bgm/{file_name} — update human-authored mood, notes, tags, licence, attribution",
+            "upload": "POST /reels/api/bgm/upload — uploads and auto-measures track into catalog/bgm-catalog.json",
+        },
+        "bgm_track": "Single full-reel bed filename on create_reel / update_reel / PUT /reels/api/{reel_id}. Strictly validated: only kind='bed' tracks are accepted (400 on sting, list, or unknown filename); empty string '' clears BGM.",
+        "bgm_segments": {
+            "field": "bgm_segments[] on update_reel / PUT /reels/api/{reel_id}",
+            "schema": "{track, start_sec, end_sec, offset_sec?, fade_in_sec?, fade_out_sec?, volume? | volume_db?}",
+            "behavior": "Mixes multiple beds and timed kind='sting' tracks into work/brolls/vo_bgm.wav via FFmpeg (atrim, afade, volume, adelay, amix), overriding single bgm_track when non-empty.",
+        },
     },
     "gpu_preprocessing": {
         "lane": "gpu (serialized VRAM lock coordinated with CUDA Whisper)",

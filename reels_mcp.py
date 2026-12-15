@@ -8,6 +8,7 @@ import binascii
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import time
@@ -28,6 +29,7 @@ import snippet_catalog
 
 from reels_capabilities import MAX_IMAGE_UPLOAD_MB, SERVER_CAPABILITIES
 
+MAX_IMAGE_UPLOAD_BYTES = MAX_IMAGE_UPLOAD_MB * 1024 * 1024
 router = APIRouter()
 
 MCP_TOOLS_SPEC = [
@@ -738,6 +740,9 @@ MCP_TOOLS_SPEC = [
 
 
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
+    import reels_routes as _rr
+    VIEDIT_PROJECTS_DIR = _rr.VIEDIT_PROJECTS_DIR
+    _ensure_brolls_symlink = _rr._ensure_brolls_symlink
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
     _ensure_brolls_symlink(proj_dir)
@@ -761,6 +766,16 @@ def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
 
 
 def _mcp_create_reel(args: dict) -> dict:
+    import reels_routes as _rr
+    VOICE_EXTS = _rr.VOICE_EXTS
+    _find_asset = _rr._find_asset
+    _load_meta = _rr._load_meta
+    _normalize_background_source = _rr._normalize_background_source
+    _normalize_format = _rr._normalize_format
+    _reel_dir = _rr._reel_dir
+    _sanitize_reel_id = _rr._sanitize_reel_id
+    _save_meta = _rr._save_meta
+    _sync_vo_to_viedit = _rr._sync_vo_to_viedit
     """MCP counterpart of POST /reels/api/create (text/metadata only, no binary uploads)."""
     reel_id = str(args.get("reel_id") or "").strip()
     if not reel_id:
@@ -866,6 +881,9 @@ def _verify_mcp_api_key(provided_key: Optional[str]) -> None:
 
 
 def _detect_media_ext(data: bytes, hint_ext: str = "") -> str:
+    import reels_routes as _rr
+    IMAGE_EXTS = _rr.IMAGE_EXTS
+    VIDEO_EXTS = _rr.VIDEO_EXTS
     h = hint_ext.lower().strip()
     if h and not h.startswith("."):
         h = "." + h
@@ -896,6 +914,12 @@ def _mcp_upload_broll(
     url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
+    import reels_routes as _rr
+    VIDEO_EXTS = _rr.VIDEO_EXTS
+    VIEDIT_PROJECTS_DIR = _rr.VIEDIT_PROJECTS_DIR
+    _ensure_brolls_symlink = _rr._ensure_brolls_symlink
+    _probe_broll_meta = _rr._probe_broll_meta
+    _reel_dir = _rr._reel_dir
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise ValueError(f"Reel not found: {slug}")
@@ -1012,6 +1036,12 @@ def _mcp_upload_broll(
 
 
 def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]:
+    import reels_routes as _rr
+    IMAGE_EXTS = _rr.IMAGE_EXTS
+    _load_meta = _rr._load_meta
+    _reel_dir = _rr._reel_dir
+    _remove_existing_prefix = _rr._remove_existing_prefix
+    _save_meta = _rr._save_meta
     if kind not in ("cover", "thumb", "post"):
         raise ValueError("kind must be 'cover'")
     rdir = _reel_dir(slug)
