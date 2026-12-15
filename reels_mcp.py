@@ -401,6 +401,20 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "preview_bgm_audio",
+        "description": "Return a compact base64 MP3 audio sample (default first 12s at 64kbps) for a BGM track so MCP clients can listen to or analyze it without HTTP file access.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Exact BGM filename from list_bgm."},
+                "start_sec": {"type": "number", "default": 0, "description": "Start offset in seconds."},
+                "duration_sec": {"type": "number", "default": 12, "description": "Sample duration in seconds (1..30)."},
+            },
+            "required": ["filename"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_reels",
         "description": "List reels or 16:9 videos on the server.",
         "inputSchema": {
@@ -1357,6 +1371,35 @@ async def _dispatch_mcp_tool(name: str, args: dict):
             return {"status": "ok", "track": updated}
         except FileNotFoundError as exc:
             raise ValueError(str(exc)) from exc
+    if name == "preview_bgm_audio":
+        _mcp_require(args, "filename")
+        import subprocess
+        fname = os.path.basename(str(args["filename"]))
+        fpath = os.path.join(_rr.BGM_DIR, fname)
+        if not os.path.isfile(fpath):
+            raise ValueError(f"BGM track not found: {fname}")
+        start_s = max(0.0, float(args.get("start_sec") or 0.0))
+        dur_s = max(1.0, min(30.0, float(args.get("duration_sec") or 12.0)))
+        ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [ffmpeg, "-v", "error", "-ss", f"{start_s:.2f}", "-t", f"{dur_s:.2f}", "-i", fpath, "-ac", "1", "-ar", "22050", "-b:a", "64k", "-f", "mp3", "-"],
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            raise RuntimeError(f"Failed to encode BGM preview: {(proc.stderr or b'').decode('utf-8', 'replace')[:300]}")
+        b64 = base64.b64encode(proc.stdout).decode("ascii")
+        return {
+            "filename": fname,
+            "start_sec": start_s,
+            "duration_sec": dur_s,
+            "mime_type": "audio/mpeg",
+            "size_bytes": len(proc.stdout),
+            "audio_base64": b64,
+            "data_uri": f"data:audio/mpeg;base64,{b64}",
+            "track": await asyncio.to_thread(bgm_catalog.get_track, fname),
+        }
     if name == "list_reels":
         fmt = args.get("format")
         if fmt == "all":
