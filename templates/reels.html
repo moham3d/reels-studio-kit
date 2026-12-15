@@ -898,8 +898,13 @@
     state.bgm.forEach(function (track) {
       var row = make("div", "bgm-row");
       var info = make("div");
-      info.appendChild(make("div", "bgm-row__name", track.name || track.filename));
-      info.appendChild(make("div", "bgm-row__meta", track.filename + " · " + App.fmtBytes(track.size_kb * 1024)));
+      info.appendChild(make("div", "bgm-row__name", (track.name || track.filename) + (track.kind ? " [" + track.kind + "]" : "")));
+      var metaParts = [track.filename, App.fmtBytes((track.size_kb || 0) * 1024)];
+      if (track.duration_s != null) metaParts.push(track.duration_s + "s");
+      if (track.onsets_per_sec != null) metaParts.push(track.onsets_per_sec + " onsets/s");
+      if (track.mood) metaParts.push("mood: " + track.mood);
+      info.appendChild(make("div", "bgm-row__meta", metaParts.join(" · ")));
+      if (track.character) info.appendChild(make("div", "muted", track.character));
       row.appendChild(info);
 
       var audio = document.createElement("audio");
@@ -916,6 +921,11 @@
         App.copy("Use background track " + track.filename + " at low volume", copy);
       });
       actions.appendChild(copy);
+
+      var editBtn = make("button", "btn btn--sm", "Edit info");
+      editBtn.type = "button";
+      actions.appendChild(editBtn);
+
       var del = make("button", "btn btn--danger btn--sm", "Delete");
       del.type = "button";
       del.addEventListener("click", async function () {
@@ -932,6 +942,62 @@
       });
       actions.appendChild(del);
       row.appendChild(actions);
+
+      var editor = make("div", "bgm-row__editor");
+      editor.style.display = "none";
+      editor.style.gridColumn = "1 / -1";
+      editor.style.marginTop = "8px";
+      editor.style.gap = "6px";
+      editor.style.flexWrap = "wrap";
+      function mkInput(ph, val) {
+        var inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "input input--sm";
+        inp.placeholder = ph;
+        inp.value = val || "";
+        inp.style.minWidth = "140px";
+        return inp;
+      }
+      var iMood = mkInput("Mood (e.g. solemn-mystery)", track.mood);
+      var iTags = mkInput("Tags (comma-separated)", Array.isArray(track.tags) ? track.tags.join(", ") : "");
+      var iNotes = mkInput("Notes", track.notes);
+      var iLic = mkInput("Licence", track.licence);
+      var iAttr = mkInput("Attribution", track.attribution);
+      var saveMetaBtn = make("button", "btn btn--primary btn--sm", "Save");
+      saveMetaBtn.type = "button";
+      saveMetaBtn.addEventListener("click", async function () {
+        var tagsArr = iTags.value.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        var payload = {
+          mood: iMood.value.trim() || null,
+          tags: tagsArr.length ? tagsArr : null,
+          notes: iNotes.value.trim() || null,
+          licence: iLic.value.trim() || null,
+          attribution: iAttr.value.trim() || null,
+        };
+        var res = await App.apiFetch("/reels/api/bgm/" + encodeURIComponent(track.filename), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          App.toast("BGM metadata saved", "ok");
+          state.loaded.bgm = false;
+          loadBgm();
+        } else {
+          App.toast("Could not save BGM metadata", "error");
+        }
+      });
+      editor.appendChild(iMood);
+      editor.appendChild(iTags);
+      editor.appendChild(iNotes);
+      editor.appendChild(iLic);
+      editor.appendChild(iAttr);
+      editor.appendChild(saveMetaBtn);
+      editBtn.addEventListener("click", function () {
+        var open = editor.style.display !== "none";
+        editor.style.display = open ? "none" : "flex";
+      });
+      row.appendChild(editor);
       box.appendChild(row);
     });
   }

@@ -384,6 +384,23 @@ MCP_TOOLS_SPEC = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "update_bgm_metadata",
+        "description": "Update human-authored metadata fields (mood, notes, tags, licence, attribution) on a BGM track in catalog/bgm-catalog.json. Preserved across automatic rescans.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Exact BGM filename from list_bgm."},
+                "mood": {"type": ["string", "null"], "description": "Mood label (e.g. solemn-mystery, urgent-tension)."},
+                "notes": {"type": ["string", "null"], "description": "Editorial usage notes."},
+                "tags": {"type": ["array", "null"], "items": {"type": "string"}, "description": "List of search/story tags."},
+                "licence": {"type": ["string", "null"], "description": "Licence terms (e.g. Pixabay Content License)."},
+                "attribution": {"type": ["string", "null"], "description": "Artist/source attribution."},
+            },
+            "required": ["filename"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_reels",
         "description": "List reels or 16:9 videos on the server.",
         "inputSchema": {
@@ -1332,6 +1349,14 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return await api_list_fonts()
     if name == "list_bgm":
         return await api_list_bgm()
+    if name == "update_bgm_metadata":
+        _mcp_require(args, "filename")
+        updates = {k: args[k] for k in bgm_catalog.PRESERVE_FIELDS if k in args}
+        try:
+            updated = await asyncio.to_thread(bgm_catalog.update_track_metadata, str(args["filename"]), updates)
+            return {"status": "ok", "track": updated}
+        except FileNotFoundError as exc:
+            raise ValueError(str(exc)) from exc
     if name == "list_reels":
         fmt = args.get("format")
         if fmt == "all":

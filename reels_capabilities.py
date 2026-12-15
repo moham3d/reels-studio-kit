@@ -242,7 +242,7 @@ SERVER_CAPABILITIES = {
     "bgm_library": {
         "endpoints": {
             "list": "GET /reels/api/bgm (MCP: list_bgm) — returns version, how_measured, rules, and tracks[] with kind (bed|sting), duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution",
-            "patch_metadata": "PATCH /reels/api/bgm/{file_name} — update human-authored mood, notes, tags, licence, attribution",
+            "patch_metadata": "PATCH /reels/api/bgm/{file_name} (MCP: update_bgm_metadata) — update human-authored mood, notes, tags, licence, attribution",
             "upload": "POST /reels/api/bgm/upload — uploads and auto-measures track into catalog/bgm-catalog.json",
         },
         "bgm_track": "Single full-reel bed filename on create_reel / update_reel / PUT /reels/api/{reel_id}. Strictly validated: only kind='bed' tracks are accepted (400 on sting, list, or unknown filename); empty string '' clears BGM.",
