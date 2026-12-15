@@ -242,6 +242,7 @@ SERVER_CAPABILITIES = {
     "bgm_library": {
         "endpoints": {
             "list": "GET /reels/api/bgm (MCP: list_bgm) — returns version, how_measured, rules, and tracks[] with kind (bed|sting), duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution",
+            "preview_audio": "MCP: preview_bgm_audio — returns base64 MP3 sample (1..30s) so MCP-only agents can listen to tracks without HTTP access",
             "patch_metadata": "PATCH /reels/api/bgm/{file_name} (MCP: update_bgm_metadata) — update human-authored mood, notes, tags, licence, attribution",
             "upload": "POST /reels/api/bgm/upload — uploads and auto-measures track into catalog/bgm-catalog.json",
         },
