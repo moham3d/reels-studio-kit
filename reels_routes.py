@@ -942,6 +942,10 @@ from reels_capabilities import (
     router as _capabilities_router,
 )
 
+# Register media & capability routes BEFORE /reels/api/{reel_id} wildcard routes
+router.routes.extend(_capabilities_router.routes)
+router.routes.extend(_media_router.routes)
+
 DEFAULT_THUMB_PROMPT_PREFIX = (
     "Vertical 9:16 vintage card illustration drawn in rich colored ink and watercolor on the exact same warm aged parchment paper (#EADBC0), "
     "ornate double-line border frame with subtle geometric corner ornaments and layered paper-cut 2.5D drop shadows. "
@@ -5557,6 +5561,4 @@ from reels_mcp import (
     router as _mcp_router,
 )
 
-router.include_router(_capabilities_router)
-router.include_router(_media_router)
-router.include_router(_mcp_router)
+router.routes.extend(_mcp_router.routes)

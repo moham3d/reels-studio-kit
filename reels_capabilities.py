@@ -670,13 +670,14 @@ async def api_list_templates():
 
 @router.get("/reels/api/capabilities")
 async def api_server_capabilities():
-    os.makedirs(BGM_DIR, exist_ok=True)
-    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    import reels_routes as _rr
+    os.makedirs(_rr.BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(_rr.BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
     return {
         **SERVER_CAPABILITIES,
         "art_styles": ART_STYLES,
         "bgm_tracks": bgm,
-        "installed_fonts": _list_fonts_catalog(),
+        "installed_fonts": _rr._list_fonts_catalog(),
         "caption_templates": CAPTION_TEMPLATES,
         "caption_font_variants": CAPTION_FONT_VARIANTS,
         "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
@@ -686,8 +687,9 @@ async def api_server_capabilities():
 
 @router.get("/reels/api/system")
 async def api_system_manifest():
-    os.makedirs(BGM_DIR, exist_ok=True)
-    bgm = sorted([f for f in os.listdir(BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    import reels_routes as _rr
+    os.makedirs(_rr.BGM_DIR, exist_ok=True)
+    bgm = sorted([f for f in os.listdir(_rr.BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
     return {
         "service": "reels-studio",
         "version": STUDIO_VERSION,
