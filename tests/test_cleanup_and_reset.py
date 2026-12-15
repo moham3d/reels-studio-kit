@@ -69,6 +69,13 @@ class PublishCleanupAndWorkResetTests(unittest.TestCase):
         self.assertGreater(res["freed_bytes"], 0)
 
     def test_work_reset_vo_only_removes_all_work_and_keeps_only_vo_wav(self):
+        # Unlock reel before resetting work folder
+        with open(os.path.join(self.rdir, "metadata.json"), "r+", encoding="utf-8") as f:
+            m = json.load(f)
+            m["locked"] = False
+            f.seek(0)
+            json.dump(m, f)
+            f.truncate()
         with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir), \
              mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", self.viedit_dir), \
              mock.patch.object(reels_routes.job_queue.queue, "cancel_for_reel", return_value=[]):

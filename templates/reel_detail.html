@@ -34,6 +34,14 @@
       display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
       margin-top: 8px; color: var(--muted); font-size: var(--fs-xs);
     }
+    .btn--lock-active {
+      color: var(--ochre, #e5a93c);
+      border-color: rgba(229, 169, 60, 0.55);
+      background: rgba(229, 169, 60, 0.12);
+    }
+    .btn--lock-active:hover {
+      background: rgba(229, 169, 60, 0.2);
+    }
     .detail-meta .mono { color: var(--paper-dim); }
 
     .job-strip {
@@ -157,7 +165,10 @@
       </p>
     </div>
     <div class="page-actions">
-      <button class="btn btn--ghost" type="button" id="editLockBtn" data-action="toggle-edit" hidden>Edit</button>
+      <button class="btn btn--ghost" type="button" id="editLockBtn" data-action="toggle-edit" hidden>
+        <svg class="icon icon--sm" aria-hidden="true"><use id="editLockIcon" href="/reels/ui/icons.svg#i-lock"></use></svg>
+        <span id="editLockLabel">Locked</span>
+      </button>
       <button class="btn" type="button" data-action="save">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-save"></use></svg>
         Save changes
@@ -1051,18 +1062,30 @@
   }
 
   function applyEditLockState(d) {
-    var st = String((d && d.status) || "").toLowerCase();
-    var isLockedStatus = st === "rendered" || st === "scheduled" || st === "published";
-    var locked = isLockedStatus && !state.editUnlocked;
+    var locked = !!(d && d.locked);
     var editBtn = $("editLockBtn");
+    var editIcon = $("editLockIcon");
+    var editLabel = $("editLockLabel");
     if (editBtn) {
-      editBtn.hidden = !isLockedStatus;
-      editBtn.textContent = state.editUnlocked ? "Lock" : "Edit";
+      editBtn.hidden = !d;
+      editBtn.classList.toggle("btn--lock-active", locked);
+      editBtn.title = locked
+        ? "Video is locked — agents and edits are blocked. Click to unlock."
+        : "Video is unlocked — click to lock and prevent agent edits.";
+    }
+    if (editIcon) {
+      editIcon.setAttribute("href", locked ? "/reels/ui/icons.svg#i-lock" : "/reels/ui/icons.svg#i-unlock");
+    }
+    if (editLabel) {
+      editLabel.textContent = locked ? "Locked · Unlock" : "Unlocked · Lock";
     }
     var layout = $("detailLayout");
     if (layout) {
       layout.querySelectorAll("input, textarea, select").forEach(function (el) {
-        if (el.id === "planUploadInput") return;
+        if (el.id === "planUploadInput") {
+          el.disabled = locked;
+          return;
+        }
         el.disabled = locked;
       });
       layout.querySelectorAll(
@@ -1072,10 +1095,50 @@
         btn.disabled = locked;
       });
     }
-    document.querySelectorAll('[data-action="save"]').forEach(function (btn) {
+    document.querySelectorAll(
+      '[data-action="save"], [data-action="render"], [data-action="render-all"], [data-action="render-force"], ' +
+      '[data-action="open-reset"], [data-action="open-reset-work"], [data-action="open-restore"], [data-action="delete-reel"]'
+    ).forEach(function (btn) {
       btn.disabled = locked;
+    });
+    document.querySelectorAll('[data-action="save"]').forEach(function (btn) {
       btn.hidden = locked;
     });
+  }
+
+  async function toggleReelLock() {
+    if (!state.reel) return;
+    var editBtn = $("editLockBtn");
+    var nextLocked = !state.reel.locked;
+    if (editBtn) editBtn.disabled = true;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Reels-UI": "1" },
+        body: JSON.stringify({ locked: nextLocked })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        App.toast(data.error || ("Lock update failed (" + res.status + ")"), { type: "error" });
+        return;
+      }
+      if (data.reel) {
+        state.reel = data.reel;
+      } else {
+        state.reel.locked = !!data.locked;
+      }
+      applyEditLockState(state.reel);
+      App.toast(
+        state.reel.locked
+          ? "Video locked — agents cannot modify it until you unlock."
+          : "Video unlocked — editing enabled.",
+        { type: state.reel.locked ? "info" : "ok" }
+      );
+    } catch (err) {
+      App.toast("Could not update lock: " + err.message, { type: "error" });
+    } finally {
+      if (editBtn) editBtn.disabled = false;
+    }
   }
 
   function ensureOption(select, value) {
@@ -2150,8 +2213,7 @@
         if (action === "save") { event.preventDefault(); saveReel(); return; }
         if (action === "toggle-edit") {
           event.preventDefault();
-          state.editUnlocked = !state.editUnlocked;
-          applyEditLockState(state.reel);
+          toggleReelLock();
           return;
         }
         if (action === "render") { event.preventDefault(); renderReel(false, false); return; }

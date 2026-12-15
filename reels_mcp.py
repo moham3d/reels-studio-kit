@@ -787,6 +787,7 @@ MCP_TOOLS_SPEC = [
 
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     import reels_routes as _rr
+    _rr._assert_reel_unlocked(slug)
     VIEDIT_PROJECTS_DIR = _rr.VIEDIT_PROJECTS_DIR
     _ensure_brolls_symlink = _rr._ensure_brolls_symlink
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
@@ -837,6 +838,8 @@ def _mcp_create_reel(args: dict) -> dict:
         or ""
     )
 
+    if os.path.isdir(rdir):
+        _rr._assert_reel_unlocked(slug)
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
@@ -966,6 +969,7 @@ def _mcp_upload_broll(
     _ensure_brolls_symlink = _rr._ensure_brolls_symlink
     _probe_broll_meta = _rr._probe_broll_meta
     _reel_dir = _rr._reel_dir
+    _rr._assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise ValueError(f"Reel not found: {slug}")
@@ -1090,6 +1094,7 @@ def _mcp_upload_image(slug: str, kind: str, image_base64: str) -> Dict[str, Any]
     _save_meta = _rr._save_meta
     if kind not in ("cover", "thumb", "post"):
         raise ValueError("kind must be 'cover'")
+    _rr._assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise ValueError(f"Reel not found: {slug}")
@@ -1142,6 +1147,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
     _enqueue_cover_generation = _rr._enqueue_cover_generation
     _enqueue_gpu_cutout = _rr._enqueue_gpu_cutout
     _enqueue_gpu_interpolate = _rr._enqueue_gpu_interpolate
+    _assert_reel_unlocked = _rr._assert_reel_unlocked
     _enqueue_gpu_parallax = _rr._enqueue_gpu_parallax
     _enqueue_overlay_render = _rr._enqueue_overlay_render
     _enqueue_post_generation = _rr._enqueue_post_generation
@@ -1462,6 +1468,7 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         if not isinstance(plan, dict):
             raise ValueError("plan must be a JSON object")
         slug = _sanitize_reel_id(args["reel_id"])
+        _assert_reel_unlocked(slug)
         try:
             fmt = _load_meta(slug).get("format") or "reel"
         except Exception:

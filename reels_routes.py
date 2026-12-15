@@ -555,6 +555,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_job": _overlay_live_job(meta.get("publish_job")),
         "prompt_version": int(meta.get("prompt_version") or 1),
         "prompt_dirty": bool(meta.get("prompt_dirty", False)),
+        "locked": bool(meta["locked"]) if "locked" in meta else (status in ("rendered", "scheduled", "published") or bool(assets.get("video"))),
         "scenes": list(meta.get("scenes") or []) if isinstance(meta.get("scenes"), list) else [],
         "assets": assets,
     }
@@ -569,6 +570,49 @@ def _save_meta(reel_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
     with open(_meta_path(reel_id), "w", encoding="utf-8") as f:
         json.dump(clean, f, ensure_ascii=False, indent=2)
     return _load_meta(reel_id)
+
+
+class ReelLockedError(PermissionError):
+    """Raised when an operation attempts to modify a locked reel."""
+
+    def __init__(self, reel_id: str, message: Optional[str] = None):
+        self.reel_id = reel_id
+        self.message = message or (
+            f"Reel '{reel_id}' is locked because rendering has finished. "
+            "Unlock it from the Studio Web UI before modifying."
+        )
+        super().__init__(self.message)
+
+
+def _is_reel_locked(reel_id: str) -> bool:
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return False
+    return bool(_load_meta(slug).get("locked", False))
+
+
+def _locked_response(reel_id: str, message: Optional[str] = None) -> Response:
+    msg = message or (
+        f"Reel '{reel_id}' is locked because rendering has finished. "
+        "Unlock it from the Studio Web UI before modifying."
+    )
+    return Response(
+        content=json.dumps({
+            "error": msg,
+            "code": "REEL_LOCKED",
+            "reel_id": reel_id,
+            "locked": True,
+        }),
+        status_code=423,
+        media_type="application/json",
+    )
+
+
+def _assert_reel_unlocked(reel_id: str) -> str:
+    slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        raise ReelLockedError(slug)
+    return slug
 
 
 def migrate_existing_uploads() -> List[str]:
@@ -828,6 +872,8 @@ async def api_create_reel(
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
+    if os.path.isdir(rdir) and _is_reel_locked(slug):
+        return _locked_response(slug)
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         has_media_or_script = bool(
@@ -1589,6 +1635,18 @@ async def api_update_reel(reel_id: str, request: Request):
         if not isinstance(body, dict):
             raise ValueError("Request body must be a JSON object")
 
+        if "locked" in body and bool(body["locked"]) != bool(meta.get("locked", False)):
+            return Response(
+                content=json.dumps({
+                    "error": "Lock state can only be changed from the Studio Web UI.",
+                    "code": "LOCK_UI_ONLY",
+                }),
+                status_code=403,
+                media_type="application/json",
+            )
+        if _is_reel_locked(slug):
+            return _locked_response(slug)
+
         unknown = sorted(set(body.keys()) - ALLOWED_PUT_FIELDS)
         if unknown:
             return Response(
@@ -1662,6 +1720,43 @@ async def api_update_reel(reel_id: str, request: Request):
             status_code=400 if isinstance(exc, ValueError) else 500,
             media_type="application/json",
         )
+
+
+@router.post("/reels/api/{reel_id}/lock")
+async def api_toggle_reel_lock(reel_id: str, request: Request):
+    """Web-UI-only endpoint to lock or unlock a reel."""
+    if (request.headers.get("X-Reels-UI") or "").strip() != "1":
+        return Response(
+            content=json.dumps({
+                "error": "Lock state can only be changed from the Studio Web UI.",
+                "code": "LOCK_UI_ONLY",
+            }),
+            status_code=403,
+            media_type="application/json",
+        )
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    meta = _load_meta(slug)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    if "locked" in body and body["locked"] is not None:
+        new_locked = bool(body["locked"])
+    else:
+        new_locked = not bool(meta.get("locked", False))
+    meta["locked"] = new_locked
+    saved = _save_meta(slug, meta)
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "locked": bool(saved.get("locked", new_locked)),
+        "reel": saved,
+    }
 
 
 def _set_plan_audio_track(proj_dir: str, asset_rel: str) -> bool:
@@ -1935,6 +2030,8 @@ async def api_upload_reel_asset(
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
+    if os.path.isdir(rdir) and _is_reel_locked(slug):
+        return _locked_response(slug)
     if os.path.isdir(rdir) and not force and kind in ("vo", "script", "video"):
         cur_st = _load_meta(slug).get("status", "")
         if cur_st in ("published", "scheduled"):
@@ -2034,8 +2131,10 @@ async def api_upload_reel_asset(
         except Exception:
             asr_job = None
     meta = _load_meta(slug)
-    if kind == "video" and meta["status"] in ("draft", "ready"):
-        meta["status"] = "rendered"
+    if kind == "video":
+        if meta["status"] in ("draft", "ready"):
+            meta["status"] = "rendered"
+        meta["locked"] = True
     saved = _save_meta(slug, meta)
     out_resp: Dict[str, Any] = {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
     if asr_job:
@@ -2102,6 +2201,7 @@ def _list_reel_brolls(slug: str) -> List[Dict[str, Any]]:
 
 
 def _delete_reel_broll(slug: str, filename: str) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     clean_name = os.path.basename(str(filename or "").strip())
     if not clean_name or clean_name != str(filename or "").strip() or clean_name.startswith("."):
         raise ValueError("Invalid b-roll filename")
@@ -2132,6 +2232,8 @@ async def api_delete_reel_broll(reel_id: str, filename: str):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     try:
         return await asyncio.to_thread(_delete_reel_broll, slug, filename)
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except ValueError as exc:
@@ -2169,6 +2271,8 @@ async def api_upload_scene_image(
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
 
     safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "")).strip("_")
     if not safe_scene:
@@ -2226,6 +2330,8 @@ async def api_delete_reel(reel_id: str):
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     shutil.rmtree(rdir)
     return {"status": "deleted", "reel_id": slug}
 
@@ -2318,6 +2424,7 @@ def _collect_reset_plan(slug: str, keep_list: List[str]) -> Dict[str, Any]:
 
 
 def _execute_reel_reset_sync(slug: str, keep_list: List[str], archive: bool = True) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     plan_info = _collect_reset_plan(slug, keep_list)
@@ -2566,6 +2673,7 @@ def _execute_work_reset_vo_only_sync(slug: str) -> Dict[str, Any]:
     """Delete the entire viedit work/ and output/ folders (plus stale final.mp4/review.json),
     then recreate a clean work/brolls/ containing only vo.wav ready to re-edit edit_plan.json
     and re-render."""
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     plan_info = _collect_work_reset_vo_only_plan(slug)
@@ -2745,6 +2853,7 @@ def _read_reset_file_sync(slug: str, reset_id: str, rel_path: str) -> Dict[str, 
 
 
 def _restore_reel_sync(slug: str, reset_id: str, files: Optional[List[str]] = None) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     archive_dir = _resolve_reset_archive_dir(slug, reset_id)
     safe_rid = os.path.basename(archive_dir)
@@ -2836,6 +2945,8 @@ async def api_reset_reel(reel_id: str, request: Request):
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     try:
         body = await request.json()
     except Exception:
@@ -2946,6 +3057,8 @@ async def api_restore_reel(reel_id: str, reset_id: str, request: Request):
         pass
     try:
         return await asyncio.to_thread(_restore_reel_sync, slug, reset_id, files)
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except FileNotFoundError as exc:
@@ -3313,6 +3426,8 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
     accept 1920x1080-native or responsive snippets.
     """
     slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     work_dir = os.path.join(proj_dir, "work")
     _ensure_brolls_symlink(proj_dir)
@@ -3399,7 +3514,7 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
 
 async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool = False,
                             auto_plan: bool = False):
-    slug = _sanitize_reel_id(slug)
+    slug = _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
 
@@ -3664,6 +3779,7 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 
             shutil.copy2(out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
+            cur["locked"] = True
             msg = f"Rendered at {_now_iso()}"
             cur["render_job"] = {
                 "status": "done",
@@ -3740,6 +3856,7 @@ async def _enqueue_auto_plan(
     bg_prompt: Optional[str] = None,
     wait: bool = False,
 ) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -3826,6 +3943,8 @@ async def api_auto_plan(reel_id: str, request: Request):
             slug, scene_count=scene_count, force=force,
             bg_src=bg_src, bg_prompt=body.get("bg_prompt"), wait=wait,
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except FileExistsError as exc:
@@ -3874,7 +3993,10 @@ async def api_render_reel(reel_id: str, request: Request):
             "dry_run": True,
             "prompts": _flow_prompt_payload(_reel_dir(slug), _load_meta(slug), _load_prompt_settings()),
         }
-    return await _render_reel_impl(reel_id, review_mode, force, auto_plan=auto_plan)
+    try:
+        return await _render_reel_impl(reel_id, review_mode, force, auto_plan=auto_plan)
+    except ReelLockedError as exc:
+        return _locked_response(exc.reel_id, str(exc))
 
 
 @router.post("/reels/api/{reel_id}/render-all")
@@ -3895,7 +4017,10 @@ async def api_render_all(reel_id: str, request: Request):
             review_mode = requested
         force = bool(body.get("force", False))
 
-    render_res = await _render_reel_impl(reel_id, review_mode, force)
+    try:
+        render_res = await _render_reel_impl(reel_id, review_mode, force)
+    except ReelLockedError as exc:
+        return _locked_response(exc.reel_id, str(exc))
     if isinstance(render_res, Response):
         return render_res
 
@@ -3963,6 +4088,7 @@ async def _enqueue_cover_generation(
     apply_hooks: bool = True, hook_line1: Optional[str] = None, hook_line2: Optional[str] = None,
     wait: bool = False, prompt_version: Any = None,
 ) -> dict:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
     _validate_prompt_version(meta, prompt_version)
@@ -4024,6 +4150,7 @@ async def _enqueue_post_generation(
 async def _enqueue_bg_generation(
     slug: str, prompt: Optional[str] = None, aspect_ratio: Optional[str] = None, wait: bool = False,
 ) -> dict:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
     raw_prompt = str(
@@ -4074,6 +4201,7 @@ async def _enqueue_scenes_generation(
     media_type: Optional[str] = None,
     wait: bool = False,
 ) -> dict:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     meta = _load_meta(slug)
     aspect = _derived_aspect(meta.get("format") or "reel")
@@ -4274,6 +4402,7 @@ def _transcribe_reel_audio_sync(
     use_vram_lock: bool = True,
     job_id: Optional[str] = None,
 ) -> dict:
+    _assert_reel_unlocked(slug)
     import caption_asr
 
     rdir = _reel_dir(slug)
@@ -4365,6 +4494,8 @@ async def api_reel_transcribe(reel_id: str, request: Request):
                 use_vram_lock=False,
             )
         return JSONResponse(result)
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except Exception as exc:
@@ -4547,6 +4678,7 @@ async def _enqueue_overlay_render(
     anicraft_steps: Optional[list] = None,
     wait: Optional[bool] = None,
 ) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -4682,6 +4814,7 @@ async def _enqueue_gpu_parallax(
     strength: float = 1.0,
     wait: bool = False,
 ) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -4739,6 +4872,7 @@ async def _enqueue_gpu_cutout(
     dilate_px: int = 14,
     wait: bool = False,
 ) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -4784,6 +4918,7 @@ async def _enqueue_gpu_interpolate(
     target_fps: int = 60,
     wait: bool = False,
 ) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel not found: {slug}")
@@ -4823,6 +4958,8 @@ async def _enqueue_gpu_interpolate(
 async def api_preprocess_parallax(reel_id: str, request: Request):
     """Run Depth Anything V2 + BiRefNet/LaMa -> 2.5D parallax clip on the serialized GPU lane."""
     slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     try:
         body = await request.json()
     except Exception:
@@ -4854,6 +4991,8 @@ async def api_preprocess_parallax(reel_id: str, request: Request):
 async def api_preprocess_cutout(reel_id: str, request: Request):
     """Run BiRefNet subject cutout + optional LaMa background inpainting on the GPU lane."""
     slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     try:
         body = await request.json()
     except Exception:
@@ -4881,6 +5020,8 @@ async def api_preprocess_cutout(reel_id: str, request: Request):
 async def api_preprocess_interpolate(reel_id: str, request: Request):
     """Smooth a 3-4s flow-videos clip to 30 or 60 fps via RIFE/MCI on the GPU lane."""
     slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     try:
         body = await request.json()
     except Exception:
@@ -4910,6 +5051,8 @@ async def api_render_overlay(reel_id: str, request: Request):
     Supports custom agent-authored EffectCraft JSX (`jsx`), CLI `commands[]`, or a reusable `template`.
     """
     slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
     try:
         body = await request.json()
     except Exception:
@@ -4971,6 +5114,7 @@ async def _enqueue_artcraft_render(
     safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") if scene_id else ""
 
     if slug:
+        _assert_reel_unlocked(slug)
         rdir = _reel_dir(slug)
         if not os.path.isdir(rdir):
             raise FileNotFoundError(f"Reel not found: {slug}")
@@ -5143,6 +5287,8 @@ async def api_artcraft_render(request: Request):
             wait=body.get("wait") if "wait" in body else None,
         )
         return JSONResponse(res)
+    except ReelLockedError as exc:
+        return _locked_response(exc.reel_id, str(exc))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except ValueError as exc:
@@ -5178,6 +5324,8 @@ async def api_generate_cover(reel_id: str, request: Request):
             wait=bool(body.get("wait", False)),
             prompt_version=body.get("prompt_version"),
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except PromptVersionConflictError as exc:
         return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
     except FlowPromptValidationError as exc:
@@ -5214,6 +5362,8 @@ async def api_generate_post(reel_id: str, request: Request):
             wait=bool(body.get("wait", False)),
             prompt_version=body.get("prompt_version"),
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except PromptVersionConflictError as exc:
         return Response(content=json.dumps(exc.payload), status_code=409, media_type="application/json")
     except FlowPromptValidationError as exc:
@@ -5248,6 +5398,8 @@ async def api_generate_scenes(reel_id: str, request: Request):
         return await _enqueue_scenes_generation(
             slug=slug, scenes=scenes, media_type=media_type, wait=bool(body.get("wait", False))
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except FlowPromptValidationError as exc:
         return Response(content=json.dumps(exc.payload, ensure_ascii=False), status_code=422, media_type="application/json")
     except ValueError as exc:
@@ -5298,6 +5450,8 @@ async def api_regenerate_scene(reel_id: str, request: Request):
             media_type=scene_payload.get("media_type"),
             wait=bool(body.get("wait", False)),
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
@@ -5329,6 +5483,8 @@ async def api_generate_bg(reel_id: str, request: Request):
             aspect_ratio=body.get("aspect_ratio"),
             wait=bool(body.get("wait", False)),
         )
+    except ReelLockedError as exc:
+        return _locked_response(slug, str(exc))
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:
