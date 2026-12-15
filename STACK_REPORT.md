@@ -88,7 +88,8 @@ flowchart TB
 
 ### Root Python Modules
 - **`server.py`** — FastAPI app bootstrap, CORS, static mounts, middleware, and Uvicorn runner (`:8090`).
-- **`reels_routes.py`** — Core REST API (78 routes), Web UI pages, and Streamable HTTP MCP server (`POST /reels/mcp`, 40 tools).
+- **`reels_routes.py` / `reels_capabilities.py` / `reels_media_routes.py` / `reels_mcp.py`** — Modularized Core REST API, capabilities & template catalog (`reels_capabilities.py`), BGM/Fonts/Snippet-Catalog routes (`reels_media_routes.py`), and Streamable HTTP MCP server (`POST /reels/mcp`, 48 tools in `reels_mcp.py`).
+- **`bgm_catalog.py` / `catalog/bgm-catalog.json`** — Machine-readable BGM v2 catalogue with `ffmpeg` PCM acoustic measurement (`kind: bed|sting`, `duration_s`, `level_dbfs`, `onsets_per_sec`, `brightness`, `end_level_pct`, `loopable`), merge-safe directory autoscanning, `PATCH /reels/api/bgm/{file_name}`, strict `bgm_track` validation, and multi-track `bgm_segments[]` FFmpeg timeline mixing.
 - **`reels_oauth.py` / `reels_session.py` / `rate_limit.py`** — OAuth 2.1 server (for Gemini/Claude/Hermes MCP), browser session auth, and per-route rate limiting.
 - **`job_queue.py`** — Persistent dual-lane async job queue (`render` lane + `flow` lane) with CDP locking, progress tracking, and cancellation.
 - **`flow_media.py`** — Google Flow automation over Chrome CDP (`:9223`) for scene images, 3s–4s scene videos, covers, posts, and backgrounds; enforces **full-bleed edge-to-edge** `UNIFIED_VISUAL_IDENTITY` (pen-and-ink + watercolor washes on aged parchment, no outer borders or tarot-card framing).
