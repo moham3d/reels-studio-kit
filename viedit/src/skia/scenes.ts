@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { CanvasRenderingContext2D, Image } from "skia-canvas";
 import type { BlendMode, LayerAnimType, MotionOverlay, SnippetScene } from "../types.js";
 import type { BrandKit } from "./brandKit.js";
@@ -37,10 +38,13 @@ interface CustomSnippetEntry {
 
 function loadCustomSnippetsMap(): Map<string, CustomSnippetEntry> {
   const map = new Map<string, CustomSnippetEntry>();
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     process.env.REELS_CUSTOM_SNIPPETS_PATH?.trim(),
     path.resolve(process.cwd(), "data", "custom_snippets.json"),
     path.resolve(process.cwd(), "..", "data", "custom_snippets.json"),
+    path.resolve(process.cwd(), "..", "..", "custom_snippets.json"),
+    path.resolve(moduleDir, "..", "..", "..", "data", "custom_snippets.json"),
   ].filter((p): p is string => Boolean(p));
 
   for (const file of candidates) {

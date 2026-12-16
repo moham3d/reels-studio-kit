@@ -528,11 +528,19 @@ export interface DrawCommand {
   y?: number;
   w?: number;
   h?: number;
+  width?: number;
+  height?: number;
   r?: number;
+  radius?: number;
+  cornerRadius?: number;
+  borderRadius?: number;
   cx?: number;
   cy?: number;
   rx?: number;
   ry?: number;
+  blur?: number;
+  shadowBlur?: number;
+  shadowColor?: string;
   x1?: number;
   y1?: number;
   x2?: number;
@@ -733,6 +741,16 @@ function renderCommand(
   const lineWidth = map.s(num(cmd.lineWidth, 3));
   const drawProg = anim === "draw" ? p : 1;
 
+  const blurPx = num(cmd.blur, 0);
+  if (blurPx > 0) {
+    ctx.filter = `blur(${Math.max(0.5, map.s(blurPx)).toFixed(1)}px)`;
+  }
+  const sBlur = num(cmd.shadowBlur, 0);
+  if (sBlur > 0) {
+    ctx.shadowBlur = Math.max(0.5, map.s(sBlur));
+    ctx.shadowColor = resolveColorToken(cmd.shadowColor, palette, brand, fill ?? stroke ?? palette.accent)!;
+  }
+
   switch (cmd.type) {
     case "grid": {
       const cols = Math.max(2, Math.min(24, Math.round(num(cmd.cols, 8))));
@@ -759,9 +777,10 @@ function renderCommand(
     case "rect": {
       const x = map.x(num(cmd.x));
       const y = map.y(num(cmd.y));
-      const w = map.sx(num(cmd.w, 120));
-      const h = map.sy(num(cmd.h, 80));
-      const r = map.s(num(cmd.r, 0));
+      const w = map.sx(num(cmd.w ?? cmd.width, 120));
+      const h = map.sy(num(cmd.h ?? cmd.height, 80));
+      const rawR = cmd.r ?? cmd.rx ?? cmd.ry ?? cmd.radius ?? cmd.cornerRadius ?? cmd.borderRadius;
+      const r = map.s(num(rawR, 0));
       if (cmd.rough) {
         const drawable = gen.rectangle(x, y, w, h, {
           roughness: 1.8,
@@ -774,6 +793,35 @@ function renderCommand(
       } else {
         fillRoundedRect(ctx, x, y, w, h, r, fill, stroke, lineWidth);
       }
+      break;
+    }
+
+    case "wash":
+    case "glow": {
+      const cx = map.x(num(cmd.cx ?? cmd.x, 500));
+      const cy = map.y(num(cmd.cy ?? cmd.y, 500));
+      const rx = map.sx(num(cmd.rx ?? cmd.r, 180));
+      const ry = map.sy(num(cmd.ry ?? cmd.r, 180));
+      const col = resolveColorToken(cmd.fill ?? cmd.color, palette, brand, palette.accent)!;
+      const rgb = _parseHexRgb(col);
+      const maxR = Math.max(1, Math.max(rx, ry));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(rx / maxR, ry / maxR);
+      const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, maxR);
+      if (rgb) {
+        grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},1)`);
+        grad.addColorStop(0.55, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.45)`);
+        grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+      } else {
+        grad.addColorStop(0, col);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
       break;
     }
 

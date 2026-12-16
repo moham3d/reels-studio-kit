@@ -3433,6 +3433,7 @@ async def _preview_payload(slug: str, plan_obj: Optional[Dict[str, Any]] = None,
     scale = max(0.1, min(1.0, float(scale or 0.5)))
 
     env = dict(os.environ)
+    env["REELS_CUSTOM_SNIPPETS_PATH"] = snippet_catalog._CUSTOM_SNIPPETS_PATH
     temp_plan = os.path.join(proj_dir, "work", ".preview_plan.json")
     cli_parts = shlex.split(VIEDIT_CLI)
     cmd = [*cli_parts, "still", proj_dir, "--at", ",".join(str(t) for t in times),
