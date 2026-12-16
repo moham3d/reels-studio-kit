@@ -17,7 +17,7 @@ Before starting any task, read:
 - **Project Root:** `/home/ubuntu/reels-studio-kit`
 - **Python Venv:** `/home/ubuntu/reels-studio-kit/.venv/bin/python`
 - **Reels Studio Server:** PM2 process `reels-studio` (`http://127.0.0.1:8000/reels`, public `https://app.digitexc.com/reels`).
-- **API Key:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header. The key is not accepted in query strings; browsers use an HttpOnly media-session cookie (`POST /reels/api/session`) for `/reels/files/*` media tags.
+- **API Key & Editor Attribution:** Read `REELS_API_KEY` from `/home/ubuntu/reels-studio-kit/.env`. Pass via `X-Api-Key` header. Creating a new reel (`POST /reels/api/create` or MCP `create_reel`) **requires** `editor` (your agent/client name, max 64 chars, e.g. `claude-code`, `gemini`, `codex`, `hermes`) or the `X-Reel-Editor` HTTP header; filter with `GET /reels/api/list?editor=...` or `list_reels(editor=...)` and update via `PUT /reels/api/{reel_id}`. The key is not accepted in query strings; browsers use an HttpOnly media-session cookie (`POST /reels/api/session`) for `/reels/files/*` media tags.
 - **Reels Data Directory:** `/home/ubuntu/reels-studio-kit/data/reels/{reel_id}/`
   - Contains: `metadata.json`, `script.txt`, `cover_prompt.txt`, `vo.wav`, `cover.jpg` (unified for both thumb & post), `final.mp4`.
 - **Viedit Projects Directory:** `/home/ubuntu/reels-studio-kit/data/viedit_projects/{reel_id}/`

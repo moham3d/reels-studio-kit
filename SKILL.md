@@ -13,18 +13,19 @@ Follow this exact pipeline when producing, rendering, and publishing vertical `9
 ## 1. Storage & Reels Studio API
 Each episode lives in its own folder under `REELS_DATA_DIR/<reel_id>/` (default `./data/reels/<reel_id>/`) and is managed by `server.py` (`/reels` and `/reels/<reel_id>`).
 
-- **Create / Upload a new package:**
+- **Create / Upload a new package (`editor` is required on new reels, or pass `-H "X-Reel-Editor: <agent>"`):**
   ```bash
   curl -X POST http://127.0.0.1:8000/reels/api/create \
     -H "X-Api-Key: $REELS_API_KEY" \
     -F "reel_id=<slug>" \
+    -F "editor=<your-agent-name>" \
     -F "title=<Title>" \
     -F "category=<Category>" \
     -F "vo_file=@vo.wav" \
     -F "script_file=@script.txt" \
     -F "cover_prompt_file=@cover_prompt.txt"
   ```
-- **Update metadata/status/URLs:** `PUT /reels/api/<reel_id>` with JSON (`title`, `category`, `description`, `hashtags`, `status`, `youtube_url`, `facebook_url`, `instagram_url`).
+- **Update metadata/status/URLs:** `PUT /reels/api/<reel_id>` with JSON (`editor`, `title`, `category`, `description`, `hashtags`, `status`, `youtube_url`, `facebook_url`, `instagram_url`). Filter with `GET /reels/api/list?editor=<name>` or MCP `list_reels(editor=...)`.
 - **Upload/replace a single asset (`vo`, `script`, `cover_prompt`, `cover`, `video`):** `POST /reels/api/<reel_id>/upload` with `kind` + `file`.
 
 ---

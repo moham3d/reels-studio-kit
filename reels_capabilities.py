@@ -127,12 +127,30 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.5"
+STUDIO_VERSION = "4.6"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
+    "editor_attribution": {
+        "field": "editor",
+        "required_on_create": True,
+        "header_fallback": "X-Reel-Editor",
+        "filter_param": "?editor=<name> on GET /reels/api/list and editor=<name> on MCP list_reels (case-insensitive)",
+        "update": "Optional on POST /reels/api/create (existing reels) and PUT /reels/api/{reel_id}",
+        "max_length": 64,
+        "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
+    },
     "changes": [
+        {
+            "version": "4.6",
+            "date": "2026-12-16",
+            "items": [
+                "Editor attribution: added required 'editor' field when creating new reels via POST /reels/api/create or MCP create_reel (with X-Reel-Editor HTTP header fallback; 400 EDITOR_REQUIRED / MCP isError if omitted on new reels).",
+                "Filtering & updates: added case-insensitive ?editor= filtering on GET /reels/api/list and MCP list_reels, stats.editors list, PUT /reels/api/{reel_id} 'editor' updates, and editor exposure in get_reel / get_reel_brief.",
+                "UI & Discovery: added editor badges, editor filter dropdown, search matching, and create-drawer editor input in /reels, editable editor field in /reels/{reel_id}, and MCP initialize instructions.",
+            ],
+        },
         {
             "version": "4.5",
             "date": "2026-12-16",
@@ -386,7 +404,7 @@ SERVER_CAPABILITIES = {
         "rule": "baked text must sit inside title, caption or margin; caption-band text is flagged because the renderer draws VO captions there",
     },
     "recommended_workflow": [
-        "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}.",
+        "1. Inspect GET /reels/api/capabilities and GET /reels/api/{reel_id}. When creating a new reel (POST /reels/api/create or MCP create_reel), always pass your agent/client name in 'editor' (or X-Reel-Editor HTTP header).",
         "2. Inspect actual speech timing of vo.wav / vo_bgm.wav (silencedetect or ASR) so captions and scenes match spoken words.",
         "3. Design the plan: GET /reels/api/{reel_id}/brief (MCP get_reel_brief) returns script, VO speech phrases, recommended scene windows, bands/limits and per-code hints. Author edit_plan.json, then POST /reels/api/{reel_id}/plan/validate (MCP validate_reel_plan) until ok=true, then save with POST /reels/api/{reel_id}/edit-plan (MCP upload_edit_plan). POST /reels/api/{reel_id}/auto-plan (MCP build_reel_plan) is only a timings scaffold. Use aspect=9:16 for reels or aspect=16:9 for long videos in catalog/recipe calls.",
         "4. Optional: refine the plan and upload it via POST /reels/api/{reel_id}/edit-plan (JSON body or multipart file).",
@@ -764,9 +782,10 @@ async def api_system_manifest():
         "docs_ui": "/reels/docs",
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
+        "editor_attribution": SERVER_CAPABILITIES.get("editor_attribution"),
         "endpoints": {
-            "list_reels": "GET /reels/api/list",
-            "create_reel": "POST /reels/api/create",
+            "list_reels": "GET /reels/api/list (query: format=, status=, editor=)",
+            "create_reel": "POST /reels/api/create (requires editor= or X-Reel-Editor header on new reels)",
             "get_reel": "GET /reels/api/{reel_id}",
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",

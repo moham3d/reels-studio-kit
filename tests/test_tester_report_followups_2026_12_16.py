@@ -124,9 +124,9 @@ class TesterReportFollowupsTests(unittest.TestCase):
 
     def test_v45_changelog_sanity(self):
         cap = reels_capabilities.SERVER_CAPABILITIES
-        self.assertEqual(cap["version"], "4.5")
-        self.assertEqual(cap["changes"][0]["version"], "4.5")
-        items_text = " ".join(cap["changes"][0]["items"]).lower()
+        v45 = next((c for c in cap["changes"] if c.get("version") == "4.5"), None)
+        self.assertIsNotNone(v45)
+        items_text = " ".join(v45["items"]).lower()
         self.assertIn("auto_sfx", items_text)
         self.assertIn("qa_sheet", items_text)
         self.assertIn("423", items_text)

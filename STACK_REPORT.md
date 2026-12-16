@@ -162,7 +162,7 @@ Every render (`POST /reels/api/{reel_id}/render`) passes through a 0-token deter
 ## 6. REST API Inventory (78 Routes)
 
 ### Core Reels & Assets
-- `GET /reels/api/list` · `POST /reels/api/create` · `GET /reels/api/{reel_id}` · `PUT /reels/api/{reel_id}` · `DELETE /reels/api/{reel_id}`
+- `GET /reels/api/list` (`?format=`, `?status=`, `?editor=`) · `POST /reels/api/create` (requires `editor` or `X-Reel-Editor` header on new reels) · `GET /reels/api/{reel_id}` · `PUT /reels/api/{reel_id}` (accepts `editor`) · `DELETE /reels/api/{reel_id}`
 - `GET /reels/api/{reel_id}/files` · `GET /reels/files/{reel_id}/{file_name}` · `POST /reels/api/{reel_id}/upload`
 - `POST /reels/api/{reel_id}/reset` · `GET /reels/api/{reel_id}/resets` · `POST /reels/api/{reel_id}/restore/{reset_id}`
 

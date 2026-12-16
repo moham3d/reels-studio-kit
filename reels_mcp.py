@@ -532,6 +532,7 @@ MCP_TOOLS_SPEC = [
             "properties": {
                 "format": {"type": "string", "enum": ["reel", "long", "all"], "description": "Filter by format"},
                 "status": {"type": "string", "description": "Optional status filter (draft, rendered, published, etc.)"},
+                "editor": {"type": "string", "description": "Optional editor/agent name filter (case-insensitive exact match)."},
             },
         },
     },
@@ -539,13 +540,21 @@ MCP_TOOLS_SPEC = [
         "name": "create_reel",
         "description": (
             "Create (or update) a reel folder with metadata + production presets and optional "
-            "script_text / cover_prompt text. Binary media (vo, cover, video) must be uploaded via "
-            "POST /reels/api/{reel_id}/upload (or upload_reel_cover for cover)."
+            "script_text / cover_prompt text. 'editor' (or X-Reel-Editor HTTP header) is required "
+            "when creating a new reel, and optional when updating an existing reel. Binary media "
+            "(vo, cover, video) must be uploaded via POST /reels/api/{reel_id}/upload (or upload_reel_cover for cover)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string", "description": "Reel id / slug (required)"},
+                "editor": {
+                    "type": "string",
+                    "description": (
+                        "Agent/client name producing this reel (e.g. 'claude-code', 'gemini', 'codex', 'hermes'). "
+                        "Required for new reels unless X-Reel-Editor header is set; max 64 chars."
+                    ),
+                },
                 "title": {"type": "string"},
                 "category": {"type": "string"},
                 "description": {"type": "string"},
@@ -575,7 +584,7 @@ MCP_TOOLS_SPEC = [
                 "scheduled_at": {"type": "string"},
                 "force": {"type": "boolean", "description": "Overwrite script/thumb prompt on published/scheduled reels"},
             },
-            "required": ["reel_id"],
+            "required": ["reel_id", "editor"],
         },
     },
     {
@@ -907,7 +916,7 @@ def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     }
 
 
-def _mcp_create_reel(args: dict) -> dict:
+def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
     import reels_routes as _rr
     VOICE_EXTS = _rr.VOICE_EXTS
     _find_asset = _rr._find_asset
@@ -939,6 +948,13 @@ def _mcp_create_reel(args: dict) -> dict:
 
     if os.path.isdir(rdir):
         _rr._assert_reel_unlocked(slug)
+    raw_editor = str(args.get("editor") or "").strip() or str(header_editor or "").strip()
+    resolved_editor = _rr._normalize_editor(raw_editor)
+    if not os.path.isdir(rdir) and not resolved_editor:
+        raise ValueError(
+            "editor is required when creating a new reel. Pass 'editor' (or X-Reel-Editor HTTP header) "
+            "with your agent/client name (e.g. 'claude-code', 'gemini', 'codex', 'hermes')."
+        )
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
@@ -953,6 +969,8 @@ def _mcp_create_reel(args: dict) -> dict:
             f.write(cover_prompt)
 
     existing = _load_meta(slug)
+    if resolved_editor:
+        existing["editor"] = resolved_editor
     for key in ("title", "category", "description", "hashtags"):
         val = str(args.get(key) or "").strip()
         if val:
@@ -1228,7 +1246,7 @@ def _mcp_require(args: dict, *keys: str) -> None:
         raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
 
 
-async def _dispatch_mcp_tool(name: str, args: dict):
+async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str] = None):
     import reels_routes as _rr
     IMAGE_EXTS = _rr.IMAGE_EXTS
     MAX_IMAGE_UPLOAD_BYTES = _rr.MAX_IMAGE_UPLOAD_BYTES
@@ -1581,9 +1599,9 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         fmt = args.get("format")
         if fmt == "all":
             fmt = None
-        return await api_list_reels(format=fmt, status=args.get("status"))
+        return await api_list_reels(format=fmt, status=args.get("status"), editor=args.get("editor"))
     if name == "create_reel":
-        return _mcp_create_reel(args)
+        return _mcp_create_reel(args, header_editor=header_editor)
     if name == "get_reel":
         _mcp_require(args, "reel_id")
         return await api_get_reel(args["reel_id"])
@@ -1800,7 +1818,7 @@ def _mcp_rpc_error(req_id: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-async def _mcp_handle_message(message: Any) -> Optional[dict]:
+async def _mcp_handle_message(message: Any, header_editor: Optional[str] = None) -> Optional[dict]:
     """Handle one JSON-RPC message. Returns None for notifications/client responses."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _mcp_rpc_error(None, -32600, "Invalid Request")
@@ -1834,6 +1852,10 @@ async def _mcp_handle_message(message: Any) -> Optional[dict]:
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
+                "instructions": (
+                    "Always identify your agent/client in the 'editor' field when calling create_reel "
+                    "(or send the X-Reel-Editor HTTP header). Use list_reels(editor=...) to filter reels by editor."
+                ),
             },
         }
 
@@ -1852,7 +1874,7 @@ async def _mcp_handle_message(message: Any) -> Optional[dict]:
             return _mcp_rpc_error(req_id, -32602, "Tool arguments must be an object")
 
         try:
-            out = await _dispatch_mcp_tool(tool_name, tool_args)
+            out = await _dispatch_mcp_tool(tool_name, tool_args, header_editor=header_editor)
         except KeyError as exc:
             return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
         except ValueError as exc:
@@ -1912,6 +1934,7 @@ def _mcp_server_info_payload(request: Request):
         "protocol_versions": list(MCP_SUPPORTED_PROTOCOL_VERSIONS),
         "endpoint": "/reels/mcp",
         "auth": "REELS_API_KEY via Authorization: Bearer <key> or X-Api-Key: <key>",
+        "editor_attribution": "Pass 'editor' on create_reel (required for new reels) or X-Reel-Editor HTTP header; filter with list_reels(editor=...).",
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
         "tools": [t["name"] for t in MCP_TOOLS_SPEC],
@@ -1933,6 +1956,8 @@ async def mcp_jsonrpc_endpoint(request: Request):
             media_type="application/json",
         )
 
+    header_editor = (request.headers.get("X-Reel-Editor") or request.headers.get("X-Editor") or "").strip() or None
+
     if isinstance(payload, list):
         if not payload:
             return Response(
@@ -1940,12 +1965,12 @@ async def mcp_jsonrpc_endpoint(request: Request):
                 status_code=400,
                 media_type="application/json",
             )
-        responses = [out for out in [await _mcp_handle_message(m) for m in payload] if out is not None]
+        responses = [out for out in [await _mcp_handle_message(m, header_editor=header_editor) for m in payload] if out is not None]
         if not responses:
             return Response(status_code=202)
         return Response(content=json.dumps(responses, ensure_ascii=False), media_type="application/json")
 
-    out = await _mcp_handle_message(payload)
+    out = await _mcp_handle_message(payload, header_editor=header_editor)
     if out is None:
         return Response(status_code=202)
     return Response(content=json.dumps(out, ensure_ascii=False), media_type="application/json")

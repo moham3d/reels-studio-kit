@@ -257,6 +257,10 @@
             <input class="input" id="f_category" dir="auto" placeholder="History / Science">
           </div>
           <div class="field">
+            <label for="f_editor">Editor</label>
+            <input class="input" id="f_editor" maxlength="64" placeholder="Agent or editor name">
+          </div>
+          <div class="field">
             <label for="f_status">Status</label>
             <select class="select" id="f_status">
               <option value="draft">Draft</option>
@@ -1047,6 +1051,7 @@
     state.filling = true;
     setVal("f_title", d.title);
     setVal("f_category", d.category);
+    setVal("f_editor", d.editor);
     setVal("f_status", d.status || "draft");
     setVal("f_scheduled_at", d.scheduled_at);
     setVal("f_hashtags", d.hashtags);
@@ -1339,6 +1344,7 @@
     return {
       title: $("f_title").value,
       category: $("f_category").value,
+      editor: $("f_editor").value,
       status: $("f_status").value,
       scheduled_at: $("f_scheduled_at").value,
       hashtags: $("f_hashtags").value,

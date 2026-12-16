@@ -110,7 +110,7 @@
     <div class="page-actions">
       <label class="search" for="searchInput">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-search"></use></svg>
-        <input id="searchInput" type="search" placeholder="Search title, ID, category" autocomplete="off">
+        <input id="searchInput" type="search" placeholder="Search title, ID, category, editor" autocomplete="off">
       </label>
       <button class="btn btn--primary" id="newItemBtn" type="button" data-action="open-create">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-plus"></use></svg>
@@ -149,6 +149,10 @@
       <div class="field">
         <label for="fCategory">Category</label>
         <select class="select" id="fCategory"><option value="">All categories</option></select>
+      </div>
+      <div class="field">
+        <label for="fEditor">Editor</label>
+        <select class="select" id="fEditor"><option value="">All editors</option></select>
       </div>
       <div class="field">
         <label for="fTemplateFilter">Template</label>
@@ -259,6 +263,11 @@
             <label for="c_id">Reel ID</label>
             <input class="input" id="c_id" placeholder="mars-canyon" required>
             <span class="field-hint">Lowercase slug. This becomes the folder and URL.</span>
+          </div>
+          <div class="field">
+            <label for="c_editor">Editor</label>
+            <input class="input" id="c_editor" placeholder="studio-ui / claude-code / gemini" maxlength="64" required>
+            <span class="field-hint">Agent or person creating this reel (remembered in browser).</span>
           </div>
           <div class="field">
             <label for="c_title">Title</label>
@@ -424,6 +433,7 @@
     sort: "updated",
     format: "",
     category: "",
+    editor: "",
     platform: "",
     template: "",
     templates: [],
@@ -455,6 +465,7 @@
     state.sort = params.get("sort") || "updated";
     state.format = params.get("format") || "";
     state.category = params.get("category") || "";
+    state.editor = params.get("editor") || "";
     state.platform = params.get("platform") || "";
     state.template = params.get("template") || "";
     if (state.mode === "long") state.format = "long";
@@ -472,6 +483,7 @@
     if (state.sort !== "updated") params.set("sort", state.sort);
     if (state.format && state.format !== state.mode) params.set("format", state.format);
     if (state.category) params.set("category", state.category);
+    if (state.editor) params.set("editor", state.editor);
     if (state.platform) params.set("platform", state.platform);
     if (state.template) params.set("template", state.template);
     var qs = params.toString();
@@ -564,6 +576,17 @@
     if (!select.value) state.category = "";
   }
 
+  function populateEditorFilter() {
+    var select = $("fEditor");
+    var current = state.editor;
+    var eds = Array.from(new Set(state.reels.map(function (r) { return r.editor; }).filter(Boolean))).sort();
+    select.replaceChildren();
+    select.appendChild(new Option("All editors", ""));
+    eds.forEach(function (ed) { select.appendChild(new Option(ed, ed)); });
+    select.value = eds.indexOf(current) >= 0 ? current : "";
+    if (!select.value) state.editor = "";
+  }
+
   function populatePresetOptions() {
     var tSel = $("c_template");
     var fTpl = $("fTemplateFilter");
@@ -615,6 +638,7 @@
         state.stats = data.stats || { total: 0, counts: {} };
         renderSummary();
         populateCategoryFilter();
+        populateEditorFilter();
         renderChips();
         renderGrid();
       })
@@ -639,6 +663,7 @@
       if (state.status !== "all" && reel.status !== state.status) return false;
       if (state.format && (reel.format || "reel") !== state.format) return false;
       if (state.category && reel.category !== state.category) return false;
+      if (state.editor && (reel.editor || "").toLowerCase() !== state.editor.toLowerCase()) return false;
       if (state.template && reel.template_id !== state.template) return false;
       if (state.platform === "yt" && !reel.youtube_url) return false;
       if (state.platform === "fb" && !reel.facebook_url) return false;
@@ -646,7 +671,7 @@
       if (state.platform === "tt" && !reel.tiktok_url) return false;
       if (state.platform === "none" && (reel.youtube_url || reel.facebook_url || reel.instagram_url || reel.tiktok_url)) return false;
       if (q) {
-        var hay = [reel.reel_id, reel.title, reel.category].join(" ").toLowerCase();
+        var hay = [reel.reel_id, reel.title, reel.category, reel.editor].join(" ").toLowerCase();
         if (hay.indexOf(q) < 0) return false;
       }
       return true;
@@ -717,6 +742,12 @@
     if (reel.category) {
       meta.appendChild(make("span", "dot", "·"));
       meta.appendChild(make("span", "", reel.category));
+    }
+    if (reel.editor) {
+      meta.appendChild(make("span", "dot", "·"));
+      var edBadge = make("span", "badge badge--editor", "@" + reel.editor);
+      edBadge.title = "Editor: " + reel.editor;
+      meta.appendChild(edBadge);
     }
     body.appendChild(meta);
 
@@ -822,6 +853,7 @@
     var count = 0;
     if (state.format && state.format !== state.mode) count += 1;
     if (state.category) count += 1;
+    if (state.editor) count += 1;
     if (state.platform) count += 1;
     if (state.template) count += 1;
     var badge = $("filterCount");
@@ -1139,6 +1171,11 @@
     $("createSub").textContent = "Create the package now; add assets and render it from the detail page.";
     $("createSubmitLabel").textContent = state.mode === "long" ? "Create video" : "Create reel";
     $("c_format").value = state.mode;
+    if ($("c_editor")) {
+      var savedEditor = "";
+      try { savedEditor = localStorage.getItem("reels_studio_editor") || ""; } catch (e) {}
+      $("c_editor").value = savedEditor || "studio-ui";
+    }
     if (templateId) $("c_template").value = templateId;
     if (!dialog.open) dialog.showModal();
     setTimeout(function () { $("c_id").focus(); }, 30);
@@ -1152,6 +1189,7 @@
   async function submitCreate(event) {
     event.preventDefault();
     var id = $("c_id").value.trim();
+    var editorVal = ($("c_editor") ? $("c_editor").value : "").trim();
     var msg = $("createMsg");
     if (!id) {
       msg.textContent = "Reel ID is required.";
@@ -1159,6 +1197,13 @@
       $("c_id").focus();
       return;
     }
+    if (!editorVal) {
+      msg.textContent = "Editor is required (e.g. studio-ui or agent name).";
+      msg.className = "form-note is-error";
+      if ($("c_editor")) $("c_editor").focus();
+      return;
+    }
+    try { localStorage.setItem("reels_studio_editor", editorVal); } catch (e) {}
     var button = $("createSubmit");
     button.disabled = true;
     msg.textContent = "Creating and uploading…";
@@ -1166,6 +1211,7 @@
 
     var fd = new FormData();
     fd.append("reel_id", id);
+    fd.append("editor", editorVal);
     fd.append("title", $("c_title").value);
     fd.append("category", $("c_cat").value);
     fd.append("hashtags", $("c_tags").value);
@@ -1318,12 +1364,14 @@
     state.sort = "updated";
     state.format = state.mode;
     state.category = "";
+    state.editor = "";
     state.platform = "";
     state.template = "";
     $("searchInput").value = "";
     $("sortSelect").value = "updated";
     $("fFormat").value = state.format;
     $("fCategory").value = "";
+    $("fEditor").value = "";
     $("fPlatform").value = "";
     $("fTemplateFilter").value = "";
     renderChips();
@@ -1389,9 +1437,9 @@
       panel.hidden = !open;
       $("filterToggle").setAttribute("aria-expanded", open ? "true" : "false");
     });
-    ["fFormat", "fCategory", "fPlatform", "fTemplateFilter"].forEach(function (id) {
+    ["fFormat", "fCategory", "fEditor", "fPlatform", "fTemplateFilter"].forEach(function (id) {
       $(id).addEventListener("change", function (event) {
-        var map = { fFormat: "format", fCategory: "category", fPlatform: "platform", fTemplateFilter: "template" };
+        var map = { fFormat: "format", fCategory: "category", fEditor: "editor", fPlatform: "platform", fTemplateFilter: "template" };
         state[map[id]] = event.target.value;
         renderGrid();
         updateFilterCount();

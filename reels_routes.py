@@ -214,6 +214,21 @@ def _normalize_background_source(val: Any) -> str:
     return "flow" if str(val or "").strip().lower() == "flow" else "default"
 
 
+def _normalize_editor(raw: Any) -> str:
+    val = str(raw or "").strip()
+    if any(ord(c) < 32 for c in val):
+        raise ValueError("editor must not contain control characters")
+    if len(val) > 64:
+        raise ValueError("editor must be at most 64 characters")
+    return val
+
+
+def _extract_header_editor(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    return (request.headers.get("X-Reel-Editor") or request.headers.get("X-Editor") or "").strip()
+
+
 VALID_PROFILE_TEMPLATE_IDS = ("flow-images", "flow-videos", "snippet-only")
 
 
@@ -535,6 +550,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
 
     return {
         "reel_id": reel_id,
+        "editor": str(meta.get("editor") or "").strip(),
         "title": meta.get("title") or parsed["title"],
         "category": meta.get("category") or parsed["category"],
         "description": meta.get("description", ""),
@@ -817,11 +833,17 @@ async def reel_detail_page(reel_id: str):
 # ==================== API ENDPOINTS (API KEY PROTECTED) ====================
 
 @router.get("/reels/api/list")
-async def api_list_reels(format: Optional[str] = None, status: Optional[str] = None):
+async def api_list_reels(
+    format: Optional[str] = None,
+    status: Optional[str] = None,
+    editor: Optional[str] = None,
+):
     filter_fmt = _normalize_format(format) if format and format.strip() else None
     filter_status = status.strip().lower() if status and status.strip() else None
+    filter_editor = editor.strip().lower() if editor and editor.strip() else None
     reels = []
     counts = {"draft": 0, "ready": 0, "rendered": 0, "scheduled": 0, "published": 0}
+    editors_set = set()
     if os.path.isdir(REELS_BASE):
         for entry in os.listdir(REELS_BASE):
             rdir = os.path.join(REELS_BASE, entry)
@@ -829,6 +851,11 @@ async def api_list_reels(format: Optional[str] = None, status: Optional[str] = N
                 continue
             meta = _load_meta(entry)
             if filter_fmt and meta.get("format", "reel") != filter_fmt:
+                continue
+            ed = str(meta.get("editor") or "").strip()
+            if ed:
+                editors_set.add(ed)
+            if filter_editor and ed.lower() != filter_editor:
                 continue
             st = meta["status"]
             counts[st] = counts.get(st, 0) + 1
@@ -842,6 +869,7 @@ async def api_list_reels(format: Optional[str] = None, status: Optional[str] = N
         "stats": {
             "total": len(reels),
             "counts": counts,
+            "editors": sorted(editors_set),
             "base_dir": REELS_BASE,
         },
     }
@@ -855,7 +883,9 @@ async def api_migrate_reels():
 
 @router.post("/reels/api/create")
 async def api_create_reel(
+    request: Request,
     reel_id: str = Form(...),
+    editor: str = Form(""),
     title: str = Form(""),
     category: str = Form(""),
     description: str = Form(""),
@@ -892,6 +922,23 @@ async def api_create_reel(
     rdir = _reel_dir(slug)
     if os.path.isdir(rdir) and _is_reel_locked(slug):
         return _locked_response(slug)
+    raw_editor = editor.strip() or _extract_header_editor(request)
+    try:
+        resolved_editor = _normalize_editor(raw_editor)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    if not os.path.isdir(rdir) and not resolved_editor:
+        return Response(
+            content=json.dumps({
+                "error": (
+                    "editor is required when creating a new reel. Pass 'editor' form field or "
+                    "'X-Reel-Editor' header with your agent/client name (e.g. 'claude-code', 'gemini', 'codex', 'hermes')."
+                ),
+                "code": "EDITOR_REQUIRED",
+            }),
+            status_code=400,
+            media_type="application/json",
+        )
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         has_media_or_script = bool(
@@ -942,6 +989,8 @@ async def api_create_reel(
         await _save_upload_file(video_file, os.path.join(rdir, f"final{ext}"))
 
     existing = _load_meta(slug)
+    if resolved_editor:
+        existing["editor"] = resolved_editor
     if title.strip():
         existing["title"] = title.strip()
     if category.strip():
@@ -1278,7 +1327,9 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
     }
     return {
         "reel_id": slug,
+        "editor": meta.get("editor", ""),
         "reel": {
+            "editor": meta.get("editor", ""),
             "title": meta.get("title") or "",
             "format": fmt,
             "template_id": _normalize_template_id(meta.get("template_id")),
@@ -1630,7 +1681,7 @@ def _validate_prompt_version(meta: Dict[str, Any], prompt_version: Any) -> int:
 
 
 ALLOWED_PUT_FIELDS = {
-    "title", "category", "description", "hashtags", "status",
+    "editor", "title", "category", "description", "hashtags", "status",
     "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
     "template_id", "bgm_track", "bgm_offset_sec", "bgm_segments", "cover_mode",
     "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
@@ -1692,6 +1743,8 @@ async def api_update_reel(reel_id: str, request: Request):
             meta["bgm_track"] = bgm_catalog.validate_bgm_track(body["bgm_track"])
         if "bgm_segments" in body:
             meta["bgm_segments"] = bgm_catalog.validate_bgm_segments(body["bgm_segments"])
+        if "editor" in body and body["editor"] is not None:
+            meta["editor"] = _normalize_editor(body["editor"])
 
         if "format" in body and body["format"] is not None:
             meta["format"] = _normalize_format(body["format"])
