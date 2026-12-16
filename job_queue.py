@@ -68,8 +68,23 @@ class DualLaneQueue:
         self._procs: Dict[str, Any] = {}  # job_id -> asyncio.subprocess.Process
         self._active_tasks: Dict[str, asyncio.Task] = {}  # job_id -> running coroutine task
         self._events: Dict[str, asyncio.Event] = {}
+        self._listeners: List[Callable[[str, Dict[str, Any]], None]] = []
         self._last_persist_ts: float = 0.0
         self._load_recovered()
+
+    def add_listener(self, fn: Callable[[str, Dict[str, Any]], None]) -> None:
+        with self._lock:
+            if fn not in self._listeners:
+                self._listeners.append(fn)
+
+    def _emit(self, event_type: str, job_pub: Dict[str, Any]) -> None:
+        with self._lock:
+            listeners = list(self._listeners)
+        for fn in listeners:
+            try:
+                fn(event_type, job_pub)
+            except Exception:
+                pass
 
     def _load_recovered(self) -> None:
         if not os.path.isfile(self._persist_path):
@@ -253,6 +268,7 @@ class DualLaneQueue:
             pub = self._public_job(job)
 
         self._ensure_worker(lane)
+        self._emit("job_queued", pub)
         return {"deduplicated": False, "job": pub}
 
     def _prune_old(self) -> None:
@@ -302,6 +318,8 @@ class DualLaneQueue:
             task = asyncio.create_task(runner(job_snapshot))
             with self._lock:
                 self._active_tasks[jid] = task
+            terminal_event: Optional[str] = None
+            terminal_pub: Optional[Dict[str, Any]] = None
             try:
                 msg = await task
                 with self._lock:
@@ -312,6 +330,8 @@ class DualLaneQueue:
                         cur["stage"] = "done"
                         cur["message"] = msg or "Done"
                         cur["finished_at"] = _now_iso()
+                        terminal_event = "job_finished"
+                        terminal_pub = self._public_job(cur)
             except asyncio.CancelledError:
                 with self._lock:
                     cur = self._jobs.get(jid)
@@ -326,6 +346,8 @@ class DualLaneQueue:
                         cur["status"] = "error"
                         cur["message"] = str(exc) or "Failed"
                         cur["finished_at"] = _now_iso()
+                        terminal_event = "job_failed"
+                        terminal_pub = self._public_job(cur)
             finally:
                 with self._lock:
                     self._active_tasks.pop(jid, None)
@@ -336,6 +358,8 @@ class DualLaneQueue:
                     if ev:
                         ev.set()
                     self._persist()
+                if terminal_event and terminal_pub:
+                    self._emit(terminal_event, terminal_pub)
 
     async def wait_for(self, job_id: str, timeout: float = 180.0) -> Optional[Dict[str, Any]]:
         ev = self._events.get(job_id)

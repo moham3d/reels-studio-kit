@@ -44,6 +44,41 @@
       <p class="form-note">Automatically prepended before <code>post_prompt</code> during post image generation.</p>
     </div>
   </section>
+
+  <section class="card" id="pushSettingsCard" style="max-width: 860px; margin-top: var(--space-4); padding: var(--space-5); display: grid; gap: var(--space-4);">
+    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap: var(--space-3); flex-wrap:wrap;">
+      <div>
+        <h2 style="margin:0; font-size: var(--fs-md);">Push Notifications</h2>
+        <p class="form-note" id="pushStatusText" style="margin-top: 4px;">
+          Receive desktop and mobile push alerts even when this tab is closed.
+        </p>
+      </div>
+      <div style="display:flex; gap: var(--space-2); flex-wrap:wrap;">
+        <button class="btn btn--primary" type="button" id="pushToggleBtn">Enable on this device</button>
+        <button class="btn btn--ghost" type="button" id="pushTestBtn">Send test</button>
+      </div>
+    </div>
+
+    <div style="display:grid; gap: 10px;">
+      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+        <input type="checkbox" id="pushEvReelCreated" checked>
+        <span><strong>New reel created</strong> — when an agent or API creates a brand-new reel</span>
+      </label>
+      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+        <input type="checkbox" id="pushEvJobQueued" checked>
+        <span><strong>Job enters queue</strong> — when a render, Flow image, publish, or GPU job is queued</span>
+      </label>
+      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+        <input type="checkbox" id="pushEvJobFinished">
+        <span><strong>Job finished</strong> — when a queued job completes</span>
+      </label>
+      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+        <input type="checkbox" id="pushEvJobFailed">
+        <span><strong>Job failed</strong> — when a queued job errors out</span>
+      </label>
+    </div>
+    <p class="form-note" id="pushDeviceCount" style="margin:0;"></p>
+  </section>
 </main>
 <script>
 (function () {
@@ -96,7 +131,88 @@
   $("saveBtn").addEventListener("click", function () { saveSettings(false); });
   $("resetBtn").addEventListener("click", function () { saveSettings(true); });
 
+  async function loadPushSettings() {
+    try {
+      var res = await App.apiFetch("/reels/api/push/status");
+      var d = await res.json();
+      if (!res.ok) return;
+      var ev = d.events || {};
+      $("pushEvReelCreated").checked = !!ev.reel_created;
+      $("pushEvJobQueued").checked = !!ev.job_queued;
+      $("pushEvJobFinished").checked = !!ev.job_finished;
+      $("pushEvJobFailed").checked = !!ev.job_failed;
+      var cnt = Number(d.subscription_count || 0);
+      $("pushDeviceCount").textContent = cnt === 0
+        ? "No devices subscribed yet. On iOS Safari, tap Share → Add to Home Screen first."
+        : (cnt + " subscribed device" + (cnt === 1 ? "" : "s") + " registered on this studio.");
+    } catch (e) {}
+    syncPushCardState();
+  }
+
+  function syncPushCardState() {
+    if (!window.App || !App.push) return;
+    var st = App.push.getState();
+    var btn = $("pushToggleBtn");
+    var testBtn = $("pushTestBtn");
+    var statusEl = $("pushStatusText");
+    if (st.subscribed) {
+      btn.textContent = "Disable on this device";
+      btn.className = "btn btn--ghost";
+      statusEl.textContent = "Push notifications are active on this browser.";
+    } else if (!st.supported) {
+      btn.textContent = "Not supported here";
+      btn.disabled = true;
+      statusEl.textContent = "Push requires HTTPS and a supported browser (on iOS Safari, Add to Home Screen first).";
+    } else if (st.permission === "denied") {
+      btn.textContent = "Blocked in browser";
+      btn.disabled = true;
+      statusEl.textContent = "Notifications are blocked in your browser site settings.";
+    } else {
+      btn.textContent = "Enable on this device";
+      btn.className = "btn btn--primary";
+      btn.disabled = !!st.busy;
+      statusEl.textContent = "Receive desktop and mobile push alerts even when this tab is closed.";
+    }
+    testBtn.disabled = !st.subscribed || !!st.busy;
+  }
+
+  async function savePushEvents() {
+    try {
+      var res = await App.apiFetch("/reels/api/push/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          events: {
+            reel_created: $("pushEvReelCreated").checked,
+            job_queued: $("pushEvJobQueued").checked,
+            job_finished: $("pushEvJobFinished").checked,
+            job_failed: $("pushEvJobFailed").checked
+          }
+        })
+      });
+      if (res.ok) App.toast("Notification preferences saved", "ok");
+      else App.toast("Could not save notification preferences", "error");
+    } catch (e) {
+      if (e.status !== 401) App.toast("Could not save notification preferences", "error");
+    }
+  }
+
+  ["pushEvReelCreated", "pushEvJobQueued", "pushEvJobFinished", "pushEvJobFailed"].forEach(function (id) {
+    $(id).addEventListener("change", savePushEvents);
+  });
+  $("pushToggleBtn").addEventListener("click", async function () {
+    if (App.push) {
+      await App.push.toggle();
+      await loadPushSettings();
+    }
+  });
+  $("pushTestBtn").addEventListener("click", async function () {
+    if (App.push) await App.push.sendTest();
+  });
+  window.addEventListener("studio:push-update", syncPushCardState);
+
   loadSettings();
+  loadPushSettings();
 })();
 </script>
 </body>

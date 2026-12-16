@@ -887,6 +887,22 @@ td code { white-space: nowrap; }
 }
 
 /* Global Queue indicator & modal */
+.push-dot {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--ink-600);
+}
+.push-dot.is-active {
+  background: var(--ok, #4ade80);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.22);
+}
+.push-dot.is-denied {
+  background: var(--danger, #f87171);
+}
 .queue-dot {
   position: absolute;
   top: 8px;

@@ -317,6 +317,7 @@
     updateAuthUI();
     initNav();
     initQueue();
+    initPush();
 
     var loginDialog = document.getElementById("loginDialog");
     var loginForm = document.getElementById("loginForm");
@@ -381,6 +382,7 @@
         if (action === "confirm-cancel") { finishConfirm(false); return; }
         if (action === "confirm-ok") { finishConfirm(true); return; }
         if (action === "open-queue") { openQueue(); return; }
+        if (action === "toggle-push") { App.push && App.push.toggle(); return; }
         if (action === "close-queue") { var qd = document.getElementById("queueDialog"); qd && qd.close(); return; }
         if (action === "clear-queue") { clearQueueHistory(); return; }
         if (action === "cancel-queue-job") { cancelQueueJob(actionEl.getAttribute("data-job-id"), actionEl); return; }
@@ -599,6 +601,212 @@
       }
     });
     if (App.getKey()) refreshQueue();
+  }
+
+  /* ---------------------------------------------------------------- web push */
+
+  var pushState = {
+    supported: false,
+    permission: "default",
+    subscribed: false,
+    endpoint: "",
+    busy: false
+  };
+
+  function urlBase64ToUint8Array(base64String) {
+    var padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    var base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    var raw = window.atob(base64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function updatePushUI() {
+    var active = !!pushState.subscribed;
+    var denied = pushState.permission === "denied";
+    document.querySelectorAll("[data-push-dot]").forEach(function (dot) {
+      dot.classList.toggle("is-active", active);
+      dot.classList.toggle("is-denied", !active && denied);
+    });
+    document.querySelectorAll("[data-push-label]").forEach(function (lbl) {
+      lbl.textContent = active ? "Alerts on" : "Alerts";
+    });
+    document.querySelectorAll("[data-push-button]").forEach(function (btn) {
+      btn.disabled = !!pushState.busy;
+      var title = !pushState.supported
+        ? "Push notifications not supported in this browser"
+        : (active ? "Push notifications enabled — click to disable" : (denied ? "Notifications blocked in browser settings" : "Enable push notifications"));
+      btn.title = title;
+      btn.setAttribute("aria-label", title);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    window.dispatchEvent(new CustomEvent("studio:push-update", { detail: Object.assign({}, pushState) }));
+  }
+
+  async function getServiceWorkerReg() {
+    if (!("serviceWorker" in navigator)) return null;
+    var reg = await navigator.serviceWorker.getRegistration("/");
+    if (!reg) reg = await navigator.serviceWorker.register("/reels/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    return reg;
+  }
+
+  async function refreshPushState() {
+    pushState.supported = Boolean(
+      window.isSecureContext &&
+      "serviceWorker" in navigator &&
+      "PushManager" in window &&
+      "Notification" in window
+    );
+    pushState.permission = ("Notification" in window) ? Notification.permission : "denied";
+    if (!pushState.supported) {
+      pushState.subscribed = false;
+      pushState.endpoint = "";
+      updatePushUI();
+      return pushState;
+    }
+    try {
+      var reg = await navigator.serviceWorker.getRegistration("/");
+      if (reg && reg.pushManager) {
+        var sub = await reg.pushManager.getSubscription();
+        pushState.subscribed = !!sub;
+        pushState.endpoint = sub ? sub.endpoint : "";
+      } else {
+        pushState.subscribed = false;
+        pushState.endpoint = "";
+      }
+    } catch (e) {
+      pushState.subscribed = false;
+      pushState.endpoint = "";
+    }
+    updatePushUI();
+    return pushState;
+  }
+
+  async function enablePush() {
+    if (!App.getKey()) { openLogin("Connect with your API key to enable push notifications."); return false; }
+    if (!pushState.supported) {
+      App.toast("Push notifications require HTTPS and a supported browser (on iOS, Add to Home Screen first).", "error");
+      return false;
+    }
+    if (Notification.permission === "denied") {
+      App.toast("Notifications are blocked in your browser site settings.", "error");
+      updatePushUI();
+      return false;
+    }
+    pushState.busy = true;
+    updatePushUI();
+    try {
+      var perm = Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission();
+      pushState.permission = perm;
+      if (perm !== "granted") {
+        App.toast("Notification permission was not granted.", "info");
+        return false;
+      }
+      var statusRes = await App.apiFetch("/reels/api/push/status");
+      var statusData = await statusRes.json();
+      if (!statusRes.ok || !statusData.enabled || !statusData.vapid_public_key) {
+        App.toast((statusData && statusData.error) || "Push service is not available on the server.", "error");
+        return false;
+      }
+      var reg = await getServiceWorkerReg();
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(statusData.vapid_public_key)
+        });
+      }
+      var saveRes = await App.apiFetch("/reels/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub.toJSON() })
+      });
+      if (!saveRes.ok) {
+        var errData = await saveRes.json().catch(function () { return {}; });
+        App.toast(errData.error || "Could not save push subscription.", "error");
+        return false;
+      }
+      pushState.subscribed = true;
+      pushState.endpoint = sub.endpoint;
+      App.toast("Push notifications enabled on this device.", "ok");
+      return true;
+    } catch (e) {
+      if (e && e.status !== 401) App.toast("Could not enable push notifications: " + (e.message || e), "error");
+      return false;
+    } finally {
+      pushState.busy = false;
+      updatePushUI();
+    }
+  }
+
+  async function disablePush() {
+    pushState.busy = true;
+    updatePushUI();
+    try {
+      var reg = await navigator.serviceWorker.getRegistration("/");
+      var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+      var endpoint = sub ? sub.endpoint : pushState.endpoint;
+      if (sub) {
+        try { await sub.unsubscribe(); } catch (e) {}
+      }
+      if (endpoint && App.getKey()) {
+        await App.apiFetch("/reels/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: endpoint })
+        }).catch(function () {});
+      }
+      pushState.subscribed = false;
+      pushState.endpoint = "";
+      App.toast("Push notifications disabled on this device.", "info");
+      return true;
+    } catch (e) {
+      if (e && e.status !== 401) App.toast("Could not disable push notifications.", "error");
+      return false;
+    } finally {
+      pushState.busy = false;
+      updatePushUI();
+    }
+  }
+
+  async function togglePush() {
+    if (pushState.busy) return;
+    await refreshPushState();
+    if (pushState.subscribed) return disablePush();
+    return enablePush();
+  }
+
+  async function sendTestPush() {
+    if (!App.getKey()) { openLogin(""); return null; }
+    var res = await App.apiFetch("/reels/api/push/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(pushState.endpoint ? { endpoint: pushState.endpoint } : {})
+    });
+    var data = await res.json();
+    if (!res.ok) {
+      App.toast((data && data.error) || "Test push failed", "error");
+      return null;
+    }
+    if (data.sent > 0) App.toast("Test notification sent (" + data.sent + " device" + (data.sent === 1 ? "" : "s") + ")", "ok");
+    else App.toast("No subscribed devices reached (total: " + (data.total || 0) + ")", "info");
+    return data;
+  }
+
+  function initPush() {
+    App.push = {
+      getState: function () { return Object.assign({}, pushState); },
+      refresh: refreshPushState,
+      enable: enablePush,
+      disable: disablePush,
+      toggle: togglePush,
+      sendTest: sendTestPush
+    };
+    refreshPushState();
   }
 
   document.addEventListener("DOMContentLoaded", init);

@@ -959,6 +959,7 @@ def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
         cur_st = _load_meta(slug).get("status", "")
         if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
             return {"error": f"Reel '{slug}' is already {cur_st}; pass force=true to overwrite script/cover prompt."}
+    is_new_reel = not os.path.isdir(rdir)
     os.makedirs(rdir, exist_ok=True)
 
     if script_text.strip():
@@ -995,6 +996,14 @@ def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
         existing["status"] = ""  # recompute from assets
 
     saved = _save_meta(slug, existing)
+    if is_new_reel:
+        import web_push
+        web_push.notify_reel_created(
+            slug,
+            title=saved.get("title", ""),
+            editor=resolved_editor,
+            fmt=saved.get("format", "reel"),
+        )
     if ("bgm_track" in args or "bgm_offset_sec" in args or "bgm_segments" in args) and _find_asset(rdir, "vo", VOICE_EXTS):
         _sync_vo_to_viedit(slug)
     return {"status": "ok", "reel_id": slug, "page_url": f"/reels/{slug}", "reel": saved}

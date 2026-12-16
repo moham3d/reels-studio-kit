@@ -42,6 +42,8 @@ import chrome_overlay_renderer
 import flow_media
 import gpu_preprocess
 import job_queue
+import web_push
+job_queue.queue.add_listener(web_push.notify_job_event)
 import overlay_renderer
 import overlay_templates
 import plate_prompt
@@ -166,6 +168,12 @@ def _render_page(
         return HTMLResponse("<h1>Template not found</h1>", status_code=404)
     shell = _read_text_safe(os.path.join(UI_DIR, "shell.html"))
     html_body = page.replace("<!-- @shell -->", shell)
+    if 'rel="manifest"' not in html_body and "</head>" in html_body:
+        html_body = html_body.replace(
+            "</head>",
+            '  <link rel="manifest" href="/reels/manifest.webmanifest">\n</head>',
+            1,
+        )
     if replacements:
         for key, val in replacements.items():
             html_body = html_body.replace(key, val)
@@ -875,6 +883,48 @@ async def reels_copy_motion_removed():
     return Response(content='{"error":"Copy Motion has been removed"}', status_code=404, media_type="application/json")
 
 
+@router.get("/reels/sw.js")
+async def api_serve_service_worker():
+    target = os.path.join(UI_DIR, "sw.js")
+    if os.path.isfile(target):
+        return FileResponse(
+            target,
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache",
+                "Service-Worker-Allowed": "/",
+            },
+        )
+    return Response(content='{"error":"Service worker not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/manifest.webmanifest")
+async def api_serve_webmanifest():
+    manifest = {
+        "name": "Taaraf Studio",
+        "short_name": "Taaraf",
+        "description": "Reels & Shorts Studio — AI production queue and review workspace",
+        "start_url": "/reels",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#08101d",
+        "theme_color": "#08101d",
+        "icons": [
+            {
+                "src": "/reels/ui/favicon.svg",
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable",
+            }
+        ],
+    }
+    return JSONResponse(
+        content=manifest,
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 @router.get("/reels/ui/{file_name}")
 async def api_serve_ui_asset(file_name: str):
     safe_name = os.path.basename(file_name)
@@ -1035,6 +1085,7 @@ async def api_create_reel(
                 status_code=409,
                 media_type="application/json",
             )
+    is_new_reel = not os.path.isdir(rdir)
     os.makedirs(rdir, exist_ok=True)
 
     if script_file and script_file.filename:
@@ -1109,6 +1160,13 @@ async def api_create_reel(
     if existing.get("status") not in ("published", "scheduled"):
         existing["status"] = ""  # recompute from assets
     saved = _save_meta(slug, existing)
+    if is_new_reel:
+        web_push.notify_reel_created(
+            slug,
+            title=saved.get("title", ""),
+            editor=resolved_editor,
+            fmt=saved.get("format", "reel"),
+        )
 
     return {
         "status": "ok",
@@ -1596,6 +1654,71 @@ async def api_cancel_queue_job(job_id: str):
 async def api_clear_queue_history():
     cleared = job_queue.queue.clear_history()
     return {"status": "ok", "cleared": cleared, "queue": job_queue.queue.snapshot()}
+
+
+# ---------- Web Push Notifications ----------
+
+@router.get("/reels/api/push/status")
+async def api_push_status():
+    return web_push.push_manager.get_status()
+
+
+@router.post("/reels/api/push/subscribe")
+async def api_push_subscribe(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Invalid JSON body"}', status_code=400, media_type="application/json")
+    sub = body.get("subscription") if isinstance(body, dict) and "subscription" in body else body
+    try:
+        result = web_push.push_manager.subscribe(
+            sub,
+            user_agent=request.headers.get("User-Agent", ""),
+        )
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    return result
+
+
+@router.post("/reels/api/push/unsubscribe")
+async def api_push_unsubscribe(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Invalid JSON body"}', status_code=400, media_type="application/json")
+    endpoint = str((body or {}).get("endpoint") or "").strip() if isinstance(body, dict) else ""
+    if not endpoint:
+        return Response(content='{"error":"endpoint is required"}', status_code=400, media_type="application/json")
+    return web_push.push_manager.unsubscribe(endpoint)
+
+
+@router.post("/reels/api/push/settings")
+async def api_push_settings(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Invalid JSON body"}', status_code=400, media_type="application/json")
+    events = body.get("events") if isinstance(body, dict) and isinstance(body.get("events"), dict) else body
+    try:
+        updated = web_push.push_manager.update_events(events)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    return {"status": "ok", "events": updated}
+
+
+@router.post("/reels/api/push/test")
+async def api_push_test(request: Request):
+    endpoint = None
+    try:
+        raw = await request.body()
+        if raw:
+            body = json.loads(raw)
+            if isinstance(body, dict) and body.get("endpoint"):
+                endpoint = str(body["endpoint"]).strip()
+    except Exception:
+        pass
+    summary = await asyncio.to_thread(web_push.push_manager.send_test, endpoint)
+    return {"status": "ok", **summary}
 
 
 def _rate_limited(request: Request, bucket: str, limit: int, window: int = 600):
