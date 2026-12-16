@@ -238,21 +238,107 @@ def _normalize_ani_steps(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return norm
 
 
+def _qa_sheet_from_anicraft(ani_path: str, out_png: str) -> str:
+    """Pure-Python fallback for .anicraft QA contact sheet (never sends .anicraft to ffmpeg)."""
+    from PIL import Image, ImageDraw
+
+    ani_cli = get_anicraft_cli()
+    info = subprocess.run(
+        [ani_cli, "info", ani_path],
+        capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+    )
+    total_frames = 1
+    if info.returncode == 0:
+        m = re.search(r'"totalFrames"\s*:\s*(\d+)', info.stdout or "")
+        if m:
+            total_frames = max(1, int(m.group(1)))
+
+    if total_frames <= 1:
+        frame_nums = [1, 1, 1, 1, 1]
+    else:
+        frame_nums = [
+            max(1, min(total_frames, 1 + int(round((total_frames - 1) * i / 4.0))))
+            for i in range(5)
+        ]
+
+    with tempfile.TemporaryDirectory(prefix="artcraft_qa_") as tmp:
+        tiles: List[Image.Image] = []
+        for idx, fnum in enumerate(frame_nums):
+            fp = os.path.join(tmp, f"f_{idx}.png")
+            r = subprocess.run(
+                [ani_cli, "render", "--frame", str(fnum), "--out", fp, "--overwrite", "yes", ani_path],
+                capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL,
+            )
+            if r.returncode != 0 or not os.path.isfile(fp):
+                raise ArtCraftError(
+                    f"QA contact sheet render failed on frame {fnum}: {(r.stderr or r.stdout).strip()}"
+                )
+            with Image.open(fp) as im:
+                rgba = im.convert("RGBA")
+                tw = 270
+                th = max(1, int(round(rgba.height * (tw / max(1, rgba.width)))))
+                tiles.append(rgba.resize((tw, th), Image.Resampling.LANCZOS))
+
+        tw, th = tiles[0].size
+        pad = 6
+        sheet_w = tw * len(tiles) + pad * (len(tiles) + 1)
+        sheet_h = th + pad * 2
+        sheet = Image.new("RGBA", (sheet_w, sheet_h), (34, 34, 34, 255))
+        draw = ImageDraw.Draw(sheet)
+
+        for idx, tile in enumerate(tiles):
+            x0 = pad + idx * (tw + pad)
+            y0 = pad
+            # 16px checkerboard behind transparent RGBA tile
+            sq = 16
+            for cy in range(0, th, sq):
+                for cx in range(0, tw, sq):
+                    col = (204, 204, 204, 255) if ((cx // sq + cy // sq) % 2 == 0) else (153, 153, 153, 255)
+                    draw.rectangle(
+                        [x0 + cx, y0 + cy, min(x0 + tw, x0 + cx + sq) - 1, min(y0 + th, y0 + cy + sq) - 1],
+                        fill=col,
+                    )
+            sheet.alpha_composite(tile, (x0, y0))
+
+        sheet.convert("RGB").save(out_png, "PNG")
+    return out_png
+
+
 def generate_qa_contact_sheet(asset_path: str, out_png: str) -> str:
     """Generate a 5-frame checkerboard QA contact sheet PNG for ``asset_path``."""
     os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
     if os.path.isfile(DEFAULT_QA_SCRIPT):
+        # Ensure ArtCraft CLI bin directories (e.g. ~/.local/bin) are in PATH under systemd
+        env = os.environ.copy()
+        extra_dirs: List[str] = []
+        for finder in (get_anicraft_cli, get_effectcraft_cli, get_vectorcraft_cli):
+            try:
+                p = finder()
+                if p and os.path.isabs(p):
+                    d = os.path.dirname(p)
+                    if d and d not in extra_dirs:
+                        extra_dirs.append(d)
+            except Exception:
+                pass
+        if extra_dirs:
+            cur_path = env.get("PATH") or ""
+            env["PATH"] = os.pathsep.join(extra_dirs + ([cur_path] if cur_path else []))
         proc = subprocess.run(
             ["bash", DEFAULT_QA_SCRIPT, asset_path, out_png],
             capture_output=True,
             text=True,
             timeout=90,
             stdin=subprocess.DEVNULL,
+            env=env,
         )
         if proc.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
             return out_png
 
-    # Fallback: single-command FFmpeg 5-frame checkerboard sheet
+    # Never pass .anicraft JSON documents to ffmpeg (ffmpeg misparses them as tedcaptions).
+    if str(asset_path).lower().endswith(".anicraft"):
+        return _qa_sheet_from_anicraft(asset_path, out_png)
+
+    # Fallback for video/image assets: single-command FFmpeg 5-frame tile sheet
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     ffprobe = shutil.which("ffprobe") or "ffprobe"
     dur = 2.0
@@ -267,14 +353,6 @@ def generate_qa_contact_sheet(asset_path: str, out_png: str) -> str:
     except Exception:
         pass
 
-    vf = (
-        f"fps=5/{max(0.2, dur):.4f},scale=270:-1:flags=lanczos,"
-        "format=rgba,split=2[fg][a];"
-        "[a]drawbox=x=0:y=0:w=iw:h=ih:color=white@0:t=fill[bg_base];"
-        "color=c=#cccccc:s=270x480[c1];color=c=#999999:s=270x480[c2];"
-        "[fg]tile=5x1:padding=6:color=0x222222ff"
-    )
-    # Simpler reliable checkerboard + tile filter via lavfi
     cmd = [
         ffmpeg, "-y", "-v", "error", "-i", asset_path,
         "-vf", f"fps=5/{max(0.2, dur):.4f},scale=270:-1:flags=lanczos,tile=5x1:padding=6:color=0x222222ff",

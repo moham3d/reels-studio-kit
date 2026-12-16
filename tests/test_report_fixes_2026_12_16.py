@@ -171,6 +171,139 @@ class ReportFixes20261216Tests(unittest.TestCase):
             20.05,
         )
 
+    def test_followup_sprite_sheet_plus_qa_sheet_under_systemd_path(self):
+        """Sprite-sheet + qa_sheet=True must succeed even when ~/.local/bin is missing from PATH."""
+        old_path = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+            with tempfile.TemporaryDirectory() as tmp:
+                out_png = os.path.join(tmp, "sprite.png")
+                qa_png = os.path.join(tmp, "qa_sheet.png")
+                res = artcraft_renderer.render_artcraft_pipeline(
+                    output_path=out_png,
+                    output_format="sprite-sheet",
+                    width=256,
+                    height=256,
+                    fps=10,
+                    duration_sec=0.5,
+                    vector_assets=["lucide:compass"],
+                    anicraft_steps=[{"cmd": "timeline.goto", "params": {"frame": 0}}],
+                    qa_sheet_path=qa_png,
+                )
+                self.assertTrue(os.path.isfile(out_png) and os.path.getsize(out_png) > 0)
+                self.assertTrue(os.path.isfile(qa_png) and os.path.getsize(qa_png) > 0)
+                self.assertEqual(res.get("qa_sheet_path"), qa_png)
+                self.assertIn("sprite_grid", res)
+                self.assertGreaterEqual(res["sprite_grid"]["cols"], 1)
+        finally:
+            os.environ["PATH"] = old_path
+
+    def test_followup_review_triggers_contrast_scaffolding_and_asr_truncated(self):
+        """Live-trigger TEXT_CONTRAST_LOW, SCRIPT_SCAFFOLDING_DETECTED, and ASR_TRUNCATED via deterministic_review."""
+        import shutil
+        import subprocess
+        from PIL import Image
+        import reel_review
+
+        slug = "ut-followup-review-triggers"
+        rdir = reels_routes._reel_dir(slug)
+        wdir = os.path.join(reels_routes.VIEDIT_PROJECTS_DIR, slug, "work")
+        try:
+            os.makedirs(os.path.join(wdir, "brolls"), exist_ok=True)
+            os.makedirs(rdir, exist_ok=True)
+            with open(os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "id": slug, "format": "reel", "title": "Test", "caption_style": "lalezar",
+                    "assets": {"vo": {"name": "vo.mp3"}},
+                }, f)
+            with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
+                f.write("[0:00-0:04] SCENE 1: Hello world\n[0:04-0:10] SCENE 2: Second line\n")
+            # 12s silent WAV voiceover so vo duration > 8s
+            vo_path = os.path.join(rdir, "vo.mp3")
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "12", "-c:a", "libmp3lame", vo_path],
+                check=True, capture_output=True,
+            )
+            # Truncated ASR ending at 2.5s vs 12.0s VO
+            with open(os.path.join(wdir, "asr.json"), "w", encoding="utf-8") as f:
+                json.dump({"segments": [{"start": 0.0, "end": 2.5, "text": "Hello world", "words": [{"start": 0.0, "end": 1.0, "word": "Hello"}, {"start": 1.1, "end": 2.5, "word": "world"}]}]}, f)
+            # Light parchment plate
+            Image.new("RGB", (540, 960), (242, 232, 210)).save(os.path.join(wdir, "brolls", "light_plate.png"))
+
+            # Candidate 1: light-palette snippet on dark canvas (no broll) -> TEXT_CONTRAST_LOW
+            plan_light_on_dark = {
+                "width": 1080, "height": 1920, "fps": 30,
+                "backgroundColor": "#0B1220",
+                "snippets": [{
+                    "snippetId": "rve-big-stat", "startSec": 0.0, "endSec": 3.0,
+                    "placement": "center",
+                    "props": {"palette": "parchment", "value": "99%", "label": "Test"},
+                }],
+            }
+            rev1 = reel_review.deterministic_review(slug, plan_override=plan_light_on_dark, persist=False)
+            codes1 = {c.get("reason_code") for c in rev1["checks"]}
+            self.assertIn("TEXT_CONTRAST_LOW", codes1)
+            self.assertIn("SCRIPT_SCAFFOLDING_DETECTED", codes1)
+            self.assertIn("ASR_TRUNCATED", codes1)
+
+            # Candidate 2: light-ink (dark palette) snippet on bright parchment plate -> TEXT_CONTRAST_LOW
+            plan_dark_on_light_plate = {
+                "width": 1080, "height": 1920, "fps": 30,
+                "brolls": [{"asset": "brolls/light_plate.png", "startSec": 0.0, "endSec": 4.0, "mode": "fullscreen"}],
+                "snippets": [{
+                    "snippetId": "rve-big-stat", "startSec": 0.5, "endSec": 3.5,
+                    "placement": "center",
+                    "props": {"palette": "dark", "value": "99%", "label": "Test"},
+                }],
+            }
+            rev2 = reel_review.deterministic_review(slug, plan_override=plan_dark_on_light_plate, persist=False)
+            codes2 = {c.get("reason_code") for c in rev2["checks"]}
+            self.assertIn("TEXT_CONTRAST_LOW", codes2)
+
+            # Candidate 3: dark-ink parchment snippet on bright parchment plate -> high contrast, NO TEXT_CONTRAST_LOW
+            plan_good_contrast = {
+                "width": 1080, "height": 1920, "fps": 30,
+                "brolls": [{"asset": "brolls/light_plate.png", "startSec": 0.0, "endSec": 4.0, "mode": "fullscreen"}],
+                "snippets": [{
+                    "snippetId": "rve-big-stat", "startSec": 0.5, "endSec": 3.5,
+                    "placement": "center",
+                    "props": {"palette": "parchment", "value": "99%", "label": "Test"},
+                }],
+            }
+            rev3 = reel_review.deterministic_review(slug, plan_override=plan_good_contrast, persist=False)
+            codes3 = {c.get("reason_code") for c in rev3["checks"]}
+            self.assertNotIn("TEXT_CONTRAST_LOW", codes3)
+        finally:
+            shutil.rmtree(rdir, ignore_errors=True)
+            shutil.rmtree(os.path.join(reels_routes.VIEDIT_PROJECTS_DIR, slug), ignore_errors=True)
+
+    def test_followup_queued_artcraft_returns_qa_sheet_url_immediately(self):
+        """Queued ArtCraft render with qa_sheet=True returns qa_sheet_url in both top-level response and job.extra."""
+        import asyncio
+        import job_queue
+
+        async def _run():
+            # Enqueue with wait=False and inspect the immediate queued response
+            resp = await reels_routes._enqueue_artcraft_render(
+                output_format="sprite-sheet",
+                width=256,
+                height=256,
+                fps=10,
+                duration_sec=0.5,
+                vector_assets=["lucide:compass"],
+                anicraft_steps=[{"cmd": "timeline.goto", "params": {"frame": 0}}],
+                qa_sheet=True,
+                wait=False,
+            )
+            self.assertEqual(resp.get("status"), "queued")
+            self.assertTrue(resp.get("qa_sheet_url"), f"Missing top-level qa_sheet_url in {resp}")
+            self.assertEqual(resp["job"]["extra"].get("qa_sheet_url"), resp["qa_sheet_url"])
+            self.assertEqual(resp["job"]["extra"].get("url"), resp["url"])
+            # Cancel so test doesn't leave background work running
+            job_queue.queue.cancel(resp["job_id"])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

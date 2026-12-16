@@ -5371,6 +5371,16 @@ async def _enqueue_artcraft_render(
         runner=_runner,
     )
     qjob = enq["job"]
+    initial_extra: Dict[str, Any] = {
+        "url": out_url,
+        "output_format": fmt,
+    }
+    if qa_url:
+        initial_extra["qa_sheet_url"] = qa_url
+    if not enq.get("deduplicated"):
+        job_queue.queue.update_progress(qjob["id"], 0, extra=initial_extra)
+        qjob = dict(qjob)
+        qjob["extra"] = {**(qjob.get("extra") or {}), **initial_extra}
     queued_resp: Dict[str, Any] = {
         "status": "queued",
         "deduplicated": bool(enq.get("deduplicated")),
@@ -5953,6 +5963,8 @@ async def api_save_motion_plan(reel_id: str, request: Request):
     auto_align = bool(body.get("auto_align", True))
     try:
         return await asyncio.to_thread(_save_motion_plan_sync, reel_id, plan_obj, auto_align)
+    except ReelLockedError as exc:
+        return _locked_response(exc.reel_id, str(exc))
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except ValueError as exc:

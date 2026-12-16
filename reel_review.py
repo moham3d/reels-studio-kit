@@ -595,7 +595,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         _check(checks, "script", "pass", f"Script present ({len(script)} chars).", reason_code="SCRIPT_OK")
         # C-07: Warn if script.txt contains timestamp/production scaffolding instead of spoken text only.
         scaff_hits = re.findall(
-            r"(?:\[\s*\d{1,2}:\d{2}(?:\.\d+)?\s*(?:[-–]\s*\d{1,2}:\d{2}(?:\.\d+)?)?\s*\]|\b(?:SCENE|BEAT|VISUAL|CAMERA|PROMPT)\s*\d*\s*:)",
+            r"(?:\[\s*\d{1,2}:\d{2}(?:\.\d+)?\s*(?:[-–]\s*\d{1,2}:\d{2}(?:\.\d+)?)?\s*\]|\b(?:SCENE|BEAT|VISUAL|CAMERA|PROMPT|HOOK|CTA|VO|SFX)\s*\d*\s*:)",
             str(script),
             flags=re.IGNORECASE,
         )
@@ -615,6 +615,30 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     # not from timing arithmetic that can look plausible while sounding wrong.
     captions = (plan or {}).get("captions") or []
     vo_for_sync = ctx.get("vo_path")
+    asr_candidates = [
+        os.path.join(ctx.get("work_dir") or "", "asr.json"),
+        os.path.join(ctx.get("dir") or "", "asr.json"),
+    ]
+    asr_path = next((p for p in asr_candidates if p and os.path.isfile(p)), None)
+    asr_truncated_checked = False
+    if asr_path and vo_for_sync and os.path.isfile(vo_for_sync) and not captions:
+        try:
+            import caption_asr
+            vo_dur_val = float(vo.get("duration") or 0.0) if vo else 0.0
+            asr_words = caption_asr.load_asr_words(asr_path, max_time=vo_dur_val or None)
+            asr_end_t = max((w.end for w in asr_words), default=0.0)
+            if vo_dur_val > 8.0 and (asr_end_t < vo_dur_val * 0.72 or (vo_dur_val - asr_end_t) > 8.0):
+                asr_truncated_checked = True
+                _check(
+                    checks,
+                    "caption_asr_sync",
+                    "warn",
+                    f"Cached work/asr.json appears truncated (ends at {asr_end_t:.2f}s vs VO {vo_dur_val:.2f}s); call transcribe_reel_audio (force=true) to refresh before governing captions.",
+                    {"asr_end_sec": round(asr_end_t, 2), "vo_duration_sec": round(vo_dur_val, 2), "asr_path": asr_path},
+                    reason_code="ASR_TRUNCATED",
+                )
+        except Exception:
+            pass
     if captions and vo_for_sync and os.path.isfile(vo_for_sync):
         try:
             import caption_sync
@@ -667,7 +691,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             # verify every caption's startSec stays within ±0.45s of its first spoken word.
             asr_candidates = [
                 os.path.join(ctx.get("work_dir") or "", "asr.json"),
-                os.path.join(ctx.get("reel_dir") or "", "asr.json"),
+                os.path.join(ctx.get("dir") or "", "asr.json"),
             ]
             asr_path = next((p for p in asr_candidates if p and os.path.isfile(p)), None)
             if asr_path and script:
@@ -1492,16 +1516,23 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 reason_code="TEXT_WIDTH_OK",
             )
 
-        # Text contrast vs plate luminance check (F-07: TEXT_CONTRAST_LOW)
+        # Text contrast vs plate/canvas luminance check (F-07: TEXT_CONTRAST_LOW)
         contrast_issues: list[str] = []
         try:
             from PIL import Image as _PILImage
 
             _DARK_INK_PALETTES = {
                 "parchment", "parchment-ink", "parchment-nile", "parchment-ochre",
-                "parchment-indigo", "editorial", "minimal",
+                "parchment-indigo", "editorial", "minimal", "light", "cream",
+                "ivory", "paper", "white",
             }
             _LIGHT_INK_PALETTES = {"dark", "cyber", "emerald", "sunset"}
+
+            def _srgb_lin(c: float) -> float:
+                return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+            def _rgb_rel_luma(r: float, g: float, b: float) -> float:
+                return 0.2126 * _srgb_lin(r) + 0.7152 * _srgb_lin(g) + 0.0722 * _srgb_lin(b)
 
             def _hex_luma(h: str) -> Optional[float]:
                 s = str(h or "").strip().lstrip("#")
@@ -1513,7 +1544,11 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     r, g, b = int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
                 except ValueError:
                     return None
-                return 0.2126 * r + 0.7152 * g + 0.0722 * b
+                return _rgb_rel_luma(r, g, b)
+
+            canvas_bg_luma = _hex_luma(str(plan.get("backgroundColor") or "#0B1220"))
+            if canvas_bg_luma is None:
+                canvas_bg_luma = _rgb_rel_luma(11 / 255.0, 18 / 255.0, 32 / 255.0)
 
             brolls_fs = [
                 b for b in (plan.get("brolls") or [])
@@ -1529,17 +1564,28 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     cmds = s_props.get("commands") or s_props.get("shapes") or []
                     if any(isinstance(c, dict) and c.get("type") == "rect" and c.get("fill") for c in cmds):
                         continue
-                # Determine foreground text luminance
-                explicit_col = s_props.get("fillColor") or s_props.get("textColor") or s_props.get("color")
+                # Determine foreground text luminance (WCAG relative luminance)
+                raw_pal = sn.get("palette") if sn.get("palette") is not None else s_props.get("palette")
+                pal_ink = None
+                if isinstance(raw_pal, dict):
+                    pal_ink = raw_pal.get("ink") or raw_pal.get("text") or raw_pal.get("primary")
+                explicit_col = (
+                    s_props.get("ink")
+                    or s_props.get("fillColor")
+                    or s_props.get("textColor")
+                    or s_props.get("color")
+                    or pal_ink
+                )
                 fg_luma = _hex_luma(explicit_col) if explicit_col else None
                 if fg_luma is None:
-                    pal = str(sn.get("palette") or s_props.get("palette") or "").strip().lower()
+                    pal = str(raw_pal or plan.get("palette") or "").strip().lower() if not isinstance(raw_pal, dict) else ""
                     if pal in _DARK_INK_PALETTES:
-                        fg_luma = 0.02
+                        fg_luma = 0.012  # #1F1812 dark ink
                     elif pal in _LIGHT_INK_PALETTES or not pal:
-                        fg_luma = 0.92
+                        fg_luma = 0.94   # #F8FAFC light ink
                     else:
-                        fg_luma = 0.92
+                        fg_luma = 0.94
+
                 s_start = float(sn.get("startSec") or 0.0)
                 s_end = float(sn.get("endSec") or s_start + 1.0)
                 mid_t = (s_start + s_end) / 2.0
@@ -1547,33 +1593,43 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     (b for b in brolls_fs if float(b.get("startSec") or 0) <= mid_t < float(b.get("endSec") or 0)),
                     None,
                 )
-                if not active_b:
-                    continue
-                asset_name = str(active_b.get("asset") or "").strip()
-                if not asset_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                    continue
-                img_path = None
-                for base_dir in (os.path.join(ctx["work_dir"], "brolls"), ctx["work_dir"], ctx["reel_dir"]):
-                    cand = os.path.join(base_dir, os.path.basename(asset_name))
-                    if os.path.isfile(cand):
-                        img_path = cand
-                        break
-                if not img_path:
-                    continue
-                place = str(sn.get("placement") or "center").lower()
-                y_bands = {"top": (0.12, 0.44), "center": (0.30, 0.70), "bottom": (0.55, 0.85), "fullscreen": (0.20, 0.80)}
-                y0_f, y1_f = y_bands.get(place, (0.30, 0.70))
-                with _PILImage.open(img_path) as im:
-                    rgb = im.convert("RGB")
-                    iw, ih = rgb.size
-                    crop = rgb.crop((int(iw * 0.1), int(ih * y0_f), int(iw * 0.9), int(ih * y1_f))).resize((32, 32))
-                    pixels = list(crop.getdata())
-                    bg_luma = sum((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 for r, g, b in pixels) / max(1, len(pixels))
+                bg_luma: Optional[float] = None
+                bg_source = "canvas"
+                if active_b:
+                    asset_name = str(active_b.get("asset") or "").strip()
+                    if asset_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                        img_path = None
+                        for cand in (
+                            os.path.join(ctx["work_dir"], asset_name),
+                            os.path.join(ctx["dir"], asset_name),
+                            os.path.join(ctx["work_dir"], "brolls", os.path.basename(asset_name)),
+                            os.path.join(ctx["work_dir"], os.path.basename(asset_name)),
+                            os.path.join(ctx["dir"], os.path.basename(asset_name)),
+                        ):
+                            if os.path.isfile(cand):
+                                img_path = cand
+                                break
+                        if img_path:
+                            place = str(sn.get("placement") or "center").lower()
+                            y_bands = {"top": (0.12, 0.44), "center": (0.30, 0.70), "bottom": (0.55, 0.85), "fullscreen": (0.20, 0.80)}
+                            y0_f, y1_f = y_bands.get(place, (0.30, 0.70))
+                            with _PILImage.open(img_path) as im:
+                                rgb = im.convert("RGB")
+                                iw, ih = rgb.size
+                                crop = rgb.crop((int(iw * 0.1), int(ih * y0_f), int(iw * 0.9), int(ih * y1_f))).resize((32, 32))
+                                pixels = list(crop.getdata())
+                                bg_luma = sum(
+                                    _rgb_rel_luma(r / 255.0, g / 255.0, b / 255.0)
+                                    for r, g, b in pixels
+                                ) / max(1, len(pixels))
+                                bg_source = "plate"
+                if bg_luma is None:
+                    bg_luma = canvas_bg_luma
                 hi, lo = max(fg_luma, bg_luma), min(fg_luma, bg_luma)
                 ratio = (hi + 0.05) / (lo + 0.05)
-                if ratio < 2.8:
+                if ratio < 3.0:
                     contrast_issues.append(
-                        f"snippet[{s_idx}] ({sn.get('snippetId')}) contrast={ratio:.2f} (fg_luma={fg_luma:.2f} vs plate_luma={bg_luma:.2f}); add backdrop={{color, paddingPx, radiusPx}} or switch palette"
+                        f"snippet[{s_idx}] ({sn.get('snippetId')}) contrast={ratio:.2f} (fg_luma={fg_luma:.2f} vs {bg_source}_luma={bg_luma:.2f}); add backdrop={{color, paddingPx, radiusPx}} or switch palette"
                     )
         except Exception:
             pass
