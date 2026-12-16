@@ -247,16 +247,33 @@ SERVER_CAPABILITIES = {
     },
     "bgm_library": {
         "endpoints": {
-            "list": "GET /reels/api/bgm (MCP: list_bgm) — returns version, how_measured, rules, and tracks[] with kind (bed|sting), duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution",
+            "list": "GET /reels/api/bgm (MCP: list_bgm) — returns version, how_measured, rules, and tracks[] with kind (bed|sting), duration_s, level_dbfs, onsets_per_sec, brightness, end_level_pct, loopable, character, mood, licence, attribution; stings include measured t_hit, audible_start, audible_end, peak_dbfs, suggested_volume; beds include peak_window and quiet_window",
+            "place_sting": "GET|POST /reels/api/bgm/place-sting (MCP: place_sting, CLI: place_sting.py) — computes a ready bgm_segments entry so a sting's measured t_hit lands on reveal_sec, trimming long builds via offset_sec",
             "preview_audio": "MCP: preview_bgm_audio — returns base64 MP3 sample (1..30s) so MCP-only agents can listen to tracks without HTTP access",
             "patch_metadata": "PATCH /reels/api/bgm/{file_name} (MCP: update_bgm_metadata) — update human-authored mood, notes, tags, licence, attribution",
             "upload": "POST /reels/api/bgm/upload — uploads and auto-measures track into catalog/bgm-catalog.json",
+        },
+        "sfx_library": {
+            "list": "GET /reels/api/sfx (MCP: list_sfx) — lists all 10 bundled SFX (viedit/assets/sfx/) with measured duration_s, t_hit, audible_start, audible_end, level_dbfs, peak_dbfs, brightness, and download url",
+            "download": "GET /reels/sfx/{file_name} — downloads raw WAV (accepts 'whoosh-in' or 'whoosh-in.wav')",
         },
         "bgm_track": "Single full-reel bed filename on create_reel / update_reel / PUT /reels/api/{reel_id}. Strictly validated: only kind='bed' tracks are accepted (400 on sting, list, or unknown filename); empty string '' clears BGM.",
         "bgm_segments": {
             "field": "bgm_segments[] on update_reel / PUT /reels/api/{reel_id}",
             "schema": "{track, start_sec, end_sec, offset_sec?, fade_in_sec?, fade_out_sec?, volume? | volume_db?}",
             "behavior": "Mixes multiple beds and timed kind='sting' tracks into work/brolls/vo_bgm.wav via FFmpeg (atrim, afade, volume, adelay, amix), overriding single bgm_track when non-empty.",
+        },
+    },
+    "motion_lane": {
+        "description": "Full-reel deterministic HTML/CSS/SVG Playwright -> FFmpeg motion-graphic renderer reusing existing VO, Whisper ASR word-sync (-0.08s..-0.15s visual-leads-voice), BGM/bgm_segments, bundled SFX auto-mapped via measured t_hit, lock, and publishing (bypasses Flow B-roll generation).",
+        "built_in_styles": ["evidence-board", "glass-ui", "neon-glow", "editorial-cutout", "custom"],
+        "endpoints": {
+            "list_styles": "GET /reels/api/motion/styles (MCP: list_motion_styles) — lists the 4 built-in styles, custom templates, and motion_plan.json schema",
+            "save_plan": "POST /reels/api/{reel_id}/motion-plan (MCP: save_motion_plan) — validates, Whisper-ASR-aligns, and saves motion_plan.json (sets render_lane='motion')",
+            "get_plan": "GET /reels/api/{reel_id}/motion-plan — returns saved motion_plan.json",
+            "preview_stills": "POST /reels/api/{reel_id}/motion-preview (MCP: preview_motion_stills) — renders fast preview PNG stills + tiled contact_sheet.png",
+            "render": "POST /reels/api/{reel_id}/render (MCP: render_reel) — automatically routes to motion_lane when motion_plan.json is active",
+            "custom_templates": "GET|POST /reels/api/motion/templates, DELETE /reels/api/motion/templates/{template_id} (MCP: list_custom_motion_templates, register_custom_motion_template, delete_custom_motion_template) — submit reusable HTML/CSS/JS beat templates with auto-rendered Playwright PNG preview (/static/templates/motion_<id>.png)",
         },
     },
     "gpu_preprocessing": {
