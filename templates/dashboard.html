@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0B1E3A">
+  <meta name="theme-color" content="#08101d">
   <title>Dashboard — Taaraf Studio</title>
   <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
-  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-4">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-4">
+  <script src="/reels/ui/app.js?v=2026-12-16-4"></script>
 </head>
 <body class="shell" data-page="dashboard">
 <!-- @shell -->
@@ -42,8 +42,8 @@
     <section class="dash-panel dash-panel--wide" style="margin-bottom:var(--space-4);" aria-labelledby="dashFunnelTitle">
       <div class="dash-panel__head">
         <div>
-          <h2 class="dash-panel__title" id="dashFunnelTitle">Production gates</h2>
-          <p class="dash-panel__sub">Big number = reels that have reached at least this gate; small number = reels sitting at this gate now. Gates are derived client-side from <code>status</code>, <code>assets.video</code>, and platform URLs in the list payload. The review verdict is not in that payload, so <strong>Reviewed</strong> cannot be counted here — open a reel to see its review.</p>
+          <h2 class="dash-panel__title" id="dashFunnelTitle">Production stages</h2>
+          <p class="dash-panel__sub">Reels currently at each stage (click a stage to filter the library). Review verdicts live on each reel's Control Room page.</p>
         </div>
         <a class="dash-panel__link" href="/reels/list">Open library →</a>
       </div>
@@ -233,29 +233,26 @@
     const host = qs("#dashFunnel");
     if (!reels.length) {
       host.innerHTML = `<div class="empty"><h2>No reels yet</h2>
-        <p>Once reels exist they will appear here by production gate.</p>
+        <p>Once reels exist they will appear here by production stage.</p>
         <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
       return;
     }
     const sitting = { draft: 0, ready: 0, rendered: 0, published: 0 };
     reels.forEach((reel) => { sitting[gateOf(reel)] += 1; });
     const gates = [
-      { key: "draft", name: "Draft", reached: reels.length, here: sitting.draft },
-      { key: "ready", name: "Ready / Previewed", reached: reels.filter(isReady).length, here: sitting.ready },
-      { key: "reviewed", name: "Reviewed", reached: null, here: null },
-      { key: "rendered", name: "Rendered", reached: reels.filter(isRendered).length, here: sitting.rendered },
-      { key: "published", name: "Published", reached: reels.filter(isPublished).length, here: sitting.published }
+      { key: "draft", status: "draft", name: "Draft", count: sitting.draft, sub: "needs script / VO" },
+      { key: "ready", status: "ready", name: "Ready", count: sitting.ready, sub: "script + VO ready" },
+      { key: "rendered", status: "rendered", name: "Rendered", count: sitting.rendered, sub: "video ready to publish" },
+      { key: "published", status: "published", name: "Published", count: sitting.published, sub: "live on platform(s)" }
     ];
-    host.innerHTML = `<div class="dash-funnel">` + gates.map((gate) => {
-      const pct = gate.reached === null ? 100 : Math.round((gate.reached / reels.length) * 100);
-      return `<div class="dash-gate dash-gate--${gate.key}">
+    host.innerHTML = `<div class="dash-funnel dash-funnel--4">` + gates.map((gate) => {
+      const pct = Math.round((gate.count / reels.length) * 100);
+      return `<a class="dash-gate dash-gate--${gate.key}" href="/reels/list?status=${encodeURIComponent(gate.status)}">
         <div class="dash-gate__name">${App.esc(gate.name)}</div>
-        <div class="dash-gate__count">${gate.reached === null ? "—" : App.fmtInt(gate.reached)}</div>
-        <div class="dash-gate__here">${gate.here === null
-          ? "verdict not in list payload"
-          : App.fmtInt(gate.here) + " sitting here · " + pct + "% reached"}</div>
+        <div class="dash-gate__count">${App.fmtInt(gate.count)}</div>
+        <div class="dash-gate__here">${pct}% of ${App.fmtInt(reels.length)} · ${App.esc(gate.sub)}</div>
         <div class="dash-gate__bar" aria-hidden="true"><div class="dash-gate__fill" style="width:${pct}%"></div></div>
-      </div>`;
+      </a>`;
     }).join("") + `</div>`;
   }
 

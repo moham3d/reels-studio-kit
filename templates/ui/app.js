@@ -123,12 +123,14 @@
     return url;
   };
 
-  App.thumbUrl = function (reel) {
+  App.thumbUrl = function (reel, width) {
     var asset = reel && reel.assets && (reel.assets.cover || reel.assets.thumb);
     var url = asset && asset.url
       ? asset.url
       : "/reels/files/" + encodeURIComponent(reel.reel_id) + "/cover.jpg";
-    return App.mediaUrl(url);
+    var w = width || 480;
+    var sep = url.indexOf("?") >= 0 ? "&" : "?";
+    return App.mediaUrl(url + sep + "w=" + encodeURIComponent(String(w)));
   };
 
   /* ---------------------------------------------------------------- format */

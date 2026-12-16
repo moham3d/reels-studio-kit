@@ -14,6 +14,7 @@ import base64
 import binascii
 import copy
 import difflib
+import hashlib
 import html as _html
 import json
 import mimetypes
@@ -3265,8 +3266,38 @@ async def api_serve_artcraft_file(job_id: str, file_name: str):
     return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
 
 
+def _resized_webp_thumb(target: str, rdir: str, width: int) -> Optional[str]:
+    """Generate/cache a web-friendly WebP thumbnail under <rdir>/.thumbs/."""
+    ext = os.path.splitext(target)[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        return None
+    w = max(120, min(1200, int(width)))
+    try:
+        st = os.stat(target)
+        key = hashlib.sha1(f"{target}:{st.st_mtime_ns}:{st.st_size}:{w}".encode("utf-8")).hexdigest()[:16]
+        cache_dir = os.path.join(rdir, ".thumbs")
+        cached = os.path.join(cache_dir, f"{key}_w{w}.webp")
+        if os.path.isfile(cached):
+            return cached
+        from PIL import Image, ImageOps
+        os.makedirs(cache_dir, exist_ok=True)
+        with Image.open(target) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.width > w:
+                ratio = w / float(im.width)
+                im = im.resize((w, max(1, int(round(im.height * ratio)))), Image.Resampling.LANCZOS)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            tmp_path = cached + ".tmp"
+            im.save(tmp_path, format="WEBP", quality=80, method=4)
+            os.replace(tmp_path, cached)
+        return cached
+    except Exception:
+        return None
+
+
 @router.get("/reels/files/{reel_id}/{file_name:path}")
-async def api_serve_reel_file(reel_id: str, file_name: str):
+async def api_serve_reel_file(reel_id: str, file_name: str, w: Optional[int] = None):
     slug = _sanitize_reel_id(reel_id)
     rel = str(file_name or "").strip().lstrip("/").replace("\\", "/")
     if not rel or ".." in rel.split("/"):
@@ -3294,6 +3325,17 @@ async def api_serve_reel_file(reel_id: str, file_name: str):
             break
 
     if target:
+        if w is not None and w > 0:
+            thumb_path = await asyncio.to_thread(_resized_webp_thumb, target, rdir, w)
+            if thumb_path:
+                return FileResponse(
+                    thumb_path,
+                    media_type="image/webp",
+                    headers={
+                        "Cache-Control": "public, max-age=86400",
+                        "Vary": "Accept",
+                    },
+                )
         mime_type, _ = mimetypes.guess_type(target)
         dl_name = os.path.basename(target)
         return FileResponse(
@@ -3317,7 +3359,7 @@ async def api_list_reel_files(reel_id: str):
 
     reel_files: List[Dict[str, Any]] = []
     for root_p, dirs, files in os.walk(rdir):
-        dirs[:] = [d for d in sorted(dirs) if d != ".trash"]
+        dirs[:] = [d for d in sorted(dirs) if d not in (".trash", ".thumbs")]
         for fn in sorted(files):
             full = os.path.join(root_p, fn)
             rel = os.path.relpath(full, rdir).replace("\\", "/")

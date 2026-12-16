@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0C0E0D">
+  <meta name="theme-color" content="#08101d">
   <title>Reel — Taaraf Studio</title>
   <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
-  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-4">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-4">
+  <script src="/reels/ui/app.js?v=2026-12-16-4"></script>
 </head>
 <body class="shell" data-page="detail">
 <!-- @shell -->
@@ -836,7 +836,8 @@
     var coverAsset = assets.cover || assets.thumb;
     if (coverAsset) {
       var img = document.createElement("img");
-      img.src = App.mediaUrl(coverAsset.url);
+      var coverSep = coverAsset.url.indexOf("?") >= 0 ? "&" : "?";
+      img.src = App.mediaUrl(coverAsset.url + coverSep + "w=640");
       img.alt = "Cover";
       img.loading = "lazy";
       img.decoding = "async";
@@ -2352,6 +2353,6 @@
   });
 })();
 </script>
-  <script src="/reels/ui/control-room.js?v=2026-12-16-3" defer></script>
+  <script src="/reels/ui/control-room.js?v=2026-12-16-4" defer></script>
 </body>
 </html>
