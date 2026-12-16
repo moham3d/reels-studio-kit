@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B1E3A">
+  <title>Job Queue — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
+</head>
+<body class="shell" data-page="queue">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="q-head">
+    <div>
+      <h1>Job queue</h1>
+      <p>Every render, publish, and Flow job the studio knows about. Refreshes automatically every 5 seconds. Cancelling or deleting a job is the only write this page makes, and only when you click it.</p>
+    </div>
+    <div class="page-actions">
+      <span class="muted q-num" id="qUpdated" style="font-size:var(--fs-xs);" role="status"></span>
+      <button class="btn btn--ghost btn--sm" type="button" id="qRefreshBtn">Refresh now</button>
+      <button class="btn btn--danger btn--sm" type="button" id="qClearBtn">Clear history</button>
+      <a class="btn btn--ghost btn--sm" href="/reels">Dashboard</a>
+    </div>
+  </header>
+
+  <div id="qAuth" class="empty" hidden>
+    <h2>Connect to see the queue</h2>
+    <p>The queue is read from the studio API, so it needs the studio API key first. The key stays in this browser.</p>
+    <button class="btn btn--primary" type="button" data-action="open-login">Connect with API key</button>
+  </div>
+
+  <div id="qBody" hidden>
+    <section class="q-summary" id="qSummary" aria-label="Queue summary"></section>
+    <div id="qTableHost"><p class="muted">Loading jobs…</p></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const qs = (s) => document.querySelector(s);
+  const REFRESH_MS = 5000;
+  const busy = new Set();       // job ids with a cancel/delete in flight
+  let timer = null;
+  let loading = false;
+  let authBlocked = false;      // set on 401 so polling never reopens the login dialog
+
+  /* Job fields are rendered defensively: the payload has used both kind/type
+     and id/job_id spellings, and optional fields (editor, progress, error,
+     timestamps) may be absent. Unknown statuses still render, just without
+     a coloured badge. Progress follows the shell convention: 0–100 percent. */
+  const jobId = (job) => String(job.id ?? job.job_id ?? "");
+  const jobKind = (job) => String(job.kind || job.type || "job");
+  const jobStatus = (job) => String(job.status || "queued").toLowerCase();
+  const jobProgress = (job) =>
+    typeof job.progress === "number" && Number.isFinite(job.progress)
+      ? Math.max(0, Math.min(100, Math.round(job.progress))) : null;
+  const isActive = (job) => ["running", "queued", "pending"].includes(jobStatus(job));
+  const statusClass = (job) => {
+    const status = jobStatus(job).replace(/[^a-z0-9-]/g, "");
+    return ["running", "queued", "done", "error", "cancelled", "failed"].includes(status)
+      ? " queue-badge--" + (status === "failed" ? "error" : status) : "";
+  };
+
+  async function fetchQueue() {
+    const res = await App.apiFetch("/reels/api/queue");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
+    return data || {};
+  }
+
+  function groupsOf(queue) {
+    return [
+      ["Running", Array.isArray(queue.running) ? queue.running : []],
+      ["Queued", Array.isArray(queue.queued) ? queue.queued : []],
+      ["Recent", Array.isArray(queue.recent) ? queue.recent : []]
+    ];
+  }
+
+  function renderSummary(queue) {
+    const [running, queued, recent] = groupsOf(queue).map(([, jobs]) => jobs.length);
+    const active = typeof queue.active_count === "number" ? queue.active_count : running + queued;
+    const failed = (queue.recent || []).filter((j) => ["error", "failed"].includes(jobStatus(j))).length;
+    const cells = [
+      ["Active", active], ["Running", running], ["Queued", queued],
+      ["Recent", recent], ["Failed (recent)", failed]
+    ];
+    qs("#qSummary").innerHTML = cells.map(([label, value]) => `
+      <div class="q-summary__cell">
+        <div class="q-summary__label">${App.esc(label)}</div>
+        <div class="q-summary__value">${App.fmtInt(value)}</div>
+      </div>`).join("");
+    qs("#qClearBtn").disabled = recent === 0;
+  }
+
+  function progressCell(job) {
+    const status = jobStatus(job);
+    const pct = jobProgress(job);
+    if (pct === null && status !== "running") return `<span class="muted">—</span>`;
+    const fillClass = status === "running"
+      ? (pct !== null ? "is-active" : "is-indeterminate")
+      : status === "done" ? "is-done"
+      : ["error", "failed", "cancelled"].includes(status) ? "is-error" : "";
+    const pctClass = status === "done" ? " is-done"
+      : ["error", "failed", "cancelled"].includes(status) ? " is-error" : "";
+    return `<div class="q-progress">
+      <span class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+        ${pct !== null ? `aria-valuenow="${pct}"` : ""} aria-label="${App.esc(jobKind(job))} progress">
+        <span class="progress-fill ${fillClass}" style="display:block;${pct !== null ? `width:${pct}%;` : ""}"></span>
+      </span>
+      <span class="q-progress__pct${pctClass}">${pct !== null ? pct + "%" : "…"}</span>
+    </div>`;
+  }
+
+  function messageCell(job) {
+    const error = job.error != null && String(job.error) !== "" ? String(job.error) : "";
+    const message = String(job.message || job.stage || "");
+    const times = [
+      ["queued", job.created_at || job.queued_at],
+      ["started", job.started_at],
+      ["finished", job.finished_at || job.completed_at],
+      ["updated", job.updated_at]
+    ].filter(([, value]) => value)
+     .map(([label, value]) => `${label} ${App.relTime(value)}`)
+     .join(" · ");
+    // Failed jobs show the server error verbatim, never paraphrased.
+    return (error
+        ? `<pre class="q-error" dir="auto">${App.esc(error)}</pre>`
+        : message ? `<span class="q-message" dir="auto">${App.esc(message)}</span>` : `<span class="muted">—</span>`) +
+      (times ? `<span class="q-times">${App.esc(times)}</span>` : "");
+  }
+
+  function actionsCell(job) {
+    const id = jobId(job);
+    if (!id) return `<span class="muted">—</span>`;
+    const disabled = busy.has(id) ? " disabled" : "";
+    const buttons = [];
+    if (isActive(job)) {
+      buttons.push(`<button type="button" class="btn btn--danger btn--sm" data-cancel="${App.esc(id)}"${disabled}>Cancel</button>`);
+    } else {
+      buttons.push(`<button type="button" class="btn btn--ghost btn--sm" data-delete="${App.esc(id)}"${disabled}>Delete</button>`);
+    }
+    return `<div class="q-actions">${buttons.join("")}</div>`;
+  }
+
+  function jobRow(job) {
+    const reelCell = job.reel_id
+      ? `<a class="q-reel" dir="auto" href="/reels/${App.esc(encodeURIComponent(job.reel_id))}">${App.esc(job.title || job.reel_id)}</a>
+         <span class="q-reel-id">${App.esc(job.reel_id)}</span>`
+      : `<span class="muted">—</span>`;
+    const editorCell = job.editor
+      ? `<span class="q-chip">@${App.esc(job.editor)}</span>`
+      : `<span class="q-chip q-chip--none">no editor</span>`;
+    return `<tr>
+      <td><span class="q-kind">${App.esc(jobKind(job))}</span>
+          <span class="q-job-id">${App.esc(jobId(job) || "—")}</span></td>
+      <td>${reelCell}</td>
+      <td>${editorCell}</td>
+      <td><span class="queue-badge${statusClass(job)}">${App.esc(jobStatus(job))}</span></td>
+      <td>${progressCell(job)}</td>
+      <td>${messageCell(job)}</td>
+      <td>${actionsCell(job)}</td>
+    </tr>`;
+  }
+
+  function render(queue) {
+    renderSummary(queue);
+    const groups = groupsOf(queue);
+    const total = groups.reduce((sum, [, jobs]) => sum + jobs.length, 0);
+    const host = qs("#qTableHost");
+    if (!total) {
+      host.innerHTML = `<div class="empty"><h2>Queue is empty</h2>
+        <p>No running, queued, or recent jobs. New renders and Flow tasks will appear here within a few seconds.</p>
+        <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
+      return;
+    }
+    host.innerHTML = `<div class="table-wrap"><table class="q-table">
+      <thead><tr>
+        <th scope="col">Job</th><th scope="col">Reel</th><th scope="col">Editor</th>
+        <th scope="col">Status</th><th scope="col">Progress</th>
+        <th scope="col">Message / error</th><th scope="col">Actions</th>
+      </tr></thead>
+      <tbody>${groups.map(([label, jobs]) => jobs.length
+        ? `<tr class="q-group-row"><td colspan="7">${App.esc(label)} · ${App.fmtInt(jobs.length)}</td></tr>` +
+          jobs.map(jobRow).join("")
+        : "").join("")}
+      </tbody></table></div>`;
+    host.querySelectorAll("[data-cancel]").forEach((btn) =>
+      btn.addEventListener("click", () => cancelJob(btn.dataset.cancel)));
+    host.querySelectorAll("[data-delete]").forEach((btn) =>
+      btn.addEventListener("click", () => deleteJob(btn.dataset.delete)));
+  }
+
+  function renderError(error) {
+    qs("#qTableHost").innerHTML = `<div class="q-state-error"><strong>Queue unavailable.</strong>
+      ${App.esc((error && error.message) || "Unknown error")} — retrying automatically every 5 seconds.</div>`;
+  }
+
+  /* ---------------------------------------------------------------- actions
+     The only writes on this page, each behind an explicit click. The server
+     often returns the fresh queue in the response; use it when present and
+     refetch otherwise. */
+  async function mutate(url, options, successMessage) {
+    const res = await App.apiFetch(url, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
+    App.toast(successMessage, "ok");
+    if (data && data.queue && typeof data.queue === "object") render(data.queue);
+    else await load();
+  }
+
+  async function cancelJob(id) {
+    if (!id || busy.has(id)) return;
+    const confirmed = App.confirm
+      ? await App.confirm("Cancel this active job?", "Cancel job")
+      : window.confirm("Cancel this active job?");
+    if (!confirmed) return;
+    busy.add(id);
+    try {
+      await mutate("/reels/api/queue/" + encodeURIComponent(id) + "/cancel",
+                   { method: "POST" }, "Job cancelled");
+    } catch (err) {
+      if (err.status === 401) { authBlocked = true; showAuth(); }
+      else App.toast(err.message || "Could not cancel job", "error");
+    } finally {
+      busy.delete(id);
+      load();
+    }
+  }
+
+  async function deleteJob(id) {
+    if (!id || busy.has(id)) return;
+    const confirmed = App.confirm
+      ? await App.confirm("Delete this job from the queue history?", "Delete")
+      : window.confirm("Delete this job from the queue history?");
+    if (!confirmed) return;
+    busy.add(id);
+    try {
+      await mutate("/reels/api/queue/" + encodeURIComponent(id),
+                   { method: "DELETE" }, "Job deleted");
+    } catch (err) {
+      if (err.status === 401) { authBlocked = true; showAuth(); }
+      else App.toast(err.message || "Could not delete job", "error");
+    } finally {
+      busy.delete(id);
+      load();
+    }
+  }
+
+  async function clearHistory() {
+    const confirmed = App.confirm
+      ? await App.confirm("Clear all completed, cancelled, and failed jobs from the queue history? Running and queued jobs are not touched.", "Clear history")
+      : window.confirm("Clear queue history?");
+    if (!confirmed) return;
+    qs("#qClearBtn").disabled = true;
+    try {
+      await mutate("/reels/api/queue/clear", { method: "POST" }, "Queue history cleared");
+    } catch (err) {
+      if (err.status === 401) { authBlocked = true; showAuth(); }
+      else App.toast(err.message || "Could not clear queue history", "error");
+    } finally {
+      load();
+    }
+  }
+
+  /* ------------------------------------------------------------------- load */
+  async function load() {
+    if (!App.getKey() || authBlocked || loading) return;
+    loading = true;
+    try {
+      render(await fetchQueue());
+      qs("#qUpdated").textContent =
+        "Updated " + new Date().toLocaleTimeString("en-GB", { hour12: false }) +
+        " · auto-refresh 5s";
+    } catch (err) {
+      if (err.status === 401) { authBlocked = true; showAuth(); }  // App opened the login dialog
+      else renderError(err);
+    } finally {
+      loading = false;
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+  }
+  function stopPolling() {
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+  function showAuth() {
+    qs("#qAuth").hidden = false;
+    qs("#qBody").hidden = true;
+    qs("#qRefreshBtn").disabled = true;
+    qs("#qClearBtn").disabled = true;
+  }
+  function showBody() {
+    qs("#qAuth").hidden = true;
+    qs("#qBody").hidden = false;
+    qs("#qRefreshBtn").disabled = false;
+    qs("#qClearBtn").disabled = true;  // renderSummary enables it when history exists
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    qs("#qRefreshBtn").addEventListener("click", load);
+    qs("#qClearBtn").addEventListener("click", clearHistory);
+    App.onAuthChange((key) => {
+      authBlocked = false;
+      if (key) { showBody(); load(); startPolling(); }
+      else { stopPolling(); showAuth(); }
+    });
+    if (App.getKey()) { showBody(); load(); startPolling(); } else { showAuth(); }
+  });
+})();
+</script>
+</body>
+</html>

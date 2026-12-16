@@ -7,29 +7,29 @@
   </a>
 
   <nav class="rail-nav" aria-label="Primary">
-    <a class="rail-link" data-nav="reels" href="/reels" title="Reels" aria-label="Reels">
+    <a class="rail-link" data-nav="dashboard" href="/reels" title="Dashboard" aria-label="Dashboard">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-reels"></use></svg>
+      <span class="rail-label">Dashboard</span>
+    </a>
+    <a class="rail-link" data-nav="reels" href="/reels/list" title="Reels" aria-label="Reels">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg>
       <span class="rail-label">Reels</span>
     </a>
-    <a class="rail-link" data-nav="videos" href="/videos" title="Videos" aria-label="Videos">
+    <a class="rail-link" data-nav="videos" href="/reels/list?format=long" title="Videos" aria-label="Videos">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-videos"></use></svg>
       <span class="rail-label">Videos</span>
     </a>
-    <a class="rail-link" data-nav="templates" href="/reels?view=templates" title="Templates" aria-label="Templates">
-      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-templates"></use></svg>
-      <span class="rail-label">Templates</span>
+    <a class="rail-link" data-nav="queue" href="/reels/queue" title="Queue" aria-label="Queue">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-clock"></use></svg>
+      <span class="rail-label">Queue</span>
+    </a>
+    <a class="rail-link" data-nav="libraries" href="/reels/libraries" title="Libraries" aria-label="Libraries">
+      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-bgm"></use></svg>
+      <span class="rail-label">Libraries</span>
     </a>
     <a class="rail-link" data-nav="catalog" href="/reels/catalog" title="Snippet Catalog" aria-label="Snippet Catalog">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-search"></use></svg>
       <span class="rail-label">Catalog</span>
-    </a>
-    <a class="rail-link" data-nav="bgm" href="/reels?view=bgm" title="BGM library" aria-label="BGM library">
-      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-bgm"></use></svg>
-      <span class="rail-label">BGM</span>
-    </a>
-    <a class="rail-link" data-nav="fonts" href="/reels?view=fonts" title="Fonts" aria-label="Fonts">
-      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-fonts"></use></svg>
-      <span class="rail-label">Fonts</span>
     </a>
     <a class="rail-link" data-nav="docs" href="/reels/docs" title="Docs" aria-label="Docs">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-docs"></use></svg>
@@ -100,6 +100,7 @@
       <div>
         <h2 id="queueTitle">Job queue</h2>
         <p class="dialog-sub" id="queueSummary">Render &amp; Google Flow image tasks.</p>
+      <p class="dialog-sub"><a href="/reels/queue">Open full queue page</a></p>
       </div>
       <button type="button" class="icon-btn" data-action="close-queue" aria-label="Close">
         <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>

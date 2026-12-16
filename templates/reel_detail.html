@@ -10,147 +10,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
-  <script src="/reels/ui/app.js?v=2026-12-09"></script>
-  <style>
-    .breadcrumb {
-      display: flex; align-items: center; gap: 8px;
-      margin-bottom: 10px; color: var(--muted); font-size: var(--fs-xs);
-    }
-    .breadcrumb a { color: var(--muted); text-decoration: none; }
-    .breadcrumb a:hover { color: var(--paper); }
-
-    .detail-head {
-      display: flex; justify-content: space-between; align-items: flex-start;
-      gap: var(--space-4); flex-wrap: wrap;
-      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
-    }
-    .detail-title { min-width: 0; }
-    .detail-title h1 {
-      max-width: 70ch; font-size: var(--fs-lg); font-weight: 700;
-      letter-spacing: -0.01em; line-height: 1.35;
-    }
-    .detail-meta {
-      display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
-      margin-top: 8px; color: var(--muted); font-size: var(--fs-xs);
-    }
-    .btn--lock-active {
-      color: var(--ochre, #e5a93c);
-      border-color: rgba(229, 169, 60, 0.55);
-      background: rgba(229, 169, 60, 0.12);
-    }
-    .btn--lock-active:hover {
-      background: rgba(229, 169, 60, 0.2);
-    }
-    .detail-meta .mono { color: var(--paper-dim); }
-
-    .job-strip {
-      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-      padding: 10px 0 14px; border-bottom: 1px solid var(--line);
-    }
-    .job-strip .form-note { margin: 0; flex: 1; min-width: 180px; }
-
-    .detail-layout {
-      display: grid; grid-template-columns: minmax(0, 1fr) 360px;
-      gap: 18px; align-items: start; margin-top: 18px;
-    }
-    .detail-form { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-    .dock { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 14px; }
-    .dock .panel { padding: 14px; }
-    .dock .panel-head { margin-bottom: 10px; }
-
-    .field--full { grid-column: 1 / -1; }
-    .quick-status { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-    .copy-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .copy-row .btn { flex: none; }
-
-    .media-box { display: flex; flex-direction: column; gap: 8px; }
-    .media-box video, .media-box img {
-      width: 100%; display: block; background: #000;
-      border: 1px solid var(--line); border-radius: var(--radius-sm);
-    }
-    .media-box audio { width: 100%; }
-    .asset-line {
-      display: flex; justify-content: space-between; gap: 8px;
-      font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted);
-      overflow-wrap: anywhere;
-    }
-    .asset-line a { color: var(--saffron); text-decoration: none; }
-    .asset-line a:hover { text-decoration: underline; }
-    .upload-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .upload-row .input[type="file"] { flex: 1; min-width: 0; }
-
-    .menu { position: relative; display: inline-block; }
-    .menu > summary { list-style: none; cursor: pointer; }
-    .menu > summary::-webkit-details-marker { display: none; }
-    .menu[open] > summary { border-color: var(--saffron); color: var(--saffron); }
-    .menu-list {
-      position: absolute; inset-inline-end: 0; top: calc(100% + 6px); z-index: 30;
-      min-width: 240px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
-      background: var(--ink-800); border: 1px solid var(--line-strong);
-      border-radius: var(--radius-sm); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    }
-    .menu-list button, .menu-list label {
-      padding: 8px 10px; text-align: start; background: transparent;
-      border: 0; border-radius: var(--radius-xs); color: var(--paper-dim);
-      font: 500 var(--fs-sm)/1.4 var(--font-ui); cursor: pointer;
-    }
-    .menu-list button:hover, .menu-list label:hover { background: var(--ink-750); color: var(--paper); }
-    .menu-list .is-danger { color: var(--danger); }
-
-    .panel--danger { border-color: rgba(217, 108, 95, 0.35); }
-    .danger-copy { color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; margin-bottom: 10px; }
-
-    .save-bar {
-      position: fixed; inset-block-end: 0; inset-inline: 0; z-index: 45;
-      display: flex; align-items: center; gap: 12px;
-      padding: 10px 18px; background: var(--ink-850);
-      border-top: 1px solid var(--line-strong);
-    }
-
-    #planPre {
-      max-height: 60vh; margin: 0; padding: 14px; overflow: auto;
-      background: var(--ink-950); border: 1px solid var(--line);
-      border-radius: var(--radius-sm);
-      font: 400 var(--fs-sm)/1.65 var(--font-mono); color: var(--paper-dim);
-    }
-    .plan-summary {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px;
-      margin-top: 8px; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted);
-    }
-    .plan-summary strong { color: var(--paper-dim); font-weight: 500; }
-
-    .review-verdict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-    .review-badge { padding: 2px 8px; border-radius: var(--radius-full); border: 1px solid var(--line-strong); font-size: var(--fs-2xs); font-weight: 600; }
-    .review-badge.ok { color: var(--sage); border-color: rgba(141,182,161,.5); }
-    .review-badge.bad { color: var(--danger); border-color: rgba(217,108,95,.5); }
-    .review-check { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-2xs); line-height: 1.55; }
-    .review-check:last-child { border-bottom: 0; }
-    .review-check .status { font-family: var(--font-mono); font-weight: 600; }
-    .review-check .pass { color: var(--sage); }
-    .review-check .warn { color: var(--ochre); }
-    .review-check .fail { color: var(--danger); }
-    .review-mod { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-2xs); line-height: 1.55; color: var(--paper-dim); }
-    .review-mod:last-child { border-bottom: 0; }
-    .review-mod strong { color: var(--paper); }
-
-    @media (max-width: 980px) {
-      .detail-layout { grid-template-columns: 1fr; }
-      .dock { position: static; }
-    }
-    @media (max-width: 720px) {
-      .detail-head .page-actions { width: 100%; }
-      .detail-head .page-actions > .btn, .detail-head .page-actions > .menu { flex: 1; }
-      .detail-head .page-actions > .menu > summary { width: 100%; }
-      .save-bar { justify-content: space-between; }
-    }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
 </head>
 <body class="shell" data-page="detail">
 <!-- @shell -->
 <main class="main" id="main">
   <nav class="breadcrumb" aria-label="Breadcrumb">
-    <a href="/reels" id="backLink">All reels</a>
+    <a href="/reels/list" id="backLink">All reels</a>
     <span aria-hidden="true">/</span>
     <span class="mono" id="crumbId">…</span>
   </nav>
@@ -169,7 +37,7 @@
         <svg class="icon icon--sm" aria-hidden="true"><use id="editLockIcon" href="/reels/ui/icons.svg#i-lock"></use></svg>
         <span id="editLockLabel">Locked</span>
       </button>
-      <button class="btn" type="button" data-action="save">
+      <button class="btn" type="button" id="headerSaveBtn" data-action="save">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-save"></use></svg>
         Save changes
       </button>
@@ -207,6 +75,8 @@
           <button type="button" data-action="open-reset">Reset to script + VO…</button>
           <button type="button" data-action="open-reset-work">Reset work folder (keep VO only)…</button>
           <button type="button" data-action="open-restore">Restore snapshot…</button>
+          <hr class="menu-sep">
+          <button type="button" id="toggleLegacyBtn" data-action="toggle-legacy">Open legacy layout (?legacy=1)</button>
           <hr class="menu-sep">
           <button type="button" data-action="delete-reel" class="is-danger">Delete reel</button>
         </div>
@@ -438,7 +308,7 @@
     </form>
 
     <aside class="dock" aria-label="Reel assets and render status">
-      <section class="panel">
+      <section class="panel" id="previewPanel">
         <div class="panel-head"><h2 class="panel-title">Preview</h2></div>
         <div class="media-box">
           <div id="thumbBox" class="muted">No cover yet.</div>
@@ -494,7 +364,7 @@
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" id="assetsPanel">
         <div class="panel-head"><h2 class="panel-title">Assets</h2></div>
         <div class="field">
           <label for="up_video">Final video (final.mp4)</label>
@@ -581,7 +451,7 @@
         <div id="publishResults" class="muted" style="margin-top:8px;font-size:var(--fs-2xs)"></div>
       </section>
 
-      <section class="panel panel--danger">
+      <section class="panel panel--danger" id="dangerPanel">
         <div class="panel-head"><h2 class="panel-title">Reset &amp; danger zone</h2></div>
         <p class="danger-copy">Reset clears the edit plan, generated scenes, cover, post, review, and final video while keeping script, VO, and packaging (archived for undo). Deleting removes the reel permanently.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -675,6 +545,8 @@
   "use strict";
 
   var reelId = decodeURIComponent((location.pathname.split("/").filter(Boolean).pop()) || "");
+  var isLegacy = new URLSearchParams(location.search).get("legacy") === "1";
+  if (isLegacy) document.body.classList.add("is-legacy");
   var state = { reel: null, plan: null, dirty: false, filling: false, poll: null, busy: false };
 
   function $(id) { return document.getElementById(id); }
@@ -694,7 +566,9 @@
     $("authLock").hidden = !show;
     $("detailHead").hidden = show;
     $("jobStrip").hidden = show;
-    $("detailLayout").hidden = show || !state.reel;
+    $("detailLayout").hidden = !isLegacy || show || !state.reel;
+    var cr = $("controlRoom");
+    if (cr) cr.hidden = isLegacy || show;
     if (show) $("loadError").hidden = true;
   }
 
@@ -704,12 +578,14 @@
     $("detailHead").hidden = false;
     $("jobStrip").hidden = true;
     $("detailLayout").hidden = true;
+    var cr = $("controlRoom");
+    if (cr) cr.hidden = true;
   }
 
   function setActiveNavFor(format) {
     App.setActiveNav(format === "long" ? "videos" : "reels");
     var back = $("backLink");
-    back.href = format === "long" ? "/videos" : "/reels";
+    back.href = format === "long" ? "/reels/list?format=long" : "/reels/list";
     back.textContent = format === "long" ? "All videos" : "All reels";
   }
 
@@ -1104,22 +980,25 @@
     if (editLabel) {
       editLabel.textContent = locked ? "Locked · Unlock" : "Unlocked · Lock";
     }
+    var lockRoots = [];
     var layout = $("detailLayout");
-    if (layout) {
-      layout.querySelectorAll("input, textarea, select").forEach(function (el) {
+    if (layout) lockRoots.push(layout);
+    document.querySelectorAll('[data-cr-hosted="1"]').forEach(function (n) { lockRoots.push(n); });
+    lockRoots.forEach(function (rootNode) {
+      rootNode.querySelectorAll("input, textarea, select").forEach(function (el) {
         if (el.id === "planUploadInput") {
           el.disabled = locked;
           return;
         }
         el.disabled = locked;
       });
-      layout.querySelectorAll(
-        '[data-action="upload-asset"], [data-action="apply-cover-preset"], [data-action="apply-post-preset"], ' +
+      rootNode.querySelectorAll(
+        '[data-action="upload-asset"], [data-action="upload-brolls"], [data-action="apply-cover-preset"], [data-action="apply-post-preset"], ' +
         '[data-action="generate-cover"], [data-action="generate-bg"], [data-action="quick-status"]'
       ).forEach(function (btn) {
         btn.disabled = locked;
       });
-    }
+    });
     document.querySelectorAll(
       '[data-action="save"], [data-action="render"], [data-action="render-all"], [data-action="render-force"], ' +
       '[data-action="open-reset"], [data-action="open-reset-work"], [data-action="open-restore"], [data-action="delete-reel"]'
@@ -1240,7 +1119,9 @@
       state.reel = d;
       showLock(false);
       $("loadError").hidden = true;
-      $("detailLayout").hidden = false;
+      $("detailLayout").hidden = !isLegacy;
+      var cr = $("controlRoom");
+      if (cr) cr.hidden = isLegacy;
       await loadPresets();
       fillForm(d);
       renderHeader(d);
@@ -1379,7 +1260,11 @@
   }
 
   function updateSaveBar() {
-    $("saveBar").hidden = !state.dirty;
+    $("saveBar").hidden = !isLegacy || !state.dirty;
+    var crSaveBar = $("crMetaSaveBar");
+    if (crSaveBar) crSaveBar.hidden = !state.dirty;
+    var crSaveBtn = $("crMetaSaveBtn");
+    if (crSaveBtn) crSaveBtn.disabled = !state.dirty || !!(state.reel && state.reel.locked);
   }
 
   async function saveReel() {
@@ -2474,9 +2359,17 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     init();
-    initMotionLanePanel();
+    if (isLegacy) initMotionLanePanel();
+    var legBtn = $("toggleLegacyBtn");
+    if (legBtn) {
+      legBtn.textContent = isLegacy ? "Switch to Control Room" : "Open legacy layout (?legacy=1)";
+      legBtn.addEventListener("click", function () {
+        location.href = isLegacy ? location.pathname : (location.pathname + "?legacy=1");
+      });
+    }
   });
 })();
 </script>
+  <script src="/reels/ui/control-room.js?v=2026-12-16-2" defer></script>
 </body>
 </html>

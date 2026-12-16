@@ -10,96 +10,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
-  <script src="/reels/ui/app.js?v=2026-12-09"></script>
-  <style>
-    .view { display: flex; flex-direction: column; }
-    .frame__lock {
-      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-      padding: 2px 7px; border-radius: var(--radius-full);
-      border: 1px solid var(--line); background: transparent;
-      color: var(--muted); font-size: var(--fs-2xs); cursor: pointer;
-    }
-    .frame__lock:hover { color: var(--paper); border-color: var(--line-strong); }
-    .frame__lock.is-locked {
-      color: var(--ochre, #e5a93c);
-      border-color: rgba(229, 169, 60, 0.5);
-      background: rgba(229, 169, 60, 0.12);
-    }
-    .gallery-grid { display: grid; gap: 14px; }
-    .tpl-card {
-      display: flex; flex-direction: column; gap: 10px; min-width: 0;
-      padding: 10px; background: var(--ink-900);
-      border: 1px solid var(--line); border-radius: var(--radius-sm);
-    }
-    .tpl-card__preview {
-      aspect-ratio: 9 / 16; width: 100%; object-fit: cover;
-      background: var(--ink-950); border-radius: var(--radius-xs);
-      border: 1px solid var(--line);
-    }
-    .tpl-card__name { font-size: var(--fs-base); font-weight: 600; line-height: 1.5; }
-    .tpl-card__id { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
-    .tpl-card__desc { font-size: var(--fs-xs); color: var(--paper-dim); line-height: 1.7; }
-    .tpl-specs { display: grid; gap: 4px; padding: 9px 10px; background: var(--ink-950); border: 1px solid var(--line); border-radius: var(--radius-xs); }
-    .tpl-specs div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; font-size: var(--fs-2xs); color: var(--muted); }
-    .tpl-specs strong { color: var(--paper-dim); font-weight: 600; }
-    .tpl-specs span { overflow-wrap: anywhere; }
-    .tpl-actions { display: flex; gap: 6px; margin-top: auto; flex-wrap: wrap; }
-    .tpl-actions .btn { flex: 1; min-width: 120px; }
-
-    .upload-bar {
-      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-      padding: 12px 14px; margin-bottom: 16px;
-      background: var(--ink-850); border: 1px solid var(--line); border-radius: var(--radius-md);
-    }
-    .upload-bar .label { margin: 0; }
-    .upload-bar .input[type="file"] { max-width: 300px; }
-    .upload-bar .form-note { flex: 1; margin: 0; }
-
-    .bgm-list { display: flex; flex-direction: column; gap: 8px; }
-    .bgm-row {
-      display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 340px) auto;
-      gap: 14px; align-items: center;
-      padding: 12px 14px; background: var(--ink-900);
-      border: 1px solid var(--line); border-radius: var(--radius-sm);
-    }
-    .bgm-row__name { font-size: var(--fs-sm); font-weight: 600; }
-    .bgm-row__meta { margin-top: 3px; font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
-    .bgm-row audio { width: 100%; height: 34px; }
-    .bgm-row__actions { display: flex; gap: 6px; }
-    @media (max-width: 900px) {
-      .bgm-row { grid-template-columns: minmax(0, 1fr); }
-      .bgm-row__actions .btn { flex: 1; }
-    }
-
-    .font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
-    .font-card {
-      display: flex; flex-direction: column; gap: 10px;
-      padding: 12px; background: var(--ink-900);
-      border: 1px solid var(--line); border-radius: var(--radius-sm);
-    }
-    .font-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-    .font-card__id { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
-    .font-card__file { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--muted); overflow-wrap: anywhere; }
-    .font-specimen {
-      padding: 16px 12px; background: var(--ink-950);
-      border: 1px solid var(--line); border-radius: var(--radius-xs);
-      font-size: 1.35rem; line-height: 1.75; text-align: center;
-    }
-    .font-card__actions { display: flex; gap: 6px; margin-top: auto; }
-    .font-card__actions .btn { flex: 1; }
-
-    .create-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-    .create-fieldset > legend {
-      padding: 0; margin-bottom: 10px;
-      font: 700 var(--fs-xs)/1.2 var(--font-ui); color: var(--saffron);
-    }
-    .create-fieldset .form-grid { margin-bottom: 4px; }
-    .create-fieldset .field--full { grid-column: 1 / -1; }
-    .lock-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
 </head>
-<body class="shell" data-page="dashboard">
+<body class="shell" data-page="list">
 <!-- @shell -->
 <main class="main" id="main">
   <header class="page-head" id="pageHead">
@@ -181,57 +96,6 @@
         <button class="btn btn--ghost" type="button" id="emptyClearBtn" hidden>Clear filters</button>
       </div>
     </div>
-  </section>
-
-  <section class="view" id="templatesView" hidden>
-    <div class="section-head">
-      <div>
-        <h1 class="section-title">Templates</h1>
-        <p class="section-meta" id="templatesMeta">Governed visual recipes for the studio.</p>
-      </div>
-      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
-    </div>
-    <div class="gallery-grid" id="templatesGallery"></div>
-  </section>
-
-  <section class="view" id="bgmView" hidden>
-    <div class="section-head">
-      <div>
-        <h1 class="section-title">BGM library</h1>
-        <p class="section-meta" id="bgmMeta">Ambient tracks for the background bed.</p>
-      </div>
-      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
-    </div>
-    <div class="upload-bar">
-      <label class="label" for="bgmUploadInput">Add a track</label>
-      <input class="input" type="file" id="bgmUploadInput" accept="audio/*">
-      <button class="btn btn--primary btn--sm" type="button" id="bgmUploadBtn">
-        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
-        Upload
-      </button>
-      <p class="form-note" id="bgmMsg" role="status"></p>
-    </div>
-    <div class="bgm-list" id="bgmGallery"></div>
-  </section>
-
-  <section class="view" id="fontsView" hidden>
-    <div class="section-head">
-      <div>
-        <h1 class="section-title">Fonts</h1>
-        <p class="section-meta" id="fontsMeta">Built-in and uploaded Arabic and Latin faces.</p>
-      </div>
-      <a class="btn btn--ghost btn--sm" href="/reels">Back to reels</a>
-    </div>
-    <div class="upload-bar">
-      <label class="label" for="fontUploadInput">Add a font</label>
-      <input class="input" type="file" id="fontUploadInput" accept=".ttf,.otf,.woff2,.woff">
-      <button class="btn btn--primary btn--sm" type="button" id="fontUploadBtn">
-        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
-        Upload
-      </button>
-      <p class="form-note" id="fontMsg" role="status"></p>
-    </div>
-    <div class="font-grid" id="fontsGallery"></div>
   </section>
 
   <section class="empty lock-panel" id="authLock" hidden>
@@ -424,7 +288,7 @@
   "use strict";
 
   var state = {
-    mode: location.pathname.indexOf("/videos") === 0 ? "long" : "reel",
+    mode: (location.pathname.indexOf("/videos") === 0 || (new URLSearchParams(location.search).get("format") || "").toLowerCase() === "long") ? "long" : "reel",
     view: "reels",
     reels: [],
     stats: { total: 0, counts: {} },
@@ -495,28 +359,20 @@
     $("pageHead").hidden = show;
     if (show) {
       $("reelsView").hidden = true;
-      $("templatesView").hidden = true;
-      $("bgmView").hidden = true;
-      $("fontsView").hidden = true;
     }
   }
 
   function setView(view) {
-    state.view = view;
-    var isReels = view === "reels";
-    $("pageHead").hidden = !isReels || !App.getKey();
-    $("reelsView").hidden = !isReels || !App.getKey();
-    $("templatesView").hidden = view !== "templates" || !App.getKey();
-    $("bgmView").hidden = view !== "bgm" || !App.getKey();
-    $("fontsView").hidden = view !== "fonts" || !App.getKey();
+    if (view === "bgm") { location.replace("/reels/libraries#bgm"); return; }
+    if (view === "fonts") { location.replace("/reels/libraries#fonts"); return; }
+    if (view === "templates") { location.replace("/reels/libraries#motion"); return; }
+    state.view = "reels";
+    $("pageHead").hidden = !App.getKey();
+    $("reelsView").hidden = !App.getKey();
     $("authLock").hidden = !!App.getKey();
     document.body.classList.toggle("is-videos", state.mode === "long");
-    App.setActiveNav(isReels ? (state.mode === "long" ? "videos" : "reels") : view);
+    App.setActiveNav(state.mode === "long" ? "videos" : "reels");
     syncUrl();
-    if (!App.getKey()) return;
-    if (view === "templates") loadTemplates();
-    if (view === "bgm") loadBgm();
-    if (view === "fonts") loadFonts();
   }
 
   function renderSummary() {
@@ -1454,8 +1310,8 @@
     document.querySelectorAll("[data-action='close-create']").forEach(function (btn) {
       btn.addEventListener("click", closeCreate);
     });
-    $("bgmUploadBtn").addEventListener("click", uploadBgm);
-    $("fontUploadBtn").addEventListener("click", uploadFont);
+    if ($("bgmUploadBtn")) $("bgmUploadBtn").addEventListener("click", uploadBgm);
+    if ($("fontUploadBtn")) $("fontUploadBtn").addEventListener("click", uploadFont);
     updateFilterCount();
   }
 

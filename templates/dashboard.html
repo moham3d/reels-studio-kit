@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0B1E3A">
+  <title>Dashboard — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
+</head>
+<body class="shell" data-page="dashboard">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="dash-head">
+    <div>
+      <h1>Studio dashboard</h1>
+      <p>Where every reel sits between draft and published, what needs a human decision, and what the queue is doing. Read-only: this page only issues GET requests and never publishes, renders, or edits anything.</p>
+    </div>
+    <div class="page-actions">
+      <span class="muted dash-num" id="dashUpdated" style="font-size:var(--fs-xs);"></span>
+      <button class="btn btn--ghost btn--sm" type="button" id="dashRefreshBtn">Refresh</button>
+      <a class="btn btn--ghost btn--sm" href="/reels/list">All reels</a>
+      <a class="btn btn--ghost btn--sm" href="/reels/queue">Job queue</a>
+    </div>
+  </header>
+
+  <div id="dashAuth" class="empty" hidden>
+    <h2>Connect to see the dashboard</h2>
+    <p>The dashboard is composed in your browser from the studio API, so it needs the studio API key first. The key stays in this browser.</p>
+    <button class="btn btn--primary" type="button" data-action="open-login">Connect with API key</button>
+  </div>
+
+  <div id="dashBody" hidden>
+    <section class="dash-strip" id="dashStrip" aria-label="System summary"></section>
+
+    <section class="dash-panel dash-panel--wide" style="margin-bottom:var(--space-4);" aria-labelledby="dashFunnelTitle">
+      <div class="dash-panel__head">
+        <div>
+          <h2 class="dash-panel__title" id="dashFunnelTitle">Production gates</h2>
+          <p class="dash-panel__sub">Big number = reels that have reached at least this gate; small number = reels sitting at this gate now. Gates are derived client-side from <code>status</code>, <code>assets.video</code>, and platform URLs in the list payload. The review verdict is not in that payload, so <strong>Reviewed</strong> cannot be counted here — open a reel to see its review.</p>
+        </div>
+        <a class="dash-panel__link" href="/reels/list">Open library →</a>
+      </div>
+      <div id="dashFunnel"><p class="muted">Loading reels…</p></div>
+    </section>
+
+    <div class="dash-grid">
+      <section class="dash-panel" aria-labelledby="dashAttentionTitle">
+        <div class="dash-panel__head">
+          <div>
+            <h2 class="dash-panel__title" id="dashAttentionTitle">Needs attention</h2>
+            <p class="dash-panel__sub">Publish-ready reels are listed read-only — publishing stays a deliberate action on the reel page. Locked reels are not flagged; locking is an editor's choice, not a problem.</p>
+          </div>
+        </div>
+        <div id="dashAttention"><p class="muted">Loading…</p></div>
+      </section>
+
+      <section class="dash-panel" aria-labelledby="dashQueueTitle">
+        <div class="dash-panel__head">
+          <div>
+            <h2 class="dash-panel__title" id="dashQueueTitle">Queue snapshot</h2>
+            <p class="dash-panel__sub" id="dashQueueSub">Running and queued jobs right now.</p>
+          </div>
+          <a class="dash-panel__link" href="/reels/queue">Full queue →</a>
+        </div>
+        <div id="dashQueue"><p class="muted">Loading…</p></div>
+      </section>
+
+      <section class="dash-panel" aria-labelledby="dashEditorsTitle">
+        <div class="dash-panel__head">
+          <div>
+            <h2 class="dash-panel__title" id="dashEditorsTitle">Reels per editor</h2>
+            <p class="dash-panel__sub">Attribution as reported by the list payload.</p>
+          </div>
+        </div>
+        <div id="dashEditors"><p class="muted">Loading…</p></div>
+      </section>
+
+      <section class="dash-panel" aria-labelledby="dashRecentTitle">
+        <div class="dash-panel__head">
+          <div>
+            <h2 class="dash-panel__title" id="dashRecentTitle">Recent activity</h2>
+            <p class="dash-panel__sub">Most recently updated reels, newest first.</p>
+          </div>
+        </div>
+        <div id="dashRecent"><p class="muted">Loading…</p></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const qs = (s) => document.querySelector(s);
+  const STALE_DAYS = 7;          // a draft untouched this long counts as stale
+  const ATTENTION_CAP = 8;       // rows shown per attention group
+  const RECENT_CAP = 10;
+  const PLATFORMS = [
+    ["youtube_url", "YT"], ["facebook_url", "FB"],
+    ["instagram_url", "IG"], ["tiktok_url", "TT"]
+  ];
+
+  /* ---------------------------------------------------------- gate derivation
+     The list payload carries status + assets + platform URLs, but no review
+     verdict, so the Reviewed gate is reported as unknown rather than guessed.
+       Published : any platform URL set, or status "published"
+       Rendered  : assets.video present, or status rendered/scheduled/published,
+                   or any platform URL (a published reel was rendered first)
+       Ready     : status ready/rendered/scheduled/published, or rendered/published
+                   as above. ("Previewed" has no field in the payload either;
+                   status "ready" is the closest reported signal.)
+       Draft     : everything else (status draft/missing/unknown, no video, no URL)
+     A reel's "sitting here" gate is its furthest derived gate, skipping
+     Reviewed because it cannot be derived. Funnel counts are cumulative
+     (reached at least this gate), so they never increase left to right,
+     except Reviewed which is shown as "—".                                  */
+
+  const hasVideo = (reel) => !!(reel && reel.assets && reel.assets.video);
+  const platformBadges = (reel) => PLATFORMS.filter(([field]) => reel && reel[field]).map(([, label]) => label);
+  const statusOf = (reel) => String((reel && reel.status) || "draft").toLowerCase();
+  const isPublished = (reel) => platformBadges(reel).length > 0 || statusOf(reel) === "published";
+  const isRendered = (reel) =>
+    hasVideo(reel) || ["rendered", "scheduled", "published"].includes(statusOf(reel)) || isPublished(reel);
+  const isReady = (reel) =>
+    ["ready", "rendered", "scheduled", "published"].includes(statusOf(reel)) || isRendered(reel);
+  const gateOf = (reel) =>
+    isPublished(reel) ? "published" : isRendered(reel) ? "rendered" : isReady(reel) ? "ready" : "draft";
+  const editorOf = (reel) => String((reel && reel.editor) || "").trim();
+  const reelHref = (reel) => "/reels/" + encodeURIComponent(reel.reel_id);
+  const titleOf = (reel) => reel.title || reel.reel_id || "(untitled)";
+
+  function editorChip(reel) {
+    const editor = editorOf(reel);
+    return editor
+      ? `<span class="dash-chip" title="Editor">@${App.esc(editor)}</span>`
+      : `<span class="dash-chip dash-chip--none" title="No editor recorded">no editor</span>`;
+  }
+
+  function reelRow(reel, metaHtml) {
+    return `<li class="dash-row">
+      <a class="dash-row__title" dir="auto" href="${App.esc(reelHref(reel))}">${App.esc(titleOf(reel))}</a>
+      <span class="dash-row__id">${App.esc(reel.reel_id || "")}</span>
+      <span class="dash-row__meta">${metaHtml}</span>
+    </li>`;
+  }
+
+  /* --------------------------------------------------------------- fetching */
+  // Each source degrades independently: one failing endpoint must not blank
+  // the whole dashboard. 401 is handled by App.apiFetch (login dialog); we
+  // only mirror it into the auth empty state.
+  async function fetchJson(url) {
+    const res = await App.apiFetch(url);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
+    return data || {};
+  }
+
+  const settle = (promise) => promise.then(
+    (value) => ({ ok: true, value }),
+    (error) => ({ ok: false, error })
+  );
+
+  function sectionError(el, label, error) {
+    el.innerHTML = `<div class="dash-error"><strong>${App.esc(label)} unavailable.</strong>
+      ${App.esc((error && error.message) || "Unknown error")} — use Refresh to retry.</div>`;
+  }
+
+  /* ----------------------------------------------------------------- strip */
+  function toolCountOf(cap) {
+    if (!cap || typeof cap !== "object") return null;
+    const numeric = [cap.tool_count, cap.tools_count, cap.mcp_tool_count,
+                     cap.mcp && cap.mcp.tool_count, cap.mcp && cap.mcp.tools_count];
+    for (const value of numeric) {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+    }
+    const lists = [cap.tools, cap.mcp_tools, cap.tool_names, cap.mcp && cap.mcp.tools];
+    for (const list of lists) {
+      if (Array.isArray(list)) return list.length;
+    }
+    return null;
+  }
+
+  function renderStrip(list, queue, cap, bgm) {
+    const cells = [];
+    const version = cap && (cap.version || cap.studio_version ||
+      (cap.capabilities && cap.capabilities.version));
+    cells.push(["Studio version", version ? String(version) : "—",
+                version ? "from /reels/api/capabilities" : "not reported"]);
+    const tools = toolCountOf(cap);
+    if (tools !== null) cells.push(["MCP tools", App.fmtInt(tools), "reported by capabilities"]);
+    if (list) {
+      const reels = list.reels || [];
+      const editors = new Set(reels.map(editorOf).filter(Boolean));
+      cells.push(["Reels", App.fmtInt(reels.length),
+                  App.fmtInt(editors.size) + (editors.size === 1 ? " editor" : " editors")]);
+      cells.push(["Published", App.fmtInt(reels.filter(isPublished).length),
+                  "on at least one platform"]);
+    }
+    if (queue) {
+      const running = (queue.running || []).length;
+      const queued = (queue.queued || []).length;
+      const active = typeof queue.active_count === "number" ? queue.active_count : running + queued;
+      cells.push(["Queue active", App.fmtInt(active),
+                  App.fmtInt(running) + " running · " + App.fmtInt(queued) + " queued"]);
+    }
+    if (bgm) {
+      const tracks = bgm.tracks || [];
+      const beds = tracks.filter((t) => String(t.kind || "").toLowerCase() === "bed");
+      cells.push(["BGM beds", App.fmtInt(beds.length),
+                  App.fmtInt(tracks.length) + " tracks in library"]);
+    }
+    qs("#dashStrip").innerHTML = cells.map(([label, value, sub]) => `
+      <div class="dash-strip__cell">
+        <div class="dash-strip__label">${App.esc(label)}</div>
+        <div class="dash-strip__value">${App.esc(value)}</div>
+        <div class="dash-strip__sub">${App.esc(sub)}</div>
+      </div>`).join("");
+  }
+
+  /* ---------------------------------------------------------------- funnel */
+  function renderFunnel(reels) {
+    const host = qs("#dashFunnel");
+    if (!reels.length) {
+      host.innerHTML = `<div class="empty"><h2>No reels yet</h2>
+        <p>Once reels exist they will appear here by production gate.</p>
+        <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
+      return;
+    }
+    const sitting = { draft: 0, ready: 0, rendered: 0, published: 0 };
+    reels.forEach((reel) => { sitting[gateOf(reel)] += 1; });
+    const gates = [
+      { key: "draft", name: "Draft", reached: reels.length, here: sitting.draft },
+      { key: "ready", name: "Ready / Previewed", reached: reels.filter(isReady).length, here: sitting.ready },
+      { key: "reviewed", name: "Reviewed", reached: null, here: null },
+      { key: "rendered", name: "Rendered", reached: reels.filter(isRendered).length, here: sitting.rendered },
+      { key: "published", name: "Published", reached: reels.filter(isPublished).length, here: sitting.published }
+    ];
+    host.innerHTML = `<div class="dash-funnel">` + gates.map((gate) => {
+      const pct = gate.reached === null ? 100 : Math.round((gate.reached / reels.length) * 100);
+      return `<div class="dash-gate dash-gate--${gate.key}">
+        <div class="dash-gate__name">${App.esc(gate.name)}</div>
+        <div class="dash-gate__count">${gate.reached === null ? "—" : App.fmtInt(gate.reached)}</div>
+        <div class="dash-gate__here">${gate.here === null
+          ? "verdict not in list payload"
+          : App.fmtInt(gate.here) + " sitting here · " + pct + "% reached"}</div>
+        <div class="dash-gate__bar" aria-hidden="true"><div class="dash-gate__fill" style="width:${pct}%"></div></div>
+      </div>`;
+    }).join("") + `</div>`;
+  }
+
+  /* -------------------------------------------------------------- attention */
+  function attentionGroup(title, note, itemsHtml, total, moreNote) {
+    const shown = itemsHtml.length;
+    return `<div class="dash-group">
+      <div class="dash-group__head">
+        <span class="dash-group__title">${App.esc(title)}</span>
+        <span class="dash-group__count${total === 0 ? " is-clear" : ""}">${App.fmtInt(total)}</span>
+        <span class="dash-group__note">${App.esc(note)}</span>
+      </div>
+      ${total === 0
+        ? `<p class="dash-more">Nothing here. Clear.</p>`
+        : `<ul class="dash-rows">${itemsHtml.join("")}</ul>` +
+          (total > shown ? `<p class="dash-more">+ ${App.fmtInt(total - shown)} more ${App.esc(moreNote || "")}</p>` : "")}
+    </div>`;
+  }
+
+  function renderAttention(reels, bgm, bgmError) {
+    const host = qs("#dashAttention");
+    const now = Date.now();
+    const byUpdatedDesc = (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+
+    // Rendered but on no platform: publish-ready, listed read-only on purpose.
+    const publishReady = reels.filter((r) => gateOf(r) === "rendered").sort(byUpdatedDesc);
+    const staleDrafts = reels.filter((reel) => {
+      if (gateOf(reel) !== "draft") return false;
+      const t = Date.parse(reel.updated_at || "");
+      return Number.isFinite(t) && now - t > STALE_DAYS * 86400000;
+    }).sort((a, b) => String(a.updated_at || "").localeCompare(String(b.updated_at || "")));
+    const missingEditor = reels.filter((r) => !editorOf(r)).sort(byUpdatedDesc);
+
+    let html = "";
+    html += attentionGroup(
+      "Rendered, unpublished",
+      "publish-ready — open the reel to publish",
+      publishReady.slice(0, ATTENTION_CAP).map((reel) => reelRow(reel,
+        `<span class="dash-chip dash-chip--gold">${App.esc(App.statusLabel(statusOf(reel)))}</span>` +
+        editorChip(reel) +
+        `<span title="${App.esc(App.fmtDate(reel.updated_at))}">updated ${App.esc(App.relTime(reel.updated_at))}</span>`)),
+      publishReady.length, "in the library"
+    );
+    html += attentionGroup(
+      "Stale drafts",
+      "untouched for over " + STALE_DAYS + " days",
+      staleDrafts.slice(0, ATTENTION_CAP).map((reel) => reelRow(reel,
+        editorChip(reel) +
+        `<span title="${App.esc(App.fmtDate(reel.updated_at))}">updated ${App.esc(App.relTime(reel.updated_at))}</span>`)),
+      staleDrafts.length, "stale drafts"
+    );
+    html += attentionGroup(
+      "Missing editor",
+      "no attribution recorded",
+      missingEditor.slice(0, ATTENTION_CAP).map((reel) => reelRow(reel,
+        `<span>${App.esc(App.statusLabel(statusOf(reel)))}</span>` +
+        `<span title="${App.esc(App.fmtDate(reel.updated_at))}">updated ${App.esc(App.relTime(reel.updated_at))}</span>`)),
+      missingEditor.length, "without an editor"
+    );
+
+    if (bgmError) {
+      html += `<div class="dash-group"><div class="dash-error"><strong>BGM licence check unavailable.</strong>
+        ${App.esc(bgmError.message || "Unknown error")}</div></div>`;
+    } else {
+      const unlicensedBeds = ((bgm && bgm.tracks) || []).filter((track) =>
+        String(track.kind || "").toLowerCase() === "bed" &&
+        !String(track.licence || track.license || "").trim());
+      html += attentionGroup(
+        "BGM beds without a licence",
+        "licence is empty — risky for a monetized channel",
+        unlicensedBeds.slice(0, ATTENTION_CAP).map((track) => `<li class="dash-row">
+          <a class="dash-row__title" dir="auto" href="/reels/libraries#bgm">${App.esc(track.filename || track.name || "(unnamed track)")}</a>
+          <span class="dash-row__meta"><span class="dash-chip dash-chip--none">licence: none</span></span>
+        </li>`),
+        unlicensedBeds.length, "beds — see the BGM library"
+      );
+    }
+    host.innerHTML = html;
+  }
+
+  /* ----------------------------------------------------------------- queue */
+  function jobKind(job) { return String(job.kind || job.type || "job"); }
+  function jobProgress(job) {
+    return typeof job.progress === "number" && Number.isFinite(job.progress)
+      ? Math.max(0, Math.min(100, Math.round(job.progress))) : null;
+  }
+
+  function renderQueue(queue) {
+    const host = qs("#dashQueue");
+    const running = queue.running || [];
+    const queued = queue.queued || [];
+    const recent = queue.recent || [];
+    const active = typeof queue.active_count === "number" ? queue.active_count : running.length + queued.length;
+    qs("#dashQueueSub").textContent =
+      App.fmtInt(running.length) + " running · " + App.fmtInt(queued.length) +
+      " queued · " + App.fmtInt(recent.length) + " recent";
+    const jobs = [...running, ...queued].slice(0, 6);
+    if (!jobs.length) {
+      host.innerHTML = `<p class="muted">Queue is idle — nothing running or waiting.` +
+        (recent.length ? ` Last finished job: <span class="mono">${App.esc(jobKind(recent[0]))}</span>` +
+          (recent[0].reel_id ? ` for <a href="/reels/${App.esc(encodeURIComponent(recent[0].reel_id))}">${App.esc(recent[0].reel_id)}</a>` : "") +
+          ` (${App.esc(String(recent[0].status || "done"))}).` : "") + `</p>`;
+      return;
+    }
+    host.innerHTML = `<ul class="dash-rows">` + jobs.map((job) => {
+      const pct = jobProgress(job);
+      const status = String(job.status || "queued").toLowerCase();
+      const reelLink = job.reel_id
+        ? `<a class="dash-row__title" dir="auto" href="/reels/${App.esc(encodeURIComponent(job.reel_id))}">${App.esc(job.title || job.reel_id)}</a>`
+        : `<span class="dash-row__title">(no reel)</span>`;
+      return `<li class="dash-row">
+        ${reelLink}
+        <span class="dash-row__id">${App.esc(jobKind(job))}</span>
+        <span class="dash-row__meta">
+          ${job.editor ? `<span class="dash-chip">@${App.esc(job.editor)}</span>` : ""}
+          <span>${App.esc(status)}${pct !== null ? " · " + pct + "%" : ""}</span>
+        </span>
+        ${pct !== null || status === "running" ? `<span style="flex:1 1 100%;">
+          <span class="progress-track progress-track--thin" style="display:block;" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+            ${pct !== null ? `aria-valuenow="${pct}"` : ""} aria-label="${App.esc(jobKind(job))} progress">
+            <span class="progress-fill ${status === "running" ? (pct !== null ? "is-active" : "is-indeterminate") : ""}"
+              ${pct !== null ? `style="width:${pct}%;display:block;"` : `style="display:block;"`}></span>
+          </span></span>` : ""}
+      </li>`;
+    }).join("") + `</ul>` +
+      (active > jobs.length ? `<p class="dash-more">+ ${App.fmtInt(active - jobs.length)} more active jobs in the <a href="/reels/queue">full queue</a>.</p>` : "");
+  }
+
+  /* --------------------------------------------------------------- editors */
+  // stats.editors may be a map (name -> count), a list of {editor|name, count},
+  // or absent entirely; fall back to counting the reels themselves.
+  function editorCounts(list) {
+    const raw = list && list.stats && list.stats.editors;
+    const counts = new Map();
+    const add = (name, count) => {
+      const key = String(name || "").trim();
+      const n = Number(count);
+      if (key && Number.isFinite(n)) counts.set(key, (counts.get(key) || 0) + n);
+    };
+    if (Array.isArray(raw)) {
+      raw.forEach((item) => {
+        if (item && typeof item === "object") add(item.editor || item.name, item.count ?? item.total ?? item.reels);
+        else if (typeof item === "string") add(item, 1);
+      });
+    } else if (raw && typeof raw === "object") {
+      Object.entries(raw).forEach(([name, value]) =>
+        add(name, value && typeof value === "object" ? (value.count ?? value.total) : value));
+    }
+    if (!counts.size) {
+      ((list && list.reels) || []).forEach((reel) => {
+        const editor = editorOf(reel);
+        if (editor) counts.set(editor, (counts.get(editor) || 0) + 1);
+      });
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }
+
+  function renderEditors(list) {
+    const host = qs("#dashEditors");
+    const reels = (list && list.reels) || [];
+    const counts = editorCounts(list);
+    const missing = reels.filter((r) => !editorOf(r)).length;
+    if (!counts.length && !missing) {
+      host.innerHTML = `<p class="muted">No editor attribution yet.</p>`;
+      return;
+    }
+    const max = Math.max(1, ...counts.map(([, n]) => n), missing);
+    const row = (name, n, muted) => `<div class="dash-editor">
+      <span class="dash-editor__name"${muted ? ` style="color:var(--muted);"` : ""}>${App.esc(name)}</span>
+      <span class="dash-editor__bar" aria-hidden="true"><span class="dash-editor__fill" style="display:block;width:${Math.round((n / max) * 100)}%"></span></span>
+      <span class="dash-editor__count">${App.fmtInt(n)}</span>
+    </div>`;
+    host.innerHTML =
+      counts.map(([name, n]) => row("@" + name, n, false)).join("") +
+      (missing ? row("(no editor)", missing, true) : "");
+  }
+
+  /* ---------------------------------------------------------------- recent */
+  function renderRecent(reels) {
+    const host = qs("#dashRecent");
+    if (!reels.length) {
+      host.innerHTML = `<p class="muted">No activity yet.</p>`;
+      return;
+    }
+    const recent = [...reels]
+      .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
+      .slice(0, RECENT_CAP);
+    host.innerHTML = `<ul class="dash-rows">` + recent.map((reel) => {
+      const badges = platformBadges(reel);
+      return reelRow(reel,
+        editorChip(reel) +
+        `<span>${App.esc(App.statusLabel(statusOf(reel)))}</span>` +
+        (badges.length ? `<span class="mono" title="Published on">${App.esc(badges.join(" · "))}</span>` : "") +
+        (reel.locked ? `<span title="Locked by its editor">locked</span>` : "") +
+        `<span title="${App.esc(App.fmtDate(reel.updated_at))}">${App.esc(App.relTime(reel.updated_at))}</span>`);
+    }).join("") + `</ul>`;
+  }
+
+  /* ------------------------------------------------------------------ load */
+  let loading = false;
+  async function load() {
+    if (!App.getKey() || loading) return;
+    loading = true;
+    qs("#dashRefreshBtn").disabled = true;
+    try {
+      const [list, queue, cap, bgm] = await Promise.all([
+        settle(fetchJson("/reels/api/list")),
+        settle(fetchJson("/reels/api/queue")),
+        settle(fetchJson("/reels/api/capabilities")),
+        settle(fetchJson("/reels/api/bgm"))
+      ]);
+      const authFailed = [list, queue, cap, bgm].some((r) => !r.ok && r.error && r.error.status === 401);
+      if (authFailed) { showAuth(); return; }  // App already opened the login dialog
+      showBody();
+
+      renderStrip(list.ok ? list.value : null, queue.ok ? queue.value : null,
+                  cap.ok ? cap.value : null, bgm.ok ? bgm.value : null);
+
+      if (list.ok) {
+        const reels = list.value.reels || [];
+        renderFunnel(reels);
+        renderAttention(reels, bgm.ok ? bgm.value : null, bgm.ok ? null : bgm.error);
+        renderEditors(list.value);
+        renderRecent(reels);
+      } else {
+        sectionError(qs("#dashFunnel"), "Reel list", list.error);
+        sectionError(qs("#dashAttention"), "Reel list", list.error);
+        sectionError(qs("#dashEditors"), "Reel list", list.error);
+        sectionError(qs("#dashRecent"), "Reel list", list.error);
+      }
+      if (queue.ok) renderQueue(queue.value);
+      else sectionError(qs("#dashQueue"), "Queue", queue.error);
+
+      qs("#dashUpdated").textContent =
+        "Updated " + new Date().toLocaleTimeString("en-GB", { hour12: false });
+    } finally {
+      loading = false;
+      qs("#dashRefreshBtn").disabled = false;
+    }
+  }
+
+  function showAuth() {
+    qs("#dashAuth").hidden = false;
+    qs("#dashBody").hidden = true;
+    qs("#dashRefreshBtn").disabled = true;
+  }
+  function showBody() {
+    qs("#dashAuth").hidden = true;
+    qs("#dashBody").hidden = false;
+    qs("#dashRefreshBtn").disabled = false;
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    qs("#dashRefreshBtn").addEventListener("click", load);
+    App.onAuthChange((key) => { if (key) load(); else showAuth(); });
+    if (App.getKey()) { showBody(); load(); } else { showAuth(); }
+  });
+})();
+</script>
+</body>
+</html>
