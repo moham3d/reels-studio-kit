@@ -290,7 +290,11 @@
   async function mutate(url, options, successMessage) {
     const res = await App.apiFetch(url, options);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
     App.toast(successMessage, "ok");
     if (data && data.queue && typeof data.queue === "object") render(data.queue);
     else await load();
@@ -298,6 +302,10 @@
 
   async function cancelJob(id) {
     if (!id || busy.has(id)) return;
+    const confirmed = App.confirm
+      ? await App.confirm("Cancel this active job?", "Cancel job")
+      : window.confirm("Cancel this active job?");
+    if (!confirmed) return;
     busy.add(id);
     try {
       await mutate("/reels/api/queue/" + encodeURIComponent(id) + "/cancel",

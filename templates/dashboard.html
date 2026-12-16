@@ -457,7 +457,7 @@
         "BGM beds without a licence",
         "licence is empty — risky for a monetized channel",
         unlicensedBeds.slice(0, ATTENTION_CAP).map((track) => `<li class="dash-row">
-          <a class="dash-row__title" dir="auto" href="/reels?view=bgm">${App.esc(track.filename || track.name || "(unnamed track)")}</a>
+          <a class="dash-row__title" dir="auto" href="/reels/libraries#bgm">${App.esc(track.filename || track.name || "(unnamed track)")}</a>
           <span class="dash-row__meta"><span class="dash-chip dash-chip--none">licence: none</span></span>
         </li>`),
         unlicensedBeds.length, "beds — see the BGM library"

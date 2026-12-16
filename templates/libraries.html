@@ -318,10 +318,14 @@
   /* ------------------------------------------------------------ helpers */
 
   // Encode each path segment (filenames may carry brackets/spaces) while
-  // keeping the API's own path structure intact.
+  // keeping the API's own path structure and any query/hash string intact.
   function mediaUrl(url) {
     if (!url) return "";
-    return String(url).split("/").map((seg) => encodeURIComponent(seg)).join("/");
+    const raw = String(url);
+    const match = raw.match(/^([^?#]*)(.*)$/);
+    const path = match ? match[1] : raw;
+    const suffix = match ? match[2] : "";
+    return path.split("/").map((seg) => encodeURIComponent(seg)).join("/") + suffix;
   }
 
   function num(v, digits) {
@@ -355,7 +359,9 @@
     let data = null;
     try { data = await resp.json(); } catch (e) { data = null; }
     if (!resp.ok) {
-      throw new Error((data && data.error) || ("Request failed (" + resp.status + ")"));
+      const err = new Error((data && data.error) || ("Request failed (" + resp.status + ")"));
+      err.status = resp.status;
+      throw err;
     }
     return data || {};
   }
