@@ -67,10 +67,12 @@ class StudioUiRedesignTests(unittest.TestCase):
     def test_control_room_replaces_detail_layout_by_default(self):
         detail = read("templates", "reel_detail.html")
         self.assertIn("/reels/ui/studio.css?v=2026-12-16-2", detail)
-        self.assertIn("/reels/ui/control-room.js?v=2026-12-16-2", detail)
+        self.assertIn("/reels/ui/control-room.js?v=2026-12-16-3", detail)
+        self.assertNotIn("toggleLegacyBtn", detail)
+        self.assertNotIn("?legacy=1", detail)
         js = read("templates", "ui", "control-room.js")
         self.assertIn("adoptLegacyPanels", js)
-        self.assertIn('get("legacy") === "1"', js)
+        self.assertNotIn('get("legacy")', js)
 
     def test_no_bulk_publish_surface(self):
         for name in ("dashboard.html", "queue.html", "libraries.html"):

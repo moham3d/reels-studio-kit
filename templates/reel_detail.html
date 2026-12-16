@@ -64,21 +64,13 @@
         </div>
       </details>
       <details class="menu" id="moreMenu">
-        <summary class="btn btn--ghost" aria-label="More actions">
+        <summary class="btn btn--ghost" aria-label="Edit plan actions" title="Edit plan JSON">
           <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-more"></use></svg>
         </summary>
         <div class="menu-list">
-          <button type="button" data-action="view-plan">View edit plan</button>
+          <button type="button" data-action="view-plan">View edit plan JSON</button>
           <label for="planUploadInput">Upload edit_plan.json</label>
           <input type="file" id="planUploadInput" accept=".json,application/json" hidden>
-          <hr class="menu-sep">
-          <button type="button" data-action="open-reset">Reset to script + VO…</button>
-          <button type="button" data-action="open-reset-work">Reset work folder (keep VO only)…</button>
-          <button type="button" data-action="open-restore">Restore snapshot…</button>
-          <hr class="menu-sep">
-          <button type="button" id="toggleLegacyBtn" data-action="toggle-legacy">Open legacy layout (?legacy=1)</button>
-          <hr class="menu-sep">
-          <button type="button" data-action="delete-reel" class="is-danger">Delete reel</button>
         </div>
       </details>
     </div>
@@ -545,8 +537,6 @@
   "use strict";
 
   var reelId = decodeURIComponent((location.pathname.split("/").filter(Boolean).pop()) || "");
-  var isLegacy = new URLSearchParams(location.search).get("legacy") === "1";
-  if (isLegacy) document.body.classList.add("is-legacy");
   var state = { reel: null, plan: null, dirty: false, filling: false, poll: null, busy: false };
 
   function $(id) { return document.getElementById(id); }
@@ -566,9 +556,9 @@
     $("authLock").hidden = !show;
     $("detailHead").hidden = show;
     $("jobStrip").hidden = show;
-    $("detailLayout").hidden = !isLegacy || show || !state.reel;
+    $("detailLayout").hidden = true;
     var cr = $("controlRoom");
-    if (cr) cr.hidden = isLegacy || show;
+    if (cr) cr.hidden = show;
     if (show) $("loadError").hidden = true;
   }
 
@@ -1119,9 +1109,9 @@
       state.reel = d;
       showLock(false);
       $("loadError").hidden = true;
-      $("detailLayout").hidden = !isLegacy;
+      $("detailLayout").hidden = true;
       var cr = $("controlRoom");
-      if (cr) cr.hidden = isLegacy;
+      if (cr) cr.hidden = false;
       await loadPresets();
       fillForm(d);
       renderHeader(d);
@@ -1260,7 +1250,7 @@
   }
 
   function updateSaveBar() {
-    $("saveBar").hidden = !isLegacy || !state.dirty;
+    $("saveBar").hidden = true;
     var crSaveBar = $("crMetaSaveBar");
     if (crSaveBar) crSaveBar.hidden = !state.dirty;
     var crSaveBtn = $("crMetaSaveBtn");
@@ -2359,17 +2349,9 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     init();
-    if (isLegacy) initMotionLanePanel();
-    var legBtn = $("toggleLegacyBtn");
-    if (legBtn) {
-      legBtn.textContent = isLegacy ? "Switch to Control Room" : "Open legacy layout (?legacy=1)";
-      legBtn.addEventListener("click", function () {
-        location.href = isLegacy ? location.pathname : (location.pathname + "?legacy=1");
-      });
-    }
   });
 })();
 </script>
-  <script src="/reels/ui/control-room.js?v=2026-12-16-2" defer></script>
+  <script src="/reels/ui/control-room.js?v=2026-12-16-3" defer></script>
 </body>
 </html>

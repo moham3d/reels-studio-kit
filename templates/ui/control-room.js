@@ -24,27 +24,6 @@
   } catch (e) { reelId = ""; }
   if (!reelId || reelId === "reels") return;
 
-  var isLegacy = new URLSearchParams(location.search).get("legacy") === "1";
-  if (isLegacy) {
-    var mountLegacyBanner = function () {
-      var layout = document.getElementById("detailLayout");
-      if (!layout || !layout.parentNode) return;
-      var bar = document.createElement("div");
-      bar.className = "cr-banner cr-banner--candidate";
-      bar.style.marginTop = "14px";
-      bar.appendChild(document.createTextNode("Legacy detail layout (?legacy=1) — "));
-      var a = document.createElement("a");
-      a.className = "cr-link";
-      a.href = location.pathname;
-      a.textContent = "Switch back to Control Room";
-      bar.appendChild(a);
-      layout.parentNode.insertBefore(bar, layout);
-    };
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountLegacyBanner);
-    else mountLegacyBanner();
-    return;
-  }
-
   /* ------------------------------------------------------------ utilities */
 
   function $(id) { return document.getElementById(id); }
