@@ -45,6 +45,11 @@
         <option value="sting">Stings only</option>
       </select>
       <label class="lib-check"><input type="checkbox" id="bgmLicenceNull"> Licence missing only</label>
+      <input type="file" id="bgmUploadInput" accept="audio/*,.mp3,.wav,.m4a,.ogg" multiple hidden>
+      <button type="button" class="btn btn--primary btn--sm" id="bgmUploadBtn">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
+        Upload BGM
+      </button>
     </div>
     <div class="lib-stats" id="bgmStats">Connect with your Studio API key to load the BGM library.</div>
     <div class="table-wrap">
@@ -63,6 +68,11 @@
   <section class="lib-panel" id="panel-sfx" role="tabpanel" aria-labelledby="tab-sfx" hidden>
     <div class="lib-controls">
       <input class="input" id="sfxSearch" type="search" dir="auto" placeholder="Search SFX — id or filename… (e.g. whoosh, paper, ding)">
+      <input type="file" id="sfxUploadInput" accept="audio/*,.mp3,.wav,.m4a,.ogg" multiple hidden>
+      <button type="button" class="btn btn--primary btn--sm" id="sfxUploadBtn">
+        <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-upload"></use></svg>
+        Upload SFX
+      </button>
     </div>
     <div class="lib-stats" id="sfxStats"></div>
     <div class="table-wrap">
@@ -70,7 +80,7 @@
         <thead>
           <tr>
             <th>SFX</th><th>Duration</th><th>t_hit</th><th>Audible window</th>
-            <th>Level / peak</th><th>Brightness</th><th>Preview</th>
+            <th>Level / peak</th><th>Brightness</th><th>Preview</th><th></th>
           </tr>
         </thead>
         <tbody id="sfxBody"></tbody>
@@ -350,8 +360,11 @@
         '<td><audio class="lib-audio" controls preload="none" src="' +
           esc(mediaUrl("/reels/bgm/" + t.filename)) +
           '" aria-label="Preview ' + esc(t.name || t.filename) + '"></audio></td>' +
-        '<td><button type="button" class="btn btn--sm" data-bgm-edit="' + esc(t.filename) + '">' +
-          (editing ? "Close" : "Edit info") + "</button></td>" +
+        '<td><div style="display:flex;gap:6px;flex-wrap:nowrap;">' +
+          '<button type="button" class="btn btn--sm" data-bgm-edit="' + esc(t.filename) + '">' +
+          (editing ? "Close" : "Edit info") + "</button>" +
+          '<button type="button" class="btn btn--danger btn--sm" data-bgm-delete="' + esc(t.filename) + '">Delete</button>' +
+        "</div></td>" +
       "</tr>" + (editing ? bgmEditorRow(t) : "");
     }).join("");
     wireBgmEditor();
@@ -421,6 +434,66 @@
     }
   }
 
+  async function uploadAudioFiles(kind, inputEl, btnEl) {
+    const files = Array.from(inputEl.files || []);
+    if (!files.length) return;
+    const endpoint = kind === "bgm" ? "/reels/api/bgm/upload" : "/reels/api/sfx/upload";
+    const label = kind === "bgm" ? "BGM" : "SFX";
+    btnEl.disabled = true;
+    let uploaded = 0;
+    try {
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await App.apiFetch(endpoint, { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          App.toast((data && data.error) || ("Failed to upload " + file.name), "error");
+        } else {
+          uploaded += 1;
+        }
+      }
+      if (uploaded > 0) {
+        App.toast("Uploaded " + uploaded + " " + label + " file" + (uploaded === 1 ? "" : "s"), "ok");
+        await (kind === "bgm" ? loadBgm() : loadSfx());
+      }
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message || ("Upload failed"), "error");
+    } finally {
+      inputEl.value = "";
+      btnEl.disabled = false;
+    }
+  }
+
+  async function deleteBgm(filename, btn) {
+    const ok = await App.confirm("Delete BGM track '" + filename + "'?", "Delete");
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await fetchJson("/reels/api/bgm/" + encodeURIComponent(filename), { method: "DELETE" });
+      if (state.bgmEditing === filename) state.bgmEditing = null;
+      App.toast("Deleted " + filename, "ok");
+      await loadBgm();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message || "Delete failed", "error");
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteSfx(filename, btn) {
+    const ok = await App.confirm("Delete SFX '" + filename + "'?", "Delete");
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await fetchJson("/reels/api/sfx/" + encodeURIComponent(filename), { method: "DELETE" });
+      App.toast("Deleted " + filename, "ok");
+      await loadSfx();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message || "Delete failed", "error");
+      btn.disabled = false;
+    }
+  }
+
   /* ------------------------------------------------------------ SFX */
   // GET /reels/api/sfx -> {count, placement_rule,
   //   sfx:[{id,filename,duration_s,t_hit,audible_start,audible_end,
@@ -448,7 +521,7 @@
       (state.sfxMeta && state.sfxMeta.placement_rule ? " · " + state.sfxMeta.placement_rule : "");
     const body = qs("#sfxBody");
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="7" class="lib-empty">No SFX match this filter.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="lib-empty">No SFX match this filter.</td></tr>';
       return;
     }
     body.innerHTML = rows.map((x) =>
@@ -465,6 +538,7 @@
         '<td><audio class="lib-audio" controls preload="none" src="' +
           esc(mediaUrl("/reels/sfx/" + x.filename)) +
           '" aria-label="Preview ' + esc(x.id || x.filename) + '"></audio></td>' +
+        '<td><button type="button" class="btn btn--danger btn--sm" data-sfx-delete="' + esc(x.filename) + '">Delete</button></td>' +
       "</tr>"
     ).join("");
   }
@@ -773,6 +847,20 @@
     });
     qs("#libRefresh").addEventListener("click", () => loadTab(state.active, true));
 
+    qs("#bgmUploadBtn").addEventListener("click", () => {
+      if (!App.getKey()) { App.openLogin(""); return; }
+      qs("#bgmUploadInput").click();
+    });
+    qs("#bgmUploadInput").addEventListener("change", () =>
+      uploadAudioFiles("bgm", qs("#bgmUploadInput"), qs("#bgmUploadBtn")));
+
+    qs("#sfxUploadBtn").addEventListener("click", () => {
+      if (!App.getKey()) { App.openLogin(""); return; }
+      qs("#sfxUploadInput").click();
+    });
+    qs("#sfxUploadInput").addEventListener("change", () =>
+      uploadAudioFiles("sfx", qs("#sfxUploadInput"), qs("#sfxUploadBtn")));
+
     ["bgmSearch", "bgmKind", "bgmLicenceNull"].forEach((id) =>
       qs("#" + id).addEventListener("input", () => { if (state.loaded.bgm) renderBgm(); }));
     qs("#sfxSearch").addEventListener("input", () => { if (state.loaded.sfx) renderSfx(); });
@@ -806,6 +894,10 @@
         renderBgm();
         return;
       }
+      const delBgmBtn = event.target.closest("[data-bgm-delete]");
+      if (delBgmBtn) { deleteBgm(delBgmBtn.dataset.bgmDelete, delBgmBtn); return; }
+      const delSfxBtn = event.target.closest("[data-sfx-delete]");
+      if (delSfxBtn) { deleteSfx(delSfxBtn.dataset.sfxDelete, delSfxBtn); return; }
       const loadBtn = event.target.closest("[data-motion-load]");
       if (loadBtn) {
         const t = state.motionTemplates.find((x) => x.id === loadBtn.dataset.motionLoad);

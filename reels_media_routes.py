@@ -141,6 +141,34 @@ async def api_serve_sfx(file_name: str):
     return Response(content='{"error":"SFX not found"}', status_code=404, media_type="application/json")
 
 
+@router.post("/reels/api/sfx/upload")
+async def api_upload_sfx(file: UploadFile = File(...)):
+    os.makedirs(bgm_catalog.SFX_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.path.basename(file.filename or "sfx.wav")).strip("-")
+    stem, ext = os.path.splitext(safe_name)
+    if not stem or stem == ".":
+        safe_name = f"sfx-{int(datetime.now().timestamp())}{ext or '.wav'}"
+    if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
+        return Response(content='{"error":"Only mp3/wav/m4a/ogg allowed"}', status_code=400, media_type="application/json")
+    dest = os.path.join(bgm_catalog.SFX_DIR, safe_name)
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    catalog = await asyncio.to_thread(bgm_catalog.sfx_catalog, True)
+    sfx_item = next((x for x in (catalog.get("sfx") or []) if x.get("filename") == safe_name), None)
+    return {"uploaded": safe_name, "url": f"/reels/sfx/{safe_name}", "sfx": sfx_item}
+
+
+@router.delete("/reels/api/sfx/{file_name}")
+async def api_delete_sfx(file_name: str):
+    target = bgm_catalog.get_sfx_file_path(file_name)
+    if target and os.path.isfile(target):
+        deleted_name = os.path.basename(target)
+        os.remove(target)
+        await asyncio.to_thread(bgm_catalog.sfx_catalog, True)
+        return {"deleted": deleted_name}
+    return Response(content='{"error":"SFX not found"}', status_code=404, media_type="application/json")
+
+
 @router.post("/reels/api/bgm/upload")
 async def api_upload_bgm(file: UploadFile = File(...)):
     os.makedirs(BGM_DIR, exist_ok=True)

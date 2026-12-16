@@ -84,6 +84,62 @@ class StudioUiRedesignTests(unittest.TestCase):
         for token in ("Draft", "Previewed", "Reviewed", "Rendered", "Published", "locked"):
             self.assertIn(token, js)
 
+    def test_libraries_bgm_and_sfx_upload_and_delete(self):
+        import asyncio
+        import io
+        import tempfile
+        import wave
+        from fastapi import UploadFile
+        import bgm_catalog
+        import reels_media_routes
+
+        html = read("templates", "libraries.html")
+        for token in (
+            'id="bgmUploadBtn"',
+            'id="bgmUploadInput"',
+            'id="sfxUploadBtn"',
+            'id="sfxUploadInput"',
+            "/reels/api/bgm/upload",
+            "/reels/api/sfx/upload",
+            "data-bgm-delete",
+            "data-sfx-delete",
+        ):
+            self.assertIn(token, html, token)
+
+        orig_sfx_dir = bgm_catalog.SFX_DIR
+        orig_sfx_cat = bgm_catalog.SFX_CATALOG_PATH
+        orig_fp = bgm_catalog._LAST_SFX_FINGERPRINT
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                bgm_catalog.SFX_DIR = os.path.join(tmp, "sfx")
+                bgm_catalog.SFX_CATALOG_PATH = os.path.join(tmp, "sfx-catalog.json")
+                bgm_catalog._LAST_SFX_FINGERPRINT = None
+
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(22050)
+                    wf.writeframes(b"\x00\x00" * 2205)
+                buf.seek(0)
+
+                up = UploadFile(filename="custom pop!.wav", file=buf)
+                res = asyncio.run(reels_media_routes.api_upload_sfx(up))
+                self.assertEqual(res["uploaded"], "custom-pop-.wav")
+                self.assertTrue(os.path.isfile(os.path.join(bgm_catalog.SFX_DIR, "custom-pop-.wav")))
+
+                bad = UploadFile(filename="bad.txt", file=io.BytesIO(b"nope"))
+                bad_res = asyncio.run(reels_media_routes.api_upload_sfx(bad))
+                self.assertEqual(bad_res.status_code, 400)
+
+                del_res = asyncio.run(reels_media_routes.api_delete_sfx("custom-pop-.wav"))
+                self.assertEqual(del_res["deleted"], "custom-pop-.wav")
+                self.assertFalse(os.path.isfile(os.path.join(bgm_catalog.SFX_DIR, "custom-pop-.wav")))
+        finally:
+            bgm_catalog.SFX_DIR = orig_sfx_dir
+            bgm_catalog.SFX_CATALOG_PATH = orig_sfx_cat
+            bgm_catalog._LAST_SFX_FINGERPRINT = orig_fp
+
 
 if __name__ == "__main__":
     unittest.main()
