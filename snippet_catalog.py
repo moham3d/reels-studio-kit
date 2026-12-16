@@ -335,6 +335,13 @@ def engine_guidance() -> str:
     )
 
 
+DARK_INK_PALETTES = frozenset({
+    "parchment", "parchment-ink", "parchment-nile", "parchment-ochre",
+    "parchment-indigo", "editorial", "minimal", "light", "cream",
+    "ivory", "paper", "white",
+})
+LIGHT_INK_PALETTES = frozenset({"dark", "cyber", "emerald", "sunset"})
+
 DRAWING_GUIDANCE: Dict[str, Any] = {
     "engine": "skia-canvas + FFmpeg NVENC",
     "draw_engine": {
@@ -361,6 +368,13 @@ DRAWING_GUIDANCE: Dict[str, Any] = {
         "color_tokens": ["accent", "accent2", "ink", "paper", "muted", "glow", "cardBg", "cardBorder", "or any hex/css color"],
     },
     "palettes": ["parchment", "dark", "editorial", "cyber", "emerald", "sunset", "minimal"],
+    "palette_polarity": (
+        "Light-ground palettes (parchment, parchment-ink, parchment-nile, parchment-ochre, parchment-indigo, "
+        "editorial, minimal, light, cream, ivory, paper, white) render DARK ink. Dark-ground palettes "
+        "(dark, cyber, emerald, sunset) render LIGHT ink. Unknown/omitted palette defaults to light ink. "
+        "Explicit props.ink or color overrides the palette. TEXT_CONTRAST_LOW compares that ink against "
+        "the plate under the snippet (or backgroundColor); add backdrop=true or backdrop={color,paddingPx,radiusPx} to fix it."
+    ),
     "color_overrides": "Set snippet.palette or pass props.palette, props.accent, props.accent2, props.ink, props.paper, props.bgColor, props.muted.",
     "libraries": {
         "skia-canvas-draw": "Pass props.commands: DrawCommand[] to draw custom diagrams, anatomy, routes, or scenes.",

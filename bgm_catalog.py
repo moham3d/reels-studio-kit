@@ -35,7 +35,13 @@ HOW_MEASURED: Dict[str, str] = {
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
     "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
-    "t_hit": "timestamp (seconds) of the peak 20 ms RMS window center (10 ms hop) on stings. Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec).",
+    "t_hit": (
+        "decoded with ffmpeg to mono downmix (-ac 1) at 22050 Hz s16; 20 ms RMS window, 10 ms hop; "
+        "t_hit = centre of the window with maximum RMS (max-energy, not onset). Robust to window choice "
+        "within +/-0.05 s for this library's stings (e.g. sweep-punchy-hit: 10 ms->1.97, 20 ms->1.99, "
+        "50 ms->2.01). Per-channel or sample-peak measurements of panned stings can differ. "
+        "Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec)."
+    ),
     "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
     "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
     "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
@@ -808,7 +814,11 @@ def sfx_catalog(force: bool = False) -> Dict[str, Any]:
             "library": "reel-studio bundled SFX library",
             "generated_on": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "how_measured": {
-                "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact. Place in edit_plan.sfx[] at atSec = max(0, reveal_sec - t_hit).",
+                "t_hit": (
+                    "decoded with ffmpeg to mono downmix (-ac 1) at 22050 Hz s16; 20 ms RMS window, 10 ms hop; "
+                    "t_hit = centre of the window with maximum RMS (max-energy, not onset). "
+                    "Place in edit_plan.sfx[] at atSec = max(0, reveal_sec - t_hit)."
+                ),
                 "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB).",
                 "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB).",
                 "level_dbfs": "full-clip RMS in dBFS.",

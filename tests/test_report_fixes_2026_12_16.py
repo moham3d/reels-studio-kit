@@ -115,9 +115,11 @@ class ReportFixes20261216Tests(unittest.TestCase):
         cap = reels_capabilities.SERVER_CAPABILITIES
         self.assertEqual(cap["version"], reels_capabilities.STUDIO_VERSION)
         self.assertEqual(cap["changes"][0]["version"], cap["version"])
-        latest_text = " ".join(cap["changes"][0]["items"]).lower()
-        self.assertIn("webm", latest_text)
-        self.assertIn("backdrop", latest_text)
+        v44 = next((c for c in cap["changes"] if c["version"] == "4.4"), None)
+        self.assertIsNotNone(v44)
+        v44_text = " ".join(v44["items"]).lower()
+        self.assertIn("webm", v44_text)
+        self.assertIn("backdrop", v44_text)
 
     def test_f09_sweep_sting_t_hit_and_notes_agree_and_volume_calibrated(self):
         cat = bgm_catalog.public_catalog()
@@ -149,6 +151,10 @@ class ReportFixes20261216Tests(unittest.TestCase):
         self.assertIn("addComp", ec)
         self.assertIn("transform/scale", ec)
         self.assertIn("normalizes both", ani)
+        self.assertIn("coordinate_mapping", g)
+        cm = json.dumps(g["coordinate_mapping"])
+        self.assertIn("1080", cm)
+        self.assertIn("512", cm)
 
     def test_f18_auto_import_svg_false_fails_fast(self):
         with tempfile.TemporaryDirectory() as tmp:

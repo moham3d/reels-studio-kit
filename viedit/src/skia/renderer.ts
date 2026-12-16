@@ -283,6 +283,44 @@ export function frameHasContent(
  * Single drawing path: the encode loop and the `still` preview command both
  * call it, so a preview frame cannot drift from the rendered video.
  */
+/** Compute overlay opacity envelope at timeline timestamp `t` (honors fadeInSec/fadeOutSec & enterAnim/exitAnim). */
+export function computeOverlayAlpha(
+  ov: {
+    startSec: number;
+    endSec: number;
+    opacity?: number;
+    fadeInSec?: number;
+    fadeOutSec?: number;
+    enterAnim?: string;
+    exitAnim?: string;
+  },
+  t: number
+): number {
+  const base = ov.opacity ?? 1;
+  const localT = Math.max(0, t - ov.startSec);
+  const remT = Math.max(0, ov.endSec - t);
+  const fadeIn =
+    typeof ov.fadeInSec === "number" && ov.fadeInSec > 0
+      ? ov.fadeInSec
+      : ov.enterAnim === "fade"
+        ? 0.35
+        : 0;
+  const fadeOut =
+    typeof ov.fadeOutSec === "number" && ov.fadeOutSec > 0
+      ? ov.fadeOutSec
+      : ov.exitAnim === "fade"
+        ? 0.35
+        : 0;
+  let env = 1;
+  if (fadeIn > 0 && localT < fadeIn) {
+    env = Math.min(env, Math.max(0, localT / fadeIn));
+  }
+  if (fadeOut > 0 && remT < fadeOut) {
+    env = Math.min(env, Math.max(0, remT / fadeOut));
+  }
+  return Math.max(0, Math.min(1, base * env));
+}
+
 export interface FrameDrawerDeps {
   plan: EditPlan;
   brand: BrandKit;
@@ -486,38 +524,13 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
   const activeOverlays = plan.brolls.filter(
     (b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec
   );
-  const computeOverlayAlpha = (ov: (typeof activeOverlays)[number]): number => {
-    const base = ov.opacity ?? 1;
-    const localT = Math.max(0, t - ov.startSec);
-    const remT = Math.max(0, ov.endSec - t);
-    const fadeIn =
-      typeof ov.fadeInSec === "number" && ov.fadeInSec > 0
-        ? ov.fadeInSec
-        : ov.enterAnim === "fade"
-          ? 0.35
-          : 0;
-    const fadeOut =
-      typeof ov.fadeOutSec === "number" && ov.fadeOutSec > 0
-        ? ov.fadeOutSec
-        : ov.exitAnim === "fade"
-          ? 0.35
-          : 0;
-    let env = 1;
-    if (fadeIn > 0 && localT < fadeIn) {
-      env = Math.min(env, Math.max(0, localT / fadeIn));
-    }
-    if (fadeOut > 0 && remT < fadeOut) {
-      env = Math.min(env, Math.max(0, remT / fadeOut));
-    }
-    return Math.max(0, Math.min(1, base * env));
-  };
   const drawOverlayBucket = async (
     bucket: "background" | "between-bg-and-fg" | "below-captions" | "above-captions"
   ): Promise<void> => {
     for (const ov of activeOverlays) {
       const ovLayer = ov.layer ?? "below-captions";
       if (ovLayer !== bucket) continue;
-      const ovAlpha = computeOverlayAlpha(ov);
+      const ovAlpha = computeOverlayAlpha(ov, t);
       if (ovAlpha <= 0.001) continue;
       const ovVid =
         brollVideos.get(brollStreamKey(ov.asset, true)) ??

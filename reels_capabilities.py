@@ -127,12 +127,21 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.4"
+STUDIO_VERSION = "4.5"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
     "changes": [
+        {
+            "version": "4.5",
+            "date": "2026-12-16",
+            "items": [
+                "ArtCraft & Review follow-up: fixed sprite-sheet + qa_sheet PATH/fallback under systemd service, included qa_sheet_url in queued job response and job.extra, wired TEXT_CONTRAST_LOW / ASR_TRUNCATED / SCRIPT_SCAFFOLDING_DETECTED review checks, and returned HTTP 423 REEL_LOCKED (instead of 500) when saving a motion plan on a locked reel.",
+                "Motion lane & Capabilities: flipped motion_lane auto_sfx default to false (silent cuts by default; pass auto_sfx: true to opt in; explicit sfx[] always plays) and surfaced auto_sfx and duckDuringSpeech semantics in get_capabilities.",
+                "Docs & Guides: documented reproducible mono 22050 Hz max-RMS t_hit measurement method in bgm_catalog/sfx_catalog how_measured, added palette_polarity rules to snippet_catalog DRAWING_GUIDANCE, and added coordinate_mapping to get_artcraft_guide.",
+            ],
+        },
         {
             "version": "4.4",
             "date": "2026-12-16",
@@ -282,9 +291,11 @@ SERVER_CAPABILITIES = {
             "schema": "{track, start_sec, end_sec, offset_sec?, fade_in_sec?, fade_out_sec?, volume? | volume_db?}",
             "behavior": "Mixes multiple beds and timed kind='sting' tracks into work/brolls/vo_bgm.wav via FFmpeg (atrim, afade, volume, adelay, amix), overriding single bgm_track when non-empty.",
         },
+        "duckDuringSpeech": "audioTrack.duckDuringSpeech is a global boolean for the single-track fallback (bgm_track); when bgm_segments is non-empty, segments are pre-mixed into work/brolls/vo_bgm.wav using each segment's volume/fade curves and duckDuringSpeech does not apply per-segment (set segment volume directly, e.g. 0.15-0.25 under VO).",
     },
     "motion_lane": {
         "description": "Full-reel deterministic HTML/CSS/SVG Playwright -> FFmpeg motion-graphic renderer reusing existing VO, Whisper ASR word-sync (-0.08s..-0.15s visual-leads-voice), BGM/bgm_segments, bundled SFX auto-mapped via measured t_hit, lock, and publishing (bypasses Flow B-roll generation).",
+        "auto_sfx": "plan.auto_sfx (default false since 4.5): when true, beats get bundled SFX auto-mapped per style (whoosh-in, pop, paper-turn, shimmer…) aligned via list_sfx t_hit; explicit plan.sfx[] always plays.",
         "built_in_styles": ["evidence-board", "glass-ui", "neon-glow", "editorial-cutout", "custom"],
         "endpoints": {
             "list_styles": "GET /reels/api/motion/styles (MCP: list_motion_styles) — lists the 4 built-in styles, custom templates, and motion_plan.json schema",

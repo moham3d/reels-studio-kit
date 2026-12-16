@@ -33,6 +33,7 @@ CUSTOM_TEMPLATES_PATH = os.path.join(BASE_DIR, "data", "custom_motion_templates.
 TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
 _CUSTOM_TPL_LOCK = threading.Lock()
 _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
+AUTO_SFX_DEFAULT = False
 
 MOTION_STYLES: Dict[str, Dict[str, Any]] = {
     "evidence-board": {
@@ -237,7 +238,12 @@ def list_motion_styles() -> Dict[str, Any]:
             "width": 1080,
             "height": 1920,
             "fps": 30,
-            "auto_sfx": True,
+            "auto_sfx": AUTO_SFX_DEFAULT,
+            "auto_sfx_note": (
+                "Default false (silent cuts). Set auto_sfx: true to auto-map bundled SFX per beat "
+                "(whoosh-in/pop/paper-turn/shimmer by style, aligned via measured t_hit); "
+                "explicit sfx[] events always play regardless."
+            ),
             "beats": [
                 {
                     "id": "b1",
@@ -435,7 +441,7 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         "fps": fps,
         "duration_sec": round(duration_sec, 3),
         "title": str(plan.get("title") or "").strip() or None,
-        "auto_sfx": bool(plan.get("auto_sfx", True)),
+        "auto_sfx": bool(plan.get("auto_sfx", AUTO_SFX_DEFAULT)),
         "sfx": list(plan.get("sfx") or []),
         "meta": dict(plan.get("meta") or {}),
         "beats": norm_beats,
@@ -515,7 +521,7 @@ def build_motion_sfx_events(plan: Dict[str, Any]) -> List[Dict[str, Any]]:
             "volume": float(ev.get("volume", 0.35)),
         })
 
-    if not norm.get("auto_sfx", True):
+    if not norm.get("auto_sfx", AUTO_SFX_DEFAULT):
         return events
 
     style = norm["style"]

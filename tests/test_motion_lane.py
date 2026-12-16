@@ -73,16 +73,35 @@ def test_auto_sfx_mapping_for_all_styles():
         ("neon-glow", "break-card", "red"),
         ("editorial-cutout", "taped-cutout", "light"),
     ):
-        evs = ml.build_motion_sfx_events({
+        plan = {
             "style": style,
             "lang": "en",
+            "auto_sfx": True,
             "beats": [
                 {"start_sec": 0.0, "end_sec": 2.0, "template": tpl, "text": "Beat 1", "tone": "dark" if style == "editorial-cutout" else "green"},
                 {"start_sec": 2.0, "end_sec": 4.0, "template": tpl, "text": "Beat 2", "tone": tone},
             ],
-        })
+        }
+        evs = ml.build_motion_sfx_events(plan)
         assert len(evs) >= 2
         assert all(os.path.isfile(e["path"]) for e in evs)
+
+
+def test_auto_sfx_defaults_to_false_and_preserves_explicit_sfx():
+    base_plan = {
+        "style": "evidence-board",
+        "lang": "en",
+        "beats": [
+            {"start_sec": 0.0, "end_sec": 2.0, "template": "polaroid", "text": "Beat 1", "tone": "green"},
+            {"start_sec": 2.0, "end_sec": 4.0, "template": "polaroid", "text": "Beat 2"},
+        ],
+    }
+    assert ml.build_motion_sfx_events(base_plan) == []
+
+    explicit_plan = {**base_plan, "sfx": [{"asset": "pop", "at_sec": 1.0}]}
+    evs = ml.build_motion_sfx_events(explicit_plan)
+    assert len(evs) == 1
+    assert evs[0]["asset"] == "pop"
 
 
 def test_render_stills_all_4_styles(tmp_path):

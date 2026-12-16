@@ -1521,12 +1521,8 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         try:
             from PIL import Image as _PILImage
 
-            _DARK_INK_PALETTES = {
-                "parchment", "parchment-ink", "parchment-nile", "parchment-ochre",
-                "parchment-indigo", "editorial", "minimal", "light", "cream",
-                "ivory", "paper", "white",
-            }
-            _LIGHT_INK_PALETTES = {"dark", "cyber", "emerald", "sunset"}
+            _DARK_INK_PALETTES = snippet_catalog.DARK_INK_PALETTES
+            _LIGHT_INK_PALETTES = snippet_catalog.LIGHT_INK_PALETTES
 
             def _srgb_lin(c: float) -> float:
                 return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
