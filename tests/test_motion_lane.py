@@ -197,7 +197,7 @@ def test_custom_motion_template_register_preview_render_delete(tmp_path):
             "sample_beat": {"text": "قالب باستيل دافئ", "accent_word": "باستيل"},
         }))
         assert reg["status"] == "ok"
-        assert reg["preview_url"] == f"/static/templates/motion_{tid}.png"
+        assert reg["preview_url"] == f"/reels/templates-assets/motion_{tid}.png"
         prev_file = os.path.join(ml.TEMPLATE_PREVIEWS_DIR, f"motion_{tid}.png")
         assert os.path.isfile(prev_file) and os.path.getsize(prev_file) > 3000
 

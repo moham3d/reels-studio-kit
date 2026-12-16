@@ -18,6 +18,7 @@ import { Path2D } from "skia-canvas";
 import { drawShapedCalligraphy } from "./arabicGlyphs.js";
 import {
   drawLucideIcon,
+  drawSnippetBackdrop,
   fillRoundedRect,
   resolveAnchorPoint,
   resolvePlacementBox,
@@ -58,17 +59,30 @@ function strings(v: unknown): string[] {
 export const arabicCalligraphy: SnippetV2Renderer = (c) => {
   const { ctx, brand, palette, localT, durationSec } = c;
   const box = resolvePlacementBox(brand, 420, c.placement ?? "center");
+  if (c.props.backdrop) {
+    drawSnippetBackdrop(ctx, box, c.props.backdrop);
+  }
   const text = str(c.props.text ?? c.props.title, "أسرار الحضارة المصرية");
   const subtitle = str(c.props.subtitle ?? c.props.kicker, "");
   const fontName = str(c.props.font ?? c.props.fontName, "Lalezar");
   const fScale = Math.max(0.4, Math.min(2.5, num(c.props.fontScale, 1)));
   const rawSize = num(c.props.titleFontSize ?? c.props.fontSize, text.length > 20 ? 74 : 96) * fScale;
   const fontSize = Math.max(36, Math.min(180, Math.round(rawSize)));
-  const modeRaw = str(c.props.mode, "stroke-then-fill");
+  const hasExplicitStroke = c.props.strokeWidth !== undefined && c.props.strokeWidth !== null;
+  const strokeWidth = hasExplicitStroke ? Math.max(0, Number(c.props.strokeWidth)) : 0;
+  const modeRaw = str(c.props.mode, "fill");
   const mode =
-    modeRaw === "stroke-draw" || modeRaw === "letter-reveal" || modeRaw === "stroke-then-fill"
+    modeRaw === "stroke-draw" ||
+    modeRaw === "letter-reveal" ||
+    modeRaw === "stroke-then-fill" ||
+    modeRaw === "fill"
       ? modeRaw
-      : "stroke-then-fill";
+      : "fill";
+  const fillColor = str(
+    c.props.fillColor ?? c.props.textColor ?? c.props.color,
+    palette.ink
+  );
+  const strokeColor = str(c.props.strokeColor, palette.accent);
 
   const animDur = Math.min(Math.max(0.6, durationSec * 0.65), 2.4);
   const progress = easeOutCubic(clamp01(localT / animDur));
@@ -91,18 +105,48 @@ export const arabicCalligraphy: SnippetV2Renderer = (c) => {
     ctx.restore();
   }
 
-  drawShapedCalligraphy(ctx, {
-    text,
-    cx,
-    baselineY,
-    fontName,
-    fontSize,
-    progress,
-    mode,
-    fillColor: palette.ink,
-    strokeColor: palette.accent,
-    strokeWidth: num(c.props.strokeWidth, Math.max(2.5, fontSize * 0.035)),
-  });
+  // Native Skia HarfBuzz shaping preserves seamless connected Arabic cursive ligatures
+  // without per-glyph outline breaks. Use it for "fill", "letter-reveal", or strokeWidth=0.
+  if (mode === "fill" || mode === "letter-reveal" || strokeWidth <= 0) {
+    const rtl = isRtlText(text);
+    const maxW = Math.max(260, box.w - 48);
+    ctx.save();
+    // Clip-wipe reveal in reading order (RTL right-to-left, LTR left-to-right)
+    const revealW = box.w * progress;
+    ctx.beginPath();
+    if (rtl) {
+      ctx.rect(box.x + box.w - revealW, box.y - 40, revealW, box.h + 80);
+    } else {
+      ctx.rect(box.x, box.y - 40, revealW, box.h + 80);
+    }
+    ctx.clip();
+    ctx.font = `400 ${fontSize}px "${c.fontFamily}"`;
+    ctx.fillStyle = fillColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.direction = rtl ? "rtl" : "ltr";
+    if (strokeWidth > 0) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = strokeWidth;
+      ctx.lineJoin = "round";
+      ctx.strokeText(text, cx, baselineY, maxW);
+    }
+    ctx.fillText(text, cx, baselineY, maxW);
+    ctx.restore();
+  } else {
+    drawShapedCalligraphy(ctx, {
+      text,
+      cx,
+      baselineY,
+      fontName,
+      fontSize,
+      progress,
+      mode,
+      fillColor,
+      strokeColor,
+      strokeWidth,
+    });
+  }
 
   if (subtitle) {
     const subP = easeOutCubic(clamp01((localT - animDur * 0.45) / 0.5));

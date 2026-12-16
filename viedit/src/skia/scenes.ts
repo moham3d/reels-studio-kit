@@ -195,6 +195,9 @@ export function inferSkiaLayersFromPlan(
     if (s.stageTitle) mergedProps.title = mergedProps.title ?? s.stageTitle;
     if (s.stageSubtitle) mergedProps.subtitle = mergedProps.subtitle ?? s.stageSubtitle;
     if (s.stageKicker) mergedProps.kicker = mergedProps.kicker ?? s.stageKicker;
+    if (s.backdrop !== undefined && mergedProps.backdrop === undefined) {
+      mergedProps.backdrop = s.backdrop;
+    }
     for (const k of ["fontScale", "fontSize", "titleFontSize", "bodyFontSize", "boxScale", "boxWidth", "boxHeight", "boxPadding"] as const) {
       if (s[k] !== undefined && mergedProps[k] === undefined) mergedProps[k] = s[k];
     }

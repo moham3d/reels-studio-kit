@@ -82,7 +82,7 @@ def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
         [
             ffprobe, "-v", "quiet",
             "-select_streams", "v:0",
-            "-show_entries", "stream=pix_fmt,codec_name,width,height,nb_frames:format=duration",
+            "-show_entries", "stream=pix_fmt,codec_name,width,height,nb_frames:stream_tags=alpha_mode:format=duration",
             "-of", "default=nw=1",
             asset_path,
         ],
@@ -101,33 +101,65 @@ def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
             info[k.strip()] = v.strip()
 
     pix_fmt = info.get("pix_fmt", "")
-    has_alpha_fmt = any(tok in pix_fmt.lower() for tok in ("yuva", "rgba", "bgra", "argb", "abgr", "gbrap"))
+    codec_name = info.get("codec_name", "").lower()
+    is_vpx_alpha = codec_name in ("vp9", "vp8") and info.get("TAG:alpha_mode") == "1"
+    if is_vpx_alpha and "yuva" not in pix_fmt.lower():
+        pix_fmt = "yuva420p"
+    has_alpha_fmt = is_vpx_alpha or any(tok in pix_fmt.lower() for tok in ("yuva", "rgba", "bgra", "argb", "abgr", "gbrap"))
     if not has_alpha_fmt:
         raise OverlayAlphaError(
             f"Rendered overlay '{asset_path}' has no alpha pixel format (pix_fmt='{pix_fmt}')."
         )
 
-    px = subprocess.run(
-        [
-            ffmpeg, "-v", "quiet", "-y", "-i", asset_path,
-            "-frames:v", "1",
-            "-f", "rawvideo", "-pix_fmt", "rgba", "-",
-        ],
-        capture_output=True,
-        timeout=30,
-        stdin=subprocess.DEVNULL,
-    )
-    if px.returncode != 0 or len(px.stdout) < 4:
+    dur = 0.0
+    try:
+        dur = float(info.get("duration") or 0.0)
+    except Exception:
+        dur = 0.0
+
+    def _decode_rgba_at(seek_sec: Optional[float]) -> bytes:
+        cmd = [ffmpeg, "-v", "quiet", "-y"]
+        if seek_sec is not None and seek_sec > 0:
+            cmd.extend(["-ss", f"{seek_sec:.3f}"])
+        if is_vpx_alpha:
+            cmd.extend(["-c:v", "libvpx-vp9" if codec_name == "vp9" else "libvpx"])
+        cmd.extend(["-i", asset_path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        proc = subprocess.run(cmd, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        if proc.returncode != 0 or len(proc.stdout) < 4:
+            return b""
+        return proc.stdout
+
+    raw_frame = _decode_rgba_at(None)
+    if not raw_frame:
         raise OverlayAlphaError(f"Could not decode RGBA frame from overlay '{asset_path}'.")
 
-    alphas = px.stdout[3::4]
+    sampled_at = 0.0
+    alphas = raw_frame[3::4]
     total_pixels = len(alphas)
     transparent_pixels = alphas.count(0)
     opaque_pixels = total_pixels - transparent_pixels
+
+    # F-13: If frame 1 starts at alpha=0 (fade-in from 0%), probe mid/quarter frames before declaring empty.
+    if opaque_pixels == 0 and dur > 0.05:
+        for frac in (0.5, 0.25, 0.75, 0.1):
+            cand_t = max(0.02, min(dur - 0.02, dur * frac))
+            cand_raw = _decode_rgba_at(cand_t)
+            if cand_raw:
+                cand_alphas = cand_raw[3::4]
+                cand_opaque = len(cand_alphas) - cand_alphas.count(0)
+                if cand_opaque > 0:
+                    raw_frame = cand_raw
+                    alphas = cand_alphas
+                    total_pixels = len(alphas)
+                    transparent_pixels = alphas.count(0)
+                    opaque_pixels = cand_opaque
+                    sampled_at = round(cand_t, 3)
+                    break
+
     transparent_pct = round((transparent_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0
     opaque_pct = round((opaque_pixels / total_pixels) * 100.0, 2) if total_pixels else 0.0
 
-    r, g, b, a = px.stdout[0], px.stdout[1], px.stdout[2], px.stdout[3]
+    r, g, b, a = raw_frame[0], raw_frame[1], raw_frame[2], raw_frame[3]
     if a != 0:
         raise OverlayAlphaError(
             f"Rendered overlay '{asset_path}' is not transparent at top-left pixel (0,0): rgba=({r},{g},{b},{a})."
@@ -138,20 +170,15 @@ def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
         )
     if opaque_pixels == 0:
         raise OverlayAlphaError(
-            f"Rendered overlay '{asset_path}' is completely empty (0 opaque pixels out of {total_pixels})."
+            f"Rendered overlay '{asset_path}' is completely empty (0 opaque pixels across sampled frames out of {total_pixels})."
         )
-
-    dur = 0.0
-    try:
-        dur = float(info.get("duration") or 0.0)
-    except Exception:
-        dur = 0.0
 
     return {
         "ok": True,
         "pix_fmt": pix_fmt,
         "codec": info.get("codec_name", ""),
         "duration_sec": round(dur, 4),
+        "sampled_at_sec": sampled_at,
         "top_left_rgba": [r, g, b, a],
         "alpha_stats": {
             "total_pixels": total_pixels,

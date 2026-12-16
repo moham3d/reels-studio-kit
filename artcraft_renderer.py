@@ -152,23 +152,25 @@ def guide_payload(tool: Optional[str] = None, filter_str: str = "") -> Dict[str,
         },
         "critical_syntax_gotchas": {
             "vectorcraft": [
-                "JSON step key is 'command' (e.g. {'command': 'shape.rectangle', 'params': {'x': 100, 'y': 100, 'width': 200, 'height': 200, 'radius': 24}}).",
+                "JSON step key is 'command' (server also normalizes 'cmd') — e.g. {'command': 'shape.rectangle', 'params': {'x': 100, 'y': 100, 'width': 200, 'height': 200, 'radius': 24}} (use 'shape.rectangle', NOT 'shape.rect').",
                 "Draw shapes before styling (shape.rectangle selects the new shape, then paint.setFill styles it).",
-                "Colors in paint.setFill / paint.setStroke MUST be '#rrggbb' + separate 'opacity' (0-100); '#rrggbbaa' is refused.",
-                "Always run 'type.createOutlines' on text before exporting SVG for AniCraft.",
-                "Use 'parts': [{name, steps}] to export multiple independent SVGs for multi-layer AniCraft choreography.",
+                "Colors in paint.setFill / paint.setStroke MUST be '#rrggbb' + separate 'opacity' (0-100); '#rrggbbaa' is refused. Note: paint.setFill 'opacity' is required for shapes and not accepted on text nodes.",
+                "text.create x/y is the start-edge anchor (right-edge for RTL Arabic; leave right margin so punctuation like '؟' does not clip). Always run 'type.createOutlines' on text before exporting SVG for AniCraft.",
+                "Use 'parts': [{name, steps}] to export multiple independent SVGs — each imports into AniCraft as its own named layer for independent choreography (select_all tweens everything together).",
+                "Canvas sizing: requested width/height are automatically applied via file.new (standalone default 512x512; reel-scoped default 1080x1920). For deliberate 1:1 placement on a 1080x1920 reel, pass width=1080, height=1920 (a 512x512 overlay composites centered/scaled).",
             ],
             "anicraft": [
-                "JSON step key is 'cmd' (NOT 'command') — e.g. {'cmd': 'file.import', 'params': {'path': '...'}}.",
+                "Native CLI JSON step key is 'cmd' (e.g. {'cmd': 'file.import', 'params': {'path': '...'}}); the server normalizes both 'cmd' and 'command'.",
                 "Frame indexing: timeline.goto and timeline.insert_keyframe are 0-based (0..59 for 2s@30fps), whereas motion.set_key's 'frame' param behaves 1-based (1..60) and CLI flags (--frame, --from, --to) are 1-based.",
-                "Motion tween span: timeline.create_motion_tween only grows a 1-frame span to 1 second by default. For longer animations, insert a keyframe at the target end frame first (timeline.insert_keyframe), then create_motion_tween, and animate properties with motion.set_key (otherwise only keyframes export without interpolation).",
-                "Stage 1 SVGs are auto-imported via file.import before your anicraft_steps run (unless auto_import_svg=false).",
+                "Motion tween span: timeline.create_motion_tween only grows a 1-frame span to 1 second by default. For longer animations, insert a keyframe at the target end frame first (timeline.insert_keyframe), then create_motion_tween, and animate properties with motion.set_key (element.set_transform tweens only export 2 keyframes without interpolation).",
+                "Stage 1 SVGs are auto-imported via file.import before your anicraft_steps run (unless auto_import_svg=false, in which case anicraft_steps must import or draw its own layers).",
                 "Avoid Linear easing on entrances/exits; prefer BackOut, CubicOut, SineInOut, BounceOut.",
             ],
             "effectcraft": [
-                "JSON step key is 'command' (or use 'jsx' for After Effects-style ExtendScript).",
+                "JSON step key is 'command' (server also normalizes 'cmd') — or use 'jsx' for After Effects-style ExtendScript.",
+                "JSX route: app.project.activeItem is null in --empty mode, so JSX must create its own comp first — e.g. `var comp = app.project.items.addComp('Overlay', 1080, 1920, 1, 3.0, 30);`. Property paths use slashes (e.g. prop.addKey with path: 'transform/scale').",
                 "Stage 2 Lottie output is auto-imported via file.importLottie (which creates a comp named after the .json stem) unless effectcraft_steps already imports it.",
-                "For reel overlays, default output_format is 'prores' (.mov ProRes 4444 yuva444p10le) so viedit decodes full RGBA alpha.",
+                "For reel overlays, default output_format is 'prores' (.mov ProRes 4444, actual pix_fmt yuva444p12le) or 'webm' (VP9 yuva420p) so viedit decodes full RGBA alpha.",
             ],
         },
         "supported_output_formats": list(SUPPORTED_OUTPUT_FORMATS),
@@ -199,15 +201,28 @@ def _run_cli(cmd: List[str], label: str, timeout: int = 180) -> subprocess.Compl
     return proc
 
 
-def _normalize_vc_steps(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _normalize_vc_steps(steps: List[Dict[str, Any]], width: Optional[int] = None, height: Optional[int] = None) -> List[Dict[str, Any]]:
     norm: List[Dict[str, Any]] = []
+    has_file_new = False
     for st in steps:
         if not isinstance(st, dict):
             continue
         item = dict(st)
         if "command" not in item and "cmd" in item:
             item["command"] = item.pop("cmd")
+        if str(item.get("command") or "") == "file.new":
+            has_file_new = True
         norm.append(item)
+    if not has_file_new and width and height:
+        norm.insert(0, {
+            "command": "file.new",
+            "params": {
+                "width": int(width),
+                "height": int(height),
+                "units": "Pixels",
+                "backgroundContents": "transparent",
+            },
+        })
     return norm
 
 
@@ -455,7 +470,7 @@ def render_artcraft_pipeline(
                     if not isinstance(part, dict):
                         continue
                     pname = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(part.get("name") or f"part_{idx}")).strip("_") or f"part_{idx}"
-                    psteps = _normalize_vc_steps(part.get("steps") or [])
+                    psteps = _normalize_vc_steps(part.get("steps") or [], width=int(width), height=int(height))
                     if not psteps:
                         continue
                     steps_file = os.path.join(tmp, f"vc_{pname}.json")
@@ -468,7 +483,7 @@ def render_artcraft_pipeline(
             if vectorcraft_steps:
                 steps_file = os.path.join(tmp, "vc_steps.json")
                 with open(steps_file, "w", encoding="utf-8") as f:
-                    json.dump(_normalize_vc_steps(vectorcraft_steps), f, ensure_ascii=False)
+                    json.dump(_normalize_vc_steps(vectorcraft_steps, width=int(width), height=int(height)), f, ensure_ascii=False)
                 out_ext = ".png" if fmt == "png" and not has_ani and not has_ec else ".svg"
                 vc_out = os.path.join(tmp, f"vector_art{out_ext}")
                 cmd = [vc_cli, "run", "--commands", steps_file, "--export", vc_out, "--background", "transparent"]
@@ -508,11 +523,22 @@ def render_artcraft_pipeline(
             ], "anicraft-cli new")
 
             steps_to_run: List[Dict[str, Any]] = []
+            norm_ani_steps = _normalize_ani_steps(anicraft_steps or [])
             if auto_import_svg and svg_paths:
                 for sp in svg_paths:
                     steps_to_run.append({"cmd": "file.import", "params": {"path": sp}})
-            if anicraft_steps:
-                steps_to_run.extend(_normalize_ani_steps(anicraft_steps))
+            elif not auto_import_svg and svg_paths:
+                has_explicit_import_or_draw = any(
+                    str(st.get("cmd") or "").startswith(("file.import", "shape.", "draw.", "text.", "tool."))
+                    for st in norm_ani_steps
+                )
+                if not has_explicit_import_or_draw:
+                    raise ValueError(
+                        "auto_import_svg=false was set with Stage 1 SVGs, but anicraft_steps has no file.import or draw step. "
+                        "Set auto_import_svg=true or include an explicit file.import command."
+                    )
+            if norm_ani_steps:
+                steps_to_run.extend(norm_ani_steps)
 
             if steps_to_run:
                 ani_steps_file = os.path.join(tmp, "ani_steps.json")
@@ -553,6 +579,27 @@ def render_artcraft_pipeline(
                     "qa_sheet_path": qa_out,
                     "size_bytes": os.path.getsize(output_path),
                 }
+                if fmt == "sprite-sheet" and os.path.isfile(output_path):
+                    try:
+                        from PIL import Image as _PILImage
+                        with _PILImage.open(output_path) as _im:
+                            sheet_w, sheet_h = _im.size
+                        frame_w = int(width)
+                        frame_h = int(height)
+                        cols = max(1, sheet_w // max(1, frame_w))
+                        rows = max(1, sheet_h // max(1, frame_h))
+                        est_count = min(cols * rows, max(1, int(round(float(fps) * float(duration_sec)))))
+                        res_ani["sprite_grid"] = {
+                            "sheet_w": sheet_w,
+                            "sheet_h": sheet_h,
+                            "frame_w": frame_w,
+                            "frame_h": frame_h,
+                            "cols": cols,
+                            "rows": rows,
+                            "count": est_count,
+                        }
+                    except Exception:
+                        pass
                 if warnings:
                     res_ani["warnings"] = warnings
                 return res_ani
@@ -630,19 +677,39 @@ def render_artcraft_pipeline(
                 except Exception:
                     pass
 
-        render_cmd = [
-            ec_cli, "--project", ecproj, "render",
-            "--comp", target_comp,
-            "--out", output_path,
-            "--channels", "rgba",
-            "--fps", str(int(fps)),
-        ]
         if fmt == "webm":
-            render_cmd.extend(["--format", "webm", "--webm-codec", "vp9"])
+            tmp_mov = os.path.join(tmp, "ec_rgba.mov")
+            render_cmd = [
+                ec_cli, "--project", ecproj, "render",
+                "--comp", target_comp,
+                "--out", tmp_mov,
+                "--channels", "rgba",
+                "--fps", str(int(fps)),
+                "--format", "prores", "--prores", "4444",
+            ]
+            _run_cli(render_cmd, "effectcraft-cli render (prores->webm)", timeout=300)
+            ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+            _run_cli([
+                ffmpeg, "-y", "-v", "error",
+                "-i", tmp_mov,
+                "-c:v", "libvpx-vp9",
+                "-pix_fmt", "yuva420p",
+                "-auto-alt-ref", "0",
+                "-b:v", "0", "-crf", "24",
+                "-deadline", "good", "-cpu-used", "2",
+                "-an",
+                output_path,
+            ], "ffmpeg transcode (webm yuva420p)", timeout=300)
         else:
-            render_cmd.extend(["--format", "prores"])
-
-        _run_cli(render_cmd, f"effectcraft-cli render ({fmt})", timeout=300)
+            render_cmd = [
+                ec_cli, "--project", ecproj, "render",
+                "--comp", target_comp,
+                "--out", output_path,
+                "--channels", "rgba",
+                "--fps", str(int(fps)),
+                "--format", "prores", "--prores", "4444",
+            ]
+            _run_cli(render_cmd, f"effectcraft-cli render ({fmt})", timeout=300)
         stages_run.append("effectcraft")
 
     if on_progress:

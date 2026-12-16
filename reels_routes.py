@@ -85,6 +85,20 @@ os.makedirs(REELS_BASE, exist_ok=True)
 router = APIRouter()
 
 
+_REEL_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$")
+
+
+def _validate_reel_id(raw: str) -> str:
+    """Validate reel_id strictly (reject spaces/special chars instead of silently sanitizing)."""
+    text = str(raw or "").strip()
+    if not text or not _REEL_ID_RE.fullmatch(text):
+        raise ValueError(
+            f"Invalid reel_id {raw!r}: must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{{0,80}}$ "
+            "(letters, digits, hyphens, underscores only; no spaces or special characters)."
+        )
+    return text.lower()
+
+
 def _sanitize_reel_id(raw: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip()).strip("-_").lower()
     return slug or f"reel-{int(time.time())}"
@@ -871,7 +885,10 @@ async def api_create_reel(
     thumb_file: Optional[UploadFile] = File(None),
     video_file: Optional[UploadFile] = File(None),
 ):
-    slug = _sanitize_reel_id(reel_id)
+    try:
+        slug = _validate_reel_id(reel_id)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     rdir = _reel_dir(slug)
     if os.path.isdir(rdir) and _is_reel_locked(slug):
         return _locked_response(slug)
@@ -3069,6 +3086,7 @@ async def api_restore_reel(reel_id: str, reset_id: str, request: Request):
 
 
 @router.get("/reels/templates-assets/{file_name}")
+@router.get("/static/templates/{file_name}")
 async def api_serve_template_asset(file_name: str):
     safe_name = os.path.basename(file_name)
     target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "templates", safe_name)
@@ -4559,6 +4577,7 @@ def _transcribe_reel_audio_sync(
         "script_words_count": aligned["script_words_count"],
         "aligned_captions": captions,
         "applied_to_plan": applied_to_plan,
+        "warnings": aligned.get("asr_warnings") or [],
     }
 
 
@@ -5303,6 +5322,10 @@ async def _enqueue_artcraft_render(
             payload["scene_id"] = safe_scene
         if res.get("qa_sheet_path") and qa_url:
             payload["qa_sheet_url"] = qa_url
+        if res.get("sprite_grid"):
+            payload["sprite_grid"] = res["sprite_grid"]
+        if res.get("pix_fmt"):
+            payload["pix_fmt"] = res["pix_fmt"]
         return payload
 
     if should_wait:
@@ -5317,6 +5340,27 @@ async def _enqueue_artcraft_render(
             on_progress=lambda pct, st, msg: job_queue.queue.update_progress(job_id, pct, msg, stage=st)
         )
         result_holder["result"] = res
+        extra_payload = {
+            "url": res.get("url"),
+            "asset": res.get("asset"),
+            "output_format": res.get("output_format"),
+            "size_bytes": res.get("size_bytes"),
+            "alpha_verified": res.get("alpha_verified"),
+            "alpha_stats": res.get("alpha_stats"),
+            "pix_fmt": res.get("pix_fmt"),
+            "stages": res.get("stages"),
+        }
+        if res.get("qa_sheet_url"):
+            extra_payload["qa_sheet_url"] = res["qa_sheet_url"]
+        if res.get("sprite_grid"):
+            extra_payload["sprite_grid"] = res["sprite_grid"]
+        job_queue.queue.update_progress(
+            job_id,
+            100,
+            f"ArtCraft ready: {res['url']} ({res['output_format']})",
+            stage="done",
+            extra=extra_payload,
+        )
         return f"ArtCraft ready: {res['url']} ({res['output_format']})"
 
     enq = job_queue.queue.enqueue(
@@ -5327,7 +5371,7 @@ async def _enqueue_artcraft_render(
         runner=_runner,
     )
     qjob = enq["job"]
-    return {
+    queued_resp: Dict[str, Any] = {
         "status": "queued",
         "deduplicated": bool(enq.get("deduplicated")),
         "job_id": qjob["id"],
@@ -5335,8 +5379,11 @@ async def _enqueue_artcraft_render(
         "renderer": "artcraft",
         "output_format": fmt,
         "url": out_url,
-        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done'.",
+        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done'; completion details appear in job.extra.",
     }
+    if qa_url:
+        queued_resp["qa_sheet_url"] = qa_url
+    return queued_resp
 
 
 @router.get("/reels/api/artcraft/guide")
@@ -5843,14 +5890,24 @@ def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: bool = True) -
     }
 
 
-def _preview_motion_stills_sync(slug: str, times: Optional[list] = None, scale: float = 0.5) -> dict:
+def _preview_motion_stills_sync(
+    slug: str,
+    times: Optional[list] = None,
+    scale: float = 0.5,
+    candidate_plan: Optional[dict] = None,
+) -> dict:
     slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
-    plan_path = os.path.join(rdir, "motion_plan.json")
-    if not os.path.isfile(plan_path):
-        raise FileNotFoundError(f"No motion_plan.json found for reel '{slug}'. Save one via POST /reels/api/{slug}/motion-plan first.")
-    with open(plan_path, "r", encoding="utf-8") as f:
-        plan_obj = json.load(f)
+    if isinstance(candidate_plan, dict) and candidate_plan:
+        plan_obj = motion_lane_renderer.validate_and_normalize_plan(candidate_plan)
+    else:
+        plan_path = os.path.join(rdir, "motion_plan.json")
+        if not os.path.isfile(plan_path):
+            raise FileNotFoundError(
+                f"No motion_plan.json found for reel '{slug}'. Save one via POST /reels/api/{slug}/motion-plan first, or pass an unsaved candidate 'plan' object."
+            )
+        with open(plan_path, "r", encoding="utf-8") as f:
+            plan_obj = json.load(f)
     out_dir = os.path.join(rdir, "motion_preview")
     res = motion_lane_renderer.render_motion_stills(
         plan_obj, out_dir, times=times, contact_sheet=True, reel_dir=rdir, scale=scale
@@ -5859,11 +5916,11 @@ def _preview_motion_stills_sync(slug: str, times: Optional[list] = None, scale: 
         {
             "time_sec": s["time_sec"],
             "filename": s["filename"],
-            "url": f"/reels/media/{slug}/motion_preview/{s['filename']}",
+            "url": f"/reels/files/{slug}/motion_preview/{s['filename']}",
         }
         for s in res["stills"]
     ]
-    sheet_url = f"/reels/media/{slug}/motion_preview/contact_sheet.png" if res.get("contact_sheet") else None
+    sheet_url = f"/reels/files/{slug}/motion_preview/contact_sheet.png" if res.get("contact_sheet") else None
     return {
         "status": "ok",
         "reel_id": slug,
@@ -5904,9 +5961,10 @@ async def api_save_motion_plan(reel_id: str, request: Request):
 
 @router.post("/reels/api/{reel_id}/motion-preview")
 async def api_preview_motion_stills(reel_id: str, request: Request):
-    """Render fast motion_lane preview stills + contact sheet PNG for visual QA."""
+    """Render fast motion_lane preview stills + contact sheet PNG for visual QA (supports optional unsaved candidate plan)."""
     times = None
     scale = 0.5
+    candidate_plan = None
     try:
         body = await request.json()
         if isinstance(body, dict):
@@ -5914,10 +5972,14 @@ async def api_preview_motion_stills(reel_id: str, request: Request):
                 times = [float(x) for x in body["times"]]
             if body.get("scale") is not None:
                 scale = max(0.25, min(1.0, float(body["scale"])))
+            if isinstance(body.get("plan"), dict):
+                candidate_plan = body["plan"]
     except Exception:
         pass
     try:
-        return await asyncio.to_thread(_preview_motion_stills_sync, reel_id, times, scale)
+        return await asyncio.to_thread(_preview_motion_stills_sync, reel_id, times, scale, candidate_plan)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except Exception as exc:

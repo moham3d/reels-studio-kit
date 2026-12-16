@@ -8,6 +8,7 @@ import { Path2D, type CanvasRenderingContext2D } from "skia-canvas";
 import {
   canvasDraw,
   drawLucideIcon,
+  drawSnippetBackdrop,
   fillRoundedRect,
   PALETTES,
   resolveAnchorPoint,
@@ -48,9 +49,12 @@ function str(v: unknown, fallback = ""): string {
 }
 
 function drawStageCard(c: SnippetDrawContext, height: number): { x: number; y: number; w: number; h: number } {
-  const { brand } = c;
-  // Never draw a card/box/rectangle behind text or snippet layers.
-  return resolvePlacementBox(brand, height, c.placement ?? "center");
+  const { brand, ctx } = c;
+  const box = resolvePlacementBox(brand, height, c.placement ?? "center");
+  if (c.props.backdrop) {
+    drawSnippetBackdrop(ctx, box, c.props.backdrop);
+  }
+  return box;
 }
 
 function drawArcSegments(
@@ -198,22 +202,33 @@ const soundWave: SnippetRenderer = (c) => {
 
 const statCounter: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
-  const card = drawStageCard(c, 440);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title ?? c.props.label);
+  const subtitle = str(c.props.subtitle);
+  const cardH = 420 + (kicker ? 56 : 0) + (subtitle ? 40 : 0);
+  const card = drawStageCard(c, cardH);
   const target = Number(c.props.value ?? 100);
   const p = easeOutExpo(c.localT / Math.min(1.6, Math.max(0.4, c.durationSec * 0.55)));
   const display = `${str(c.props.prefix)}${Math.round(target * p).toLocaleString("en-US")}${str(c.props.suffix)}`;
-  const title = str(c.props.title ?? c.props.label);
-  if (title) drawWrappedBlock(ctx, title, brand.width / 2, card.y + 44, card.w - 80, 38, c.fontFamily, c.palette.muted, 1.2);
+  let yCur = card.y + 34;
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 80, 34, c.fontFamily, c.palette.accent2, 1.2) + 12;
+  }
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 80, 44, c.fontFamily, c.palette.ink, 1.2) + 18;
+  }
+  const numY = Math.max(yCur + 82, card.y + (kicker && title ? 245 : 210));
   ctx.save();
   ctx.font = skiaFont(132, 400);
   ctx.fillStyle = c.palette.accent;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = isRtlText(display) ? "rtl" : "ltr";
-  ctx.fillText(display, brand.width / 2, card.y + 240);
+  ctx.fillText(display, brand.width / 2, numY);
   ctx.restore();
-  const subtitle = str(c.props.subtitle);
-  if (subtitle) drawWrappedBlock(ctx, subtitle, brand.width / 2, card.y + 350, card.w - 80, 32, c.fontFamily, c.palette.ink, 1.25);
+  if (subtitle) {
+    drawWrappedBlock(ctx, subtitle, brand.width / 2, numY + 86, card.w - 80, 34, c.fontFamily, c.palette.muted, 1.25);
+  }
 };
 
 const stepsList: SnippetRenderer = (c) => {
@@ -268,10 +283,20 @@ const timeline: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const items = strings(c.props.items ?? c.props.events);
   const list = items.length > 0 ? items : ["past", "now", "next"];
-  const card = drawStageCard(c, 520);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title);
+  const headerExtra = (kicker ? 48 : 0) + (title ? 68 : 0);
+  const card = drawStageCard(c, 520 + headerExtra);
+  let yCur = card.y + 28;
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 80, 30, c.fontFamily, c.palette.accent2, 1.2) + 8;
+  }
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 80, 44, c.fontFamily, c.palette.ink, 1.2) + 20;
+  }
   const lineX = card.x + card.w - 90;
-  const top = card.y + 70;
-  const bottom = card.y + card.h - 70;
+  const top = Math.max(card.y + 70, yCur + 22);
+  const bottom = card.y + card.h - 60;
   const grow = easeOutCubic(c.localT / Math.min(1.0, Math.max(0.4, c.durationSec * 0.4)));
   ctx.fillStyle = "rgba(255,255,255,0.18)";
   ctx.fillRect(lineX, top, 4, (bottom - top) * grow);

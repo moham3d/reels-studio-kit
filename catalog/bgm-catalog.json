@@ -1,7 +1,7 @@
 {
   "version": 2,
   "library": "reel-studio BGM library",
-  "generated_on": "2026-12-15",
+  "generated_on": "2026-12-16",
   "autoscan": {
     "enabled": true,
     "trigger": "watch the library directory, rebuild on add, remove or replace",
@@ -39,11 +39,11 @@
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
     "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
-    "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact (stings). Place at start_sec = reveal_sec - t_hit, or use offset_sec to trim long builds.",
+    "t_hit": "timestamp (seconds) of the peak 20 ms RMS window center (10 ms hop) on stings. Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec).",
     "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
     "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
     "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
-    "suggested_volume": "loudness-calibrated default mix volume for bgm_segments (stings).",
+    "suggested_volume": "VO-calibrated default mix volume for stings targeting ~-20 dBFS peak under -14 LUFS voiceover (clamped 0.15..0.32).",
     "peak_window": "loudest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
     "quiet_window": "quietest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step)."
   },
@@ -53,8 +53,9 @@
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
     "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
+    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Same-kind overlaps (bed-over-bed or sting-over-sting) and fades exceeding segment duration are rejected; stings MAY layer over beds, and gaps between beds play VO-only (silence).",
     "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
-    "duckDuringSpeech is a boolean on that one track and is the only ducking control in the schema. Its depth and ratio are not configurable."
+    "duckDuringSpeech semantics: audioTrack.duckDuringSpeech is a global boolean for the single-track fallback (bgm_track); when bgm_segments is non-empty, segments are pre-mixed into work/brolls/vo_bgm.wav using each segment's volume/fade curves and duckDuringSpeech does not apply per-segment (set segment volume directly, e.g. 0.15-0.25 under VO)."
   ],
   "tracks": [
     {
@@ -480,7 +481,7 @@
       "loopable": false,
       "character": "short reverbed hit",
       "mood": "reveal-hit",
-      "notes": "t_hit=1.88s (build sweep from 0.23s, pre-hit 1.37s, reverb tail to 5.36s). place_at=reveal-1.88. Wide reverbed hit, medium reveal/verdict. Volume 0.15-0.25.",
+      "notes": "t_hit=1.68s (build sweep from 0.23s, pre-hit 1.37s, reverb tail to 5.36s). place_at=reveal-1.68. Wide reverbed hit, medium reveal/verdict. Volume 0.15-0.25.",
       "tags": [
         "sting",
         "reveal",
@@ -494,7 +495,7 @@
       "audible_start": 0.52,
       "audible_end": 4.87,
       "peak_dbfs": -7.0,
-      "suggested_volume": 0.35,
+      "suggested_volume": 0.22,
       "_file_size": 216576,
       "_mtime_ns": 1797330968259009435
     },
@@ -512,7 +513,7 @@
       "loopable": false,
       "character": "panned sweep hit",
       "mood": "reveal-sweep",
-      "notes": "t_hit=2.13s (sweep from 0.28s, pre-hit 1.50s, tail to 6.54s). place_at=reveal-2.13. Stereo sweep into strong hit; main reveal/surprise. Volume 0.15-0.25.",
+      "notes": "t_hit=1.98s (sweep from 0.28s, pre-hit 1.50s, tail to 6.54s). place_at=reveal-1.98. Stereo sweep into strong hit; main reveal/surprise. Volume 0.15-0.25.",
       "tags": [
         "sting",
         "reveal",
@@ -526,7 +527,7 @@
       "audible_start": 0.57,
       "audible_end": 5.1,
       "peak_dbfs": -5.7,
-      "suggested_volume": 0.31,
+      "suggested_volume": 0.19,
       "_file_size": 274944,
       "_mtime_ns": 1797330963326983617
     },
@@ -544,7 +545,7 @@
       "loopable": false,
       "character": "stomp ident",
       "mood": "stomp-ident",
-      "notes": "Hits at 10.18/11.48/14.90s main (rhythmic build from 0.64s, tail 18.16s). place_at=reveal-14.90 for main hit. Logo/ending ident, not surprise reveal. Volume 0.10-0.20.",
+      "notes": "Hits at 10.18/11.48/14.90s main (rhythmic build from 0.64s, tail 18.16s). place_at=reveal-12.97 for main hit. Logo/ending ident, not surprise reveal. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "stomp",
@@ -558,7 +559,7 @@
       "audible_start": 0.66,
       "audible_end": 17.27,
       "peak_dbfs": -5.5,
-      "suggested_volume": 0.3,
+      "suggested_volume": 0.19,
       "_file_size": 631954,
       "_mtime_ns": 1797330986650445745
     },
@@ -576,7 +577,7 @@
       "loopable": false,
       "character": "loudest item in the library, destruction hit",
       "mood": "destruction",
-      "notes": "Hits 13.76/25.51/29.44s main; loudest in library -9.8 RMS. place_at=reveal-29.44 or offset-trim. Destruction/disaster only. Volume 0.10-0.15.",
+      "notes": "Hits 13.76/25.51/29.44s main; loudest in library -9.8 RMS. place_at=reveal-29.39 or offset-trim. Destruction/disaster only. Volume 0.10-0.15.",
       "tags": [
         "sting",
         "destruction",
@@ -590,7 +591,7 @@
       "audible_start": 0.21,
       "audible_end": 29.8,
       "peak_dbfs": -2.8,
-      "suggested_volume": 0.22,
+      "suggested_volume": 0.15,
       "_file_size": 962978,
       "_mtime_ns": 1797330949374910582
     },
@@ -608,7 +609,7 @@
       "loopable": false,
       "character": "mid sting (11.1 onsets/s, -19.0 dBFS)",
       "mood": "quick-riser",
-      "notes": "t_hit=1.43s (riser from 0.04s, tail to 4.18s). place_at=reveal-1.43. Shortest riser+hit; quick reveal/hook. Volume 0.15-0.25.",
+      "notes": "t_hit=1.71s (riser from 0.04s, tail to 4.18s). place_at=reveal-1.71. Shortest riser+hit; quick reveal/hook. Volume 0.15-0.25.",
       "tags": [
         "sting",
         "riser",
@@ -622,7 +623,7 @@
       "audible_start": 0.14,
       "audible_end": 4.05,
       "peak_dbfs": -8.3,
-      "suggested_volume": 0.41,
+      "suggested_volume": 0.26,
       "_file_size": 143778,
       "_mtime_ns": 1797332481373764916
     },
@@ -640,7 +641,7 @@
       "loopable": false,
       "character": "thriller/horror sting",
       "mood": "horror-escape",
-      "notes": "t_hit=17.56s (horror tension from 0.18s, peak 16.49s). place_at=reveal-17.56 or offset-trim. Danger/horror stories only. Volume 0.10-0.20.",
+      "notes": "t_hit=9.99s (horror tension from 0.18s, peak 16.49s). place_at=reveal-9.99 or offset-trim. Danger/horror stories only. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "horror",
@@ -654,7 +655,7 @@
       "audible_start": 0.33,
       "audible_end": 20.79,
       "peak_dbfs": -5.9,
-      "suggested_volume": 0.31,
+      "suggested_volume": 0.2,
       "_file_size": 699648,
       "_mtime_ns": 1797330957973310217
     },
@@ -672,7 +673,7 @@
       "loopable": false,
       "character": "mid sting (7.6 onsets/s, -16.1 dBFS)",
       "mood": "monster-growl",
-      "notes": "t_hit=0.29s then 10.07/28.70s, sustained low growl. place_at=reveal-0.29. Monster/danger, not calm facts. Volume 0.10-0.20.",
+      "notes": "t_hit=0.30s then 10.07/28.70s, sustained low growl. place_at=reveal-0.30. Monster/danger, not calm facts. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "growl",
@@ -686,7 +687,7 @@
       "audible_start": 0.24,
       "audible_end": 36.21,
       "peak_dbfs": -8.6,
-      "suggested_volume": 0.43,
+      "suggested_volume": 0.27,
       "_file_size": 1185024,
       "_mtime_ns": 1797332262734953847
     },
@@ -704,7 +705,7 @@
       "loopable": false,
       "character": "very bright suspense sting",
       "mood": "suspense-mystery",
-      "notes": "t_hit=20.20s (rising mystery, stations 0.21/8.96s, tail 25.65s). place_at=reveal-20.20 or offset-trim as short background. Volume 0.10-0.20.",
+      "notes": "t_hit=20.16s (rising mystery, stations 0.21/8.96s, tail 25.65s). place_at=reveal-20.16 or offset-trim as short background. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "suspense",
@@ -718,7 +719,7 @@
       "audible_start": 0.01,
       "audible_end": 24.28,
       "peak_dbfs": -5.3,
-      "suggested_volume": 0.29,
+      "suggested_volume": 0.18,
       "_file_size": 908643,
       "_mtime_ns": 1797330989830122354
     },
@@ -736,7 +737,7 @@
       "loopable": false,
       "character": "aggressive trailer ident",
       "mood": "trailer-ident",
-      "notes": "t_hit=16.01s (long trailer build, tail 24.73s). place_at=reveal-16.01 or offset-trim. Aggressive promo/strong ending; long for short reel. Volume 0.10-0.20.",
+      "notes": "t_hit=1.66s (long trailer build, tail 24.73s). place_at=reveal-1.66 or offset-trim. Aggressive promo/strong ending; long for short reel. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "trailer",
@@ -750,7 +751,7 @@
       "audible_start": 1.04,
       "audible_end": 24.54,
       "peak_dbfs": -6.5,
-      "suggested_volume": 0.34,
+      "suggested_volume": 0.21,
       "_file_size": 801645,
       "_mtime_ns": 1797330976870395161
     },
@@ -768,7 +769,7 @@
       "loopable": false,
       "character": "short evil sting",
       "mood": "horror-evil",
-      "notes": "t_hit=4.86s (hits from 0.14s, sustained to 15.3s), loud -12.6 RMS. place_at=reveal-4.86. Horror/danger stories only. Volume 0.10-0.20.",
+      "notes": "t_hit=6.59s (hits from 0.14s, sustained to 15.3s), loud -12.6 RMS. place_at=reveal-6.59. Horror/danger stories only. Volume 0.10-0.20.",
       "tags": [
         "sting",
         "horror",
@@ -782,7 +783,7 @@
       "audible_start": 0.3,
       "audible_end": 14.18,
       "peak_dbfs": -3.7,
-      "suggested_volume": 0.24,
+      "suggested_volume": 0.15,
       "_file_size": 503222,
       "_mtime_ns": 1797330953936934463
     },
@@ -889,7 +890,7 @@
       "audible_start": 0.04,
       "audible_end": 3.74,
       "peak_dbfs": -3.4,
-      "suggested_volume": 0.24,
+      "suggested_volume": 0.15,
       "_file_size": 257280,
       "_mtime_ns": 1797330696741236268
     },
@@ -907,7 +908,7 @@
       "loopable": false,
       "character": "bright sting (10.1 onsets/s, -19.6 dBFS)",
       "mood": "long-riser",
-      "notes": "t_hit=5.98s (long rising build 0.13-5.98s, ends 9.19s). place_at=reveal-5.98, start early or trim with offset_sec. Tension build before big reveal. Volume 0.15-0.25.",
+      "notes": "t_hit=6.04s (long rising build 0.13-5.98s, ends 9.19s). place_at=reveal-6.04, start early or trim with offset_sec. Tension build before big reveal. Volume 0.15-0.25.",
       "tags": [
         "sting",
         "riser",
@@ -921,7 +922,7 @@
       "audible_start": 0.36,
       "audible_end": 8.55,
       "peak_dbfs": -9.9,
-      "suggested_volume": 0.5,
+      "suggested_volume": 0.31,
       "_file_size": 384768,
       "_mtime_ns": 1797332484281500211
     },
@@ -939,7 +940,7 @@
       "loopable": false,
       "character": "mid sting (13.5 onsets/s, -22.9 dBFS)",
       "mood": "bright-whoosh",
-      "notes": "t_hit=4.22s (silence to 1.51s, tail to 7.23s), quietest sting. place_at=reveal-4.22. Big visual transition only; user dislikes whoosh on every cut. Volume 0.15-0.25.",
+      "notes": "t_hit=4.05s (silence to 1.51s, tail to 7.23s), quietest sting. place_at=reveal-4.05. Big visual transition only; user dislikes whoosh on every cut. Volume 0.15-0.25.",
       "tags": [
         "sting",
         "whoosh",
@@ -953,7 +954,7 @@
       "audible_start": 2.2,
       "audible_end": 6.46,
       "peak_dbfs": -9.1,
-      "suggested_volume": 0.45,
+      "suggested_volume": 0.29,
       "_file_size": 321024,
       "_mtime_ns": 1797332107183354606
     }

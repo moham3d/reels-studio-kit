@@ -89,7 +89,15 @@ def _load_custom_motion_templates() -> Dict[str, Dict[str, Any]]:
         with open(CUSTOM_TEMPLATES_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
-            return {k: v for k, v in data.items() if isinstance(v, dict)}
+            out: Dict[str, Dict[str, Any]] = {}
+            for k, v in data.items():
+                if isinstance(v, dict):
+                    item = dict(v)
+                    purl = str(item.get("preview_url") or "")
+                    if purl.startswith("/static/templates/"):
+                        item["preview_url"] = "/reels/templates-assets/" + purl[len("/static/templates/"):]
+                    out[k] = item
+            return out
     except Exception:
         pass
     return {}
@@ -143,7 +151,7 @@ def register_custom_motion_template(payload: Dict[str, Any], render_preview: boo
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     preview_fname = f"motion_{raw_id}.png"
-    preview_url = f"/static/templates/{preview_fname}"
+    preview_url = f"/reels/templates-assets/{preview_fname}"
 
     record: Dict[str, Any] = {
         "id": raw_id,
@@ -368,17 +376,22 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         has_start = b.get("start_sec") is not None
         has_end = b.get("end_sec") is not None
         if has_start:
-            start_sec = max(0.0, float(b["start_sec"]))
+            raw_start = float(b["start_sec"])
+            if raw_start < 0:
+                raise ValueError(f"beats[{idx}].start_sec must be >= 0 (got {raw_start}).")
+            start_sec = raw_start
         else:
             start_sec = cursor
         if has_end:
             end_sec = float(b["end_sec"])
+            if end_sec <= start_sec:
+                raise ValueError(
+                    f"beats[{idx}] must satisfy start_sec < end_sec (got {start_sec}..{end_sec})."
+                )
         else:
             word_count = max(1, len((b.get("say") or text).split()))
             est = max(1.6, round(word_count / wps + 0.55, 2))
             end_sec = round(start_sec + est, 3)
-        if end_sec <= start_sec:
-            end_sec = round(start_sec + 1.5, 3)
         cursor = end_sec
         norm_beats.append({
             "id": str(b.get("id") or f"b{idx + 1}"),
@@ -393,6 +406,17 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
             "tone": str(b.get("tone") or "").strip().lower() or None,
             "props": dict(b.get("props") or {}),
         })
+
+    # Reject overlapping beats (F-03)
+    ordered_beats = sorted(norm_beats, key=lambda x: (x["start_sec"], x["end_sec"]))
+    for i in range(1, len(ordered_beats)):
+        prev_b = ordered_beats[i - 1]
+        cur_b = ordered_beats[i]
+        if prev_b["end_sec"] > cur_b["start_sec"] + 1e-6:
+            raise ValueError(
+                f"Overlapping motion beats: '{prev_b['id']}' ({prev_b['start_sec']}..{prev_b['end_sec']}s) "
+                f"overlaps '{cur_b['id']}' ({cur_b['start_sec']}..{cur_b['end_sec']}s)."
+            )
 
     duration_sec = max(
         float(plan.get("duration_sec") or 0.0),

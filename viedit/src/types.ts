@@ -353,6 +353,10 @@ export const BrollOverlaySchema = z.object({
   fgCutoutAsset: z.string().optional(),
   fgParallaxScale: z.number().min(0.95).max(1.25).optional(),
   cameraMotion: CameraMotionTypeSchema.optional(),
+  fadeInSec: z.number().nonnegative().optional(),
+  fadeOutSec: z.number().nonnegative().optional(),
+  enterAnim: LayerAnimTypeSchema.optional(),
+  exitAnim: LayerAnimTypeSchema.optional(),
 });
 
 export type BrollOverlay = z.infer<typeof BrollOverlaySchema>;
@@ -579,6 +583,16 @@ export const SnippetSceneSchema = z
     stageKicker: z.string().optional(),
     stageTitle: z.string().optional(),
     stageSubtitle: z.string().optional(),
+    backdrop: z
+      .union([
+        z.boolean(),
+        z.object({
+          color: z.string().optional(),
+          paddingPx: z.number().min(0).max(160).optional(),
+          radiusPx: z.number().min(0).max(120).optional(),
+        }),
+      ])
+      .optional(),
     opacity: z.number().min(0).max(1).default(1),
     fontScale: z.number().min(0.25).max(4).optional(),
     fontSize: z.number().min(10).max(240).optional(),

@@ -288,6 +288,43 @@ def load_asr_words(path: str, max_time: float | None = None) -> list[TimedWord]:
     return [word for word in words if word.text]
 
 
+def _probe_audio_duration(audio_path: str) -> float | None:
+    if not audio_path or not os.path.isfile(audio_path):
+        return None
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", audio_path],
+            capture_output=True, text=True, check=True, timeout=15,
+        ).stdout.strip()
+        val = float(out)
+        return val if val > 0 else None
+    except Exception:
+        return None
+
+
+def _asr_max_end(asr_data: dict[str, Any]) -> float:
+    max_t = 0.0
+    for seg in (asr_data.get("segments") or []):
+        if isinstance(seg, dict):
+            try:
+                e = float(seg.get("end") if "end" in seg else (seg.get("t1_ms", 0) / 1000.0))
+                if e > max_t:
+                    max_t = e
+            except (TypeError, ValueError):
+                pass
+    for seg in (asr_data.get("transcription") or []):
+        if isinstance(seg, dict):
+            offs = seg.get("offsets") or {}
+            try:
+                e = float(offs.get("to", 0)) / 1000.0 if "to" in offs else float(seg.get("end", 0))
+                if e > max_t:
+                    max_t = e
+            except (TypeError, ValueError):
+                pass
+    return max_t
+
+
 def align_script_with_asr(
     audio_path: str,
     script_text: str,
@@ -299,13 +336,32 @@ def align_script_with_asr(
     job_id: str | None = None,
 ) -> dict[str, Any]:
     """Transcribe (or reuse cached asr.json) and align script_text into caption entries."""
+    probed_vo_dur = _probe_audio_duration(audio_path)
     need_run = force_transcribe or not os.path.isfile(asr_json_path)
+    cache_invalidated_reason: str | None = None
     if not need_run and os.path.isfile(audio_path):
         try:
             if os.path.getmtime(audio_path) > os.path.getmtime(asr_json_path) + 1.0:
                 need_run = True
+                cache_invalidated_reason = "vo_newer_than_cache"
         except OSError:
             need_run = True
+
+    # F-16: Validate cached ASR coverage against true VO duration so truncated caches auto-invalidate.
+    if not need_run and os.path.isfile(asr_json_path):
+        try:
+            cached = json.load(open(asr_json_path, encoding="utf-8"))
+            cached_end = _asr_max_end(cached)
+            cached_dur = float(cached.get("duration_sec") or 0.0)
+            ref_dur = probed_vo_dur or cached_dur
+            if ref_dur and ref_dur > 8.0 and (cached_end < ref_dur * 0.72 or (ref_dur - cached_end) > 8.0):
+                need_run = True
+                cache_invalidated_reason = (
+                    f"truncated_asr_cache (covered {cached_end:.2f}s of {ref_dur:.2f}s VO)"
+                )
+        except Exception:
+            need_run = True
+            cache_invalidated_reason = "unreadable_asr_cache"
 
     if need_run:
         asr_data = transcribe_local_whisper(
@@ -318,16 +374,15 @@ def align_script_with_asr(
     else:
         asr_data = json.load(open(asr_json_path, encoding="utf-8"))
 
-    audio_end = float(asr_data.get("duration_sec") or 0.0) or None
-    if audio_end is None and os.path.isfile(audio_path):
-        try:
-            audio_end = float(subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                 "-of", "csv=p=0", audio_path],
-                capture_output=True, text=True, check=True,
-            ).stdout.strip())
-        except Exception:
-            audio_end = None
+    audio_end = probed_vo_dur or (float(asr_data.get("duration_sec") or 0.0) or None)
+    asr_end = _asr_max_end(asr_data)
+    asr_warnings: list[str] = []
+    if cache_invalidated_reason:
+        asr_warnings.append(f"Auto-retranscribed: {cache_invalidated_reason}")
+    if audio_end and audio_end > 8.0 and (asr_end < audio_end * 0.72 or (audio_end - asr_end) > 8.0):
+        asr_warnings.append(
+            f"ASR coverage incomplete: transcript ends at {asr_end:.2f}s vs VO {audio_end:.2f}s."
+        )
 
     script_words = (script_text or "").split()
     asr_words = load_asr_words(asr_json_path, max_time=audio_end)
@@ -338,6 +393,7 @@ def align_script_with_asr(
 
     return {
         "asr": asr_data,
+        "asr_warnings": asr_warnings,
         "asr_path": asr_json_path,
         "asr_words_count": len(asr_words),
         "script_words_count": len(script_words),

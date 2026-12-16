@@ -593,6 +593,21 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         _check(checks, "script", "fail", "script.txt is empty.", reason_code="EMPTY_SCRIPT")
     else:
         _check(checks, "script", "pass", f"Script present ({len(script)} chars).", reason_code="SCRIPT_OK")
+        # C-07: Warn if script.txt contains timestamp/production scaffolding instead of spoken text only.
+        scaff_hits = re.findall(
+            r"(?:\[\s*\d{1,2}:\d{2}(?:\.\d+)?\s*(?:[-–]\s*\d{1,2}:\d{2}(?:\.\d+)?)?\s*\]|\b(?:SCENE|BEAT|VISUAL|CAMERA|PROMPT)\s*\d*\s*:)",
+            str(script),
+            flags=re.IGNORECASE,
+        )
+        if len(scaff_hits) >= 2:
+            _check(
+                checks,
+                "script_scaffolding",
+                "warn",
+                f"script.txt appears to contain production/timestamp scaffolding ({len(scaff_hits)} markers like {scaff_hits[0]!r}); script_text should contain spoken narration text only so ASR alignment stays accurate.",
+                {"markers_count": len(scaff_hits), "samples": scaff_hits[:4]},
+                reason_code="SCRIPT_SCAFFOLDING_DETECTED",
+            )
 
     # Caption/VO sync. A desynced reel shipped at score 95 because nothing ever
     # compared caption bounds to the audio: the captions were one line behind the
@@ -659,8 +674,19 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 try:
                     import caption_asr
                     script_words = script.split()
-                    asr_words = caption_asr.load_asr_words(asr_path, max_time=vo.get("duration") or None)
-                    if asr_words and script_words:
+                    vo_dur_val = float(vo.get("duration") or 0.0) if vo else 0.0
+                    asr_words = caption_asr.load_asr_words(asr_path, max_time=vo_dur_val or None)
+                    asr_end_t = max((w.end for w in asr_words), default=0.0)
+                    if vo_dur_val > 8.0 and (asr_end_t < vo_dur_val * 0.72 or (vo_dur_val - asr_end_t) > 8.0):
+                        _check(
+                            checks,
+                            "caption_asr_sync",
+                            "warn",
+                            f"Cached work/asr.json appears truncated (ends at {asr_end_t:.2f}s vs VO {vo_dur_val:.2f}s); call transcribe_reel_audio (force=true) to refresh before governing captions.",
+                            {"asr_end_sec": round(asr_end_t, 2), "vo_duration_sec": round(vo_dur_val, 2), "asr_path": asr_path},
+                            reason_code="ASR_TRUNCATED",
+                        )
+                    elif asr_words and script_words:
                         times = caption_asr.align(script_words, asr_words)
                         max_ahead = 0.0
                         worst_idx = -1
@@ -1464,6 +1490,119 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                 f"All text lines fit within {int(MAX_LINE_WIDTH_PX)} px.",
                 {"max_width_px": int(MAX_LINE_WIDTH_PX)},
                 reason_code="TEXT_WIDTH_OK",
+            )
+
+        # Text contrast vs plate luminance check (F-07: TEXT_CONTRAST_LOW)
+        contrast_issues: list[str] = []
+        try:
+            from PIL import Image as _PILImage
+
+            _DARK_INK_PALETTES = {
+                "parchment", "parchment-ink", "parchment-nile", "parchment-ochre",
+                "parchment-indigo", "editorial", "minimal",
+            }
+            _LIGHT_INK_PALETTES = {"dark", "cyber", "emerald", "sunset"}
+
+            def _hex_luma(h: str) -> Optional[float]:
+                s = str(h or "").strip().lstrip("#")
+                if len(s) == 3:
+                    s = "".join(c * 2 for c in s)
+                if len(s) != 6:
+                    return None
+                try:
+                    r, g, b = int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
+                except ValueError:
+                    return None
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+            brolls_fs = [
+                b for b in (plan.get("brolls") or [])
+                if isinstance(b, dict) and str(b.get("mode") or "fullscreen") != "overlay"
+            ]
+            for s_idx, sn in enumerate(plan.get("snippets") or []):
+                if not isinstance(sn, dict):
+                    continue
+                s_props = sn.get("props") if isinstance(sn.get("props"), dict) else {}
+                if sn.get("backdrop") or s_props.get("backdrop"):
+                    continue
+                if str(sn.get("snippetId") or "") == "skia-canvas-draw":
+                    cmds = s_props.get("commands") or s_props.get("shapes") or []
+                    if any(isinstance(c, dict) and c.get("type") == "rect" and c.get("fill") for c in cmds):
+                        continue
+                # Determine foreground text luminance
+                explicit_col = s_props.get("fillColor") or s_props.get("textColor") or s_props.get("color")
+                fg_luma = _hex_luma(explicit_col) if explicit_col else None
+                if fg_luma is None:
+                    pal = str(sn.get("palette") or s_props.get("palette") or "").strip().lower()
+                    if pal in _DARK_INK_PALETTES:
+                        fg_luma = 0.02
+                    elif pal in _LIGHT_INK_PALETTES or not pal:
+                        fg_luma = 0.92
+                    else:
+                        fg_luma = 0.92
+                s_start = float(sn.get("startSec") or 0.0)
+                s_end = float(sn.get("endSec") or s_start + 1.0)
+                mid_t = (s_start + s_end) / 2.0
+                active_b = next(
+                    (b for b in brolls_fs if float(b.get("startSec") or 0) <= mid_t < float(b.get("endSec") or 0)),
+                    None,
+                )
+                if not active_b:
+                    continue
+                asset_name = str(active_b.get("asset") or "").strip()
+                if not asset_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    continue
+                img_path = None
+                for base_dir in (os.path.join(ctx["work_dir"], "brolls"), ctx["work_dir"], ctx["reel_dir"]):
+                    cand = os.path.join(base_dir, os.path.basename(asset_name))
+                    if os.path.isfile(cand):
+                        img_path = cand
+                        break
+                if not img_path:
+                    continue
+                place = str(sn.get("placement") or "center").lower()
+                y_bands = {"top": (0.12, 0.44), "center": (0.30, 0.70), "bottom": (0.55, 0.85), "fullscreen": (0.20, 0.80)}
+                y0_f, y1_f = y_bands.get(place, (0.30, 0.70))
+                with _PILImage.open(img_path) as im:
+                    rgb = im.convert("RGB")
+                    iw, ih = rgb.size
+                    crop = rgb.crop((int(iw * 0.1), int(ih * y0_f), int(iw * 0.9), int(ih * y1_f))).resize((32, 32))
+                    pixels = list(crop.getdata())
+                    bg_luma = sum((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 for r, g, b in pixels) / max(1, len(pixels))
+                hi, lo = max(fg_luma, bg_luma), min(fg_luma, bg_luma)
+                ratio = (hi + 0.05) / (lo + 0.05)
+                if ratio < 2.8:
+                    contrast_issues.append(
+                        f"snippet[{s_idx}] ({sn.get('snippetId')}) contrast={ratio:.2f} (fg_luma={fg_luma:.2f} vs plate_luma={bg_luma:.2f}); add backdrop={{color, paddingPx, radiusPx}} or switch palette"
+                    )
+        except Exception:
+            pass
+        if contrast_issues:
+            _check(
+                checks, "text_contrast", "warn",
+                "; ".join(contrast_issues[:5]),
+                {"violations": contrast_issues},
+                reason_code="TEXT_CONTRAST_LOW",
+            )
+
+        # Overlay fade duration validation (F-12)
+        overlay_fade_issues: list[str] = []
+        for b_idx, br in enumerate(plan.get("brolls") or []):
+            if not isinstance(br, dict) or str(br.get("mode") or "") != "overlay":
+                continue
+            b_dur = max(0.0, float(br.get("endSec") or 0) - float(br.get("startSec") or 0))
+            fi = float(br.get("fadeInSec") or 0)
+            fo = float(br.get("fadeOutSec") or 0)
+            if b_dur > 0 and (fi > b_dur + 1e-6 or fo > b_dur + 1e-6 or (fi + fo) > b_dur + 1e-6):
+                overlay_fade_issues.append(
+                    f"brolls[{b_idx}] overlay fadeInSec={fi:.2f}s + fadeOutSec={fo:.2f}s exceeds duration {b_dur:.2f}s"
+                )
+        if overlay_fade_issues:
+            _check(
+                checks, "overlay_fades", "fail",
+                "; ".join(overlay_fade_issues[:5]),
+                {"violations": overlay_fade_issues},
+                reason_code="OVERLAY_FADE_EXCEEDS_DURATION",
             )
 
     # Audio sync, BGM mix & EditPlan duration governance

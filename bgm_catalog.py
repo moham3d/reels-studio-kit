@@ -35,11 +35,11 @@ HOW_MEASURED: Dict[str, str] = {
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
     "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
-    "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact (stings). Place at start_sec = reveal_sec - t_hit, or use offset_sec to trim long builds.",
+    "t_hit": "timestamp (seconds) of the peak 20 ms RMS window center (10 ms hop) on stings. Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec).",
     "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
     "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
     "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
-    "suggested_volume": "loudness-calibrated default mix volume for bgm_segments (stings).",
+    "suggested_volume": "VO-calibrated default mix volume for stings targeting ~-20 dBFS peak under -14 LUFS voiceover (clamped 0.15..0.32).",
     "peak_window": "loudest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
     "quiet_window": "quietest 20 s energy window {start_sec, end_sec, level_dbfs} in a bed (10 s step).",
 }
@@ -50,8 +50,9 @@ RULES: List[str] = [
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
     "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
+    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Same-kind overlaps (bed-over-bed or sting-over-sting) and fades exceeding segment duration are rejected; stings MAY layer over beds, and gaps between beds play VO-only (silence).",
     "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
-    "duckDuringSpeech is a boolean on that one track and is the only ducking control in the schema. Its depth and ratio are not configurable.",
+    "duckDuringSpeech semantics: audioTrack.duckDuringSpeech is a global boolean for the single-track fallback (bgm_track); when bgm_segments is non-empty, segments are pre-mixed into work/brolls/vo_bgm.wav using each segment's volume/fade curves and duckDuringSpeech does not apply per-segment (set segment volume directly, e.g. 0.15-0.25 under VO).",
 ]
 
 AUTOSCAN_SPEC: Dict[str, Any] = {
@@ -145,9 +146,9 @@ def _normalize_track(entry: Dict[str, Any], fpath: Optional[str] = None) -> Dict
 
 
 def _suggested_sting_volume(peak_dbfs: float) -> float:
-    """Loudness-calibrated default mix volume for a sting (targets ~-16 dBFS peak)."""
-    raw = 10.0 ** ((-16.0 - peak_dbfs) / 20.0)
-    return round(max(0.18, min(0.75, raw)), 2)
+    """VO-calibrated default mix volume for a sting (targets ~-20 dBFS peak under -14 LUFS VO)."""
+    raw = 10.0 ** ((-20.0 - peak_dbfs) / 20.0)
+    return round(max(0.15, min(0.32, raw)), 2)
 
 
 def _measure_short_envelope(samples: array.array, sr: int, duration_s: float, precision: int = 2) -> Dict[str, Any]:
@@ -530,6 +531,11 @@ def validate_bgm_segments(value: Any) -> List[Dict[str, Any]]:
             )
         fade_in = max(0.0, float(seg.get("fade_in_sec", 0.5)))
         fade_out = max(0.0, float(seg.get("fade_out_sec", 0.8)))
+        if fade_in > seg_dur + 1e-6 or fade_out > seg_dur + 1e-6 or (fade_in + fade_out) > seg_dur + 1e-6:
+            raise ValueError(
+                f"bgm_segments[{idx}] fade durations (fade_in_sec={fade_in:.2f}s, fade_out_sec={fade_out:.2f}s) "
+                f"exceed segment duration ({seg_dur:.2f}s)."
+            )
         if "volume_db" in seg and seg.get("volume") is None:
             vol = round(10.0 ** (float(seg["volume_db"]) / 20.0), 4)
         else:
@@ -545,6 +551,22 @@ def validate_bgm_segments(value: Any) -> List[Dict[str, Any]]:
             "fade_out_sec": round(fade_out, 3),
             "volume": round(vol, 4),
         })
+    # Reject overlapping segments of the same kind (bed over bed, sting over sting).
+    # Stings are allowed to layer over beds; gaps between beds mean VO-only / silence.
+    for kind in ("bed", "sting"):
+        kind_segs = sorted(
+            [(i, s) for i, s in enumerate(normalized) if s.get("kind") == kind],
+            key=lambda pair: (pair[1]["start_sec"], pair[1]["end_sec"]),
+        )
+        for j in range(1, len(kind_segs)):
+            pi, prev_s = kind_segs[j - 1]
+            ci, cur_s = kind_segs[j]
+            if prev_s["end_sec"] > cur_s["start_sec"] + 1e-6:
+                raise ValueError(
+                    f"Overlapping {kind} bgm_segments: bgm_segments[{pi}] ({prev_s['track']} "
+                    f"{prev_s['start_sec']}..{prev_s['end_sec']}s) overlaps bgm_segments[{ci}] "
+                    f"({cur_s['track']} {cur_s['start_sec']}..{cur_s['end_sec']}s)."
+                )
     return normalized
 
 

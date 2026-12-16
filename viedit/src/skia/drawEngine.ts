@@ -1148,3 +1148,40 @@ export function canvasDraw(c: SnippetDrawContext): void {
     }
   });
 }
+
+export interface SnippetBackdropSpec {
+  color?: string;
+  paddingPx?: number;
+  radiusPx?: number;
+}
+
+/**
+ * Draw an optional translucent rounded-rect backdrop behind a text/snippet box
+ * when `props.backdrop` is truthy (`true` or `{color, paddingPx, radiusPx}`).
+ */
+export function drawSnippetBackdrop(
+  ctx: CanvasRenderingContext2D,
+  box: { x: number; y: number; w: number; h: number },
+  backdrop: unknown
+): void {
+  if (!backdrop) return;
+  const spec: SnippetBackdropSpec =
+    typeof backdrop === "object" && backdrop !== null ? (backdrop as SnippetBackdropSpec) : {};
+  const color =
+    typeof spec.color === "string" && spec.color.trim()
+      ? spec.color.trim()
+      : "rgba(14, 11, 8, 0.62)";
+  const pad =
+    typeof spec.paddingPx === "number" && Number.isFinite(spec.paddingPx)
+      ? Math.max(0, Math.min(160, spec.paddingPx))
+      : 24;
+  const radius =
+    typeof spec.radiusPx === "number" && Number.isFinite(spec.radiusPx)
+      ? Math.max(0, Math.min(120, spec.radiusPx))
+      : 24;
+  ctx.save();
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+  fillRoundedRect(ctx, box.x - pad, box.y - pad, box.w + pad * 2, box.h + pad * 2, radius, color);
+  ctx.restore();
+}

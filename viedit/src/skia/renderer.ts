@@ -486,12 +486,39 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
   const activeOverlays = plan.brolls.filter(
     (b) => b.mode === "overlay" && t >= b.startSec && t < b.endSec
   );
+  const computeOverlayAlpha = (ov: (typeof activeOverlays)[number]): number => {
+    const base = ov.opacity ?? 1;
+    const localT = Math.max(0, t - ov.startSec);
+    const remT = Math.max(0, ov.endSec - t);
+    const fadeIn =
+      typeof ov.fadeInSec === "number" && ov.fadeInSec > 0
+        ? ov.fadeInSec
+        : ov.enterAnim === "fade"
+          ? 0.35
+          : 0;
+    const fadeOut =
+      typeof ov.fadeOutSec === "number" && ov.fadeOutSec > 0
+        ? ov.fadeOutSec
+        : ov.exitAnim === "fade"
+          ? 0.35
+          : 0;
+    let env = 1;
+    if (fadeIn > 0 && localT < fadeIn) {
+      env = Math.min(env, Math.max(0, localT / fadeIn));
+    }
+    if (fadeOut > 0 && remT < fadeOut) {
+      env = Math.min(env, Math.max(0, remT / fadeOut));
+    }
+    return Math.max(0, Math.min(1, base * env));
+  };
   const drawOverlayBucket = async (
     bucket: "background" | "between-bg-and-fg" | "below-captions" | "above-captions"
   ): Promise<void> => {
     for (const ov of activeOverlays) {
       const ovLayer = ov.layer ?? "below-captions";
       if (ovLayer !== bucket) continue;
+      const ovAlpha = computeOverlayAlpha(ov);
+      if (ovAlpha <= 0.001) continue;
       const ovVid =
         brollVideos.get(brollStreamKey(ov.asset, true)) ??
         brollVideos.get(brollStreamKey(ov.asset, false));
@@ -501,7 +528,7 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
         if (ovBuf) {
           const ovImgFrame = await loadImage(ovBuf);
           ctx.save();
-          ctx.globalAlpha = ov.opacity ?? 1;
+          ctx.globalAlpha = ovAlpha;
           if (ov.blendMode && ov.blendMode !== "source-over") {
             ctx.globalCompositeOperation = ov.blendMode;
           }
@@ -510,7 +537,7 @@ export async function drawFrameAt(deps: FrameDrawerDeps, t: number): Promise<str
         }
       } else if (ovImg) {
         ctx.save();
-        ctx.globalAlpha = ov.opacity ?? 1;
+        ctx.globalAlpha = ovAlpha;
         if (ov.blendMode && ov.blendMode !== "source-over") {
           ctx.globalCompositeOperation = ov.blendMode;
         }

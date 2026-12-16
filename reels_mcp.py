@@ -480,11 +480,12 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "preview_motion_stills",
-        "description": "Render fast motion_lane preview stills + tiled contact sheet PNG for visual QA before full video render.",
+        "description": "Render fast motion_lane preview stills + tiled contact sheet PNG for visual QA before full video render. Pass optional 'plan' to preview an unsaved candidate without saving/flipping the reel's render lane.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "reel_id": {"type": "string", "description": "Reel slug/ID with a saved motion_plan.json."},
+                "reel_id": {"type": "string", "description": "Reel slug/ID (uses saved motion_plan.json unless candidate 'plan' is passed)."},
+                "plan": {"type": "object", "description": "Optional unsaved candidate motion_plan object to preview without modifying motion_plan.json."},
                 "times": {"type": "array", "items": {"type": "number"}, "description": "Optional explicit timestamps (seconds) to capture."},
                 "scale": {"type": "number", "default": 0.5, "description": "Preview scale (0.25..1.0, default 0.5)."},
             },
@@ -921,7 +922,7 @@ def _mcp_create_reel(args: dict) -> dict:
     reel_id = str(args.get("reel_id") or "").strip()
     if not reel_id:
         raise ValueError("reel_id is required")
-    slug = _sanitize_reel_id(reel_id)
+    slug = _rr._validate_reel_id(reel_id)
     rdir = _reel_dir(slug)
     force = bool(args.get("force", False))
     script_text = str(args.get("script_text") or "")
@@ -931,6 +932,10 @@ def _mcp_create_reel(args: dict) -> dict:
         or args.get("post_prompt")
         or ""
     )
+
+    # Validate BGM inputs BEFORE creating any draft directory (F-04 / F-06)
+    validated_bgm_track = bgm_catalog.validate_bgm_track(args["bgm_track"]) if "bgm_track" in args else None
+    validated_bgm_segments = bgm_catalog.validate_bgm_segments(args["bgm_segments"]) if "bgm_segments" in args else None
 
     if os.path.isdir(rdir):
         _rr._assert_reel_unlocked(slug)
@@ -961,9 +966,9 @@ def _mcp_create_reel(args: dict) -> dict:
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
     if "bgm_track" in args:
-        existing["bgm_track"] = bgm_catalog.validate_bgm_track(args["bgm_track"])
+        existing["bgm_track"] = validated_bgm_track
     if "bgm_segments" in args:
-        existing["bgm_segments"] = bgm_catalog.validate_bgm_segments(args["bgm_segments"])
+        existing["bgm_segments"] = validated_bgm_segments
     if args.get("format"):
         existing["format"] = _normalize_format(args.get("format"))
     if args.get("background_source") is not None:
@@ -1527,11 +1532,13 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         _mcp_require(args, "reel_id")
         times = [float(x) for x in args["times"]] if isinstance(args.get("times"), list) else None
         scale = float(args.get("scale", 0.5))
+        candidate_plan = args.get("plan") if isinstance(args.get("plan"), dict) else None
         return await asyncio.to_thread(
             _rr._preview_motion_stills_sync,
             str(args["reel_id"]),
             times,
-            scale,
+            max(0.25, min(1.0, scale)),
+            candidate_plan,
         )
     if name == "update_bgm_metadata":
         _mcp_require(args, "filename")
@@ -1849,12 +1856,22 @@ async def _mcp_handle_message(message: Any) -> Optional[dict]:
         except KeyError as exc:
             return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
         except ValueError as exc:
-            return _mcp_rpc_error(req_id, -32602, str(exc))
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)}],
+                    "isError": True,
+                },
+            }
         except Exception as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True},
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)}],
+                    "isError": True,
+                },
             }
 
         if isinstance(out, Response):

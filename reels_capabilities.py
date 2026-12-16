@@ -127,12 +127,31 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.2"
+STUDIO_VERSION = "4.4"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
     "changes": [
+        {
+            "version": "4.4",
+            "date": "2026-12-16",
+            "items": [
+                "ArtCraft fixes: VP9 WebM RGBA alpha output (yuva420p via ProRes4444->libvpx-vp9), standalone VectorCraft canvas sizing via file.new (exact width/height for SVG & PNG), verify_overlay_alpha multi-frame sampling (alpha=0% fade-ins pass), fast-fail on auto_import_svg=false without imports, sprite-sheet sprite_grid metadata (cols/rows/frame_w/frame_h/count), qa_sheet_url + full completion payload in queued job.extra, and updated get_artcraft_guide.",
+                "Motion lane & BGM validation: fixed preview_motion_stills URLs (/reels/files/{slug}/motion_preview/...) and custom template preview_url (/reels/templates-assets/motion_<id>.png + /static/templates/ alias); preview_motion_stills now accepts an optional unsaved candidate plan; rejected overlapping/invalid motion beats (end<=start) and overlapping same-kind bgm_segments or fade>segment; reconciled sting t_hit notes and lowered VO-calibrated suggested_volume (~-20 dBFS peak).",
+                "MCP & create_reel: validation ValueError now surfaces as isError=true tool result with exact field/reason instead of opaque JSON-RPC -32602; strict reel_id validation rejects spaces/special chars instead of silently sanitizing into a draft.",
+                "Snippets, Overlays & Review: added shared backdrop={color, paddingPx, radiusPx} prop on text snippets + TEXT_CONTRAST_LOW review check; honored fadeInSec/fadeOutSec/enterAnim/exitAnim on mode='overlay' brolls + OVERLAY_FADE_EXCEEDS_DURATION check; fixed skia-arabic-calligraphy connected Arabic fill/clip-reveal; fixed statCounter kicker/title and timeline title/kicker; auto-invalidate truncated ASR caches + ASR_TRUNCATED & SCRIPT_SCAFFOLDING_DETECTED review warnings.",
+            ],
+        },
+        {
+            "version": "4.3",
+            "date": "2026-12-15",
+            "items": [
+                "Added full-reel motion_lane engine (evidence-board, glass-ui, neon-glow, editorial-cutout, custom) with ASR alignment, auto-SFX, MCP tools (list_motion_styles, save_motion_plan, preview_motion_stills, register_custom_motion_template, list_custom_motion_templates, delete_custom_motion_template), and Studio UI preview.",
+                "Added sting hit timing (t_hit, audible_start/end, peak_dbfs, suggested_volume), bed energy windows (peak_window, quiet_window), place_sting (HTTP + MCP + CLI), and bundled SFX catalog/download routes (list_sfx, /reels/sfx/{file_name}).",
+                "Added vector library endpoints (list_vectors, /reels/api/vectors, vector_assets[] input for ArtCraft), preview_bgm_audio, update_bgm_metadata, and web-UI-only lock for rendered reels (423 REEL_LOCKED; locked: true/false exposed in get_reel/list_reels).",
+            ],
+        },
         {
             "version": "4.2",
             "date": "2026-12-15",
