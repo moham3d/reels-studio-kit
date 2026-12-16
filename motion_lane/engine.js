@@ -214,13 +214,58 @@
     const scale = Math.min(vw / width, vh / height);
     stage.style.transform = `scale(${scale})`;
 
-    const styleName = String(currentPlan.style || 'editorial-cutout').toLowerCase();
-    const factory = STYLES[styleName];
-    if (!factory) {
-      throw new Error(`Unknown motion_lane style: ${styleName}. Available: ${Object.keys(STYLES).join(', ')}`);
+    // Register any agent-submitted custom templates injected on the plan
+    const customMap = currentPlan._custom_templates || {};
+    const customFns = {};
+    for (const [tid, tdef] of Object.entries(customMap)) {
+      if (tdef && typeof tdef.render_js === 'string') {
+        try {
+          customFns[tid] = {
+            css: String(tdef.css || ''),
+            fn: new Function('stage', 'beat', 'localT', 'bDur', 'ctx', 'ML', tdef.render_js),
+          };
+        } catch (err) {
+          throw new Error(`Invalid custom template '${tid}' JS: ${err.message}`);
+        }
+      }
     }
+
+    const styleName = String(currentPlan.style || 'editorial-cutout').toLowerCase();
     stage.innerHTML = '';
-    currentRenderer = factory(stage, currentPlan, { width, height, lang, dir });
+
+    if (styleName === 'custom') {
+      const beats = Array.isArray(currentPlan.beats) ? currentPlan.beats : [];
+      const styleEl = document.createElement('style');
+      styleEl.textContent = Object.values(customFns).map((c) => c.css).join('\n');
+      stage.appendChild(styleEl);
+      const layer = document.createElement('div');
+      layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
+      stage.appendChild(layer);
+      currentRenderer = {
+        render(t) {
+          let beat = null;
+          for (let i = 0; i < beats.length; i++) {
+            const s0 = Number(beats[i].start_sec) || 0;
+            const s1 = Number(beats[i].end_sec) || (s0 + 3.0);
+            if (t >= s0 && t < s1) { beat = beats[i]; break; }
+          }
+          if (!beat) { layer.innerHTML = ''; return; }
+          const entry = customFns[String(beat.template || '').toLowerCase()];
+          if (!entry) {
+            throw new Error(`Custom motion template not found: ${beat.template}`);
+          }
+          const bStart = Number(beat.start_sec) || 0;
+          const bEnd = Number(beat.end_sec) || (bStart + 3.0);
+          entry.fn(layer, beat, Math.max(0, t - bStart), Math.max(0.2, bEnd - bStart), { width, height, lang, dir }, window.MotionLane);
+        },
+      };
+    } else {
+      const factory = STYLES[styleName];
+      if (!factory) {
+        throw new Error(`Unknown motion_lane style: ${styleName}. Available: ${Object.keys(STYLES).join(', ')}, custom`);
+      }
+      currentRenderer = factory(stage, currentPlan, { width, height, lang, dir, customFns });
+    }
 
     if (document.fonts && document.fonts.ready) {
       await document.fonts.ready;

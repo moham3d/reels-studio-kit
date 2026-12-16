@@ -424,8 +424,45 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "list_motion_styles",
-        "description": "List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout), their templates, and the motion_plan.json schema.",
+        "description": "List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout, custom), custom agent-submitted motion templates with previews, and the motion_plan.json schema.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_custom_motion_templates",
+        "description": "List all custom agent-submitted motion_lane HTML/CSS/JS templates saved in data/custom_motion_templates.json with their rendered PNG preview URLs.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "register_custom_motion_template",
+        "description": "Submit a reusable custom motion_lane HTML/CSS/JS beat template (saved to data/custom_motion_templates.json) and auto-render its Playwright PNG preview (/static/templates/motion_<id>.png). Use with style='custom' in motion_plan.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Kebab-case template ID (e.g. 'pastel-diorama')."},
+                "name": {"type": "string", "description": "Human-readable template name."},
+                "description": {"type": "string", "description": "Visual style and usage notes."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Search tags."},
+                "lang": {"type": "string", "default": "ar", "description": "Default preview language ('ar' or 'en')."},
+                "css": {"type": "string", "description": "Scoped CSS string for the template."},
+                "render_js": {"type": "string", "description": "JS function body with params (stage, beat, localT, bDur, ctx, ML) that renders the beat deterministically."},
+                "sample_beat": {"type": "object", "description": "Optional sample beat ({text, accent_word, subtitle, tone, props}) used to render the preview PNG."},
+                "render_preview": {"type": "boolean", "default": True, "description": "Auto-render PNG preview via Playwright (default true)."},
+            },
+            "required": ["id", "render_js"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "delete_custom_motion_template",
+        "description": "Delete a custom agent-submitted motion_lane template by id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_id": {"type": "string", "description": "Custom motion template ID to delete."},
+            },
+            "required": ["template_id"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "save_motion_plan",
@@ -1466,6 +1503,18 @@ async def _dispatch_mcp_tool(name: str, args: dict):
         return await asyncio.to_thread(bgm_catalog.sfx_catalog)
     if name == "list_motion_styles":
         return motion_lane_renderer.list_motion_styles()
+    if name == "list_custom_motion_templates":
+        return await asyncio.to_thread(motion_lane_renderer.list_custom_motion_templates)
+    if name == "register_custom_motion_template":
+        _mcp_require(args, "id", "render_js")
+        render_preview = bool(args.get("render_preview", True))
+        return await asyncio.to_thread(motion_lane_renderer.register_custom_motion_template, dict(args), render_preview)
+    if name == "delete_custom_motion_template":
+        _mcp_require(args, "template_id")
+        deleted = await asyncio.to_thread(motion_lane_renderer.delete_custom_motion_template, str(args["template_id"]))
+        if not deleted:
+            raise ValueError(f"Custom motion template not found: {args['template_id']}")
+        return {"status": "ok", "deleted": str(args["template_id"])}
     if name == "save_motion_plan":
         _mcp_require(args, "reel_id", "plan")
         return await asyncio.to_thread(

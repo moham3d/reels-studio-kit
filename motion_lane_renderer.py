@@ -29,6 +29,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MOTION_LANE_DIR = os.path.join(BASE_DIR, "motion_lane")
 VIEDIT_FONTS_DIR = os.path.join(BASE_DIR, "viedit", "assets", "fonts")
 VECTORS_DIR = os.path.join(BASE_DIR, "libraries", "vectors")
+CUSTOM_TEMPLATES_PATH = os.path.join(BASE_DIR, "data", "custom_motion_templates.json")
+TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
+_CUSTOM_TPL_LOCK = threading.Lock()
+_CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 
 MOTION_STYLES: Dict[str, Dict[str, Any]] = {
     "evidence-board": {
@@ -78,12 +82,149 @@ class MotionLaneError(RuntimeError):
     """Raised when motion_lane validation or rendering fails."""
 
 
+def _load_custom_motion_templates() -> Dict[str, Dict[str, Any]]:
+    if not os.path.isfile(CUSTOM_TEMPLATES_PATH):
+        return {}
+    try:
+        with open(CUSTOM_TEMPLATES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if isinstance(v, dict)}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_custom_motion_templates(data: Dict[str, Dict[str, Any]]) -> None:
+    os.makedirs(os.path.dirname(CUSTOM_TEMPLATES_PATH), exist_ok=True)
+    tmp = f"{CUSTOM_TEMPLATES_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, CUSTOM_TEMPLATES_PATH)
+
+
+def list_custom_motion_templates() -> Dict[str, Any]:
+    """List all agent-submitted custom motion_lane HTML/CSS/JS templates with preview URLs."""
+    with _CUSTOM_TPL_LOCK:
+        items = list(_load_custom_motion_templates().values())
+    return {
+        "count": len(items),
+        "templates": sorted(items, key=lambda x: str(x.get("id") or "")),
+    }
+
+
+def register_custom_motion_template(payload: Dict[str, Any], render_preview: bool = True) -> Dict[str, Any]:
+    """Register or update a custom motion_lane HTML/CSS/JS template and auto-render its PNG preview."""
+    if not isinstance(payload, dict):
+        raise ValueError("Template payload must be a JSON object.")
+    raw_id = str(payload.get("id") or "").strip().lower()
+    if not _CUSTOM_TPL_ID_RE.match(raw_id):
+        raise ValueError("Template id must match ^[a-z0-9][a-z0-9_-]{1,60}$ (e.g. 'pastel-diorama').")
+    render_js = str(payload.get("render_js") or "").strip()
+    if not render_js:
+        raise ValueError("render_js is required (JS body receiving: stage, beat, localT, bDur, ctx, ML).")
+    if len(render_js) > 40000:
+        raise ValueError("render_js exceeds 40 KB limit.")
+    css = str(payload.get("css") or "")
+    if len(css) > 20000:
+        raise ValueError("css exceeds 20 KB limit.")
+
+    name = str(payload.get("name") or raw_id.replace("-", " ").title()).strip()
+    description = str(payload.get("description") or "").strip()
+    tags = [str(t).strip() for t in (payload.get("tags") or []) if str(t).strip()]
+    lang = str(payload.get("lang") or "ar").strip().lower()
+    sample_beat = dict(payload.get("sample_beat") or {})
+    sample_beat.setdefault("text", "معاينة القالب" if lang.startswith("ar") else "Template Preview")
+    sample_beat.setdefault("accent_word", "القالب" if lang.startswith("ar") else "Preview")
+    sample_beat["template"] = raw_id
+    sample_beat["start_sec"] = 0.0
+    sample_beat["end_sec"] = max(1.5, float(sample_beat.get("end_sec") or 3.0))
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    preview_fname = f"motion_{raw_id}.png"
+    preview_url = f"/static/templates/{preview_fname}"
+
+    record: Dict[str, Any] = {
+        "id": raw_id,
+        "name": name,
+        "style": "custom",
+        "description": description,
+        "tags": tags,
+        "lang": lang,
+        "css": css,
+        "render_js": render_js,
+        "sample_beat": sample_beat,
+        "preview_url": preview_url,
+        "updated_at": now,
+    }
+
+    if render_preview:
+        os.makedirs(TEMPLATE_PREVIEWS_DIR, exist_ok=True)
+        preview_plan = {
+            "style": "custom",
+            "lang": lang,
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "beats": [sample_beat],
+            "_custom_templates": {raw_id: {"css": css, "render_js": render_js}},
+        }
+        tmp_dir = os.path.join(TEMPLATE_PREVIEWS_DIR, f"_tmp_{raw_id}")
+        try:
+            stills_res = render_motion_stills(
+                preview_plan,
+                tmp_dir,
+                times=[min(1.2, sample_beat["end_sec"] * 0.5)],
+                contact_sheet=False,
+                scale=0.45,
+            )
+            if not stills_res["stills"] or not os.path.isfile(stills_res["stills"][0]["path"]):
+                raise MotionLaneError("Preview still render produced no PNG.")
+            os.replace(stills_res["stills"][0]["path"], os.path.join(TEMPLATE_PREVIEWS_DIR, preview_fname))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    with _CUSTOM_TPL_LOCK:
+        all_tpls = _load_custom_motion_templates()
+        if raw_id in all_tpls and all_tpls[raw_id].get("created_at"):
+            record["created_at"] = all_tpls[raw_id]["created_at"]
+        else:
+            record["created_at"] = now
+        all_tpls[raw_id] = record
+        _save_custom_motion_templates(all_tpls)
+
+    return {"status": "ok", "template": record, "preview_url": preview_url}
+
+
+def delete_custom_motion_template(template_id: str) -> bool:
+    raw_id = str(template_id or "").strip().lower()
+    if not raw_id:
+        return False
+    with _CUSTOM_TPL_LOCK:
+        all_tpls = _load_custom_motion_templates()
+        if raw_id not in all_tpls:
+            return False
+        del all_tpls[raw_id]
+        _save_custom_motion_templates(all_tpls)
+    prev_path = os.path.join(TEMPLATE_PREVIEWS_DIR, f"motion_{raw_id}.png")
+    if os.path.isfile(prev_path):
+        try:
+            os.remove(prev_path)
+        except Exception:
+            pass
+    return True
+
+
 def list_motion_styles() -> Dict[str, Any]:
+    custom = list_custom_motion_templates()
     return {
         "version": 1,
         "styles": list(MOTION_STYLES.values()),
+        "custom_templates": custom["templates"],
+        "custom_templates_count": custom["count"],
         "schema": {
-            "style": "One of: " + ", ".join(MOTION_STYLES.keys()),
+            "style": "One of: " + ", ".join(list(MOTION_STYLES.keys()) + ["custom"]),
             "lang": "'ar' (RTL) or 'en' (LTR)",
             "width": 1080,
             "height": 1920,
@@ -95,7 +236,7 @@ def list_motion_styles() -> Dict[str, Any]:
                     "start_sec": 0.0,
                     "end_sec": 3.0,
                     "anchor": "optional word/phrase in VO for Whisper auto-alignment",
-                    "template": "style-specific template name",
+                    "template": "style-specific template name (or custom template id when style='custom')",
                     "text": "Short headline (1-6 words)",
                     "accent_word": "Single highlighted keyword",
                     "subtitle": "Optional secondary line",
@@ -180,9 +321,21 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(plan, dict):
         raise ValueError("motion_plan must be a JSON object.")
     style = str(plan.get("style") or "").strip().lower()
-    if style not in MOTION_STYLES:
-        raise ValueError(f"Unknown motion style {style!r}. Choose one of: {', '.join(MOTION_STYLES.keys())}")
-    spec = MOTION_STYLES[style]
+    custom_all = _load_custom_motion_templates()
+    inline_custom = plan.get("_custom_templates") if isinstance(plan.get("_custom_templates"), dict) else {}
+    merged_custom = {**{k: {"css": v.get("css", ""), "render_js": v.get("render_js", "")} for k, v in custom_all.items()}, **inline_custom}
+
+    if style == "custom":
+        spec = {
+            "templates": list(merged_custom.keys()),
+            "default_template": next(iter(merged_custom.keys()), ""),
+            "lead_sec": 0.08,
+            "dither": False,
+        }
+    elif style in MOTION_STYLES:
+        spec = MOTION_STYLES[style]
+    else:
+        raise ValueError(f"Unknown motion style {style!r}. Choose one of: {', '.join(list(MOTION_STYLES.keys()) + ['custom'])}")
 
     lang = str(plan.get("lang") or "ar").strip().lower()
     direction = str(plan.get("dir") or ("rtl" if lang.startswith("ar") else "ltr")).strip().lower()
@@ -248,7 +401,7 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     if duration_sec > 92.0:
         raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 90s reel limit.")
 
-    return {
+    out_plan = {
         "version": 1,
         "style": style,
         "lang": lang,
@@ -263,6 +416,10 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         "meta": dict(plan.get("meta") or {}),
         "beats": norm_beats,
     }
+    if style == "custom":
+        used_ids = {b["template"] for b in norm_beats}
+        out_plan["_custom_templates"] = {k: merged_custom[k] for k in used_ids if k in merged_custom}
+    return out_plan
 
 
 def align_plan_to_asr(plan: Dict[str, Any], asr_words: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -270,7 +427,7 @@ def align_plan_to_asr(plan: Dict[str, Any], asr_words: List[Dict[str, Any]]) -> 
     norm = validate_and_normalize_plan(plan)
     if not asr_words:
         return norm
-    lead = float(MOTION_STYLES[norm["style"]]["lead_sec"])
+    lead = float((MOTION_STYLES.get(norm["style"]) or {}).get("lead_sec", 0.08))
     beats = [dict(b) for b in norm["beats"]]
 
     search_idx = 0
@@ -640,7 +797,7 @@ def render_motion_video(
 ) -> Dict[str, Any]:
     """Render full deterministic MP4 (H.264 High yuv420p + AAC faststart) via Playwright -> FFmpeg."""
     norm = validate_and_normalize_plan(plan)
-    spec = MOTION_STYLES[norm["style"]]
+    spec = MOTION_STYLES.get(norm["style"]) or {"dither": False}
     fps = int(norm["fps"])
     dur = float(norm["duration_sec"])
     total_frames = max(2, int(round(dur * fps)))

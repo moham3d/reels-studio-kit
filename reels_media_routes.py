@@ -94,8 +94,41 @@ async def api_list_sfx():
 
 @router.get("/reels/api/motion/styles")
 async def api_list_motion_styles():
-    """List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout) and schema."""
+    """List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout, custom) and schema."""
     return motion_lane_renderer.list_motion_styles()
+
+
+@router.get("/reels/api/motion/templates")
+async def api_list_custom_motion_templates():
+    """List all agent-submitted custom motion_lane HTML/CSS/JS templates with PNG preview URLs."""
+    return await asyncio.to_thread(motion_lane_renderer.list_custom_motion_templates)
+
+
+@router.post("/reels/api/motion/templates")
+async def api_register_custom_motion_template(request: Request):
+    """Submit or update a reusable custom motion_lane HTML/CSS/JS template and auto-render its PNG preview."""
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        render_preview = bool(body.get("render_preview", True))
+        return await asyncio.to_thread(motion_lane_renderer.register_custom_motion_template, body, render_preview)
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.delete("/reels/api/motion/templates/{template_id}")
+async def api_delete_custom_motion_template(template_id: str):
+    """Delete an agent-submitted custom motion_lane template and its preview PNG."""
+    deleted = await asyncio.to_thread(motion_lane_renderer.delete_custom_motion_template, template_id)
+    if not deleted:
+        return Response(content=json.dumps({"error": f"Custom motion template '{template_id}' not found"}), status_code=404, media_type="application/json")
+    return {"status": "ok", "deleted": template_id}
 
 
 @router.get("/reels/sfx/{file_name}")

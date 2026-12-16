@@ -181,3 +181,48 @@ def test_render_short_video_with_audio_and_mcp_flow(tmp_path):
         assert audio_chk["ok"] is True
     finally:
         shutil.rmtree(rdir, ignore_errors=True)
+
+
+def test_custom_motion_template_register_preview_render_delete(tmp_path):
+    tid = "test-pastel-card"
+    try:
+        reg = asyncio.run(reels_mcp._dispatch_mcp_tool("register_custom_motion_template", {
+            "id": tid,
+            "name": "Warm Pastel Card",
+            "description": "Pinterest Pin 1 warm pastel gradient card with dashed leader",
+            "tags": ["pastel", "editorial"],
+            "lang": "ar",
+            "css": ".tp-wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#fbb78f,#fff4ee);font-family:'Cairo',sans-serif;}.tp-h{font-size:72px;font-weight:800;color:#2b231e;}.tp-acc{color:#d95d24;}",
+            "render_js": "const p=ML.easeOutExpo(ML.clamp(localT/0.4)); stage.innerHTML=`<div class='tp-wrap'><div class='tp-h' style='opacity:${p.toFixed(2)}'>${ML.formatHeadline(beat.text, beat.accent_word, 'tp-acc')}</div></div>`;",
+            "sample_beat": {"text": "قالب باستيل دافئ", "accent_word": "باستيل"},
+        }))
+        assert reg["status"] == "ok"
+        assert reg["preview_url"] == f"/static/templates/motion_{tid}.png"
+        prev_file = os.path.join(ml.TEMPLATE_PREVIEWS_DIR, f"motion_{tid}.png")
+        assert os.path.isfile(prev_file) and os.path.getsize(prev_file) > 3000
+
+        # Listed in both HTTP and MCP
+        listed = asyncio.run(reels_media_routes.api_list_custom_motion_templates())
+        assert any(x["id"] == tid for x in listed["templates"])
+        mcp_listed = asyncio.run(reels_mcp._dispatch_mcp_tool("list_custom_motion_templates", {}))
+        assert any(x["id"] == tid for x in mcp_listed["templates"])
+
+        # Usable in a style='custom' motion_plan render
+        stills = ml.render_motion_stills(
+            {
+                "style": "custom",
+                "lang": "ar",
+                "beats": [{"start_sec": 0, "end_sec": 2.0, "template": tid, "text": "تصميم مخصص", "accent_word": "مخصص"}],
+            },
+            str(tmp_path / "custom_out"),
+            scale=0.35,
+        )
+        assert len(stills["stills"]) == 1
+        assert os.path.isfile(stills["stills"][0]["path"])
+
+        # Delete via MCP
+        del_res = asyncio.run(reels_mcp._dispatch_mcp_tool("delete_custom_motion_template", {"template_id": tid}))
+        assert del_res["deleted"] == tid
+        assert not os.path.isfile(prev_file)
+    finally:
+        ml.delete_custom_motion_template(tid)
