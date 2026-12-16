@@ -298,6 +298,11 @@
     var active = "reels";
     if (path === "/videos") active = "videos";
     else if (path === "/reels/docs") active = "docs";
+    else if (path === "/reels/dashboard") active = "dashboard";
+    else if (path === "/reels/queue") active = "queue";
+    else if (path === "/reels/libraries") active = "libraries";
+    else if (path === "/reels/catalog") active = "catalog";
+    else if (path === "/reels/settings") active = "settings";
     else if (path === "/reels") active = view === "reels" ? "reels" : view;
     else if (path.indexOf("/reels/") === 0) active = "reels";
     App.setActiveNav(active);

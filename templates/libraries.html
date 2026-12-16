@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0C0E0D">
+  <title>Libraries — BGM, SFX, Fonts, Vectors &amp; Motion Templates — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
+  <script src="/reels/ui/app.js?v=2026-12-09"></script>
+  <style>
+    /* Taaraf brand accents layered over the shared dark shell */
+    :root {
+      --lib-navy: #0b1e3a;
+      --lib-navy-soft: rgba(11, 30, 58, 0.55);
+      --lib-gold: #f5b301;
+      --lib-gold-soft: rgba(245, 179, 1, 0.13);
+      --lib-teal: #2ec4b6;
+      --lib-teal-soft: rgba(46, 196, 182, 0.12);
+    }
+    .lib-head {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      gap: var(--space-4); flex-wrap: wrap;
+      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
+      margin-bottom: var(--space-5);
+    }
+    .lib-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
+    .lib-head h1 .lib-accent { color: var(--lib-gold); }
+    .lib-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); max-width: 72ch; line-height: 1.55; }
+    .lib-head-links { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .lib-tabs {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--space-4);
+    }
+    .lib-tab {
+      padding: 8px 16px; border-radius: var(--radius-full);
+      border: 1px solid var(--line); background: var(--ink-850);
+      color: var(--paper-dim); font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+      font-variant-numeric: tabular-nums;
+    }
+    .lib-tab:hover { border-color: var(--lib-teal); color: var(--paper); }
+    .lib-tab[aria-selected="true"] {
+      border-color: var(--lib-gold); color: var(--paper);
+      background: linear-gradient(180deg, var(--lib-navy-soft), var(--lib-gold-soft));
+    }
+    .lib-tab .lib-tab-count { color: var(--lib-teal); font-weight: 500; margin-inline-start: 6px; }
+    .lib-panel[hidden] { display: none; }
+    .lib-controls {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+      margin-bottom: var(--space-3);
+    }
+    .lib-controls .input[type="search"] { flex: 1 1 260px; }
+    .lib-controls .input[type="search"]:focus { border-color: var(--lib-teal); }
+    .lib-check {
+      display: inline-flex; gap: 7px; align-items: center;
+      font-size: var(--fs-sm); color: var(--paper-dim); cursor: pointer; white-space: nowrap;
+    }
+    .lib-check input { accent-color: var(--lib-gold); }
+    .lib-stats { margin-bottom: 12px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .lib-stats .lib-warn { color: var(--lib-gold); font-weight: 600; }
+    .lib-num, td.lib-num, .lib-mono-num { font-variant-numeric: tabular-nums; }
+    .lib-mono { font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
+    .lib-badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); border: 1px solid var(--line);
+      color: var(--paper-dim); font-size: 11px; white-space: nowrap;
+    }
+    .lib-badge--bed { border-color: var(--lib-teal); color: var(--lib-teal); background: var(--lib-teal-soft); }
+    .lib-badge--sting { border-color: var(--lib-gold); color: var(--lib-gold); background: var(--lib-gold-soft); }
+    .lib-badge--warn { border-color: var(--lib-gold); color: #0b1e3a; background: var(--lib-gold); font-weight: 700; }
+    .lib-badge--navy { border-color: #274a7c; color: #bcd3f2; background: var(--lib-navy-soft); }
+    .lib-table { min-width: 1080px; }
+    .lib-table td { vertical-align: top; }
+    .lib-track-name { font-weight: 600; color: var(--paper); }
+    .lib-sub { font-size: var(--fs-xs); color: var(--muted); margin-top: 3px; line-height: 1.5; }
+    tr.lib-row--licence-null { background: var(--lib-gold-soft); box-shadow: inset 3px 0 0 var(--lib-gold); }
+    tr.lib-row--licence-null td { border-bottom-color: rgba(245, 179, 1, 0.35); }
+    .lib-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .lib-audio { width: 210px; max-width: 100%; height: 34px; }
+    .lib-editor-row td { background: var(--lib-navy-soft); }
+    .lib-editor {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px; align-items: end;
+    }
+    .lib-editor-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .lib-dirty { font-size: var(--fs-xs); color: var(--lib-gold); }
+    .lib-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    .lib-card {
+      background: var(--ink-850); border: 1px solid var(--line);
+      border-radius: var(--radius-md); padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 8px; min-width: 0;
+    }
+    .lib-card:hover { border-color: #274a7c; }
+    .lib-card-title { font-weight: 600; font-size: var(--fs-md); color: var(--paper); word-break: break-word; }
+    .lib-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .lib-card-desc { font-size: var(--fs-sm); color: var(--paper-dim); line-height: 1.55; flex: 1; }
+    .lib-card-foot {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap;
+    }
+    .lib-font-sample {
+      font-size: 1.35rem; line-height: 1.7; color: var(--paper);
+      background: var(--lib-navy-soft); border: 1px solid #1d3a63;
+      border-radius: var(--radius-sm); padding: 10px 14px; min-height: 58px;
+    }
+    .lib-vector-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .lib-vector-card { align-items: center; text-align: center; padding: 14px 10px; }
+    .lib-vector-img {
+      width: 64px; height: 64px; object-fit: contain;
+      background: rgba(255,255,255,0.92); border-radius: var(--radius-sm); padding: 8px;
+    }
+    .lib-motion-preview {
+      width: 100%; aspect-ratio: 9 / 16; max-height: 320px; object-fit: cover;
+      border-radius: 10px; border: 1px solid var(--line); background: var(--lib-navy);
+    }
+    .lib-section-title {
+      font-size: var(--fs-md); font-weight: 700; color: var(--paper);
+      margin: var(--space-5) 0 var(--space-3);
+      padding-inline-start: 10px; border-inline-start: 3px solid var(--lib-teal);
+    }
+    .lib-section-title:first-of-type { margin-top: var(--space-2); }
+    .lib-form {
+      background: var(--ink-850); border: 1px solid #1d3a63;
+      border-radius: var(--radius-md); padding: 16px; margin-top: var(--space-4);
+    }
+    .lib-form h3 { font-size: var(--fs-md); font-weight: 700; color: var(--paper); margin-bottom: 4px; }
+    .lib-form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px; margin-top: 12px;
+    }
+    .lib-form-grid .field--wide { grid-column: 1 / -1; }
+    .lib-form textarea.input { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+    .lib-empty { color: var(--muted); font-size: var(--fs-sm); padding: var(--space-4) 0; }
+    .lib-error { color: var(--danger); font-size: var(--fs-sm); padding: var(--space-3) 0; }
+  </style>
+</head>
+<body class="shell" data-page="libraries">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="lib-head">
+    <div>
+      <h1>Libraries <span class="lib-accent">·</span> <span dir="auto">المكتبات</span></h1>
+      <p>One place for every reusable asset: background music and stings with measured timing and licence state, bundled SFX, fonts, SVG vectors, and motion-lane styles &amp; custom templates. Nothing here saves implicitly — edits, registrations and deletes only happen when you press their button (deletes ask first).</p>
+    </div>
+    <div class="lib-head-links">
+      <a class="btn btn--ghost btn--sm" href="/reels?view=bgm">Classic BGM view</a>
+      <a class="btn btn--ghost btn--sm" href="/reels/catalog">Snippet catalog</a>
+      <button class="btn btn--sm" id="libRefresh" type="button">Refresh tab</button>
+    </div>
+  </header>
+
+  <div class="lib-tabs" role="tablist" aria-label="Libraries">
+    <button class="lib-tab" role="tab" id="tab-bgm" aria-controls="panel-bgm" aria-selected="true" data-tab="bgm" type="button">BGM<span class="lib-tab-count" data-count="bgm"></span></button>
+    <button class="lib-tab" role="tab" id="tab-sfx" aria-controls="panel-sfx" aria-selected="false" data-tab="sfx" type="button">SFX<span class="lib-tab-count" data-count="sfx"></span></button>
+    <button class="lib-tab" role="tab" id="tab-fonts" aria-controls="panel-fonts" aria-selected="false" data-tab="fonts" type="button">Fonts<span class="lib-tab-count" data-count="fonts"></span></button>
+    <button class="lib-tab" role="tab" id="tab-vectors" aria-controls="panel-vectors" aria-selected="false" data-tab="vectors" type="button">Vectors<span class="lib-tab-count" data-count="vectors"></span></button>
+    <button class="lib-tab" role="tab" id="tab-motion" aria-controls="panel-motion" aria-selected="false" data-tab="motion" type="button">Motion templates<span class="lib-tab-count" data-count="motion"></span></button>
+  </div>
+
+  <section class="lib-panel" id="panel-bgm" role="tabpanel" aria-labelledby="tab-bgm">
+    <div class="lib-controls">
+      <input class="input" id="bgmSearch" type="search" dir="auto" placeholder="Search BGM — filename, mood, tags, licence… (e.g. solemn, غموض, Egypt)">
+      <select class="input" id="bgmKind" aria-label="Track kind" style="width:auto;">
+        <option value="">Beds + stings</option>
+        <option value="bed">Beds only</option>
+        <option value="sting">Stings only</option>
+      </select>
+      <label class="lib-check"><input type="checkbox" id="bgmLicenceNull"> Licence missing only</label>
+    </div>
+    <div class="lib-stats" id="bgmStats">Connect with your Studio API key to load the BGM library.</div>
+    <div class="table-wrap">
+      <table class="lib-table">
+        <thead>
+          <tr>
+            <th>Track</th><th>Kind</th><th>Duration</th><th>Mood / tags</th>
+            <th>Licence / attribution</th><th>Timing</th><th>Preview</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="bgmBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="lib-panel" id="panel-sfx" role="tabpanel" aria-labelledby="tab-sfx" hidden>
+    <div class="lib-controls">
+      <input class="input" id="sfxSearch" type="search" dir="auto" placeholder="Search SFX — id or filename… (e.g. whoosh, paper, ding)">
+    </div>
+    <div class="lib-stats" id="sfxStats"></div>
+    <div class="table-wrap">
+      <table class="lib-table" style="min-width:860px;">
+        <thead>
+          <tr>
+            <th>SFX</th><th>Duration</th><th>t_hit</th><th>Audible window</th>
+            <th>Level / peak</th><th>Brightness</th><th>Preview</th>
+          </tr>
+        </thead>
+        <tbody id="sfxBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="lib-panel" id="panel-fonts" role="tabpanel" aria-labelledby="tab-fonts" hidden>
+    <div class="lib-controls">
+      <input class="input" id="fontsSearch" type="search" dir="auto" placeholder="Search fonts — id or filename… (e.g. Cairo, Markazi, خط)">
+    </div>
+    <div class="lib-stats" id="fontsStats"></div>
+    <div class="lib-grid" id="fontsGrid"></div>
+  </section>
+
+  <section class="lib-panel" id="panel-vectors" role="tabpanel" aria-labelledby="tab-vectors" hidden>
+    <div class="lib-controls">
+      <input class="input" id="vectorsSearch" type="search" dir="auto" placeholder="Search vectors — name… (e.g. lucide:arrow, nyos, map)">
+      <select class="input" id="vectorsSource" aria-label="Vector source" style="width:auto;">
+        <option value="">Custom + Lucide</option>
+        <option value="custom">Custom only</option>
+        <option value="lucide">Lucide only</option>
+      </select>
+    </div>
+    <div class="lib-stats" id="vectorsStats"></div>
+    <div class="lib-vector-grid" id="vectorsGrid"></div>
+  </section>
+
+  <section class="lib-panel" id="panel-motion" role="tabpanel" aria-labelledby="tab-motion" hidden>
+    <div class="lib-controls">
+      <input class="input" id="motionSearch" type="search" dir="auto" placeholder="Search motion styles &amp; templates — id, name, tags… (e.g. glass, قالب)">
+    </div>
+    <div class="lib-stats" id="motionStats"></div>
+
+    <h2 class="lib-section-title">Built-in styles</h2>
+    <div class="lib-grid" id="motionStylesGrid"></div>
+
+    <h2 class="lib-section-title">Custom templates</h2>
+    <div class="lib-grid" id="motionTemplatesGrid"></div>
+
+    <form class="lib-form" id="motionRegisterForm" novalidate>
+      <h3>Register / update a custom template</h3>
+      <p class="lib-sub">Posts to <code>POST /reels/api/motion/templates</code> only when you press Register. Re-using an existing id updates that template and re-renders its preview. <code>render_js</code> receives <code>stage, beat, localT, bDur, ctx, ML</code>.</p>
+      <div class="lib-form-grid">
+        <div class="field">
+          <label for="mtId">Template id *</label>
+          <input class="input" id="mtId" dir="ltr" autocomplete="off" placeholder="pastel-diorama" pattern="[a-z0-9][a-z0-9_-]{1,60}">
+          <span class="field-hint">Lowercase: <code>^[a-z0-9][a-z0-9_-]{1,60}$</code></span>
+        </div>
+        <div class="field">
+          <label for="mtName">Name</label>
+          <input class="input" id="mtName" dir="auto" autocomplete="off" placeholder="Pastel Diorama">
+        </div>
+        <div class="field">
+          <label for="mtLang">Language</label>
+          <select class="input" id="mtLang">
+            <option value="ar" selected>ar (RTL)</option>
+            <option value="en">en (LTR)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="mtTags">Tags (comma-separated)</label>
+          <input class="input" id="mtTags" dir="auto" autocomplete="off" placeholder="pastel, diorama, شرح">
+        </div>
+        <div class="field field--wide">
+          <label for="mtDescription">Description</label>
+          <input class="input" id="mtDescription" dir="auto" autocomplete="off" placeholder="What this template looks like and when to use it">
+        </div>
+        <div class="field">
+          <label for="mtSampleText">Sample beat text</label>
+          <input class="input" id="mtSampleText" dir="auto" autocomplete="off" placeholder="معاينة القالب">
+        </div>
+        <div class="field">
+          <label for="mtSampleAccent">Sample accent word</label>
+          <input class="input" id="mtSampleAccent" dir="auto" autocomplete="off" placeholder="القالب">
+        </div>
+        <div class="field field--wide">
+          <label for="mtCss">CSS</label>
+          <textarea class="input" id="mtCss" dir="ltr" rows="5" spellcheck="false" placeholder=".beat { /* template styles */ }"></textarea>
+        </div>
+        <div class="field field--wide">
+          <label for="mtRenderJs">render_js *</label>
+          <textarea class="input" id="mtRenderJs" dir="ltr" rows="9" spellcheck="false" placeholder="// JS body receiving: stage, beat, localT, bDur, ctx, ML"></textarea>
+          <span class="field-hint">Required, max 40 KB. CSS max 20 KB.</span>
+        </div>
+      </div>
+      <div class="lib-editor-actions" style="margin-top:14px;">
+        <label class="lib-check"><input type="checkbox" id="mtRenderPreview" checked> Render preview PNG</label>
+        <span class="spacer"></span>
+        <span class="lib-dirty" id="mtFormNote" role="status"></span>
+        <button class="btn" id="mtClear" type="button">Clear form</button>
+        <button class="btn btn--primary" id="mtRegister" type="submit">Register template</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const qs = (s) => document.querySelector(s);
+  const esc = (v) => App.esc(v);
+  const TABS = ["bgm", "sfx", "fonts", "vectors", "motion"];
+  const state = {
+    active: "bgm",
+    loaded: {},
+    bgm: [], bgmMeta: null, bgmEditing: null,
+    sfx: [], sfxMeta: null,
+    fonts: [],
+    vectors: [], vectorsTotal: 0,
+    motionStyles: [], motionTemplates: [],
+  };
+  const VECTOR_RENDER_CAP = 300;
+
+  /* ------------------------------------------------------------ helpers */
+
+  // Encode each path segment (filenames may carry brackets/spaces) while
+  // keeping the API's own path structure intact.
+  function mediaUrl(url) {
+    if (!url) return "";
+    return String(url).split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  }
+
+  function num(v, digits) {
+    if (v == null || v === "" || Number.isNaN(Number(v))) return "—";
+    return Number(v).toFixed(digits == null ? 2 : digits);
+  }
+
+  function fmtDuration(sec) {
+    if (sec == null || Number.isNaN(Number(sec))) return "—";
+    const s = Number(sec);
+    if (s < 60) return num(s, s < 10 ? 2 : 1) + "s";
+    const m = Math.floor(s / 60);
+    const rest = Math.round(s - m * 60);
+    return m + ":" + String(rest).padStart(2, "0") + " (" + num(s, 1) + "s)";
+  }
+
+  function asList(v) {
+    if (Array.isArray(v)) return v.map((x) => String(x)).filter(Boolean);
+    if (typeof v === "string" && v.trim()) return v.split(",").map((x) => x.trim()).filter(Boolean);
+    return [];
+  }
+
+  function matches(query, parts) {
+    if (!query) return true;
+    const hay = parts.filter(Boolean).join(" ").toLowerCase();
+    return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+  }
+
+  async function fetchJson(url, opts) {
+    const resp = await App.apiFetch(url, opts);
+    let data = null;
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (!resp.ok) {
+      throw new Error((data && data.error) || ("Request failed (" + resp.status + ")"));
+    }
+    return data || {};
+  }
+
+  function setCount(tab, n) {
+    const el = document.querySelector('[data-count="' + tab + '"]');
+    if (el) el.textContent = n == null ? "" : "(" + n + ")";
+  }
+
+  function statsError(id, err) {
+    const el = qs(id);
+    if (el) el.innerHTML = '<span class="lib-error">' + esc(err.message || String(err)) + "</span>";
+  }
+
+  /* ------------------------------------------------------------ tabs */
+
+  function activateTab(tab, focus) {
+    if (!TABS.includes(tab)) tab = "bgm";
+    state.active = tab;
+    TABS.forEach((t) => {
+      qs("#tab-" + t).setAttribute("aria-selected", t === tab ? "true" : "false");
+      qs("#panel-" + t).hidden = t !== tab;
+    });
+    if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
+    if (focus) qs("#tab-" + tab).focus();
+    loadTab(tab, false);
+  }
+
+  function loadTab(tab, force) {
+    if (!App.getKey()) return;
+    if (state.loaded[tab] && !force) return;
+    if (tab === "bgm") loadBgm();
+    else if (tab === "sfx") loadSfx();
+    else if (tab === "fonts") loadFonts();
+    else if (tab === "vectors") loadVectors();
+    else if (tab === "motion") loadMotion();
+  }
+
+  /* ------------------------------------------------------------ BGM */
+  // GET /reels/api/bgm -> {tracks:[{filename,name,kind,duration_s,mood,tags,
+  //   licence,attribution,notes,character,t_hit?,suggested_volume?,
+  //   peak_window?/quiet_window? {start_sec,end_sec,level_dbfs},url}]}
+  // PATCH /reels/api/bgm/{file} {mood,tags,notes,licence,attribution}
+  //   -> {status:"ok", track}
+
+  async function loadBgm() {
+    qs("#bgmStats").textContent = "Loading BGM tracks…";
+    try {
+      const data = await fetchJson("/reels/api/bgm");
+      state.bgm = Array.isArray(data.tracks) ? data.tracks : [];
+      state.bgmMeta = data;
+      state.loaded.bgm = true;
+      setCount("bgm", state.bgm.length);
+      renderBgm();
+    } catch (err) {
+      if (err.status !== 401) statsError("#bgmStats", err);
+    }
+  }
+
+  function bgmTiming(track) {
+    const bits = [];
+    if (track.t_hit != null) bits.push("t_hit " + num(track.t_hit) + "s");
+    if (track.suggested_volume != null) bits.push("vol " + num(track.suggested_volume));
+    if (track.audible_start != null && track.audible_end != null) {
+      bits.push("audible " + num(track.audible_start) + "–" + num(track.audible_end) + "s");
+    }
+    [["peak_window", "peak"], ["quiet_window", "quiet"]].forEach(([key, label]) => {
+      const w = track[key];
+      if (w && typeof w === "object" && w.start_sec != null && w.end_sec != null) {
+        bits.push(label + " " + num(w.start_sec, 0) + "–" + num(w.end_sec, 0) + "s" +
+          (w.level_dbfs != null ? " (" + num(w.level_dbfs, 1) + " dBFS)" : ""));
+      }
+    });
+    if (track.level_dbfs != null) bits.push(num(track.level_dbfs, 1) + " dBFS");
+    if (track.onsets_per_sec != null) bits.push(num(track.onsets_per_sec) + " onsets/s");
+    return bits.length ? bits.join(" · ") : "—";
+  }
+
+  function renderBgm() {
+    const q = qs("#bgmSearch").value.trim();
+    const kind = qs("#bgmKind").value;
+    const licenceNullOnly = qs("#bgmLicenceNull").checked;
+    const missing = state.bgm.filter((t) => t.licence == null || t.licence === "").length;
+    const rows = state.bgm.filter((t) =>
+      (!kind || t.kind === kind) &&
+      (!licenceNullOnly || t.licence == null || t.licence === "") &&
+      matches(q, [t.filename, t.name, t.kind, t.mood, asList(t.tags).join(" "),
+        t.licence, t.attribution, t.character, t.notes]));
+    qs("#bgmStats").innerHTML =
+      "Showing " + rows.length + " of " + state.bgm.length + " tracks" +
+      (state.bgmMeta && state.bgmMeta.generated_on ? " · catalog " + esc(state.bgmMeta.generated_on) : "") +
+      (missing ? ' · <span class="lib-warn">' + missing + " with licence = null — verify before commercial publishing</span>" : " · all licences recorded");
+    const body = qs("#bgmBody");
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="8" class="lib-empty">No BGM tracks match this filter.</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map((t) => {
+      const licenceMissing = t.licence == null || t.licence === "";
+      const tags = asList(t.tags);
+      const editing = state.bgmEditing === t.filename;
+      return '<tr class="' + (licenceMissing ? "lib-row--licence-null" : "") + '">' +
+        "<td><div class=\"lib-track-name\" dir=\"auto\">" + esc(t.name || t.filename) + "</div>" +
+          '<div class="lib-mono">' + esc(t.filename) + "</div>" +
+          (t.character ? '<div class="lib-sub" dir="auto">' + esc(t.character) + "</div>" : "") + "</td>" +
+        '<td><span class="lib-badge lib-badge--' + esc(t.kind || "") + '">' + esc(t.kind || "—") + "</span></td>" +
+        '<td class="lib-num">' + esc(fmtDuration(t.duration_s)) + "</td>" +
+        "<td>" + (t.mood ? '<span dir="auto">' + esc(t.mood) + "</span>" : '<span class="muted">—</span>') +
+          (tags.length ? '<div class="lib-tags">' + tags.map((tag) => '<span class="lib-badge" dir="auto">' + esc(tag) + "</span>").join("") + "</div>" : "") + "</td>" +
+        "<td>" + (licenceMissing
+            ? '<span class="lib-badge lib-badge--warn">licence: null</span>'
+            : '<span dir="auto">' + esc(t.licence) + "</span>") +
+          (t.attribution ? '<div class="lib-sub" dir="auto">' + esc(t.attribution) + "</div>"
+            : (licenceMissing ? '<div class="lib-sub">attribution: null</div>' : "")) + "</td>" +
+        '<td class="lib-num">' + esc(bgmTiming(t)) + "</td>" +
+        '<td><audio class="lib-audio" controls preload="none" src="' +
+          esc(mediaUrl("/reels/bgm/" + t.filename)) +
+          '" aria-label="Preview ' + esc(t.name || t.filename) + '"></audio></td>' +
+        '<td><button type="button" class="btn btn--sm" data-bgm-edit="' + esc(t.filename) + '">' +
+          (editing ? "Close" : "Edit info") + "</button></td>" +
+      "</tr>" + (editing ? bgmEditorRow(t) : "");
+    }).join("");
+    wireBgmEditor();
+  }
+
+  function bgmEditorRow(t) {
+    const field = (id, label, value, placeholder) =>
+      '<div class="field"><label for="' + id + '">' + label + "</label>" +
+      '<input class="input" id="' + id + '" dir="auto" autocomplete="off" value="' +
+      esc(value == null ? "" : value) + '" placeholder="' + esc(placeholder) + '"></div>';
+    return '<tr class="lib-editor-row"><td colspan="8">' +
+      '<div class="lib-editor" data-bgm-editor="' + esc(t.filename) + '">' +
+        field("bgmEditMood", "Mood", t.mood, "e.g. solemn-mystery") +
+        field("bgmEditTags", "Tags (comma-separated)", asList(t.tags).join(", "), "egypt, mystery, غموض") +
+        field("bgmEditLicence", "Licence", t.licence, "e.g. Pixabay Content License") +
+        field("bgmEditAttribution", "Attribution", t.attribution, "Artist (source)") +
+        field("bgmEditNotes", "Notes", t.notes, "Optional production notes") +
+        '<div class="lib-editor-actions">' +
+          '<button type="button" class="btn btn--primary btn--sm" data-bgm-save="' + esc(t.filename) + '">Save metadata</button>' +
+          '<button type="button" class="btn btn--sm" data-bgm-cancel>Cancel</button>' +
+          '<span class="lib-dirty" id="bgmDirty" role="status"></span>' +
+        "</div>" +
+      "</div>" +
+      '<div class="lib-sub">Explicit save only — clearing a field stores <code>null</code>. Nothing is sent until you press Save metadata.</div>' +
+    "</td></tr>";
+  }
+
+  function wireBgmEditor() {
+    const editor = document.querySelector("[data-bgm-editor]");
+    if (!editor) return;
+    editor.querySelectorAll("input").forEach((input) => {
+      input.addEventListener("input", () => {
+        const note = qs("#bgmDirty");
+        if (note) note.textContent = "Unsaved changes";
+      });
+    });
+    const mood = qs("#bgmEditMood");
+    if (mood) mood.focus();
+  }
+
+  async function saveBgm(filename, btn) {
+    const tags = asList(qs("#bgmEditTags").value);
+    const payload = {
+      mood: qs("#bgmEditMood").value.trim() || null,
+      tags: tags.length ? tags : null,
+      licence: qs("#bgmEditLicence").value.trim() || null,
+      attribution: qs("#bgmEditAttribution").value.trim() || null,
+      notes: qs("#bgmEditNotes").value.trim() || null,
+    };
+    btn.disabled = true;
+    try {
+      const data = await fetchJson("/reels/api/bgm/" + encodeURIComponent(filename), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (data.track) {
+        const i = state.bgm.findIndex((t) => t.filename === filename);
+        if (i >= 0) state.bgm[i] = data.track;
+      }
+      state.bgmEditing = null;
+      App.toast("BGM metadata saved for " + filename, "ok");
+      renderBgm();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message, "error");
+      btn.disabled = false;
+    }
+  }
+
+  /* ------------------------------------------------------------ SFX */
+  // GET /reels/api/sfx -> {count, placement_rule,
+  //   sfx:[{id,filename,duration_s,t_hit,audible_start,audible_end,
+  //         level_dbfs,peak_dbfs,brightness,size_kb,url}]}
+
+  async function loadSfx() {
+    qs("#sfxStats").textContent = "Loading SFX…";
+    try {
+      const data = await fetchJson("/reels/api/sfx");
+      state.sfx = Array.isArray(data.sfx) ? data.sfx : [];
+      state.sfxMeta = data;
+      state.loaded.sfx = true;
+      setCount("sfx", state.sfx.length);
+      renderSfx();
+    } catch (err) {
+      if (err.status !== 401) statsError("#sfxStats", err);
+    }
+  }
+
+  function renderSfx() {
+    const q = qs("#sfxSearch").value.trim();
+    const rows = state.sfx.filter((x) => matches(q, [x.id, x.filename]));
+    qs("#sfxStats").textContent =
+      "Showing " + rows.length + " of " + state.sfx.length + " SFX" +
+      (state.sfxMeta && state.sfxMeta.placement_rule ? " · " + state.sfxMeta.placement_rule : "");
+    const body = qs("#sfxBody");
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="7" class="lib-empty">No SFX match this filter.</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map((x) =>
+      "<tr>" +
+        '<td><div class="lib-track-name">' + esc(x.id || x.filename) + "</div>" +
+          '<div class="lib-mono">' + esc(x.filename) + "</div></td>" +
+        '<td class="lib-num">' + esc(fmtDuration(x.duration_s)) + "</td>" +
+        '<td class="lib-num">' + (x.t_hit != null ? num(x.t_hit, 3) + "s" : "—") + "</td>" +
+        '<td class="lib-num">' + (x.audible_start != null && x.audible_end != null
+          ? num(x.audible_start, 3) + "–" + num(x.audible_end, 3) + "s" : "—") + "</td>" +
+        '<td class="lib-num">' + (x.level_dbfs != null ? num(x.level_dbfs, 1) + " dBFS" : "—") +
+          (x.peak_dbfs != null ? '<div class="lib-sub">peak ' + num(x.peak_dbfs, 1) + " dBFS</div>" : "") + "</td>" +
+        '<td class="lib-num">' + (x.brightness != null ? esc(x.brightness) : "—") + "</td>" +
+        '<td><audio class="lib-audio" controls preload="none" src="' +
+          esc(mediaUrl("/reels/sfx/" + x.filename)) +
+          '" aria-label="Preview ' + esc(x.id || x.filename) + '"></audio></td>' +
+      "</tr>"
+    ).join("");
+  }
+
+  /* ------------------------------------------------------------ Fonts */
+  // GET /reels/api/fonts -> {fonts:[{id,filename,builtin,size_kb,url}]}
+
+  async function loadFonts() {
+    qs("#fontsStats").textContent = "Loading fonts…";
+    try {
+      const data = await fetchJson("/reels/api/fonts");
+      state.fonts = Array.isArray(data.fonts) ? data.fonts : [];
+      state.loaded.fonts = true;
+      setCount("fonts", state.fonts.length);
+      renderFonts();
+    } catch (err) {
+      if (err.status !== 401) statsError("#fontsStats", err);
+    }
+  }
+
+  function fontFamilyName(font) {
+    return "libfont-" + String(font.id || font.filename || "font").replace(/[^a-zA-Z0-9_-]/g, "_");
+  }
+
+  function ensureFontFace(font) {
+    const family = fontFamilyName(font);
+    if (document.querySelector('style[data-lib-font="' + family + '"]')) return family;
+    const style = document.createElement("style");
+    style.setAttribute("data-lib-font", family);
+    style.textContent = '@font-face{font-family:"' + family + '";src:url("' +
+      mediaUrl(font.url || ("/reels/fonts/" + font.filename)) + '");font-display:swap;}';
+    document.head.appendChild(style);
+    return family;
+  }
+
+  function renderFonts() {
+    const q = qs("#fontsSearch").value.trim();
+    const rows = state.fonts.filter((f) => matches(q, [f.id, f.filename]));
+    qs("#fontsStats").textContent = "Showing " + rows.length + " of " + state.fonts.length + " fonts";
+    const grid = qs("#fontsGrid");
+    if (!rows.length) {
+      grid.innerHTML = '<div class="lib-empty">No fonts match this filter.</div>';
+      return;
+    }
+    grid.innerHTML = rows.map((f) => {
+      const family = ensureFontFace(f);
+      return '<article class="lib-card">' +
+        '<div class="lib-card-title" dir="auto">' + esc(f.id || f.filename) + "</div>" +
+        '<div class="lib-mono">' + esc(f.filename) + "</div>" +
+        '<div class="lib-font-sample" dir="auto" style="font-family:\'' + esc(family) + '\',sans-serif;">تعرف؟ الحقيقة أغرب مما تتخيّل ١٢٣</div>' +
+        '<div class="lib-card-meta">' +
+          (f.builtin ? '<span class="lib-badge lib-badge--navy">built-in</span>' : '<span class="lib-badge">custom</span>') +
+          (f.size_kb != null ? '<span class="lib-badge">' + num(f.size_kb, 1) + " KB</span>" : "") +
+        "</div>" +
+        '<div class="lib-card-foot">' +
+          '<button type="button" class="btn btn--sm" data-copy-text="' + esc(f.id || f.filename) + '">Copy id</button>' +
+          '<a class="btn btn--ghost btn--sm" href="' + esc(mediaUrl(f.url || ("/reels/fonts/" + f.filename))) + '">Download</a>' +
+        "</div>" +
+      "</article>";
+    }).join("");
+  }
+
+  /* ------------------------------------------------------------ Vectors */
+  // GET /reels/api/vectors?q=&source=all|custom|lucide&limit=
+  //   -> {total,returned,vectors:[{name,source,url,size_bytes}]}
+  // Custom names are filenames; Lucide names are "lucide:<icon>".
+
+  async function loadVectors() {
+    qs("#vectorsStats").textContent = "Loading vectors…";
+    try {
+      const data = await fetchJson("/reels/api/vectors?source=all&limit=5000");
+      state.vectors = Array.isArray(data.vectors) ? data.vectors : [];
+      state.vectorsTotal = data.total != null ? data.total : state.vectors.length;
+      state.loaded.vectors = true;
+      setCount("vectors", state.vectorsTotal);
+      renderVectors();
+    } catch (err) {
+      if (err.status !== 401) statsError("#vectorsStats", err);
+    }
+  }
+
+  function renderVectors() {
+    const q = qs("#vectorsSearch").value.trim();
+    const source = qs("#vectorsSource").value;
+    const rows = state.vectors.filter((v) =>
+      (!source || v.source === source) && matches(q, [v.name, v.source]));
+    const shown = rows.slice(0, VECTOR_RENDER_CAP);
+    qs("#vectorsStats").textContent =
+      "Showing " + shown.length + " of " + rows.length + " matching vectors (" +
+      state.vectorsTotal + " total)" +
+      (rows.length > shown.length ? " — search to narrow the list" : "");
+    const grid = qs("#vectorsGrid");
+    if (!rows.length) {
+      grid.innerHTML = '<div class="lib-empty">No vectors match this filter.</div>';
+      return;
+    }
+    grid.innerHTML = shown.map((v) =>
+      '<article class="lib-card lib-vector-card">' +
+        '<img class="lib-vector-img" loading="lazy" alt="" src="' + esc(mediaUrl(v.url)) + '">' +
+        '<div class="lib-mono" dir="auto">' + esc(v.name) + "</div>" +
+        '<div class="lib-card-meta">' +
+          '<span class="lib-badge' + (v.source === "custom" ? " lib-badge--bed" : " lib-badge--navy") + '">' + esc(v.source || "—") + "</span>" +
+          (v.size_bytes != null ? '<span class="lib-badge">' + esc(App.fmtBytes(v.size_bytes)) + "</span>" : "") +
+        "</div>" +
+        '<button type="button" class="btn btn--sm" data-copy-text="' + esc(v.name) + '">Copy name</button>' +
+      "</article>"
+    ).join("");
+  }
+
+  /* ------------------------------------------------------------ Motion */
+  // GET /reels/api/motion/styles
+  //   -> {styles:[{id,name,description,templates[],default_template,
+  //        lead_sec,dither,default_sfx}], custom_templates:[...], schema}
+  // GET /reels/api/motion/templates -> {count, templates:[{id,name,style,
+  //   description,tags,lang,css,render_js,sample_beat,preview_url,
+  //   created_at,updated_at}]}
+  // POST /reels/api/motion/templates {id,name,description,tags,lang,css,
+  //   render_js,sample_beat,render_preview} -> {status,template,preview_url}
+  // DELETE /reels/api/motion/templates/{id} -> {status:"ok",deleted}
+
+  async function loadMotion() {
+    qs("#motionStats").textContent = "Loading motion styles & templates…";
+    try {
+      const [stylesData, templatesData] = await Promise.all([
+        fetchJson("/reels/api/motion/styles"),
+        fetchJson("/reels/api/motion/templates"),
+      ]);
+      state.motionStyles = Array.isArray(stylesData.styles) ? stylesData.styles : [];
+      state.motionTemplates = Array.isArray(templatesData.templates)
+        ? templatesData.templates
+        : (Array.isArray(stylesData.custom_templates) ? stylesData.custom_templates : []);
+      state.loaded.motion = true;
+      setCount("motion", state.motionStyles.length + state.motionTemplates.length);
+      renderMotion();
+    } catch (err) {
+      if (err.status !== 401) statsError("#motionStats", err);
+    }
+  }
+
+  function renderMotion() {
+    const q = qs("#motionSearch").value.trim();
+    const styles = state.motionStyles.filter((s) =>
+      matches(q, [s.id, s.name, s.description, asList(s.templates).join(" ")]));
+    const templates = state.motionTemplates.filter((t) =>
+      matches(q, [t.id, t.name, t.description, t.lang, asList(t.tags).join(" ")]));
+    qs("#motionStats").textContent =
+      styles.length + " of " + state.motionStyles.length + " built-in styles · " +
+      templates.length + " of " + state.motionTemplates.length + " custom templates";
+
+    qs("#motionStylesGrid").innerHTML = styles.length ? styles.map((s) =>
+      '<article class="lib-card">' +
+        '<div class="lib-card-title" dir="auto">' + esc(s.name || s.id) + "</div>" +
+        '<div class="lib-mono">' + esc(s.id) + "</div>" +
+        '<p class="lib-card-desc" dir="auto">' + esc(s.description || "") + "</p>" +
+        '<div class="lib-tags">' + asList(s.templates).map((t) =>
+          '<span class="lib-badge' + (t === s.default_template ? " lib-badge--sting" : "") + '">' +
+          esc(t) + (t === s.default_template ? " · default" : "") + "</span>").join("") + "</div>" +
+        '<div class="lib-card-meta">' +
+          (s.lead_sec != null ? '<span class="lib-badge">lead ' + num(s.lead_sec) + "s</span>" : "") +
+          (s.dither != null ? '<span class="lib-badge">dither ' + (s.dither ? "on" : "off") + "</span>" : "") +
+          (s.default_sfx ? '<span class="lib-badge" dir="auto">sfx: ' +
+            esc(Object.entries(s.default_sfx).map(([k, v]) => k + "=" + v).join(", ")) + "</span>" : "") +
+        "</div>" +
+        '<div class="lib-card-foot">' +
+          '<button type="button" class="btn btn--sm" data-copy-text="' + esc(s.id) + '">Copy style id</button>' +
+        "</div>" +
+      "</article>"
+    ).join("") : '<div class="lib-empty">No built-in styles match this filter.</div>';
+
+    qs("#motionTemplatesGrid").innerHTML = templates.length ? templates.map((t) =>
+      '<article class="lib-card">' +
+        (t.preview_url
+          ? '<img class="lib-motion-preview" loading="lazy" alt="Preview of ' + esc(t.name || t.id) +
+            '" src="' + esc(mediaUrl(t.preview_url)) + '">'
+          : "") +
+        '<div class="lib-card-title" dir="auto">' + esc(t.name || t.id) + "</div>" +
+        '<div class="lib-mono">' + esc(t.id) + "</div>" +
+        (t.description ? '<p class="lib-card-desc" dir="auto">' + esc(t.description) + "</p>" : "") +
+        '<div class="lib-card-meta">' +
+          '<span class="lib-badge lib-badge--navy">custom</span>' +
+          (t.lang ? '<span class="lib-badge">' + esc(t.lang) + "</span>" : "") +
+          asList(t.tags).map((tag) => '<span class="lib-badge" dir="auto">' + esc(tag) + "</span>").join("") +
+          (t.updated_at ? '<span class="lib-badge">updated ' + esc(App.fmtDate(t.updated_at)) + "</span>" : "") +
+        "</div>" +
+        '<div class="lib-card-foot">' +
+          '<button type="button" class="btn btn--sm" data-motion-load="' + esc(t.id) + '">Load into form</button>' +
+          '<button type="button" class="btn btn--danger btn--sm" data-motion-delete="' + esc(t.id) + '">Delete</button>' +
+        "</div>" +
+      "</article>"
+    ).join("") : '<div class="lib-empty">No custom templates yet — register one below.</div>';
+  }
+
+  function fillMotionForm(t) {
+    qs("#mtId").value = t.id || "";
+    qs("#mtName").value = t.name || "";
+    qs("#mtLang").value = (t.lang || "ar").startsWith("en") ? "en" : "ar";
+    qs("#mtTags").value = asList(t.tags).join(", ");
+    qs("#mtDescription").value = t.description || "";
+    const beat = t.sample_beat || {};
+    qs("#mtSampleText").value = beat.text || "";
+    qs("#mtSampleAccent").value = beat.accent_word || "";
+    qs("#mtCss").value = t.css || "";
+    qs("#mtRenderJs").value = t.render_js || "";
+    qs("#mtFormNote").textContent = "Loaded “" + (t.id || "") + "” — nothing saved until you press Register.";
+    qs("#motionRegisterForm").scrollIntoView({ behavior: "smooth", block: "start" });
+    qs("#mtName").focus();
+  }
+
+  function clearMotionForm() {
+    ["mtId", "mtName", "mtTags", "mtDescription", "mtSampleText", "mtSampleAccent", "mtCss", "mtRenderJs"]
+      .forEach((id) => { qs("#" + id).value = ""; });
+    qs("#mtLang").value = "ar";
+    qs("#mtRenderPreview").checked = true;
+    qs("#mtFormNote").textContent = "";
+  }
+
+  async function registerMotion(event) {
+    event.preventDefault();
+    const id = qs("#mtId").value.trim().toLowerCase();
+    const renderJs = qs("#mtRenderJs").value.trim();
+    if (!/^[a-z0-9][a-z0-9_-]{1,60}$/.test(id)) {
+      App.toast("Template id must match ^[a-z0-9][a-z0-9_-]{1,60}$ (e.g. pastel-diorama).", "error");
+      qs("#mtId").focus();
+      return;
+    }
+    if (!renderJs) {
+      App.toast("render_js is required.", "error");
+      qs("#mtRenderJs").focus();
+      return;
+    }
+    const sampleBeat = {};
+    if (qs("#mtSampleText").value.trim()) sampleBeat.text = qs("#mtSampleText").value.trim();
+    if (qs("#mtSampleAccent").value.trim()) sampleBeat.accent_word = qs("#mtSampleAccent").value.trim();
+    const payload = {
+      id: id,
+      name: qs("#mtName").value.trim() || undefined,
+      description: qs("#mtDescription").value.trim(),
+      tags: asList(qs("#mtTags").value),
+      lang: qs("#mtLang").value,
+      css: qs("#mtCss").value,
+      render_js: qs("#mtRenderJs").value,
+      sample_beat: sampleBeat,
+      render_preview: qs("#mtRenderPreview").checked,
+    };
+    const btn = qs("#mtRegister");
+    btn.disabled = true;
+    qs("#mtFormNote").textContent = payload.render_preview ? "Registering + rendering preview…" : "Registering…";
+    try {
+      const data = await fetchJson("/reels/api/motion/templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      App.toast("Motion template “" + ((data.template && data.template.id) || id) + "” registered", "ok");
+      qs("#mtFormNote").textContent = "";
+      state.loaded.motion = false;
+      await loadMotion();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message, "error");
+      qs("#mtFormNote").textContent = "";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteMotion(id, btn) {
+    const ok = await App.confirm(
+      "Delete the custom motion template “" + id + "” and its preview PNG? This cannot be undone.",
+      "Delete template");
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await fetchJson("/reels/api/motion/templates/" + encodeURIComponent(id), { method: "DELETE" });
+      App.toast("Motion template “" + id + "” deleted", "ok");
+      state.loaded.motion = false;
+      await loadMotion();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message, "error");
+      btn.disabled = false;
+    }
+  }
+
+  /* ------------------------------------------------------------ wiring */
+
+  function init() {
+    if (App.setActiveNav) App.setActiveNav("libraries");
+    const fromHash = (location.hash || "").replace("#", "");
+    activateTab(TABS.includes(fromHash) ? fromHash : "bgm", false);
+    if (!App.getKey()) {
+      qs("#bgmStats").textContent = "Connect with your Studio API key to load the libraries.";
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".lib-tab").forEach((tab, i, all) => {
+      tab.addEventListener("click", () => activateTab(tab.dataset.tab, false));
+      tab.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        const next = (i + (event.key === "ArrowRight" ? 1 : -1) + all.length) % all.length;
+        activateTab(all[next].dataset.tab, true);
+      });
+    });
+    window.addEventListener("hashchange", () => {
+      const tab = (location.hash || "").replace("#", "");
+      if (TABS.includes(tab) && tab !== state.active) activateTab(tab, false);
+    });
+    qs("#libRefresh").addEventListener("click", () => loadTab(state.active, true));
+
+    ["bgmSearch", "bgmKind", "bgmLicenceNull"].forEach((id) =>
+      qs("#" + id).addEventListener("input", () => { if (state.loaded.bgm) renderBgm(); }));
+    qs("#sfxSearch").addEventListener("input", () => { if (state.loaded.sfx) renderSfx(); });
+    qs("#fontsSearch").addEventListener("input", () => { if (state.loaded.fonts) renderFonts(); });
+    ["vectorsSearch", "vectorsSource"].forEach((id) =>
+      qs("#" + id).addEventListener("input", () => { if (state.loaded.vectors) renderVectors(); }));
+    qs("#motionSearch").addEventListener("input", () => { if (state.loaded.motion) renderMotion(); });
+
+    // One preview at a time across BGM + SFX.
+    document.addEventListener("play", (event) => {
+      if (!event.target || event.target.tagName !== "AUDIO") return;
+      document.querySelectorAll("audio").forEach((a) => {
+        if (a !== event.target && !a.paused) a.pause();
+      });
+    }, true);
+
+    document.addEventListener("click", (event) => {
+      const copyBtn = event.target.closest("[data-copy-text]");
+      if (copyBtn) { App.copy(copyBtn.dataset.copyText, copyBtn); return; }
+      const editBtn = event.target.closest("[data-bgm-edit]");
+      if (editBtn) {
+        const file = editBtn.dataset.bgmEdit;
+        state.bgmEditing = state.bgmEditing === file ? null : file;
+        renderBgm();
+        return;
+      }
+      const saveBtn = event.target.closest("[data-bgm-save]");
+      if (saveBtn) { saveBgm(saveBtn.dataset.bgmSave, saveBtn); return; }
+      if (event.target.closest("[data-bgm-cancel]")) {
+        state.bgmEditing = null;
+        renderBgm();
+        return;
+      }
+      const loadBtn = event.target.closest("[data-motion-load]");
+      if (loadBtn) {
+        const t = state.motionTemplates.find((x) => x.id === loadBtn.dataset.motionLoad);
+        if (t) fillMotionForm(t);
+        return;
+      }
+      const deleteBtn = event.target.closest("[data-motion-delete]");
+      if (deleteBtn) deleteMotion(deleteBtn.dataset.motionDelete, deleteBtn);
+    });
+
+    qs("#motionRegisterForm").addEventListener("submit", registerMotion);
+    qs("#mtClear").addEventListener("click", clearMotionForm);
+
+    App.onAuthChange((key) => { if (key) loadTab(state.active, true); });
+    init();
+  });
+})();
+</script>
+</body>
+</html>

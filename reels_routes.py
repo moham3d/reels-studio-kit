@@ -783,6 +783,21 @@ async def reels_dashboard_page():
     return _render_page("reels.html")
 
 
+@router.get("/reels/dashboard", response_class=HTMLResponse)
+async def reels_dashboard_overview_page():
+    return _render_page("dashboard.html")
+
+
+@router.get("/reels/queue", response_class=HTMLResponse)
+async def reels_queue_page():
+    return _render_page("queue.html")
+
+
+@router.get("/reels/libraries", response_class=HTMLResponse)
+async def reels_libraries_page():
+    return _render_page("libraries.html")
+
+
 @router.get("/reels/docs", response_class=HTMLResponse)
 async def reels_docs_page():
     return _render_page("docs.html")
