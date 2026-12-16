@@ -14,6 +14,7 @@ import base64
 import binascii
 import copy
 import difflib
+import html as _html
 import json
 import mimetypes
 import os
@@ -30,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 import artcraft_renderer
 import auto_plan
@@ -88,15 +89,42 @@ router = APIRouter()
 _REEL_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$")
 
 
+RESERVED_REEL_IDS = frozenset({
+    "dashboard",
+    "list",
+    "queue",
+    "libraries",
+    "catalog",
+    "docs",
+    "settings",
+    "copy-motion",
+    "ui",
+    "mcp",
+    "api",
+    "files",
+    "templates-assets",
+    "bgm",
+    "sfx",
+    "fonts",
+    "vectors",
+})
+
+
 def _validate_reel_id(raw: str) -> str:
-    """Validate reel_id strictly (reject spaces/special chars instead of silently sanitizing)."""
+    """Validate reel_id strictly (reject spaces/special chars and reserved route segments)."""
     text = str(raw or "").strip()
     if not text or not _REEL_ID_RE.fullmatch(text):
         raise ValueError(
             f"Invalid reel_id {raw!r}: must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{{0,80}}$ "
             "(letters, digits, hyphens, underscores only; no spaces or special characters)."
         )
-    return text.lower()
+    slug = text.lower()
+    if slug in RESERVED_REEL_IDS:
+        raise ValueError(
+            f"Reserved reel_id {slug!r}: cannot use a reserved studio route segment "
+            f"({', '.join(sorted(RESERVED_REEL_IDS))})."
+        )
+    return slug
 
 
 def _sanitize_reel_id(raw: str) -> str:
@@ -126,14 +154,23 @@ def _read_text_safe(path: str) -> str:
     return ""
 
 
-def _render_page(filename: str) -> HTMLResponse:
+def _render_page(
+    filename: str,
+    status_code: int = 200,
+    replacements: Optional[Dict[str, str]] = None,
+) -> HTMLResponse:
     """Serve an HTML template with the shared studio shell injected."""
     page = _read_text_safe(os.path.join(TEMPLATE_DIR, filename))
     if not page:
         return HTMLResponse("<h1>Template not found</h1>", status_code=404)
     shell = _read_text_safe(os.path.join(UI_DIR, "shell.html"))
+    html_body = page.replace("<!-- @shell -->", shell)
+    if replacements:
+        for key, val in replacements.items():
+            html_body = html_body.replace(key, val)
     return HTMLResponse(
-        page.replace("<!-- @shell -->", shell),
+        html_body,
+        status_code=status_code,
         headers={"Cache-Control": "no-cache"},
     )
 
@@ -777,15 +814,33 @@ def _remove_existing_prefix(rdir: str, prefix: str, exts: set):
 
 @router.get("/reels", response_class=HTMLResponse)
 @router.get("/reels/", response_class=HTMLResponse)
-@router.get("/videos", response_class=HTMLResponse)
-@router.get("/videos/", response_class=HTMLResponse)
-async def reels_dashboard_page():
-    return _render_page("reels.html")
+async def reels_dashboard_page(view: Optional[str] = None):
+    if view:
+        v = view.strip().lower()
+        if v == "bgm":
+            return RedirectResponse("/reels/libraries#bgm", status_code=302)
+        if v == "fonts":
+            return RedirectResponse("/reels/libraries#fonts", status_code=302)
+        if v == "templates":
+            return RedirectResponse("/reels/libraries#motion", status_code=302)
+    return _render_page("dashboard.html")
 
 
 @router.get("/reels/dashboard", response_class=HTMLResponse)
 async def reels_dashboard_overview_page():
     return _render_page("dashboard.html")
+
+
+@router.get("/reels/list", response_class=HTMLResponse)
+@router.get("/reels/list/", response_class=HTMLResponse)
+async def reels_list_page():
+    return _render_page("reels.html")
+
+
+@router.get("/videos")
+@router.get("/videos/")
+async def videos_redirect_page():
+    return RedirectResponse("/reels/list?format=long", status_code=302)
 
 
 @router.get("/reels/queue", response_class=HTMLResponse)
@@ -842,6 +897,16 @@ async def mcp_server_info(request: Request):
 
 @router.get("/reels/{reel_id}", response_class=HTMLResponse)
 async def reel_detail_page(reel_id: str):
+    try:
+        slug = _validate_reel_id(reel_id)
+    except ValueError:
+        slug = ""
+    if not slug or not os.path.isdir(_reel_dir(slug)):
+        return _render_page(
+            "not_found.html",
+            status_code=404,
+            replacements={"<!-- @reel_id -->": _html.escape(reel_id)},
+        )
     return _render_page("reel_detail.html")
 
 
@@ -933,7 +998,8 @@ async def api_create_reel(
     try:
         slug = _validate_reel_id(reel_id)
     except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+        code = "RESERVED_REEL_ID" if str(reel_id or "").strip().lower() in RESERVED_REEL_IDS else "INVALID_REEL_ID"
+        return Response(content=json.dumps({"error": str(exc), "code": code}), status_code=400, media_type="application/json")
     rdir = _reel_dir(slug)
     if os.path.isdir(rdir) and _is_reel_locked(slug):
         return _locked_response(slug)

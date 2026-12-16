@@ -10,139 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
-  <script src="/reels/ui/app.js?v=2026-12-09"></script>
-  <style>
-    /* Taaraf brand accents layered over the shared design tokens. */
-    :root {
-      --brand-navy: #0B1E3A;
-      --brand-gold: #F5B301;
-      --brand-teal: #2EC4B6;
-    }
-    .dash-head {
-      display: flex; justify-content: space-between; align-items: flex-end;
-      gap: var(--space-4); flex-wrap: wrap;
-      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
-      margin-bottom: var(--space-5);
-    }
-    .dash-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
-    .dash-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); max-width: 72ch; }
-    .dash-num { font-variant-numeric: tabular-nums; }
-    .dash-strip {
-      display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden;
-      border: 1px solid var(--line); border-radius: var(--radius-md);
-      background: var(--line); margin-bottom: var(--space-5);
-    }
-    .dash-strip__cell {
-      flex: 1 1 150px; padding: 12px 16px;
-      background: linear-gradient(160deg, var(--brand-navy), var(--ink-850) 78%);
-    }
-    .dash-strip__label {
-      font: 600 var(--fs-2xs)/1.3 var(--font-mono); letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--brand-teal);
-    }
-    .dash-strip__value {
-      margin-top: 4px; font-size: var(--fs-lg); font-weight: 700;
-      color: var(--paper); font-variant-numeric: tabular-nums;
-    }
-    .dash-strip__sub { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
-    .dash-grid {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-4); margin-bottom: var(--space-4);
-    }
-    @media (max-width: 980px) { .dash-grid { grid-template-columns: 1fr; } }
-    .dash-panel {
-      min-width: 0; padding: var(--space-4);
-      background: var(--ink-850); border: 1px solid var(--line);
-      border-radius: var(--radius-md);
-    }
-    .dash-panel--wide { grid-column: 1 / -1; }
-    .dash-panel__head {
-      display: flex; justify-content: space-between; align-items: baseline;
-      gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3);
-    }
-    .dash-panel__title { font-size: var(--fs-md); font-weight: 700; letter-spacing: -0.01em; }
-    .dash-panel__sub { margin-top: 3px; font-size: var(--fs-xs); color: var(--muted); max-width: 78ch; }
-    .dash-panel__link { font-size: var(--fs-xs); font-weight: 600; color: var(--brand-teal); text-decoration: none; white-space: nowrap; }
-    .dash-panel__link:hover { text-decoration: underline; }
-
-    /* Gate funnel */
-    .dash-funnel {
-      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 10px; align-items: stretch;
-    }
-    @media (max-width: 980px) { .dash-funnel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 560px) { .dash-funnel { grid-template-columns: 1fr; } }
-    .dash-gate {
-      position: relative; padding: 14px 14px 12px;
-      border: 1px solid var(--line); border-top: 3px solid var(--line-strong);
-      border-radius: var(--radius-sm); background: var(--ink-900);
-    }
-    .dash-gate--draft { border-top-color: var(--muted); }
-    .dash-gate--ready { border-top-color: var(--steel); }
-    .dash-gate--reviewed { border-top-color: var(--brand-teal); border-style: dashed; }
-    .dash-gate--rendered { border-top-color: var(--sage); }
-    .dash-gate--published { border-top-color: var(--brand-gold); }
-    .dash-gate__name { font: 600 var(--fs-2xs)/1.3 var(--font-mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--paper-dim); }
-    .dash-gate__count { margin-top: 6px; font-size: var(--fs-xl); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
-    .dash-gate__here { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    .dash-gate__bar { margin-top: 10px; height: 5px; border-radius: var(--radius-full); background: var(--ink-750); overflow: hidden; }
-    .dash-gate__fill { height: 100%; width: 0%; border-radius: inherit; background: var(--brand-teal); transition: width 0.35s ease; }
-    .dash-gate--published .dash-gate__fill { background: var(--brand-gold); }
-    .dash-gate--draft .dash-gate__fill { background: var(--muted); }
-    .dash-gate--ready .dash-gate__fill { background: var(--steel); }
-    .dash-gate--rendered .dash-gate__fill { background: var(--sage); }
-    .dash-gate--reviewed .dash-gate__fill {
-      background: repeating-linear-gradient(45deg, var(--line-strong) 0 6px, transparent 6px 12px);
-    }
-
-    /* Attention + activity rows */
-    .dash-group { padding: 10px 0; border-top: 1px solid var(--line); }
-    .dash-group:first-of-type { border-top: 0; padding-top: 2px; }
-    .dash-group__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-    .dash-group__title { font-size: var(--fs-sm); font-weight: 700; }
-    .dash-group__count {
-      padding: 1px 8px; border-radius: var(--radius-full);
-      border: 1px solid var(--line-strong); color: var(--brand-gold);
-      font: 600 var(--fs-2xs)/1.5 var(--font-mono); font-variant-numeric: tabular-nums;
-    }
-    .dash-group__count.is-clear { color: var(--brand-teal); }
-    .dash-group__note { font-size: var(--fs-xs); color: var(--muted); }
-    .dash-rows { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }
-    .dash-row {
-      display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
-      padding: 6px 8px; border-radius: var(--radius-sm);
-    }
-    .dash-row:hover { background: var(--ink-800); }
-    .dash-row__title { font-size: var(--fs-sm); font-weight: 600; color: var(--paper); text-decoration: none; min-width: 0; overflow-wrap: anywhere; }
-    .dash-row__title:hover { color: var(--brand-gold); text-decoration: underline; }
-    .dash-row__id { font-family: var(--font-mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-    .dash-row__meta { margin-inline-start: auto; display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    .dash-chip {
-      display: inline-flex; align-items: center; padding: 1px 8px;
-      border-radius: var(--radius-full); border: 1px solid var(--line-strong);
-      background: rgba(46, 196, 182, 0.10); color: var(--brand-teal);
-      font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap;
-    }
-    .dash-chip--none { background: transparent; color: var(--muted); border-style: dashed; }
-    .dash-chip--gold { background: rgba(245, 179, 1, 0.12); color: var(--brand-gold); }
-    .dash-more { margin-top: 6px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-
-    /* Editors */
-    .dash-editor { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr auto; gap: 12px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
-    .dash-editor:first-of-type { border-top: 0; }
-    .dash-editor__name { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
-    .dash-editor__bar { height: 6px; border-radius: var(--radius-full); background: var(--ink-750); overflow: hidden; }
-    .dash-editor__fill { height: 100%; background: linear-gradient(90deg, var(--brand-teal), var(--brand-gold)); border-radius: inherit; }
-    .dash-editor__count { font-family: var(--font-mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-
-    .dash-error {
-      padding: 12px 14px; border: 1px solid rgba(217, 108, 95, 0.45);
-      border-inline-start: 3px solid var(--danger); border-radius: var(--radius-sm);
-      background: var(--danger-soft); color: var(--paper-dim); font-size: var(--fs-sm);
-    }
-    .dash-error strong { color: var(--paper); }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
 </head>
 <body class="shell" data-page="dashboard">
 <!-- @shell -->
@@ -155,7 +25,7 @@
     <div class="page-actions">
       <span class="muted dash-num" id="dashUpdated" style="font-size:var(--fs-xs);"></span>
       <button class="btn btn--ghost btn--sm" type="button" id="dashRefreshBtn">Refresh</button>
-      <a class="btn btn--ghost btn--sm" href="/reels">All reels</a>
+      <a class="btn btn--ghost btn--sm" href="/reels/list">All reels</a>
       <a class="btn btn--ghost btn--sm" href="/reels/queue">Job queue</a>
     </div>
   </header>
@@ -175,7 +45,7 @@
           <h2 class="dash-panel__title" id="dashFunnelTitle">Production gates</h2>
           <p class="dash-panel__sub">Big number = reels that have reached at least this gate; small number = reels sitting at this gate now. Gates are derived client-side from <code>status</code>, <code>assets.video</code>, and platform URLs in the list payload. The review verdict is not in that payload, so <strong>Reviewed</strong> cannot be counted here — open a reel to see its review.</p>
         </div>
-        <a class="dash-panel__link" href="/reels">Open library →</a>
+        <a class="dash-panel__link" href="/reels/list">Open library →</a>
       </div>
       <div id="dashFunnel"><p class="muted">Loading reels…</p></div>
     </section>
@@ -364,7 +234,7 @@
     if (!reels.length) {
       host.innerHTML = `<div class="empty"><h2>No reels yet</h2>
         <p>Once reels exist they will appear here by production gate.</p>
-        <a class="btn btn--primary" href="/reels">Go to the library</a></div>`;
+        <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
       return;
     }
     const sitting = { draft: 0, ready: 0, rendered: 0, published: 0 };

@@ -10,85 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
-  <script src="/reels/ui/app.js?v=2026-12-09"></script>
-  <style>
-    /* Taaraf brand accents layered over the shared design tokens. */
-    :root {
-      --brand-navy: #0B1E3A;
-      --brand-gold: #F5B301;
-      --brand-teal: #2EC4B6;
-    }
-    .q-head {
-      display: flex; justify-content: space-between; align-items: flex-end;
-      gap: var(--space-4); flex-wrap: wrap;
-      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
-      margin-bottom: var(--space-5);
-    }
-    .q-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
-    .q-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); max-width: 72ch; }
-    .q-num { font-variant-numeric: tabular-nums; }
-    .q-summary {
-      display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden;
-      border: 1px solid var(--line); border-radius: var(--radius-md);
-      background: var(--line); margin-bottom: var(--space-4);
-    }
-    .q-summary__cell {
-      flex: 1 1 140px; padding: 12px 16px;
-      background: linear-gradient(160deg, var(--brand-navy), var(--ink-850) 78%);
-    }
-    .q-summary__label {
-      font: 600 var(--fs-2xs)/1.3 var(--font-mono); letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--brand-teal);
-    }
-    .q-summary__value {
-      margin-top: 4px; font-size: var(--fs-lg); font-weight: 700;
-      color: var(--paper); font-variant-numeric: tabular-nums;
-    }
-    .q-table { min-width: 880px; }
-    .q-table td { vertical-align: middle; }
-    .q-group-row td {
-      padding: 8px 12px; background: var(--ink-900);
-      font: 700 var(--fs-2xs)/1.3 var(--font-mono); letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--brand-gold);
-    }
-    .q-job-id { font-family: var(--font-mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-    .q-kind { font-weight: 600; color: var(--paper); overflow-wrap: anywhere; }
-    .q-reel { font-weight: 600; color: var(--paper); text-decoration: none; overflow-wrap: anywhere; }
-    .q-reel:hover { color: var(--brand-gold); text-decoration: underline; }
-    .q-reel-id { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-    .q-chip {
-      display: inline-flex; align-items: center; padding: 1px 8px;
-      border-radius: var(--radius-full); border: 1px solid var(--line-strong);
-      background: rgba(46, 196, 182, 0.10); color: var(--brand-teal);
-      font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap;
-    }
-    .q-chip--none { background: transparent; color: var(--muted); border-style: dashed; }
-    .q-progress { display: flex; align-items: center; gap: 10px; min-width: 150px; }
-    .q-progress .progress-track { flex: 1 1 auto; }
-    .q-progress__pct {
-      font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600;
-      color: var(--brand-gold); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: end;
-    }
-    .q-progress__pct.is-done { color: var(--brand-teal); }
-    .q-progress__pct.is-error { color: var(--danger); }
-    .q-message { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-    .q-times { display: block; margin-top: 3px; font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    .q-error {
-      margin: 0; padding: 8px 10px; max-width: 460px; max-height: 180px; overflow: auto;
-      border: 1px solid rgba(217, 108, 95, 0.45); border-inline-start: 3px solid var(--danger);
-      border-radius: var(--radius-sm); background: var(--danger-soft);
-      font-family: var(--font-mono); font-size: 11px; line-height: 1.55;
-      color: var(--paper-dim); white-space: pre-wrap; overflow-wrap: anywhere;
-    }
-    .q-actions { display: flex; gap: 6px; flex-wrap: wrap; white-space: nowrap; }
-    .q-state-error {
-      padding: 12px 14px; border: 1px solid rgba(217, 108, 95, 0.45);
-      border-inline-start: 3px solid var(--danger); border-radius: var(--radius-sm);
-      background: var(--danger-soft); color: var(--paper-dim); font-size: var(--fs-sm);
-    }
-    .q-state-error strong { color: var(--paper); }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
 </head>
 <body class="shell" data-page="queue">
 <!-- @shell -->
@@ -102,7 +26,7 @@
       <span class="muted q-num" id="qUpdated" style="font-size:var(--fs-xs);" role="status"></span>
       <button class="btn btn--ghost btn--sm" type="button" id="qRefreshBtn">Refresh now</button>
       <button class="btn btn--danger btn--sm" type="button" id="qClearBtn">Clear history</button>
-      <a class="btn btn--ghost btn--sm" href="/reels/dashboard">Dashboard</a>
+      <a class="btn btn--ghost btn--sm" href="/reels">Dashboard</a>
     </div>
   </header>
 
@@ -258,7 +182,7 @@
     if (!total) {
       host.innerHTML = `<div class="empty"><h2>Queue is empty</h2>
         <p>No running, queued, or recent jobs. New renders and Flow tasks will appear here within a few seconds.</p>
-        <a class="btn btn--primary" href="/reels">Go to the library</a></div>`;
+        <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
       return;
     }
     host.innerHTML = `<div class="table-wrap"><table class="q-table">

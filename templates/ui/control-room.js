@@ -24,6 +24,27 @@
   } catch (e) { reelId = ""; }
   if (!reelId || reelId === "reels") return;
 
+  var isLegacy = new URLSearchParams(location.search).get("legacy") === "1";
+  if (isLegacy) {
+    var mountLegacyBanner = function () {
+      var layout = document.getElementById("detailLayout");
+      if (!layout || !layout.parentNode) return;
+      var bar = document.createElement("div");
+      bar.className = "cr-banner cr-banner--candidate";
+      bar.style.marginTop = "14px";
+      bar.appendChild(document.createTextNode("Legacy detail layout (?legacy=1) — "));
+      var a = document.createElement("a");
+      a.className = "cr-link";
+      a.href = location.pathname;
+      a.textContent = "Switch back to Control Room";
+      bar.appendChild(a);
+      layout.parentNode.insertBefore(bar, layout);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountLegacyBanner);
+    else mountLegacyBanner();
+    return;
+  }
+
   /* ------------------------------------------------------------ utilities */
 
   function $(id) { return document.getElementById(id); }
@@ -150,13 +171,16 @@
   var tabPanels = {};   // key -> section
   var tabButtons = {};  // key -> button
   var TABS = [
+    ["overview", "Overview"],
     ["audio", "Audio"],
-    ["scenes", "Scenes"],
+    ["scenes", "Scenes & Assets"],
     ["motion", "Motion beats"],
     ["artcraft", "ArtCraft"],
-    ["review", "Review"]
+    ["review", "Review"],
+    ["publish", "Publish & Reset"]
   ];
-  var activeTab = "audio";
+  var activeTab = "overview";
+  var scenesDynamicEl = null;
 
   function buildShell() {
     root = el("section", "cr-root");
@@ -203,13 +227,93 @@
     statusEl.style.marginTop = "10px";
     root.appendChild(statusEl);
 
-    // Mount full-width after the existing detail grid so wide tables and the
-    // audio ruler are not squeezed into the dock column, and so the page's
-    // own lock handler (which disables inputs inside #detailLayout) does not
-    // fight this module's candidate gating. Fall back to end of <main>.
+    // Replace-don't-append: mount Control Room directly after #jobStrip and
+    // adopt the live metadata, preview, assets, b-rolls, publishing, and danger
+    // panels into dedicated tabs. Hide #detailLayout, #saveBar, and duplicated
+    // header Save/Render buttons (keeping #renderBtn in DOM for click delegation).
+    var jobStrip = $("jobStrip");
     var layout = $("detailLayout");
-    if (layout && layout.parentNode) layout.parentNode.insertBefore(root, layout.nextSibling);
+    if (jobStrip && jobStrip.parentNode) jobStrip.parentNode.insertBefore(root, jobStrip.nextSibling);
+    else if (layout && layout.parentNode) layout.parentNode.insertBefore(root, layout);
     else (document.querySelector("main") || document.body).appendChild(root);
+
+    if (layout) layout.hidden = true;
+    var saveBar = $("saveBar");
+    if (saveBar) saveBar.hidden = true;
+    var headerSave = $("headerSaveBtn");
+    if (headerSave) headerSave.hidden = true;
+    var headerRender = $("renderBtn");
+    if (headerRender) headerRender.hidden = true;
+    if ($("authLock") && !$("authLock").hidden) root.hidden = true;
+
+    adoptLegacyPanels();
+  }
+
+  function adoptLegacyPanels() {
+    // Overview tab: Preview + Metadata/Script form + explicit Save Metadata bar
+    var ov = tabPanels.overview;
+    var ovHead = el("div", "cr-panel-head");
+    var ovTitle = el("div");
+    ovTitle.appendChild(el("div", "cr-panel-title", "Overview — preview, identity, presets & script"));
+    ovTitle.appendChild(el("p", "cr-panel-sub", "Edit reel metadata, presets, narration script, and cover/background prompts. Nothing saves until you press Save metadata."));
+    ovHead.appendChild(ovTitle);
+    var metaSaveWrap = el("div", "cr-actions");
+    var metaSaveBtn = barButton("Save metadata", "cr-btn--teal", function () {
+      var target = $("headerSaveBtn") || document.querySelector('[data-action="save"]');
+      if (target) target.click();
+    });
+    metaSaveBtn.id = "crMetaSaveBtn";
+    metaSaveBtn.disabled = true;
+    metaSaveWrap.appendChild(metaSaveBtn);
+    ovHead.appendChild(metaSaveWrap);
+    ov.appendChild(ovHead);
+
+    var dirtyBar = el("div", "cr-banner cr-banner--candidate");
+    dirtyBar.id = "crMetaSaveBar";
+    dirtyBar.hidden = true;
+    dirtyBar.appendChild(el("span", "", "Unsaved metadata/script edits — press Save metadata to persist."));
+    dirtyBar.appendChild(el("span", "cr-spacer"));
+    dirtyBar.appendChild(barButton("Save metadata", "cr-btn--teal cr-btn--sm", function () {
+      var target = $("headerSaveBtn") || document.querySelector('[data-action="save"]');
+      if (target) target.click();
+    }));
+    ov.appendChild(dirtyBar);
+
+    var ovGrid = el("div", "cr-overview-grid");
+    ovGrid.setAttribute("data-cr-hosted", "1");
+    var form = $("reelForm");
+    var previewPanel = $("previewPanel");
+    if (form) ovGrid.appendChild(form);
+    if (previewPanel) ovGrid.appendChild(previewPanel);
+    ov.appendChild(ovGrid);
+
+    // Scenes tab: dynamic shot inspector + persistent adopted Assets & B-rolls
+    scenesDynamicEl = el("div");
+    scenesDynamicEl.id = "cr-scenes-dynamic";
+    tabPanels.scenes.appendChild(scenesDynamicEl);
+    var scenesAdopted = el("div", "cr-adopted-grid");
+    scenesAdopted.setAttribute("data-cr-hosted", "1");
+    var assetsPanel = $("assetsPanel");
+    var brollsPanel = $("brollsPanel");
+    if (assetsPanel) scenesAdopted.appendChild(assetsPanel);
+    if (brollsPanel) scenesAdopted.appendChild(brollsPanel);
+    tabPanels.scenes.appendChild(scenesAdopted);
+
+    // Publish & Reset tab: persistent adopted Publishing + Reset & danger zone
+    var pub = tabPanels.publish;
+    var pubHead = el("div", "cr-panel-head");
+    var pubTitle = el("div");
+    pubTitle.appendChild(el("div", "cr-panel-title", "Publish & danger zone"));
+    pubTitle.appendChild(el("p", "cr-panel-sub", "Single publish workflow with explicit confirmation, plus snapshot reset/restore and permanent deletion."));
+    pubHead.appendChild(pubTitle);
+    pub.appendChild(pubHead);
+    var pubGrid = el("div", "cr-adopted-grid");
+    pubGrid.setAttribute("data-cr-hosted", "1");
+    var publishPanel = $("publishPanel");
+    var dangerPanel = $("dangerPanel");
+    if (publishPanel) pubGrid.appendChild(publishPanel);
+    if (dangerPanel) pubGrid.appendChild(dangerPanel);
+    pub.appendChild(pubGrid);
   }
 
   function selectTab(key, scroll) {
@@ -1148,7 +1252,7 @@
   }
 
   function renderScenes() {
-    var panel = tabPanels.scenes;
+    var panel = scenesDynamicEl || tabPanels.scenes;
     panel.replaceChildren();
     var head = el("div", "cr-panel-head");
     var titleWrap = el("div");
@@ -2127,43 +2231,28 @@
     code = String(code || "").toUpperCase();
     if (/^(ASR_|CAPTION_|AUDIO_|BGM_|VO_|MISSING_VO|PLAN_SHORTER_THAN_VO|PLAN_LONGER_THAN_VO|FINAL_SHORTER_THAN_VO|FINAL_LONGER_THAN_VO|NO_AUDIO_STREAM)/.test(code))
       return { tab: "audio", label: "Audio tab" };
-    if (/^MOTION/.test(code)) return { tab: "motion", label: "Motion tab", existing: "motionLanePanel" };
+    if (/^MOTION/.test(code)) return { tab: "motion", label: "Motion tab" };
     if (/^(TEXT_|SNIPPET|OVERLAY|BROLL|VISUAL|STILL_|PLATE_|WIDE_SNIPPET|VERTICAL_SNIPPET|UNUSED_SCENE|EMPTY_EDIT_PLAN|MISSING_EDIT_PLAN|EDIT_PLAN|INVALID_MOTION_OVERLAY|TITLE_|CARD_|ASPECT)/.test(code))
-      return { tab: "scenes", label: "Scenes tab" };
-    if (/^(COVER|MISSING_COVER)/.test(code)) return { existingTitle: "Assets", label: "Assets panel" };
+      return { tab: "scenes", label: "Scenes & Assets tab" };
+    if (/^(COVER|MISSING_COVER)/.test(code)) return { tab: "scenes", nodeId: "assetsPanel", label: "Assets panel" };
     if (/^(METADATA|MISSING_METADATA|SCRIPT|EMPTY_SCRIPT)/.test(code))
-      return { existingLegend: "Identity", label: "Identity / script form" };
+      return { tab: "overview", nodeId: "reelForm", label: "Overview / Identity" };
     if (/^(FINAL_VIDEO|MISSING_FINAL_VIDEO|NO_FINAL_VIDEO|EMPTY_RENDERED|NEAR_EMPTY|VIDEO_|BAD_VIDEO|NO_AUDIO)/.test(code))
-      return { existingTitle: "Preview", label: "Preview panel" };
-    if (/^PUBLISH/.test(code)) return { existing: "publishPanel", label: "Publishing panel" };
+      return { tab: "overview", nodeId: "previewPanel", label: "Preview panel" };
+    if (/^PUBLISH/.test(code)) return { tab: "publish", nodeId: "publishPanel", label: "Publish tab" };
     return { tab: "review", label: "Review tab" };
-  }
-  function findExistingPanel(opts) {
-    if (opts.existing && $(opts.existing)) return $(opts.existing);
-    if (opts.existingTitle) {
-      var titles = document.querySelectorAll(".panel-title");
-      for (var i = 0; i < titles.length; i++)
-        if (titles[i].textContent.trim() === opts.existingTitle)
-          return titles[i].closest(".panel") || titles[i];
-    }
-    if (opts.existingLegend) {
-      var legends = document.querySelectorAll("fieldset.panel > legend");
-      for (var j = 0; j < legends.length; j++)
-        if (legends[j].textContent.trim() === opts.existingLegend) return legends[j].parentNode;
-    }
-    return null;
   }
   function goToReviewTarget(code) {
     var target = reviewTarget(code);
     if (target.tab) {
       selectTab(target.tab, false);
-      flash(tabPanels[target.tab]);
+      var focusNode = (target.nodeId && $(target.nodeId)) || tabPanels[target.tab];
+      flash(focusNode);
       if (target.tab === "audio" && /^(ASR_|CAPTION_)/.test(String(code || "")))
         setTimeout(function () { flash($("cr-captions")); }, 350);
     } else {
-      var node = findExistingPanel(target);
-      if (node) flash(node);
-      else { selectTab("review", false); flash(tabPanels.review); }
+      selectTab("review", false);
+      flash(tabPanels.review);
     }
   }
 
@@ -2355,7 +2444,7 @@
   function init() {
     if (!$("detailHead") && !$("detailLayout")) return; // not the detail page
     buildShell();
-    selectTab("audio", false);
+    selectTab("overview", false);
     renderAll();
     loadAll(false);
     if (window.App && App.onAuthChange) App.onAuthChange(function () { loadAll(false); });

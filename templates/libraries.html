@@ -10,138 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-09">
-  <script src="/reels/ui/app.js?v=2026-12-09"></script>
-  <style>
-    /* Taaraf brand accents layered over the shared dark shell */
-    :root {
-      --lib-navy: #0b1e3a;
-      --lib-navy-soft: rgba(11, 30, 58, 0.55);
-      --lib-gold: #f5b301;
-      --lib-gold-soft: rgba(245, 179, 1, 0.13);
-      --lib-teal: #2ec4b6;
-      --lib-teal-soft: rgba(46, 196, 182, 0.12);
-    }
-    .lib-head {
-      display: flex; justify-content: space-between; align-items: flex-end;
-      gap: var(--space-4); flex-wrap: wrap;
-      padding-bottom: var(--space-4); border-bottom: 1px solid var(--line);
-      margin-bottom: var(--space-5);
-    }
-    .lib-head h1 { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.02em; }
-    .lib-head h1 .lib-accent { color: var(--lib-gold); }
-    .lib-head p { margin-top: 6px; color: var(--muted); font-size: var(--fs-sm); max-width: 72ch; line-height: 1.55; }
-    .lib-head-links { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .lib-tabs {
-      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--space-4);
-    }
-    .lib-tab {
-      padding: 8px 16px; border-radius: var(--radius-full);
-      border: 1px solid var(--line); background: var(--ink-850);
-      color: var(--paper-dim); font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
-      font-variant-numeric: tabular-nums;
-    }
-    .lib-tab:hover { border-color: var(--lib-teal); color: var(--paper); }
-    .lib-tab[aria-selected="true"] {
-      border-color: var(--lib-gold); color: var(--paper);
-      background: linear-gradient(180deg, var(--lib-navy-soft), var(--lib-gold-soft));
-    }
-    .lib-tab .lib-tab-count { color: var(--lib-teal); font-weight: 500; margin-inline-start: 6px; }
-    .lib-panel[hidden] { display: none; }
-    .lib-controls {
-      display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
-      margin-bottom: var(--space-3);
-    }
-    .lib-controls .input[type="search"] { flex: 1 1 260px; }
-    .lib-controls .input[type="search"]:focus { border-color: var(--lib-teal); }
-    .lib-check {
-      display: inline-flex; gap: 7px; align-items: center;
-      font-size: var(--fs-sm); color: var(--paper-dim); cursor: pointer; white-space: nowrap;
-    }
-    .lib-check input { accent-color: var(--lib-gold); }
-    .lib-stats { margin-bottom: 12px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    .lib-stats .lib-warn { color: var(--lib-gold); font-weight: 600; }
-    .lib-num, td.lib-num, .lib-mono-num { font-variant-numeric: tabular-nums; }
-    .lib-mono { font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
-    .lib-badge {
-      display: inline-block; padding: 2px 8px; border-radius: 999px;
-      background: rgba(255,255,255,0.06); border: 1px solid var(--line);
-      color: var(--paper-dim); font-size: 11px; white-space: nowrap;
-    }
-    .lib-badge--bed { border-color: var(--lib-teal); color: var(--lib-teal); background: var(--lib-teal-soft); }
-    .lib-badge--sting { border-color: var(--lib-gold); color: var(--lib-gold); background: var(--lib-gold-soft); }
-    .lib-badge--warn { border-color: var(--lib-gold); color: #0b1e3a; background: var(--lib-gold); font-weight: 700; }
-    .lib-badge--navy { border-color: #274a7c; color: #bcd3f2; background: var(--lib-navy-soft); }
-    .lib-table { min-width: 1080px; }
-    .lib-table td { vertical-align: top; }
-    .lib-track-name { font-weight: 600; color: var(--paper); }
-    .lib-sub { font-size: var(--fs-xs); color: var(--muted); margin-top: 3px; line-height: 1.5; }
-    tr.lib-row--licence-null { background: var(--lib-gold-soft); box-shadow: inset 3px 0 0 var(--lib-gold); }
-    tr.lib-row--licence-null td { border-bottom-color: rgba(245, 179, 1, 0.35); }
-    .lib-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-    .lib-audio { width: 210px; max-width: 100%; height: 34px; }
-    .lib-editor-row td { background: var(--lib-navy-soft); }
-    .lib-editor {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px; align-items: end;
-    }
-    .lib-editor-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .lib-dirty { font-size: var(--fs-xs); color: var(--lib-gold); }
-    .lib-grid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-      gap: 14px;
-    }
-    .lib-card {
-      background: var(--ink-850); border: 1px solid var(--line);
-      border-radius: var(--radius-md); padding: 14px 16px;
-      display: flex; flex-direction: column; gap: 8px; min-width: 0;
-    }
-    .lib-card:hover { border-color: #274a7c; }
-    .lib-card-title { font-weight: 600; font-size: var(--fs-md); color: var(--paper); word-break: break-word; }
-    .lib-card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .lib-card-desc { font-size: var(--fs-sm); color: var(--paper-dim); line-height: 1.55; flex: 1; }
-    .lib-card-foot {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding-top: 8px; border-top: 1px solid var(--line); flex-wrap: wrap;
-    }
-    .lib-font-sample {
-      font-size: 1.35rem; line-height: 1.7; color: var(--paper);
-      background: var(--lib-navy-soft); border: 1px solid #1d3a63;
-      border-radius: var(--radius-sm); padding: 10px 14px; min-height: 58px;
-    }
-    .lib-vector-grid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-      gap: 12px;
-    }
-    .lib-vector-card { align-items: center; text-align: center; padding: 14px 10px; }
-    .lib-vector-img {
-      width: 64px; height: 64px; object-fit: contain;
-      background: rgba(255,255,255,0.92); border-radius: var(--radius-sm); padding: 8px;
-    }
-    .lib-motion-preview {
-      width: 100%; aspect-ratio: 9 / 16; max-height: 320px; object-fit: cover;
-      border-radius: 10px; border: 1px solid var(--line); background: var(--lib-navy);
-    }
-    .lib-section-title {
-      font-size: var(--fs-md); font-weight: 700; color: var(--paper);
-      margin: var(--space-5) 0 var(--space-3);
-      padding-inline-start: 10px; border-inline-start: 3px solid var(--lib-teal);
-    }
-    .lib-section-title:first-of-type { margin-top: var(--space-2); }
-    .lib-form {
-      background: var(--ink-850); border: 1px solid #1d3a63;
-      border-radius: var(--radius-md); padding: 16px; margin-top: var(--space-4);
-    }
-    .lib-form h3 { font-size: var(--fs-md); font-weight: 700; color: var(--paper); margin-bottom: 4px; }
-    .lib-form-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px; margin-top: 12px;
-    }
-    .lib-form-grid .field--wide { grid-column: 1 / -1; }
-    .lib-form textarea.input { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
-    .lib-empty { color: var(--muted); font-size: var(--fs-sm); padding: var(--space-4) 0; }
-    .lib-error { color: var(--danger); font-size: var(--fs-sm); padding: var(--space-3) 0; }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-16-2">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-16-2">
+  <script src="/reels/ui/app.js?v=2026-12-16-2"></script>
 </head>
 <body class="shell" data-page="libraries">
 <!-- @shell -->
@@ -152,7 +23,6 @@
       <p>One place for every reusable asset: background music and stings with measured timing and licence state, bundled SFX, fonts, SVG vectors, and motion-lane styles &amp; custom templates. Nothing here saves implicitly — edits, registrations and deletes only happen when you press their button (deletes ask first).</p>
     </div>
     <div class="lib-head-links">
-      <a class="btn btn--ghost btn--sm" href="/reels?view=bgm">Classic BGM view</a>
       <a class="btn btn--ghost btn--sm" href="/reels/catalog">Snippet catalog</a>
       <button class="btn btn--sm" id="libRefresh" type="button">Refresh tab</button>
     </div>
