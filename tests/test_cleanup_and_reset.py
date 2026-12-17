@@ -33,6 +33,7 @@ class PublishCleanupAndWorkResetTests(unittest.TestCase):
             ("script.txt", b"hello script"),
             ("cover.jpg", b"COVER_JPG"),
             ("cover_prompt.txt", b"prompt"),
+            ("motion_plan.json", b'{"style":"evidence-board","beats":[]}'),
             ("review.json", b"{}"),
         ]:
             with open(os.path.join(self.rdir, name), "wb") as f:
@@ -57,7 +58,7 @@ class PublishCleanupAndWorkResetTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_cleanup_published_reel_keeps_only_final_vo_script_and_metadata(self):
+    def test_cleanup_published_reel_keeps_final_vo_script_cover_motion_plan_and_tombstone(self):
         with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir), \
              mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", self.viedit_dir):
             res = reels_routes._cleanup_published_reel_disk_sync(self.slug)
@@ -65,8 +66,15 @@ class PublishCleanupAndWorkResetTests(unittest.TestCase):
         self.assertTrue(res["removed_viedit_dir"])
         self.assertFalse(os.path.exists(self.pdir))
         remaining = sorted(os.listdir(self.rdir))
-        self.assertEqual(remaining, ["final.mp4", "metadata.json", "script.txt", "vo.wav"])
+        self.assertEqual(
+            remaining,
+            ["cleanup.json", "cover.jpg", "cover_prompt.txt", "final.mp4", "metadata.json", "motion_plan.json", "script.txt", "vo.wav"],
+        )
         self.assertGreater(res["freed_bytes"], 0)
+        with open(os.path.join(self.rdir, "cleanup.json"), "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        self.assertTrue(manifest["removed_viedit_dir"])
+        self.assertIn("scenes", manifest["removed_reel_entries"])
 
     def test_work_reset_vo_only_removes_all_work_and_keeps_only_vo_wav(self):
         # Unlock reel before resetting work folder

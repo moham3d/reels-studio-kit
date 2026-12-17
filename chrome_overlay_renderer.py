@@ -99,14 +99,22 @@ def render_chrome_overlay(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
+    output_format: Optional[str] = None,
     on_progress: Optional[Callable[[int, str, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Render a transparent ProRes 4444 `.mov` overlay using isolated headless Chrome."""
+    """Render a transparent overlay (VP9 yuva420p `.webm` or ProRes 4444 `.mov`) using isolated headless Chrome."""
     tpl = str(template or "").strip().lower()
     if not tpl:
         raise ValueError("template is required for chrome overlay rendering.")
     if not out_path:
         raise ValueError("out_path is required.")
+
+    if output_format is None or not str(output_format).strip():
+        fmt = "webm" if out_path.lower().endswith(".webm") else "prores"
+    else:
+        fmt = str(output_format).strip().lower()
+    if fmt not in ("prores", "webm"):
+        raise ValueError(f"INVALID_OUTPUT_FORMAT: output_format must be 'prores' or 'webm' (got '{fmt}').")
 
     _ensure_bundle_built()
     dur = max(0.2, float(duration_sec))
@@ -115,22 +123,42 @@ def render_chrome_overlay(
 
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
-    tmp_out = f"{out_abs}.tmp.mov"
+    ext = ".webm" if fmt == "webm" else ".mov"
+    tmp_out = f"{out_abs}.tmp{ext}"
 
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    ff_cmd = [
-        ffmpeg,
-        "-y",
-        "-f", "image2pipe",
-        "-vcodec", "png",
-        "-framerate", str(fps_i),
-        "-i", "-",
-        "-c:v", "prores_ks",
-        "-profile:v", "4444",
-        "-pix_fmt", "yuva444p10le",
-        "-r", str(fps_i),
-        tmp_out,
-    ]
+    if fmt == "webm":
+        ff_cmd = [
+            ffmpeg,
+            "-y",
+            "-f", "image2pipe",
+            "-vcodec", "png",
+            "-framerate", str(fps_i),
+            "-i", "-",
+            "-c:v", "libvpx-vp9",
+            "-pix_fmt", "yuva420p",
+            "-auto-alt-ref", "0",
+            "-b:v", "0",
+            "-crf", "28",
+            "-deadline", "good",
+            "-cpu-used", "4",
+            "-r", str(fps_i),
+            tmp_out,
+        ]
+    else:
+        ff_cmd = [
+            ffmpeg,
+            "-y",
+            "-f", "image2pipe",
+            "-vcodec", "png",
+            "-framerate", str(fps_i),
+            "-i", "-",
+            "-c:v", "prores_ks",
+            "-profile:v", "4444",
+            "-pix_fmt", "yuva444p10le",
+            "-r", str(fps_i),
+            tmp_out,
+        ]
 
     server, port = _start_static_server(CHROME_LANE_DIR)
     ff_proc: Optional[subprocess.Popen] = None
@@ -208,21 +236,26 @@ def render_chrome_overlay(
         stderr = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
         rc = ff_proc.wait(timeout=120)
         if rc != 0 or not os.path.isfile(tmp_out):
-            raise ChromeOverlayError(f"FFmpeg ProRes 4444 encode failed (rc={rc}): {stderr[-400:]}")
+            codec_label = "VP9 alpha WebM" if fmt == "webm" else "ProRes 4444"
+            raise ChromeOverlayError(f"FFmpeg {codec_label} encode failed (rc={rc}): {stderr[-400:]}")
 
         alpha_info = overlay_renderer.verify_overlay_alpha(tmp_out)
         os.replace(tmp_out, out_abs)
+        size_bytes = os.path.getsize(out_abs)
         return {
             "template": tpl,
             "mode": "chrome-template",
             "comp": "ChromeStage",
             "renderer": "chrome-lane",
+            "output_format": fmt,
+            "codec": alpha_info.get("codec", ""),
             "asset": out_abs,
             "duration_sec": alpha_info["duration_sec"] or round(dur, 4),
             "pix_fmt": alpha_info["pix_fmt"],
             "alpha_verified": True,
             "alpha_stats": alpha_info["alpha_stats"],
-            "size_bytes": os.path.getsize(out_abs),
+            "size_bytes": size_bytes,
+            "bytes": size_bytes,
         }
     finally:
         server.shutdown()

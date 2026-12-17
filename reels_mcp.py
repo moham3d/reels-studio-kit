@@ -265,7 +265,7 @@ MCP_TOOLS_SPEC = [
                 "max_render_sec": {"type": "number", "description": "Optional render-time budget guard in seconds (default 180s; 90s for camera-3d-orbit)."},
                 "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
                 "fps": {"type": "integer", "default": 30},
-                "wait": {"type": "boolean", "description": "Wait synchronously for completion. Defaults to false for Chrome WebGL / ArtCraft renders (returns job_id immediately; poll get_queue) and true for fast EffectCraft templates."},
+                "wait": {"type": "boolean", "description": "Wait synchronously for completion (capped at 50s; if still running, returns {status:'running', job_id, timed_out_waiting:true} so you can poll get_queue). For long renders (Chrome WebGL, ArtCraft, heavy EffectCraft like gold-seal), pass wait=false and poll get_queue."},
             },
             "required": ["reel_id", "scene_id", "duration_sec"],
         },

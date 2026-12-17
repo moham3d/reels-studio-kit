@@ -2801,20 +2801,30 @@ def _dir_size_bytes(path: str) -> int:
 
 
 def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
-    """After a reel is published, delete all intermediate/work data from disk while keeping
-    only metadata.json, final.mp4 (video), vo.wav (voiceover), and script.txt."""
+    """After a reel is published, delete heavy intermediate/work data from disk while keeping
+    metadata.json, final.mp4, vo.wav, script.txt, cover image/prompt (for platform retries),
+    motion_plan.json (small, needed for retries/re-renders), and a cleanup.json tombstone."""
     rdir = _reel_dir(slug)
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     kept_files: List[str] = ["metadata.json"]
     if os.path.isdir(rdir):
         vo_name = _find_asset(rdir, "vo", VOICE_EXTS)
         final_name = _find_asset(rdir, "final", VIDEO_EXTS)
+        cover_name = (
+            _find_asset(rdir, "cover", IMAGE_EXTS)
+            or _find_asset(rdir, "thumb", IMAGE_EXTS)
+            or _find_asset(rdir, "post", IMAGE_EXTS)
+        )
         if final_name:
             kept_files.append(final_name)
         if vo_name:
             kept_files.append(vo_name)
-        if os.path.isfile(os.path.join(rdir, "script.txt")):
-            kept_files.append("script.txt")
+        if cover_name:
+            kept_files.append(cover_name)
+        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json"):
+            if os.path.isfile(os.path.join(rdir, small_keep)):
+                kept_files.append(small_keep)
+    kept_files.append("cleanup.json")
 
     kept_set = set(kept_files)
     removed_reel_entries: List[str] = []
@@ -2844,13 +2854,22 @@ def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
         except OSError:
             pass
 
-    return {
+    manifest = {
         "reel_id": slug,
+        "cleaned_at": _now_iso(),
         "kept_files": kept_files,
         "removed_reel_entries": removed_reel_entries,
         "removed_viedit_dir": removed_viedit_dir,
         "freed_bytes": freed_bytes,
     }
+    if os.path.isdir(rdir):
+        try:
+            with open(os.path.join(rdir, "cleanup.json"), "w", encoding="utf-8") as f:
+                json.dump(manifest, f, indent=2, ensure_ascii=False)
+        except OSError:
+            pass
+
+    return manifest
 
 
 def _collect_work_reset_vo_only_plan(slug: str) -> Dict[str, Any]:
@@ -3794,7 +3813,7 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
     """Queue and render a full-reel motion_lane video using Playwright -> FFmpeg + audio mix."""
     with open(motion_plan_path, "r", encoding="utf-8") as f:
         plan_obj = json.load(f)
-    norm_plan = motion_lane_renderer.validate_and_normalize_plan(plan_obj)
+    norm_plan = motion_lane_renderer.validate_and_normalize_plan(plan_obj, reel_dir=rdir)
 
     async def _run_motion_job(job: dict) -> str:
         jid = job["id"]
@@ -4961,6 +4980,7 @@ async def _render_overlay_impl(
             width=width,
             height=height,
             fps=int(fps or 30),
+            output_format=ov_fmt,
             on_progress=on_progress,
         )
     else:
@@ -4994,6 +5014,8 @@ async def _render_overlay_impl(
         "template": res["template"],
         "mode": res["mode"],
         "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
+        "output_format": res.get("output_format", ov_fmt),
+        "codec": res.get("codec", ""),
         "asset": f"overlays/{safe_scene}{ov_ext}",
         "duration_sec": res["duration_sec"],
         "pix_fmt": res["pix_fmt"],
@@ -5030,6 +5052,8 @@ async def _render_overlay_impl(
         "url": f"/reels/files/{slug}/overlays/{safe_scene}{ov_ext}",
         "work_url": f"/reels/files/{slug}/work/overlays/{safe_scene}{ov_ext}",
         "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
+        "output_format": res.get("output_format", ov_fmt),
+        "codec": res.get("codec", ""),
         "mode": res["mode"],
         "template": res["template"],
         "comp": res["comp"],
@@ -5038,6 +5062,7 @@ async def _render_overlay_impl(
         "alpha_verified": res["alpha_verified"],
         "alpha_stats": res["alpha_stats"],
         "size_bytes": res["size_bytes"],
+        "bytes": res["size_bytes"],
         **({"seed": res["seed"], "deterministic": res.get("deterministic", True)} if res.get("seed") is not None else {}),
         **({"preset": res["preset"]} if res.get("preset") else {}),
         **({"elapsed_sec": res["elapsed_sec"]} if res.get("elapsed_sec") is not None else {}),
@@ -5170,29 +5195,21 @@ async def _enqueue_overlay_render(
             or chrome_overlay_renderer.is_chrome_template(template)
         )
     )
-    # Validate EffectCraft template props synchronously before queueing so unknown/invalid props fail immediately with named errors.
+    ov_fmt = str(output_format or "prores").strip().lower()
+    if ov_fmt not in ("prores", "webm"):
+        raise ValueError(f"INVALID_OUTPUT_FORMAT: output_format must be 'prores' or 'webm' (got '{ov_fmt}').")
+    ov_ext = ".webm" if ov_fmt == "webm" else ".mov"
+
+    # Validate EffectCraft template props & upfront budget envelope synchronously before queueing
+    # so unknown/invalid props or out-of-envelope renders fail immediately with named errors.
     if not use_artcraft and not use_chrome and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and template:
         overlay_templates.validate_template_values(str(template), values)
+        overlay_renderer.check_render_budget_envelope(
+            str(template), values, dur, fps=int(fps or 30), max_render_sec=max_render_sec
+        )
 
     # Chrome WebGL & ArtCraft multi-stage renders default to async queued jobs (wait=False) so MCP requests never time out.
     should_wait = (not use_chrome and not use_artcraft) if wait is None else bool(wait)
-    if should_wait and not use_chrome and not use_artcraft:
-        return await _render_overlay_impl(
-            slug=slug,
-            scene_id=safe_scene,
-            duration_sec=dur,
-            template=template,
-            values=values,
-            jsx=jsx,
-            commands=commands,
-            preset=preset,
-            preset_layers=preset_layers,
-            comp=comp,
-            fps=fps,
-            output_format=output_format,
-            max_render_sec=max_render_sec,
-            engine=engine,
-        )
 
     result_holder: Dict[str, Any] = {}
 
@@ -5211,7 +5228,7 @@ async def _enqueue_overlay_render(
             preset_layers=preset_layers,
             comp=comp,
             fps=fps,
-            output_format=output_format,
+            output_format=ov_fmt,
             max_render_sec=max_render_sec,
             engine=engine,
             vectorcraft_steps=vectorcraft_steps,
@@ -5232,10 +5249,31 @@ async def _enqueue_overlay_render(
     )
     qjob = enq["job"]
     if should_wait:
-        final_job = await job_queue.queue.wait_for(qjob["id"], timeout=300.0)
-        if not final_job or final_job.get("status") != "done":
-            raise RuntimeError((final_job or {}).get("message") or f"Overlay render failed ({(final_job or {}).get('status')})")
-        return {"job_id": qjob["id"], "job": final_job, **result_holder.get("result", {})}
+        # Cap synchronous wait at 50s so MCP/HTTP clients never hit a 60s timeout with unknown state.
+        # If still running, return job_id + status so caller can poll get_queue.
+        sync_wait_timeout = float(os.environ.get("REELS_OVERLAY_WAIT_SEC", "50"))
+        try:
+            final_job = await job_queue.queue.wait_for(qjob["id"], timeout=sync_wait_timeout)
+        except asyncio.TimeoutError:
+            final_job = job_queue.queue.get_job(qjob["id"]) or qjob
+        jstatus = (final_job or {}).get("status")
+        if jstatus == "done":
+            return {"job_id": qjob["id"], "job": final_job, **result_holder.get("result", {})}
+        if jstatus in ("queued", "running"):
+            return {
+                "status": jstatus,
+                "timed_out_waiting": True,
+                "job_id": qjob["id"],
+                "job": final_job,
+                "reel_id": slug,
+                "scene_id": safe_scene,
+                "template": template or "",
+                "renderer": "artcraft" if use_artcraft else ("chrome-lane" if use_chrome else "effectcraft"),
+                "output_format": ov_fmt,
+                "asset": f"overlays/{safe_scene}{ov_ext}",
+                "poll": f"Render exceeded {int(sync_wait_timeout)}s synchronous wait and is still running on the server; call get_queue (or GET /reels/api/queue) with job_id='{qjob['id']}' until job.status == 'done'.",
+            }
+        raise RuntimeError((final_job or {}).get("message") or f"Overlay render failed ({jstatus})")
 
     return {
         "status": "queued",
@@ -5246,8 +5284,9 @@ async def _enqueue_overlay_render(
         "scene_id": safe_scene,
         "template": template or "",
         "renderer": "artcraft" if use_artcraft else ("chrome-lane" if use_chrome else "effectcraft"),
-        "asset": f"overlays/{safe_scene}.mov",
-        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done', then reference asset in brolls[] with mode='overlay'.",
+        "output_format": ov_fmt,
+        "asset": f"overlays/{safe_scene}{ov_ext}",
+        "poll": "Call get_queue (or GET /reels/api/queue) until job.status == 'done', then reference asset in motion_plan.overlays[] or brolls[] with mode='overlay'.",
     }
 
 
@@ -5564,6 +5603,9 @@ async def api_render_overlay(reel_id: str, request: Request):
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except overlay_renderer.OverlayRenderBudgetError as exc:
+        code = "OVERLAY_BUDGET_ENVELOPE_EXCEEDED" if "OVERLAY_BUDGET_ENVELOPE_EXCEEDED" in str(exc) else "OVERLAY_RENDER_TIMEOUT"
+        return Response(content=json.dumps({"error": str(exc), "code": code}), status_code=400, media_type="application/json")
     except ValueError as exc:
         code = getattr(exc, "code", None)
         payload = {"error": str(exc)}
@@ -6357,7 +6399,7 @@ def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: bool = True) -
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel '{slug}' not found.")
-    norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj)
+    norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj, reel_dir=rdir)
     if auto_align:
         proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
         asr_words = motion_lane_renderer.load_asr_words(rdir, proj_dir)
@@ -6392,7 +6434,7 @@ def _preview_motion_stills_sync(
     slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
     if isinstance(candidate_plan, dict) and candidate_plan:
-        plan_obj = motion_lane_renderer.validate_and_normalize_plan(candidate_plan)
+        plan_obj = motion_lane_renderer.validate_and_normalize_plan(candidate_plan, reel_dir=rdir)
     else:
         plan_path = os.path.join(rdir, "motion_plan.json")
         if not os.path.isfile(plan_path):

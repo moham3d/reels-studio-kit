@@ -34,6 +34,45 @@ TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
 _CUSTOM_TPL_LOCK = threading.Lock()
 _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 AUTO_SFX_DEFAULT = False
+VALID_OVERLAY_BLENDS = ("normal", "screen")
+
+
+def _resolve_motion_overlay_asset(asset: str, reel_dir: Optional[str]) -> Optional[str]:
+    raw = str(asset or "").strip()
+    if not raw:
+        return None
+    if os.path.isabs(raw) and os.path.isfile(raw):
+        return raw
+    if not reel_dir:
+        return None
+    rdir_abs = os.path.abspath(reel_dir)
+    slug = os.path.basename(rdir_abs)
+    work_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug, "work")
+    cleaned = raw.lstrip("/")
+    candidates = [
+        os.path.join(rdir_abs, cleaned),
+        os.path.join(rdir_abs, "overlays", os.path.basename(cleaned)),
+        os.path.join(work_dir, cleaned),
+        os.path.join(work_dir, "overlays", os.path.basename(cleaned)),
+    ]
+    for cand in candidates:
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _probe_media_duration(path: str) -> float:
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        pr = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+        )
+        if pr.returncode == 0 and pr.stdout.strip():
+            return float(pr.stdout.strip())
+    except Exception:
+        pass
+    return 0.0
 
 MOTION_STYLES: Dict[str, Dict[str, Any]] = {
     "evidence-board": {
@@ -330,7 +369,7 @@ def load_asr_words(reel_dir: str, viedit_proj_dir: Optional[str] = None) -> List
     return words
 
 
-def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
+def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str] = None) -> Dict[str, Any]:
     """Validate and normalize a motion_plan.json dictionary."""
     if not isinstance(plan, dict):
         raise ValueError("motion_plan must be a JSON object.")
@@ -431,6 +470,82 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
     if duration_sec > 92.0:
         raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 90s reel limit.")
 
+    raw_overlays = plan.get("overlays") or []
+    if not isinstance(raw_overlays, list):
+        raise ValueError("motion_plan.overlays must be a list of overlay objects.")
+    norm_overlays: List[Dict[str, Any]] = []
+    for oidx, ov in enumerate(raw_overlays):
+        if not isinstance(ov, dict):
+            raise ValueError(f"overlays[{oidx}] must be an object.")
+        asset = str(ov.get("asset") or "").strip()
+        if not asset:
+            raise ValueError(f"OVERLAY_ASSET_MISSING: overlays[{oidx}].asset is required.")
+        raw_start = ov.get("start_sec") if ov.get("start_sec") is not None else ov.get("startSec")
+        start_sec = float(raw_start) if raw_start is not None else 0.0
+        raw_end = ov.get("end_sec") if ov.get("end_sec") is not None else ov.get("endSec")
+        raw_dur = ov.get("duration_sec") if ov.get("duration_sec") is not None else ov.get("durationSec")
+        if raw_end is not None:
+            end_sec = float(raw_end)
+        elif raw_dur is not None:
+            end_sec = start_sec + float(raw_dur)
+        else:
+            raise ValueError(f"OVERLAY_WINDOW_OUT_OF_RANGE: overlays[{oidx}] ({asset}) requires end_sec or duration_sec.")
+        if start_sec < 0 or end_sec <= start_sec or end_sec > duration_sec + 0.5:
+            raise ValueError(
+                f"OVERLAY_WINDOW_OUT_OF_RANGE: overlays[{oidx}] ({asset}) window {start_sec:.2f}..{end_sec:.2f}s "
+                f"is outside reel duration 0..{duration_sec:.2f}s."
+            )
+        blend = str(ov.get("blend") or ov.get("blend_mode") or "normal").strip().lower()
+        if blend not in VALID_OVERLAY_BLENDS:
+            raise ValueError(
+                f"UNKNOWN_OVERLAY_BLEND: overlays[{oidx}] ({asset}) blend {blend!r} is not supported. "
+                f"Allowed: {', '.join(VALID_OVERLAY_BLENDS)}."
+            )
+        opacity = float(ov.get("opacity") if ov.get("opacity") is not None else 1.0)
+        if opacity <= 0.0 or opacity > 1.0:
+            raise ValueError(f"INVALID_OVERLAY_OPACITY: overlays[{oidx}] ({asset}) opacity must be in (0, 1] (got {opacity}).")
+        fade_in_sec = max(0.0, float(ov.get("fade_in_sec") if ov.get("fade_in_sec") is not None else (ov.get("fadeInSec") or 0.0)))
+        fade_out_sec = max(0.0, float(ov.get("fade_out_sec") if ov.get("fade_out_sec") is not None else (ov.get("fadeOutSec") or 0.0)))
+        win_dur = end_sec - start_sec
+        if fade_in_sec + fade_out_sec > win_dur + 1e-6:
+            raise ValueError(
+                f"OVERLAY_FADE_EXCEEDS_DURATION: overlays[{oidx}] ({asset}) fade_in ({fade_in_sec:.2f}s) + "
+                f"fade_out ({fade_out_sec:.2f}s) exceeds window duration ({win_dur:.2f}s)."
+            )
+        ov_scale = float(ov.get("scale") if ov.get("scale") is not None else 1.0)
+        if ov_scale <= 0.0 or ov_scale > 4.0:
+            raise ValueError(f"INVALID_OVERLAY_SCALE: overlays[{oidx}] ({asset}) scale must be in (0, 4] (got {ov_scale}).")
+        offset_x = int(ov.get("offset_x") if ov.get("offset_x") is not None else (ov.get("x") or 0))
+        offset_y = int(ov.get("offset_y") if ov.get("offset_y") is not None else (ov.get("y") or 0))
+        crop = ov.get("crop") if isinstance(ov.get("crop"), dict) else None
+
+        if reel_dir:
+            resolved = _resolve_motion_overlay_asset(asset, reel_dir)
+            if not resolved:
+                raise ValueError(f"OVERLAY_ASSET_MISSING: overlays[{oidx}] asset '{asset}' not found under reel overlays/.")
+            asset_dur = _probe_media_duration(resolved)
+            if asset_dur > 0.0 and win_dur > asset_dur + 0.35:
+                raise ValueError(
+                    f"OVERLAY_DURATION_MISMATCH: overlays[{oidx}] ({asset}) window is {win_dur:.2f}s "
+                    f"but rendered overlay is {asset_dur:.2f}s."
+                )
+
+        norm_ov: Dict[str, Any] = {
+            "asset": asset,
+            "start_sec": round(start_sec, 3),
+            "end_sec": round(end_sec, 3),
+            "blend": blend,
+            "opacity": round(opacity, 4),
+            "fade_in_sec": round(fade_in_sec, 3),
+            "fade_out_sec": round(fade_out_sec, 3),
+            "scale": round(ov_scale, 4),
+            "offset_x": offset_x,
+            "offset_y": offset_y,
+        }
+        if crop:
+            norm_ov["crop"] = crop
+        norm_overlays.append(norm_ov)
+
     out_plan = {
         "version": 1,
         "style": style,
@@ -443,9 +558,12 @@ def validate_and_normalize_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
         "title": str(plan.get("title") or "").strip() or None,
         "auto_sfx": bool(plan.get("auto_sfx", AUTO_SFX_DEFAULT)),
         "sfx": list(plan.get("sfx") or []),
+        "overlays": norm_overlays,
         "meta": dict(plan.get("meta") or {}),
         "beats": norm_beats,
     }
+    if plan.get("captions"):
+        out_plan["captions"] = str(plan.get("captions")).strip().lower()
     if style == "custom":
         used_ids = {b["template"] for b in norm_beats}
         out_plan["_custom_templates"] = {k: merged_custom[k] for k in used_ids if k in merged_custom}
@@ -701,7 +819,12 @@ def _start_motion_server(reel_dir: Optional[str] = None) -> Tuple[http.server.Th
         ("/vectors/", VECTORS_DIR),
     ]
     if reel_dir and os.path.isdir(reel_dir):
-        mounts.append(("/reel-assets/", os.path.abspath(reel_dir)))
+        rdir_abs = os.path.abspath(reel_dir)
+        slug = os.path.basename(rdir_abs)
+        viedit_work = os.path.join(BASE_DIR, "data", "viedit_projects", slug, "work")
+        if os.path.isdir(viedit_work):
+            mounts.append(("/reel-assets/work/", viedit_work))
+        mounts.append(("/reel-assets/", rdir_abs))
 
     class _MountedHandler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -761,6 +884,190 @@ def _has_h264_nvenc(ffmpeg_bin: str) -> bool:
         return False
 
 
+def _composite_overlays_on_still(
+    still_path: str,
+    overlays: List[Dict[str, Any]],
+    t_sec: float,
+    vw: int,
+    vh: int,
+    scale: float,
+    reel_dir: Optional[str],
+) -> None:
+    """Composite any active alpha overlays onto a single preview still PNG at time t_sec."""
+    active = [ov for ov in overlays if float(ov["start_sec"]) <= t_sec <= float(ov["end_sec"])]
+    if not active:
+        return
+    from PIL import Image, ImageChops
+    import io
+
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    base = Image.open(still_path).convert("RGBA")
+    for ov in active:
+        asset_path = _resolve_motion_overlay_asset(ov["asset"], reel_dir)
+        if not asset_path:
+            continue
+        start_s = float(ov["start_sec"])
+        end_s = float(ov["end_sec"])
+        rel_t = max(0.0, t_sec - start_s)
+        win_dur = max(0.001, end_s - start_s)
+        fi = float(ov.get("fade_in_sec") or 0.0)
+        fo = float(ov.get("fade_out_sec") or 0.0)
+        eff_alpha = float(ov.get("opacity", 1.0))
+        if fi > 0.0 and rel_t < fi:
+            eff_alpha *= max(0.0, min(1.0, rel_t / fi))
+        if fo > 0.0 and (end_s - t_sec) < fo:
+            eff_alpha *= max(0.0, min(1.0, (end_s - t_sec) / fo))
+        if eff_alpha <= 0.001:
+            continue
+
+        cmd: List[str] = [ffmpeg, "-y", "-v", "error"]
+        if asset_path.lower().endswith(".webm"):
+            cmd.extend(["-c:v", "libvpx-vp9"])
+        cmd.extend(["-ss", f"{rel_t:.4f}", "-i", asset_path, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
+        proc = subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+        if proc.returncode != 0 or not proc.stdout:
+            continue
+        ov_img = Image.open(io.BytesIO(proc.stdout)).convert("RGBA")
+
+        crop = ov.get("crop")
+        if isinstance(crop, dict) and all(k in crop for k in ("w", "h")):
+            cx = int(crop.get("x") or 0)
+            cy = int(crop.get("y") or 0)
+            cw = int(crop["w"])
+            ch = int(crop["h"])
+            ov_img = ov_img.crop((cx, cy, cx + cw, cy + ch))
+
+        ov_scale = float(ov.get("scale", 1.0))
+        tw = max(2, int(round(vw * ov_scale)))
+        th = max(2, int(round(vh * ov_scale)))
+        if ov_img.size != (tw, th):
+            ov_img = ov_img.resize((tw, th), Image.Resampling.LANCZOS)
+
+        if eff_alpha < 0.999:
+            r, g, b, a = ov_img.split()
+            a = a.point(lambda p: int(round(p * eff_alpha)))
+            ov_img = Image.merge("RGBA", (r, g, b, a))
+
+        ox = int(round(float(ov.get("offset_x") or 0) * scale))
+        oy = int(round(float(ov.get("offset_y") or 0) * scale))
+        layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        layer.paste(ov_img, (ox, oy))
+
+        if ov.get("blend") == "screen":
+            screened_rgb = ImageChops.screen(base.convert("RGB"), layer.convert("RGB"))
+            screened = screened_rgb.convert("RGBA")
+            screened.putalpha(layer.getchannel("A"))
+            base = Image.alpha_composite(base, screened)
+        else:
+            base = Image.alpha_composite(base, layer)
+
+    base.convert("RGB").save(still_path, format="PNG")
+
+
+def composite_motion_overlays(
+    base_mp4: str,
+    overlays: List[Dict[str, Any]],
+    out_mp4: str,
+    *,
+    audio_path: Optional[str],
+    vw: int,
+    vh: int,
+    fps: int,
+    reel_dir: Optional[str],
+    use_nvenc: bool,
+) -> None:
+    """Composite alpha overlays onto a rendered motion_lane video and mux optional audio."""
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    cmd: List[str] = [ffmpeg, "-y", "-i", base_mp4]
+    resolved_overlays: List[Tuple[Dict[str, Any], str]] = []
+    for ov in overlays:
+        path = _resolve_motion_overlay_asset(ov["asset"], reel_dir)
+        if not path:
+            raise MotionLaneError(f"OVERLAY_ASSET_MISSING: Overlay asset '{ov['asset']}' not found.")
+        if path.lower().endswith(".webm"):
+            cmd.extend(["-c:v", "libvpx-vp9"])
+        cmd.extend(["-i", path])
+        resolved_overlays.append((ov, path))
+
+    has_audio = bool(audio_path and os.path.isfile(audio_path))
+    audio_idx = 1 + len(resolved_overlays)
+    if has_audio and audio_path:
+        cmd.extend(["-i", audio_path])
+
+    fg: List[str] = ["[0:v]format=rgba[b0]"]
+    for idx, (ov, _) in enumerate(resolved_overlays):
+        in_idx = idx + 1
+        start_s = float(ov["start_sec"])
+        end_s = float(ov["end_sec"])
+        win_dur = max(0.001, end_s - start_s)
+        ov_scale = float(ov.get("scale", 1.0))
+        tw = max(2, int(round(vw * ov_scale)))
+        th = max(2, int(round(vh * ov_scale)))
+        tw -= tw % 2
+        th -= th % 2
+        ox = int(ov.get("offset_x") or 0)
+        oy = int(ov.get("offset_y") or 0)
+
+        chain = [f"[{in_idx}:v]format=rgba"]
+        crop = ov.get("crop")
+        if isinstance(crop, dict) and all(k in crop for k in ("w", "h")):
+            chain.append(f"crop={int(crop['w'])}:{int(crop['h'])}:{int(crop.get('x') or 0)}:{int(crop.get('y') or 0)}")
+        chain.append(f"scale={tw}:{th}")
+        fi = float(ov.get("fade_in_sec") or 0.0)
+        fo = float(ov.get("fade_out_sec") or 0.0)
+        if fi > 0.0:
+            chain.append(f"fade=t=in:st=0:d={fi:.4f}:alpha=1")
+        if fo > 0.0:
+            fo_st = max(0.0, win_dur - fo)
+            chain.append(f"fade=t=out:st={fo_st:.4f}:d={fo:.4f}:alpha=1")
+        opacity = float(ov.get("opacity", 1.0))
+        if opacity < 0.999:
+            chain.append(f"colorchannelmixer=aa={opacity:.4f}")
+        chain.append(f"setpts=PTS-STARTPTS+{start_s:.4f}/TB")
+
+        if ov.get("blend") == "screen":
+            # Pad/place overlay onto full-frame transparent canvas, screen-blend RGB, then mask by overlay alpha.
+            fg.append(",".join(chain) + f"[ovraw{idx}]")
+            fg.append(f"color=c=black@0.0:s={vw}x{vh}:r={fps},format=rgba[canv{idx}]")
+            fg.append(f"[canv{idx}][ovraw{idx}]overlay=x={ox}:y={oy}:shortest=0:eof_action=pass[ovp{idx}]")
+            fg.append(f"[ovp{idx}]split=2[ovr{idx}][ova{idx}]")
+            fg.append(f"[b{idx}]split=2[bo{idx}][bs{idx}]")
+            fg.append(f"[bs{idx}][ovr{idx}]blend=all_mode=screen:shortest=0:eof_action=pass[bl{idx}]")
+            fg.append(f"[ova{idx}]alphaextract[am{idx}]")
+            fg.append(f"[bl{idx}][am{idx}]alphamerge[ovm{idx}]")
+            fg.append(
+                f"[bo{idx}][ovm{idx}]overlay=0:0:shortest=0:eof_action=pass:enable='between(t,{start_s:.4f},{end_s:.4f})'[b{idx + 1}]"
+            )
+        else:
+            fg.append(",".join(chain) + f"[ov{idx}]")
+            fg.append(
+                f"[b{idx}][ov{idx}]overlay=x={ox}:y={oy}:shortest=0:eof_action=pass:enable='between(t,{start_s:.4f},{end_s:.4f})'[b{idx + 1}]"
+            )
+
+    fg.append(f"[b{len(resolved_overlays)}]format=yuv420p[vout]")
+    vcodec_args = (
+        ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0"]
+        if use_nvenc
+        else ["-c:v", "libx264", "-profile:v", "high", "-crf", "16", "-preset", "veryfast"]
+    )
+    cmd.extend([
+        "-filter_complex", ";".join(fg),
+        "-map", "[vout]",
+        *vcodec_args,
+        "-r", str(fps),
+        "-movflags", "+faststart",
+    ])
+    if has_audio:
+        cmd.extend(["-map", f"{audio_idx}:a:0", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest"])
+    else:
+        cmd.append("-an")
+    cmd.append(out_mp4)
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    if proc.returncode != 0 or not os.path.isfile(out_mp4):
+        raise MotionLaneError(f"Overlay composite FFmpeg failed (rc={proc.returncode}): {(proc.stderr or proc.stdout)[-500:]}")
+
+
 def render_motion_stills(
     plan: Dict[str, Any],
     out_dir: str,
@@ -771,7 +1078,7 @@ def render_motion_stills(
     scale: float = 0.5,
 ) -> Dict[str, Any]:
     """Render fast preview PNG stills (one per beat by default) + tiled contact sheet."""
-    norm = validate_and_normalize_plan(plan)
+    norm = validate_and_normalize_plan(plan, reel_dir=reel_dir)
     os.makedirs(out_dir, exist_ok=True)
     if times:
         sample_times = [max(0.0, float(t)) for t in times]
@@ -802,6 +1109,8 @@ def render_motion_stills(
                     fname = f"still_{i + 1:02d}_{t_sec:.2f}s.png"
                     fpath = os.path.join(out_dir, fname)
                     page.screenshot(path=fpath, type="png")
+                    if norm.get("overlays"):
+                        _composite_overlays_on_still(fpath, norm["overlays"], t_sec, vw, vh, scale, reel_dir)
                     stills.append({"time_sec": t_sec, "filename": fname, "path": fpath})
             finally:
                 browser.close()
@@ -848,11 +1157,12 @@ def render_motion_video(
     on_progress: Optional[Callable[[int, str, str], None]] = None,
 ) -> Dict[str, Any]:
     """Render full deterministic MP4 (H.264 High yuv420p + AAC faststart) via Playwright -> FFmpeg."""
-    norm = validate_and_normalize_plan(plan)
+    norm = validate_and_normalize_plan(plan, reel_dir=reel_dir)
     spec = MOTION_STYLES.get(norm["style"]) or {"dither": False}
     fps = int(norm["fps"])
     dur = float(norm["duration_sec"])
     total_frames = max(2, int(round(dur * fps)))
+    overlays = norm.get("overlays") or []
 
     vw = max(180, int(round(norm["width"] * scale)))
     vh = max(320, int(round(norm["height"] * scale)))
@@ -862,6 +1172,7 @@ def render_motion_video(
     out_abs = os.path.abspath(out_mp4)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     tmp_out = f"{out_abs}.tmp.mp4"
+    tmp_base = f"{out_abs}.base.tmp.mp4" if overlays else tmp_out
 
     frame_fmt = os.environ.get("REELS_MOTION_FRAME_FORMAT", "jpeg").strip().lower()
     if frame_fmt not in ("jpeg", "png"):
@@ -880,7 +1191,7 @@ def render_motion_video(
         "-framerate", str(fps),
         "-i", "-",
     ]
-    if audio_path and os.path.isfile(audio_path):
+    if not overlays and audio_path and os.path.isfile(audio_path):
         ff_cmd.extend(["-i", audio_path])
 
     vf_parts = [f"scale={vw}:{vh}"]
@@ -899,11 +1210,11 @@ def render_motion_video(
         "-r", str(fps),
         "-movflags", "+faststart",
     ])
-    if audio_path and os.path.isfile(audio_path):
+    if not overlays and audio_path and os.path.isfile(audio_path):
         ff_cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest"])
     else:
         ff_cmd.append("-an")
-    ff_cmd.append(tmp_out)
+    ff_cmd.append(tmp_base)
 
     server, port = _start_motion_server(reel_dir=reel_dir)
     ff_proc: Optional[subprocess.Popen] = None
@@ -930,7 +1241,8 @@ def render_motion_video(
                     )
                     ff_proc.stdin.write(frame_bytes)
                     if on_progress and (frame_idx % 10 == 0 or frame_idx == total_frames - 1):
-                        pct = 10 + int(82 * (frame_idx + 1) / total_frames)
+                        max_pct = 78 if overlays else 82
+                        pct = 10 + int(max_pct * (frame_idx + 1) / total_frames)
                         on_progress(pct, "rendering", f"motion_lane ({norm['style']}): frame {frame_idx + 1}/{total_frames}")
                 if page_errors:
                     raise MotionLaneError(f"Browser pageerror during render: {page_errors[0]}")
@@ -941,8 +1253,24 @@ def render_motion_video(
         ff_proc.stdin.close()
         stderr = (ff_proc.stderr.read() if ff_proc.stderr else b"").decode("utf-8", "replace")
         rc = ff_proc.wait(timeout=120)
-        if rc != 0 or not os.path.isfile(tmp_out):
+        if rc != 0 or not os.path.isfile(tmp_base):
             raise MotionLaneError(f"FFmpeg encode failed (rc={rc}): {stderr[-500:]}")
+
+        if overlays:
+            if on_progress:
+                on_progress(90, "compositing", f"Compositing {len(overlays)} overlay(s) onto motion_lane video…")
+            composite_motion_overlays(
+                tmp_base,
+                overlays,
+                tmp_out,
+                audio_path=audio_path,
+                vw=vw,
+                vh=vh,
+                fps=fps,
+                reel_dir=reel_dir,
+                use_nvenc=use_nvenc,
+            )
+
         os.replace(tmp_out, out_abs)
     finally:
         if ff_proc and ff_proc.poll() is None:
@@ -950,11 +1278,12 @@ def render_motion_video(
                 ff_proc.kill()
             except Exception:
                 pass
-        if os.path.isfile(tmp_out):
-            try:
-                os.remove(tmp_out)
-            except Exception:
-                pass
+        for tmp_f in (tmp_base, tmp_out):
+            if tmp_f and os.path.isfile(tmp_f):
+                try:
+                    os.remove(tmp_f)
+                except Exception:
+                    pass
         server.shutdown()
         server.server_close()
 

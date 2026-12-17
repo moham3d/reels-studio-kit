@@ -220,11 +220,27 @@ def _silence_stats(path: Optional[str]) -> Dict[str, Any]:
         longest = max(longest, length)
         if start <= 0.05:
             lead_in = max(lead_in, length)
+    # silencedetect with d=0.35 misses short healthy lead-ins (e.g. 0.05s..0.34s);
+    # probe the first 0.5s with d=0.01 to measure actual lead-in accurately.
+    if lead_in == 0.0:
+        try:
+            li_proc = subprocess.run([
+                FFMPEG, "-t", "0.5", "-i", path,
+                "-af", "silencedetect=noise=-35dB:d=0.01",
+                "-f", "null", "-",
+            ], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            li_text = li_proc.stderr or ""
+            li_starts = [float(x) for x in re.findall(r"silence_start: ([0-9.]+)", li_text)]
+            li_ends = [float(x) for x in re.findall(r"silence_end: ([0-9.]+)", li_text)]
+            if li_starts and li_starts[0] <= 0.02:
+                lead_in = round(li_ends[0] - li_starts[0], 3) if li_ends else 0.5
+        except Exception:
+            pass
     return {
         "silence_count": len(pairs),
         "total_silence_sec": round(total, 2),
         "longest_silence_sec": round(longest, 2),
-        "lead_in_sec": round(lead_in, 2),
+        "lead_in_sec": round(lead_in, 3),
         "last_silence_start": round(starts[-1], 2) if starts else None,
         "has_trailing_silence": bool(starts and len(starts) > len(ends)),
     }
@@ -457,6 +473,19 @@ def build_context(slug: str) -> Dict[str, Any]:
     )
     plan = _read_json(os.path.join(work, "edit_plan.json"))
     plan_mtime = os.path.getmtime(os.path.join(work, "edit_plan.json")) if os.path.isfile(os.path.join(work, "edit_plan.json")) else 0
+    motion_plan_path = os.path.join(rdir, "motion_plan.json")
+    motion_plan = _read_json(motion_plan_path)
+    motion_plan_mtime = os.path.getmtime(motion_plan_path) if os.path.isfile(motion_plan_path) else 0
+    cleanup_manifest = _read_json(os.path.join(rdir, "cleanup.json"))
+    render_job_msg = str((meta.get("render_job") or {}).get("message") or "").lower()
+    if str(meta.get("render_lane") or "").strip().lower() == "motion":
+        render_lane = "motion"
+    elif motion_plan and not plan:
+        render_lane = "motion"
+    elif "motion_lane" in render_job_msg or meta.get("motion_qa"):
+        render_lane = "motion"
+    else:
+        render_lane = "plate"
     meta_mtime = os.path.getmtime(os.path.join(rdir, "metadata.json")) if os.path.isfile(os.path.join(rdir, "metadata.json")) else 0
     assets = meta.get("assets") or {}
     vo_path = os.path.join(rdir, assets["vo"]["name"]) if assets.get("vo") else None
@@ -465,7 +494,8 @@ def build_context(slug: str) -> Dict[str, Any]:
     cover_path = os.path.join(rdir, cover_asset["name"]) if cover_asset else None
     vo_mtime = os.path.getmtime(vo_path) if (vo_path and os.path.isfile(vo_path)) else 0.0
     final_mtime = os.path.getmtime(final_path) if (final_path and os.path.isfile(final_path)) else 0.0
-    final_is_current = bool(final_path and os.path.isfile(final_path)) and final_mtime >= plan_mtime and final_mtime >= vo_mtime
+    active_plan_mtime = motion_plan_mtime if render_lane == "motion" else plan_mtime
+    final_is_current = bool(final_path and os.path.isfile(final_path)) and final_mtime >= active_plan_mtime and final_mtime >= vo_mtime
     vo_probe = _probe_safe(vo_path)
     final_probe = _probe_safe(final_path)
     cover_probe = _image_dimensions(cover_path)
@@ -513,6 +543,10 @@ def build_context(slug: str) -> Dict[str, Any]:
         "thumb_prompt": cover_prompt,
         "plan": plan,
         "plan_mtime": plan_mtime,
+        "motion_plan": motion_plan,
+        "motion_plan_mtime": motion_plan_mtime,
+        "render_lane": render_lane,
+        "cleanup_manifest": cleanup_manifest,
         "meta_mtime": meta_mtime,
         "assets": assets,
         "files": files,
@@ -563,9 +597,15 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     rdir = ctx["dir"]
     meta = ctx["meta"]
     plan = ctx["plan"]
+    motion_plan = ctx.get("motion_plan")
+    render_lane = str(ctx.get("render_lane") or "plate").strip().lower()
     duration = ctx["duration"]
     fmt = meta.get("format") or "reel"
     status = meta.get("status") or "draft"
+    is_cleaned_up_published = (
+        status == "published"
+        and (bool(ctx.get("cleanup_manifest")) or not os.path.isdir(ctx.get("project_dir") or ""))
+    )
     script = ctx["script"] or ""
     assets = ctx["assets"] or {}
     vo = ctx["vo_probe"] or {}
@@ -786,9 +826,15 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     cover_asset = assets.get("cover") or assets.get("thumb") or assets.get("post")
     if not cover_asset:
-        _check(checks, "asset_cover", "fail" if (plan or status in ("rendered", "scheduled", "published")) else "warn",
-               "Cover image (cover.jpg) is missing; generate a Flow JSON cover with a large Arabic title and smaller Arabic description before rendering.",
-               reason_code="MISSING_COVER")
+        if is_cleaned_up_published:
+            _check(checks, "asset_cover", "pass",
+                   "Cover image removed by post-publish cleanup.",
+                   {"cleaned_up": True},
+                   reason_code="COVER_CLEANED_UP")
+        else:
+            _check(checks, "asset_cover", "fail" if (plan or motion_plan or status in ("rendered", "scheduled", "published")) else "warn",
+                   "Cover image (cover.jpg) is missing; generate a Flow JSON cover with a large Arabic title and smaller Arabic description before rendering.",
+                   reason_code="MISSING_COVER")
     else:
         _check(checks, "asset_cover", "pass", f"Cover image present ({cover.get('width', 0)}×{cover.get('height', 0)}).",
                reason_code="COVER_PRESENT")
@@ -807,6 +853,7 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not cover_prompt_txt:
         cover_prompt_txt = str(meta.get("cover_prompt") or meta.get("post_prompt") or "").strip()
 
+    cover_mode_val = str(meta.get("cover_mode") or "").strip().lower()
     if cover_prompt_txt:
         import flow_json_prompt as _fj
         cov_chk = _fj.validate_strict_flow_json(cover_prompt_txt, require_arabic_text=True, role="cover")
@@ -818,16 +865,83 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             _check(checks, "cover_prompt", "pass",
                    "Cover Flow JSON prompt includes a large Arabic title and smaller Arabic description.",
                    reason_code="COVER_PROMPT_OK")
-    elif plan or status in ("rendered", "scheduled", "published"):
+    elif is_cleaned_up_published:
+        _check(checks, "cover_prompt", "pass",
+               "cover_prompt.txt removed by post-publish cleanup.",
+               {"cleaned_up": True},
+               reason_code="COVER_PROMPT_CLEANED_UP")
+    elif render_lane == "motion" and cover_mode_val == "keep" and cover_asset:
+        _check(checks, "cover_prompt", "pass",
+               "Motion reel uses cover_mode=keep with an existing cover image.",
+               {"cover_mode": cover_mode_val},
+               reason_code="COVER_MODE_KEEP_OK")
+    elif plan or motion_plan or status in ("rendered", "scheduled", "published"):
         _check(checks, "cover_prompt", "fail",
                "cover_prompt.txt is missing; cover must be generated from Flow JSON with a large Arabic title and smaller Arabic description.",
                {"hint": "Write a Flow JSON cover prompt with a large-font Arabic title and smaller-font Arabic description, then generate cover.jpg."},
                reason_code="COVER_TEXT_MISSING")
 
-    # Plan existence / shape
-    if not plan:
-        _check(checks, "edit_plan", "fail" if status in ("rendered", "scheduled", "published") else "warn",
-               "No work/edit_plan.json found.", reason_code="MISSING_EDIT_PLAN")
+    # Plan existence / shape (lane-aware: motion lane validates motion_plan.json; plate lane validates work/edit_plan.json)
+    if render_lane == "motion":
+        if motion_plan:
+            try:
+                import motion_lane_renderer as _mlr
+                norm_mp = _mlr.validate_and_normalize_plan(motion_plan, reel_dir=rdir if not is_cleaned_up_published else None)
+                mp_beats = norm_mp.get("beats") or []
+                mp_dur = float(norm_mp.get("duration_sec") or 0.0)
+                mp_style = str(norm_mp.get("style") or "")
+                vo_dur_mp = float(vo.get("duration") or 0.0) if vo else 0.0
+                mp_issues: List[str] = []
+                if not mp_beats:
+                    mp_issues.append("motion_plan has no beats")
+                if vo_dur_mp > 0 and mp_beats:
+                    max_beat_end = max(float(b.get("end_sec") or 0.0) for b in mp_beats)
+                    if max_beat_end > vo_dur_mp + 1.8:
+                        mp_issues.append(f"beat timeline ({max_beat_end:.2f}s) exceeds VO duration ({vo_dur_mp:.2f}s) by >1.8s")
+                    elif vo_dur_mp > 5.0 and max_beat_end + 2.5 < vo_dur_mp:
+                        mp_issues.append(f"beat timeline ({max_beat_end:.2f}s) ends >2.5s before VO ends ({vo_dur_mp:.2f}s)")
+                if mp_issues:
+                    _check(checks, "motion_plan", "fail",
+                           "; ".join(mp_issues),
+                           {"beats": len(mp_beats), "style": mp_style, "duration_sec": mp_dur, "vo_duration_sec": round(vo_dur_mp, 2)},
+                           reason_code="MOTION_PLAN_INVALID")
+                else:
+                    _check(checks, "motion_plan", "pass",
+                           f"motion_plan.json is valid ({len(mp_beats)} beats, style='{mp_style}', {mp_dur:.2f}s).",
+                           {"beats": len(mp_beats), "style": mp_style, "duration_sec": mp_dur},
+                           reason_code="MOTION_PLAN_OK")
+            except Exception as mp_exc:
+                _check(checks, "motion_plan", "fail",
+                       f"motion_plan.json is invalid: {mp_exc}",
+                       reason_code="MOTION_PLAN_INVALID")
+        elif is_cleaned_up_published:
+            _check(checks, "motion_plan", "pass",
+                   "motion_plan.json was removed by post-publish cleanup.",
+                   {"cleaned_up": True},
+                   reason_code="MOTION_PLAN_CLEANED_UP")
+        elif plan:
+            _check(checks, "motion_plan", "warn",
+                   "Reel is on motion lane but only plate work/edit_plan.json exists (no motion_plan.json).",
+                   {"render_lane": render_lane},
+                   reason_code="WRONG_LANE_PLAN")
+        else:
+            _check(checks, "motion_plan", "fail" if status in ("rendered", "scheduled", "published") else "warn",
+                   "No motion_plan.json found for motion-lane reel.",
+                   reason_code="MISSING_MOTION_PLAN")
+    elif not plan:
+        if is_cleaned_up_published:
+            _check(checks, "edit_plan", "pass",
+                   "work/edit_plan.json was removed by post-publish cleanup.",
+                   {"cleaned_up": True},
+                   reason_code="POST_PUBLISH_CLEANUP")
+        elif motion_plan:
+            _check(checks, "edit_plan", "warn",
+                   "Reel is on plate lane but only motion_plan.json exists (no work/edit_plan.json).",
+                   {"render_lane": render_lane},
+                   reason_code="WRONG_LANE_PLAN")
+        else:
+            _check(checks, "edit_plan", "fail" if status in ("rendered", "scheduled", "published") else "warn",
+                   "No work/edit_plan.json found.", reason_code="MISSING_EDIT_PLAN")
     else:
         _check(checks, "edit_plan", "pass", "edit_plan.json is valid JSON.", reason_code="EDIT_PLAN_OK")
         sources = [k for k in ("cuts", "brolls", "motionOverlays", "snippets") if plan.get(k)]
@@ -1310,12 +1424,58 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
                     reason_code="PLATE_PROMPTS_OK",
                 )
 
-    # Captions
+    # Captions (lane-aware: motion lane checks ASR coverage or captions='panel-text')
     captions = plan.get("captions") if isinstance(plan, dict) else None
     caption_style = (plan or {}).get("captionStyle") or {}
     no_captions = str(meta.get("caption_style") or "") == "none"
-    if not captions and not no_captions:
-        _check(checks, "captions", "warn", "No captions in the plan.")
+    if render_lane == "motion":
+        mp_cap_mode = str((motion_plan or {}).get("captions") or "").strip().lower()
+        if mp_cap_mode == "panel-text" or no_captions:
+            _check(checks, "captions", "pass",
+                   "Motion lane uses panel-text captions.",
+                   {"captions_mode": mp_cap_mode or "none"},
+                   reason_code="MOTION_CAPTIONS_PANEL_TEXT")
+        elif asr_path:
+            try:
+                import caption_asr as _casr
+                vo_dur_c = float(vo.get("duration") or duration or 0.0)
+                asr_words_c = _casr.load_asr_words(asr_path, max_time=vo_dur_c or None)
+                asr_raw = _read_json(asr_path) or {}
+                seg_list = asr_raw.get("segments") or asr_raw.get("transcription") or []
+                seg_count = len(seg_list) if isinstance(seg_list, list) and seg_list else len((motion_plan or {}).get("beats") or [])
+                asr_end_c = max((w.end for w in asr_words_c), default=0.0)
+                cov_pct = min(100.0, round((asr_end_c / vo_dur_c) * 100.0, 1)) if vo_dur_c > 0 else 0.0
+                if asr_words_c and (vo_dur_c <= 0 or cov_pct >= 70.0):
+                    _check(checks, "captions", "pass",
+                           f"ASR aligned captions present ({seg_count} segments, {cov_pct:.0f}% VO coverage).",
+                           {"segments": seg_count, "words": len(asr_words_c), "coverage_pct": cov_pct, "asr_path": asr_path},
+                           reason_code="MOTION_ASR_CAPTIONS_OK")
+                else:
+                    _check(checks, "captions", "warn",
+                           f"ASR alignment covers only {cov_pct:.0f}% of VO ({seg_count} segments); re-transcribe or declare captions='panel-text' in motion_plan.json.",
+                           {"segments": seg_count, "words": len(asr_words_c), "coverage_pct": cov_pct},
+                           reason_code="MOTION_CAPTIONS_INCOMPLETE")
+            except Exception as exc:
+                _check(checks, "captions", "warn",
+                       f"Could not read ASR captions ({exc}); declare captions='panel-text' in motion_plan.json if intentional.",
+                       reason_code="MOTION_CAPTIONS_UNCHECKED")
+        elif is_cleaned_up_published:
+            _check(checks, "captions", "pass",
+                   "Motion-lane ASR/caption work artifacts were removed by post-publish cleanup.",
+                   {"cleaned_up": True},
+                   reason_code="CAPTIONS_CLEANED_UP")
+        else:
+            _check(checks, "captions", "warn",
+                   "No work/asr.json found and motion_plan.captions is not 'panel-text'. Run transcribe_reel_audio or set captions='panel-text'.",
+                   reason_code="MOTION_CAPTIONS_MISSING")
+    elif not captions and not no_captions:
+        if is_cleaned_up_published:
+            _check(checks, "captions", "pass",
+                   "Captions check skipped — plan artifacts removed by post-publish cleanup.",
+                   {"cleaned_up": True},
+                   reason_code="CAPTIONS_CLEANED_UP")
+        else:
+            _check(checks, "captions", "warn", "No captions in the plan.")
     elif isinstance(captions, list):
         issues = []
         previous_end = -1.0
@@ -1663,12 +1823,27 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         vo_src_mtime = os.path.getmtime(ctx["vo_path"])
         brolls_vo = os.path.join(ctx["work_dir"], "brolls", "vo.wav")
         if not os.path.isfile(brolls_vo):
-            _check(
-                checks, "audio_sync", "fail",
-                "work/brolls/vo.wav is missing — sync uploaded vo.* before rendering.",
-                {"vo_path": ctx["vo_path"], "brolls_vo": brolls_vo},
-                reason_code="AUDIO_OUT_OF_SYNC",
-            )
+            if is_cleaned_up_published:
+                _check(
+                    checks, "audio_sync", "pass",
+                    "work/brolls/vo.wav removed by post-publish cleanup; reel vo.* is present.",
+                    {"cleaned_up": True, "vo_path": ctx["vo_path"]},
+                    reason_code="AUDIO_SYNC_CLEANED_UP",
+                )
+            elif render_lane == "motion":
+                _check(
+                    checks, "audio_sync", "pass",
+                    "Motion lane mixes directly from reel vo.* (work/brolls/vo.wav not required).",
+                    {"render_lane": "motion", "vo_path": ctx["vo_path"]},
+                    reason_code="MOTION_AUDIO_SYNC_OK",
+                )
+            else:
+                _check(
+                    checks, "audio_sync", "fail",
+                    "work/brolls/vo.wav is missing — sync uploaded vo.* before rendering.",
+                    {"vo_path": ctx["vo_path"], "brolls_vo": brolls_vo},
+                    reason_code="AUDIO_OUT_OF_SYNC",
+                )
         else:
             dst_mtime = os.path.getmtime(brolls_vo)
             if vo_src_mtime > dst_mtime + 2.0:
@@ -1770,8 +1945,17 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         silence = ctx.get("vo_silence") or {}
         if silence.get("longest_silence_sec", 0) > 1.2:
             _check(checks, "audio_silence", "warn", f"Longest silence is {silence['longest_silence_sec']}s; tighten the VO.")
-        if silence.get("lead_in_sec", 0) < 0.08:
-            _check(checks, "audio_lead_in", "warn", "VO may start too abruptly (lead-in < 0.08s).")
+        lead_in_sec = round(float(silence.get("lead_in_sec") or 0.0), 3)
+        lead_in_threshold = 0.03
+        if lead_in_sec < lead_in_threshold:
+            _check(
+                checks,
+                "audio_lead_in",
+                "warn",
+                f"VO may clip at start (lead_in_sec: {lead_in_sec}s < {lead_in_threshold}s threshold).",
+                {"lead_in_sec": lead_in_sec, "threshold_sec": lead_in_threshold},
+                reason_code="AUDIO_LEAD_IN",
+            )
 
     # Video specs
     if final and final_is_current:
@@ -2299,10 +2483,11 @@ def is_fresh(slug: str, review: Optional[Dict[str, Any]]) -> bool:
     rr = _rr()
     rdir = rr._reel_dir(slug)
     plan_path = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "edit_plan.json")
+    motion_plan_path = os.path.join(rdir, "motion_plan.json")
     brolls_vo = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "vo.wav")
     brolls_bgm = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "brolls", "vo_bgm.wav")
     latest = 0.0
-    check_paths = [os.path.join(rdir, "metadata.json"), plan_path, brolls_vo, brolls_bgm]
+    check_paths = [os.path.join(rdir, "metadata.json"), plan_path, motion_plan_path, brolls_vo, brolls_bgm]
     for ext in ("wav", "mp3", "m4a"):
         check_paths.append(os.path.join(rdir, f"vo.{ext}"))
     brolls_dir = os.path.join(rr.VIEDIT_PROJECTS_DIR, slug, "work", "brolls")

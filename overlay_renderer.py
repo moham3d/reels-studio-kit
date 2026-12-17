@@ -822,6 +822,36 @@ def preview_overlay(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def check_render_budget_envelope(
+    template: Optional[str],
+    values: Optional[Dict[str, Any]],
+    duration_sec: float,
+    *,
+    fps: int = 30,
+    max_render_sec: Optional[float] = None,
+    budget: float = 180.0,
+) -> None:
+    """Fail fast when a heavy template's duration × size exceeds the proven safe render envelope."""
+    tpl_low = str(template or "").strip().lower()
+    vals = values if isinstance(values, dict) else {}
+    if tpl_low == "gold-seal":
+        try:
+            size_val = float(vals.get("size") if vals.get("size") is not None else 0.38)
+        except Exception:
+            size_val = 0.38
+        dur_val = max(0.0, float(duration_sec or 0.0))
+        fps_scale = max(12, int(fps or 30)) / 30.0
+        load_metric = dur_val * size_val * fps_scale
+        # Proven envelope: 3.0s @ size=0.50 @ 30fps (1.50) succeeds; 3.6s @ size=0.55 (1.98) fails after ~139s.
+        if load_metric > 1.70 and not (max_render_sec is not None and float(max_render_sec) > 180.0):
+            raise OverlayRenderBudgetError(
+                f"OVERLAY_BUDGET_ENVELOPE_EXCEEDED: gold-seal duration_sec ({dur_val:.2f}s) × size ({size_val:.2f}) "
+                f"= {load_metric:.2f} exceeds proven safe envelope (<= 1.70, e.g. duration_sec <= 3.0 at size <= 0.50). "
+                "Reduce duration_sec or size, or pass max_render_sec > 180 to override.",
+                budget_sec=budget,
+            )
+
+
 def render_overlay(
     template: Optional[str] = None,
     values: Optional[Dict[str, Any]] = None,
@@ -866,6 +896,7 @@ def render_overlay(
     default_budget = 90.0 if tpl_low == "camera-3d-orbit" else 180.0
     budget = float(max_render_sec) if max_render_sec is not None else default_budget
     budget = max(5.0, min(600.0, budget))
+    check_render_budget_envelope(tpl_low, values, dur, fps=fps, max_render_sec=max_render_sec, budget=budget)
     t_start = time.monotonic()
 
     try:
@@ -918,29 +949,41 @@ def render_overlay(
             )
         except subprocess.TimeoutExpired as exc:
             raise OverlayRenderBudgetError(
-                f"EffectCraft render ({template or mode}) exceeded budget of {budget:.1f}s.",
+                f"OVERLAY_RENDER_TIMEOUT: EffectCraft render ({template or mode}) exceeded budget of {budget:.1f}s.",
                 budget_sec=budget,
             ) from exc
 
         if step2.returncode != 0 or not os.path.isfile(tmp_out):
+            elapsed_fail = round(time.monotonic() - t_start, 1)
+            raw_err = (step2.stderr or step2.stdout or "").strip()
+            low_err = raw_err.lower()
+            if step2.returncode in (-9, 137) or any(tok in low_err for tok in ("out of memory", "oom", "cannot allocate memory", "killed")):
+                code = "OVERLAY_RENDER_OOM"
+            elif step2.returncode in (-15, 143) or "timeout" in low_err or "timed out" in low_err:
+                code = "OVERLAY_RENDER_TIMEOUT"
+            else:
+                code = "OVERLAY_RENDER_EXPORT_ERROR"
             raise OverlayRenderError(
-                f"EffectCraft render failed ({mode}): {(step2.stderr or step2.stdout).strip()}"
+                f"{code}: EffectCraft render failed ({template or mode}, rc={step2.returncode}, elapsed={elapsed_fail}s): {raw_err[-500:]}"
             )
 
         alpha_info = verify_overlay_alpha(tmp_out)
         os.replace(tmp_out, out_abs)
+        size_bytes = os.path.getsize(out_abs)
         return {
             "template": str(template or "custom"),
             "mode": mode,
             "comp": target_comp,
             "renderer": "effectcraft",
             "output_format": fmt,
+            "codec": alpha_info.get("codec", ""),
             "asset": out_abs,
             "duration_sec": alpha_info["duration_sec"] or round(dur, 4),
             "pix_fmt": alpha_info["pix_fmt"],
             "alpha_verified": True,
             "alpha_stats": alpha_info["alpha_stats"],
-            "size_bytes": os.path.getsize(out_abs),
+            "size_bytes": size_bytes,
+            "bytes": size_bytes,
             "seed": built["seed"],
             "deterministic": built["deterministic"],
             "preset": built["preset"],
