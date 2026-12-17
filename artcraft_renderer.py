@@ -188,7 +188,72 @@ def guide_payload(tool: Optional[str] = None, filter_str: str = "") -> Dict[str,
             "endpoints": "GET /reels/api/vectors?q=... (MCP: list_vectors), POST /reels/api/vectors, POST /reels/api/vectors/upload",
             "usage": "Pass vector_assets: ['lucide:compass', 'my_icon.svg'] (or {name, color?}) into craft_animated_element / render_overlay(engine='artcraft') to import existing SVGs directly into AniCraft/EffectCraft without redrawing from scratch.",
         },
-        "discovery": "Call get_artcraft_guide (or GET /reels/api/artcraft/guide) with tool='vectorcraft'|'anicraft'|'effectcraft' and optional filter='...' to inspect live CLI command schemas.",
+        "discovery": "Call get_artcraft_guide (or GET /reels/api/artcraft/guide) with tool='vectorcraft'|'anicraft'|'effectcraft' and optional filter='...' to inspect live CLI command schemas. Call list_effectcraft_effects (or GET /reels/api/effectcraft/effects) to browse all 308 built-in effects, categories, and exact parameter names.",
+        "effectcraft_jsx_snippets": {
+            "add_comp_boilerplate": (
+                'var W = 1080, H = 1920, DUR = 3.0, FPS = 30;\n'
+                'var comp = app.project.items.addComp("Overlay", W, H, 1.0, DUR, FPS);\n'
+                'comp.openInViewer();\n'
+                '// Keep (0,0) transparent for mandatory RGBA alpha verification\n'
+                '"ok";'
+            ),
+            "glow_layer_style": (
+                '// 1) Glow effect in JSX:\n'
+                'var fx = layer.property("Effects").addProperty("Glow");\n'
+                'fx.property("Glow Threshold").setValue(25);\n'
+                'fx.property("Glow Radius").setValue(32);\n'
+                'fx.property("Glow Intensity").setValue(1.6);\n'
+                '// 2) Native Layer Styles (Outer Glow / Bevel & Emboss / Satin) via CLI commands:\n'
+                '// [{"command":"layer.style.add","params":{"style":"outerGlow","layers":["MyLayer"]}},\n'
+                '//  {"command":"prop.set","params":{"layer":"MyLayer","path":"layerStyles/outerGlow/color","value":[1.0,0.82,0.35,1.0]}},\n'
+                '//  {"command":"prop.set","params":{"layer":"MyLayer","path":"layerStyles/outerGlow/size","value":22.0}}]'
+            ),
+            "particle_emitter": (
+                'var solid = comp.layers.addSolid([0, 0, 0], "Burst", W, H, 1.0, DUR + 1.0);\n'
+                'solid.startTime = -0.25;\n'
+                'var pe = solid.property("Effects").addProperty("Particle Emitter 2D");\n'
+                'pe.property("Birth Rate").setValue(14.0);\n'
+                'pe.property("Longevity (sec)").setValue(1.6);\n'
+                'pe.property("Producer").property("Position").setValue([W * 0.5, H * 0.48]);\n'
+                'pe.property("Physics").property("Animation").setValue(1); // 1=Explosive, 5=Twirly, 6=Vortex, 7=Fire\n'
+                'pe.property("Physics").property("Velocity").setValue(2.0);\n'
+                'pe.property("Physics").property("Gravity").setValue(0.25);\n'
+                'pe.property("Particle").property("Birth Color").setValue([0.99, 0.88, 0.28, 1.0]);\n'
+                'pe.property("Particle").property("Death Color").setValue([0.98, 0.45, 0.09, 1.0]);\n'
+                'pe.property("Random Seed").setValue(42);\n'
+                'solid.property("Effects").addProperty("Unmult");'
+            ),
+            "trim_path_write_on": (
+                'var sh = comp.layers.addShape();\n'
+                'var g = sh.property("Contents").addProperty("ADBE Vector Group");\n'
+                'var pg = g.property("Contents").addProperty("ADBE Vector Shape - Group");\n'
+                'var s = new Shape(); s.vertices = [[200, 960], [540, 760], [880, 960]]; s.closed = false;\n'
+                'pg.property("Path").setValue(s);\n'
+                'var st = g.property("Contents").addProperty("ADBE Vector Graphic - Stroke");\n'
+                'st.property("Color").setValue([0.22, 0.74, 0.97, 1.0]); st.property("Stroke Width").setValue(8);\n'
+                'var trim = g.property("Contents").addProperty("ADBE Vector Filter - Trim");\n'
+                'trim.property("Start").setValue(0);\n'
+                'trim.property("End").setValueAtTime(0, 0); trim.property("End").setValueAtTime(1.2, 100);\n'
+                'sh.property("Position").setValue([-W * 0.5, -H * 0.5]);'
+            ),
+            "expression_wiggle": (
+                '// Organic wiggle or seamless loopOut expression on any property:\n'
+                'layer.property("Position").expression = "wiggle(2.5, 18)";\n'
+                'layer.property("Opacity").expression = "80 + 20 * Math.sin(time * Math.PI * 2)";\n'
+                '// Looping keyframed motion:\n'
+                'layer.property("Rotation").setValueAtTime(0, 0);\n'
+                'layer.property("Rotation").setValueAtTime(1.0, 360);\n'
+                'layer.property("Rotation").expression = "loopOut(\\"cycle\\")";'
+            ),
+            "camera_3d_orbit": (
+                'var rig = comp.layers.addNull(); rig.threeDLayer = true; rig.property("Position").setValue([W*0.5, H*0.5, 0]);\n'
+                'rig.property("Y Rotation").setValueAtTime(0, -30); rig.property("Y Rotation").setValueAtTime(DUR, 30);\n'
+                'var cam = comp.layers.addCamera("HeroCam", [W*0.5, H*0.5]);\n'
+                'cam.property("Position").setValue([W*0.5, H*0.5, -1600]); cam.parent = rig;\n'
+                'var lt = comp.layers.addLight("KeyLight", [W*0.3, H*0.3]); lt.property("Position").setValue([W*0.3, H*0.3, -900]);\n'
+                'layer.threeDLayer = true;'
+            ),
+        },
     }
     if tool:
         payload["live_commands"] = query_cli_commands(tool, filter_str=filter_str)

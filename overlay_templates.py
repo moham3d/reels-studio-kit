@@ -1,4 +1,4 @@
-"""EffectCraft JSX generator for transparent local motion overlays (18 templates).
+"""EffectCraft JSX generator for transparent local motion overlays (24 templates).
 
 Core documentary & data templates (6):
   - lens:      lens ring, focus breathing, specimen drift, scale bar
@@ -21,13 +21,22 @@ EffectCraft FX & motion-graphics templates (12):
   - progress:  Animated horizontal metric bar + Light Sweep sheen + counter
   - frame:     Trim Paths ornamental border + Light Sweep / Roughen Edges
   - quote:     Editorial accent rule + Light Sweep + Drop Shadow quote reveal
+
+Named Hero Preset Recipes (6):
+  - glow-text:         Glowing title/headline text with native Outer Glow layer style + Glow + pulse
+  - light-trail-orbit: Loopable A<->B orbiting light trails with Trim Paths + Echo decay + Glow
+  - particle-burst:    Deterministic Particle Emitter 2D burst with count, gravity, lifespan, color ramp + Glow
+  - gold-seal:         Metallic embossed seal stamp with Bevel & Emboss + Satin + Outer Glow + Light Sweep
+  - formula-card:      Math/formula typesetting (fractions, roots, superscripts, subscripts, Greek) + Glow
+  - camera-3d-orbit:   True 3D camera + Key/Rim lights + orbit rig around 3D centerpiece (budget-guarded)
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 OVERLAY_TEMPLATES: Tuple[str, ...] = (
     # Core 6
@@ -50,7 +59,22 @@ OVERLAY_TEMPLATES: Tuple[str, ...] = (
     "progress",
     "frame",
     "quote",
+    # Named Hero Preset Recipes 6
+    "glow-text",
+    "light-trail-orbit",
+    "particle-burst",
+    "gold-seal",
+    "formula-card",
+    "camera-3d-orbit",
 )
+
+class OverlayTemplateValidationError(ValueError):
+    """Named validation error raised when overlay template name or props are invalid."""
+
+    def __init__(self, code: str, message: str, *, field: Optional[str] = None):
+        self.code = code
+        self.field = field
+        super().__init__(f"{code}: {message}")
 
 OVERLAY_TEMPLATE_PROPS: Dict[str, Dict[str, str]] = {
     "lens": {
@@ -184,9 +208,429 @@ OVERLAY_TEMPLATE_PROPS: Dict[str, Dict[str, str]] = {
         "author": "optional attribution / source line",
         "style": "'editorial' | 'parchment' (default 'editorial')",
         "accent": "hex color (default '#F2C759')",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic — same props + seed always produces identical frames",
         "use": "Editorial animated accent rule with Light Sweep, Drop Shadow, and typography reveal",
     },
+    "glow-text": {
+        "text": "primary glowing headline text (alias: label; default 'GLOW')",
+        "subtitle": "optional smaller subtitle line beneath headline",
+        "color": "hex glow/accent color (alias: accent; default '#F2C759')",
+        "intensity": "glow intensity 0.2..4.0 (default 1.6)",
+        "glowRadius": "glow spread radius px 4..120 (default 32)",
+        "fontSize": "headline font size px 28..140 (default 74)",
+        "anchorY": "0.15..0.85 normalized vertical center (default 0.48)",
+        "duration": "optional duration hint seconds 0.2..30.0 (overrides comp duration if larger omitted)",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic — same props + seed always produces identical frames",
+        "use": "Glowing title/formula headline with native Outer Glow layer style, Glow effect, and breathing pulse",
+    },
+    "light-trail-orbit": {
+        "labelA": "left/start node label (default 'A')",
+        "labelB": "right/end node label (default 'B')",
+        "color": "primary trail hex color (alias: accent; default '#38BDF8')",
+        "color2": "counter-orbit trail hex color (alias: accent2; default '#F59E0B')",
+        "intensity": "glow intensity 0.2..4.0 (default 1.6)",
+        "loops": "exact full orbit cycles over duration 1..6 (default 2, seamlessly loopable)",
+        "echoCount": "Echo trail copies 2..18 (default 10)",
+        "trailDecay": "Echo trail decay 0.4..0.95 (default 0.78)",
+        "radiusX": "horizontal orbit radius fraction 0.18..0.44 (default 0.34)",
+        "radiusY": "vertical orbit radius fraction 0.08..0.28 (default 0.15)",
+        "duration": "optional duration hint seconds 0.2..30.0",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic & seamlessly loopable — same props + seed always produces identical frames",
+        "use": "Orbiting A<->B light trails with elliptical orbit path, Trim Paths comet tail, Echo motion-blur decay, and Glow",
+    },
+    "particle-burst": {
+        "anchorX": "0.1..0.9 normalized burst X center (default 0.5)",
+        "anchorY": "0.1..0.9 normalized burst Y center (default 0.48)",
+        "count": "burst particle birth rate 1.0..30.0 (alias: birthRate; default 14.0)",
+        "gravity": "vertical gravity -2.0..2.0 (default 0.25; negative rises)",
+        "lifespan": "particle longevity seconds 0.3..5.0 (alias: longevity; default 1.6)",
+        "velocity": "initial burst velocity 0.2..5.0 (default 2.0)",
+        "style": "'explosive' | 'fire' | 'twirly' | 'vortex' (default 'explosive')",
+        "color": "birth spark hex color (alias: accent; default '#FDE047')",
+        "color2": "death ember hex color (alias: accent2; default '#F97316')",
+        "intensity": "glow intensity 0.2..4.0 (default 1.7)",
+        "duration": "optional duration hint seconds 0.2..30.0",
+        "seed": "int deterministic Random Seed passed to Particle Emitter 2D (default 42)",
+        "determinism": "deterministic — Random Seed is pinned on Particle Emitter 2D; same props + seed produces identical frames",
+        "use": "Physics-driven Particle Emitter 2D burst with shockwave ring, color ramp, Glow, and Unmult alpha",
+    },
+    "gold-seal": {
+        "label": "central seal inscription (alias: text; default 'SEAL')",
+        "subtitle": "optional lower arc / sub-inscription",
+        "year": "optional top date / numeral (e.g. '1922')",
+        "color": "metallic gold base hex color (alias: accent; default '#D4AF37')",
+        "intensity": "metallic sheen & glow intensity 0.2..4.0 (default 1.3)",
+        "bevelDepth": "Bevel & Emboss depth 20..400 (default 180)",
+        "size": "seal diameter fraction of min(W,H) 0.22..0.55 (default 0.38)",
+        "stampSlam": "bool stamp-slam overshoot entrance (default true)",
+        "duration": "optional duration hint seconds 0.2..30.0",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic — same props + seed always produces identical frames",
+        "use": "Metallic golden seal stamp with serrated medallion edge, native Bevel & Emboss + Satin + Outer Glow layer styles, and Light Sweep glint",
+    },
+    "formula-card": {
+        "formula": "math expression supporting \\frac{a}{b}, \\sqrt{x}, x^2, x_0, \\pi, \\theta, \\sum, \\infty (default 'a^2 + b^2 = c^2')",
+        "label": "optional caption above formula",
+        "color": "glow & accent hex color (alias: accent; default '#38BDF8')",
+        "intensity": "glow intensity 0.2..4.0 (default 1.5)",
+        "fontSize": "base formula font size px 36..110 (default 68)",
+        "anchorY": "0.2..0.8 normalized vertical center (default 0.48)",
+        "showFrame": "bool show glowing editorial accent brackets (default true)",
+        "duration": "optional duration hint seconds 0.2..30.0",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic — same props + seed always produces identical frames",
+        "use": "Typeset mathematical formula (fractions, square roots, superscripts, subscripts, Greek) with native Outer Glow + Glow",
+    },
+    "camera-3d-orbit": {
+        "label": "centerpiece 3D headline (default 'HERO')",
+        "subtitle": "optional 3D subline",
+        "color": "accent hex color (alias: accent; default '#F2C759')",
+        "orbitDeg": "camera Y-orbit sweep degrees 15..360 (default 65)",
+        "elevationDeg": "camera elevation tilt degrees -35..35 (default 12)",
+        "dof": "bool enable camera Depth of Field (default false)",
+        "intensity": "glow & key light intensity 0.2..4.0 (default 1.3)",
+        "duration": "optional duration hint seconds 0.2..30.0",
+        "seed": "int deterministic seed (default 42)",
+        "determinism": "deterministic — same props + seed always produces identical frames",
+        "use": "True 3D camera + Key/Rim lights + 3D orbit rig around a glowing 3D centerpiece medallion and floating orbital rings (with render-time budget guard)",
+    },
 }
+
+for _tpl_key, _tpl_meta in OVERLAY_TEMPLATE_PROPS.items():
+    _tpl_meta.setdefault("seed", "int deterministic seed (default 42)")
+    _tpl_meta.setdefault("determinism", "deterministic — same props + seed always produces identical frames")
+
+# Structured validation schemas: prop -> {type, min?, max?, enum?, alias_of?}
+_COMMON_COLOR_PROP = {"type": "color"}
+_COMMON_SEED_PROP = {"type": "int", "min": 0, "max": 2147483647}
+_COMMON_DUR_PROP = {"type": "number", "min": 0.2, "max": 30.0}
+
+OVERLAY_TEMPLATE_SCHEMAS: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "lens": {
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "scale_text": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "water": {
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "depth_text": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "strata": {
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "layers": {"type": "int", "min": 3, "max": 6},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "map": {
+        "label": {"type": "string"}, "region": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "timeline": {
+        "date": {"type": "string"}, "year": {"type": "string"},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "number": {
+        "value": {"type": "number", "min": -1e12, "max": 1e12},
+        "start_value": {"type": "number", "min": -1e12, "max": 1e12},
+        "prefix": {"type": "string"}, "suffix": {"type": "string"},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "radar": {
+        "anchorX": {"type": "number", "min": 0.1, "max": 0.9},
+        "anchorY": {"type": "number", "min": 0.1, "max": 0.9},
+        "frequency": {"type": "number", "min": 0.4, "max": 4.0},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "lightning": {
+        "originX": {"type": "number", "min": 0.05, "max": 0.95},
+        "originY": {"type": "number", "min": 0.05, "max": 0.95},
+        "targetX": {"type": "number", "min": 0.05, "max": 0.95},
+        "targetY": {"type": "number", "min": 0.05, "max": 0.95},
+        "forking": {"type": "number", "min": 5.0, "max": 60.0},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "rain": {
+        "drops": {"type": "number", "min": 800, "max": 12000},
+        "wind": {"type": "number", "min": -1500, "max": 1500},
+        "speed": {"type": "number", "min": 1000, "max": 7000},
+        "opacity": {"type": "number", "min": 10, "max": 85},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "snow": {
+        "flakes": {"type": "number", "min": 500, "max": 12000},
+        "size": {"type": "number", "min": 1.5, "max": 8.0},
+        "wind": {"type": "number", "min": -300, "max": 300},
+        "speed": {"type": "number", "min": 30, "max": 400},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "sparks": {
+        "anchorX": {"type": "number", "min": 0.1, "max": 0.9},
+        "anchorY": {"type": "number", "min": 0.1, "max": 0.95},
+        "style": {"type": "enum", "enum": ["fire", "explosive", "twirly", "vortex"]},
+        "birthRate": {"type": "number", "min": 1.0, "max": 16.0},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "accent2": _COMMON_COLOR_PROP, "color2": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "spotlight": {
+        "anchorX": {"type": "number", "min": 0.15, "max": 0.85},
+        "anchorY": {"type": "number", "min": 0.15, "max": 0.85},
+        "intensity": {"type": "number", "min": 40.0, "max": 200.0},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "blueprint": {
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "subtitle": {"type": "string"},
+        "gridSize": {"type": "number", "min": 40.0, "max": 140.0},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "callout": {
+        "targetX": {"type": "number", "min": 0.15, "max": 0.85},
+        "targetY": {"type": "number", "min": 0.18, "max": 0.82},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "subtitle": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "gauge": {
+        "value": {"type": "number", "min": 0.0, "max": 1e9},
+        "max_value": {"type": "number", "min": 1.0, "max": 1e9},
+        "suffix": {"type": "string"},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "progress": {
+        "value": {"type": "number", "min": 0.0, "max": 1e9},
+        "max_value": {"type": "number", "min": 1.0, "max": 1e9},
+        "suffix": {"type": "string"},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "frame": {
+        "style": {"type": "enum", "enum": ["editorial", "parchment", "neon"]},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "quote": {
+        "label": {"type": "string"}, "quote": {"type": "string"}, "title": {"type": "string"},
+        "author": {"type": "string"}, "subtitle": {"type": "string"},
+        "style": {"type": "enum", "enum": ["editorial", "parchment"]},
+        "accent": _COMMON_COLOR_PROP, "color": _COMMON_COLOR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "glow-text": {
+        "text": {"type": "string"}, "label": {"type": "string"}, "title": {"type": "string"},
+        "subtitle": {"type": "string"},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "glowRadius": {"type": "number", "min": 4.0, "max": 120.0},
+        "fontSize": {"type": "number", "min": 28.0, "max": 140.0},
+        "anchorY": {"type": "number", "min": 0.15, "max": 0.85},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "light-trail-orbit": {
+        "labelA": {"type": "string"}, "labelB": {"type": "string"},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "color2": _COMMON_COLOR_PROP, "accent2": _COMMON_COLOR_PROP,
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "loops": {"type": "int", "min": 1, "max": 6},
+        "echoCount": {"type": "int", "min": 2, "max": 18},
+        "trailDecay": {"type": "number", "min": 0.4, "max": 0.95},
+        "radiusX": {"type": "number", "min": 0.18, "max": 0.44},
+        "radiusY": {"type": "number", "min": 0.08, "max": 0.28},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "particle-burst": {
+        "anchorX": {"type": "number", "min": 0.1, "max": 0.9},
+        "anchorY": {"type": "number", "min": 0.1, "max": 0.9},
+        "count": {"type": "number", "min": 1.0, "max": 30.0},
+        "birthRate": {"type": "number", "min": 1.0, "max": 30.0},
+        "gravity": {"type": "number", "min": -2.0, "max": 2.0},
+        "lifespan": {"type": "number", "min": 0.3, "max": 5.0},
+        "longevity": {"type": "number", "min": 0.3, "max": 5.0},
+        "velocity": {"type": "number", "min": 0.2, "max": 5.0},
+        "style": {"type": "enum", "enum": ["explosive", "fire", "twirly", "vortex"]},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "color2": _COMMON_COLOR_PROP, "accent2": _COMMON_COLOR_PROP,
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "gold-seal": {
+        "label": {"type": "string"}, "text": {"type": "string"}, "title": {"type": "string"},
+        "subtitle": {"type": "string"}, "year": {"type": "string"},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "bevelDepth": {"type": "number", "min": 20.0, "max": 400.0},
+        "size": {"type": "number", "min": 0.22, "max": 0.55},
+        "stampSlam": {"type": "bool"},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "formula-card": {
+        "formula": {"type": "string"},
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "fontSize": {"type": "number", "min": 36.0, "max": 110.0},
+        "anchorY": {"type": "number", "min": 0.2, "max": 0.8},
+        "showFrame": {"type": "bool"},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+    "camera-3d-orbit": {
+        "label": {"type": "string"}, "title": {"type": "string"},
+        "subtitle": {"type": "string"},
+        "color": _COMMON_COLOR_PROP, "accent": _COMMON_COLOR_PROP,
+        "orbitDeg": {"type": "number", "min": 15.0, "max": 360.0},
+        "elevationDeg": {"type": "number", "min": -35.0, "max": 35.0},
+        "dof": {"type": "bool"},
+        "intensity": {"type": "number", "min": 0.2, "max": 4.0},
+        "duration": _COMMON_DUR_PROP,
+        "seed": _COMMON_SEED_PROP,
+    },
+}
+
+
+def validate_template_values(template: str, values: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Strictly validate overlay template name and props, raising OverlayTemplateValidationError on any mismatch."""
+    tpl = str(template or "").strip().lower()
+    if tpl not in OVERLAY_TEMPLATE_SCHEMAS:
+        raise OverlayTemplateValidationError(
+            "UNKNOWN_TEMPLATE",
+            f"Unknown overlay template '{template}'. Expected one of: {', '.join(OVERLAY_TEMPLATES)}",
+            field="template",
+        )
+    if values is None:
+        return {}
+    if not isinstance(values, dict):
+        raise OverlayTemplateValidationError(
+            "INVALID_TYPE",
+            f"Template 'values' must be an object/dict, got {type(values).__name__}.",
+            field="values",
+        )
+
+    schema = OVERLAY_TEMPLATE_SCHEMAS[tpl]
+    validated: Dict[str, Any] = {}
+    for key, raw_val in values.items():
+        if raw_val is None:
+            continue
+        if key not in schema:
+            allowed = ", ".join(sorted(schema.keys()))
+            raise OverlayTemplateValidationError(
+                "UNKNOWN_PROP",
+                f"Unknown prop '{key}' for template '{tpl}'. Allowed props: {allowed}",
+                field=key,
+            )
+        rule = schema[key]
+        ptype = rule["type"]
+
+        if ptype == "string":
+            if not isinstance(raw_val, (str, int, float)):
+                raise OverlayTemplateValidationError(
+                    "INVALID_TYPE",
+                    f"Prop '{key}' for template '{tpl}' must be a string, got {type(raw_val).__name__}.",
+                    field=key,
+                )
+            validated[key] = str(raw_val)
+        elif ptype == "bool":
+            if not isinstance(raw_val, bool):
+                raise OverlayTemplateValidationError(
+                    "INVALID_TYPE",
+                    f"Prop '{key}' for template '{tpl}' must be a boolean, got {type(raw_val).__name__}.",
+                    field=key,
+                )
+            validated[key] = raw_val
+        elif ptype == "int":
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)) or (isinstance(raw_val, float) and not raw_val.is_integer()):
+                raise OverlayTemplateValidationError(
+                    "INVALID_TYPE",
+                    f"Prop '{key}' for template '{tpl}' must be an integer, got {raw_val!r}.",
+                    field=key,
+                )
+            iv = int(raw_val)
+            lo = rule.get("min")
+            hi = rule.get("max")
+            if (lo is not None and iv < lo) or (hi is not None and iv > hi):
+                raise OverlayTemplateValidationError(
+                    "OUT_OF_RANGE",
+                    f"Prop '{key}'={iv} for template '{tpl}' is out of range [{lo}, {hi}].",
+                    field=key,
+                )
+            validated[key] = iv
+        elif ptype == "number":
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+                raise OverlayTemplateValidationError(
+                    "INVALID_TYPE",
+                    f"Prop '{key}' for template '{tpl}' must be a number, got {raw_val!r}.",
+                    field=key,
+                )
+            fv = float(raw_val)
+            if math.isnan(fv) or math.isinf(fv):
+                raise OverlayTemplateValidationError(
+                    "OUT_OF_RANGE",
+                    f"Prop '{key}' for template '{tpl}' must be a finite number.",
+                    field=key,
+                )
+            lo = rule.get("min")
+            hi = rule.get("max")
+            if (lo is not None and fv < lo) or (hi is not None and fv > hi):
+                raise OverlayTemplateValidationError(
+                    "OUT_OF_RANGE",
+                    f"Prop '{key}'={fv} for template '{tpl}' is out of range [{lo}, {hi}].",
+                    field=key,
+                )
+            validated[key] = fv
+        elif ptype == "enum":
+            sv = str(raw_val).strip().lower()
+            allowed_vals = rule["enum"]
+            if sv not in allowed_vals:
+                raise OverlayTemplateValidationError(
+                    "INVALID_ENUM",
+                    f"Prop '{key}'='{raw_val}' for template '{tpl}' is invalid. Expected one of: {', '.join(allowed_vals)}.",
+                    field=key,
+                )
+            validated[key] = sv
+        elif ptype == "color":
+            if not isinstance(raw_val, str):
+                raise OverlayTemplateValidationError(
+                    "INVALID_COLOR",
+                    f"Prop '{key}' for template '{tpl}' must be a hex color string like '#F2C759'.",
+                    field=key,
+                )
+            s = raw_val.strip().lstrip("#")
+            if not (re.fullmatch(r"[0-9a-fA-F]{3}", s) or re.fullmatch(r"[0-9a-fA-F]{6}", s)):
+                raise OverlayTemplateValidationError(
+                    "INVALID_COLOR",
+                    f"Prop '{key}'='{raw_val}' for template '{tpl}' is not a valid #RGB or #RRGGBB hex color.",
+                    field=key,
+                )
+            validated[key] = "#" + s.upper()
+    return validated
 
 
 def _hex_to_rgb01(color: str, default: Tuple[float, float, float] = (0.95, 0.78, 0.35)) -> List[float]:
@@ -737,7 +1181,8 @@ def _build_sparks_jsx(values: Dict[str, Any], w: int, h: int, dur: float) -> str
     # 1=Explosive, 2=Direction Axis, 3=Cone Axis, 4=Viscouse, 5=Twirly, 6=Vortex, 7=Fire
     anim_map = {"explosive": 1, "twirly": 5, "vortex": 6, "fire": 7}
     anim_idx = anim_map.get(style, 7)
-    accent2_rgb = _hex_to_rgb01(str(values.get("accent2") or "#EA580C"), (0.92, 0.35, 0.05))
+    accent2_rgb = _hex_to_rgb01(str(values.get("accent2") or values.get("color2") or "#EA580C"), (0.92, 0.35, 0.05))
+    seed = int(values.get("seed", 42))
     return f"""
 var accent2 = {_js(accent2_rgb)};
 var accent2Rgba = [accent2[0], accent2[1], accent2[2], 1.0];
@@ -760,6 +1205,7 @@ pe.property("Particle").property("Death Size").setValue(0.06);
 pe.property("Particle").property("Max Opacity").setValue(90.0);
 pe.property("Particle").property("Birth Color").setValue(ACCENT_RGBA);
 pe.property("Particle").property("Death Color").setValue(accent2Rgba);
+pe.property("Random Seed").setValue({seed});
 addGlow(spLayer, 28, 1.5, 30);
 addUnmult(spLayer);
 """
@@ -1061,6 +1507,662 @@ if ({_js(author)}) {{
 """
 
 
+def _build_glow_text_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    text = str(values.get("text") or values.get("label") or values.get("title") or "GLOW").strip()
+    subtitle = str(values.get("subtitle") or "").strip()
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.6)
+    glow_radius = _clamp(values.get("glowRadius"), 4.0, 120.0, 32.0)
+    font_size = _clamp(values.get("fontSize"), 28.0, 140.0, 74.0)
+    ay = _clamp(values.get("anchorY"), 0.15, 0.85, 0.48)
+    seed = int(values.get("seed", 42))
+    phase = round(((seed % 997) / 997.0) * 6.2831, 4)
+
+    est_w = min(w * 0.78, max(220.0, len(text) * font_size * 0.56))
+    jsx = f"""
+var cx = W * 0.5;
+var cy = H * {ay:.4f};
+var ruleHalf = {est_w * 0.5:.1f};
+
+// Glowing accent rule beneath headline
+var bar = addPath(comp, "GlowRule", [[cx - ruleHalf, cy + {font_size * 0.42:.1f}], [cx + ruleHalf, cy + {font_size * 0.42:.1f}]], false, ACCENT_RGBA, 5, null);
+addTrimPath(bar, 15, 100, 0, Math.min(DUR * 0.4, 0.7));
+addGlow(bar, {glow_radius * 0.85:.1f}, {intensity:.2f}, 25);
+
+// Main glowing headline (EffectCraft text layers are center-anchored at Position)
+var mainTx = addLabel(comp, {_js(text)}, cx, cy, {font_size:.1f}, [1, 1, 1]);
+mainTx.name = "GlowHeadline";
+mainTx.property("Opacity").setValueAtTime(0, 30);
+mainTx.property("Opacity").setValueAtTime(Math.min(DUR * 0.28, 0.55), 100);
+mainTx.property("Scale").setValueAtTime(0, [92, 92]);
+mainTx.property("Scale").setValueAtTime(Math.min(DUR * 0.28, 0.55), [103, 103]);
+mainTx.property("Scale").setValueAtTime(Math.min(DUR * 0.42, 0.80), [100, 100]);
+var fxGlow = addGlow(mainTx, {glow_radius:.1f}, {intensity:.2f}, 22);
+fxGlow.property("Glow Intensity").expression = "{intensity:.2f} + 0.25 * Math.sin(time * 3.14159 + {phase})";
+addDropShadow(mainTx, 75, 4, 14, 135);
+
+if ({_js(subtitle)}) {{
+  var subTx = addLabel(comp, {_js(subtitle)}, cx, cy + {font_size * 0.98:.1f}, {max(24.0, font_size * 0.46):.1f}, ACCENT);
+  subTx.name = "GlowSubtitle";
+  subTx.property("Opacity").setValueAtTime(0, 0);
+  subTx.property("Opacity").setValueAtTime(Math.min(DUR * 0.45, 0.85), 95);
+  addGlow(subTx, {glow_radius * 0.55:.1f}, {intensity * 0.75:.2f}, 30);
+}}
+"""
+    glow_rgba = [accent_rgb[0], accent_rgb[1], accent_rgb[2], 1.0]
+    post_commands = [
+        {"command": "layer.style.add", "params": {"style": "outerGlow", "layers": ["GlowHeadline"]}},
+        {"command": "prop.set", "params": {"layer": "GlowHeadline", "path": "layerStyles/outerGlow/color", "value": glow_rgba}},
+        {"command": "prop.set", "params": {"layer": "GlowHeadline", "path": "layerStyles/outerGlow/size", "value": round(glow_radius * 0.65, 1)}},
+        {"command": "prop.set", "params": {"layer": "GlowHeadline", "path": "layerStyles/outerGlow/opacity", "value": min(100.0, round(55.0 + intensity * 18.0, 1))}},
+        {"command": "prop.set", "params": {"layer": "GlowHeadline", "path": "layerStyles/outerGlow/spread", "value": 12.0}},
+    ]
+    return jsx, post_commands
+
+
+def _build_light_trail_orbit_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    label_a = str(values.get("labelA") or "A").strip()
+    label_b = str(values.get("labelB") or "B").strip()
+    accent2_rgb = _hex_to_rgb01(str(values.get("color2") or values.get("accent2") or "#F59E0B"), (0.96, 0.62, 0.04))
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.6)
+    loops = int(_clamp(values.get("loops"), 1, 6, 2))
+    echo_count = int(_clamp(values.get("echoCount"), 2, 18, 10))
+    trail_decay = _clamp(values.get("trailDecay"), 0.4, 0.95, 0.78)
+    rx_frac = _clamp(values.get("radiusX"), 0.18, 0.44, 0.34)
+    ry_frac = _clamp(values.get("radiusY"), 0.08, 0.28, 0.15)
+    seed = int(values.get("seed", 42))
+    phase_offset = round(((seed % 360) / 360.0) * 6.2831853, 5)
+
+    jsx = f"""
+var cx = W * 0.5;
+var cy = H * 0.48;
+var rx = W * {rx_frac:.4f};
+var ry = H * {ry_frac:.4f};
+var accent2 = {_js(accent2_rgb)};
+var accent2Rgba = [accent2[0], accent2[1], accent2[2], 1.0];
+
+// Subtle orbital guide ellipse (A <-> B loop track)
+var trackPts = [];
+var segs = 48;
+for (var i = 0; i < segs; i++) {{
+  var ang = (i / segs) * Math.PI * 2;
+  trackPts.push([cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry]);
+}}
+var guide = addPath(comp, "OrbitGuide", trackPts, true, [ACCENT[0], ACCENT[1], ACCENT[2], 0.32], 3, null);
+addGlow(guide, 16, {intensity * 0.6:.2f}, 35);
+
+// Focal Node A (left) and Node B (right)
+var ax = cx - rx;
+var bx = cx + rx;
+var nodeA = addCircle(comp, "NodeA", ax, cy, 42, ACCENT_RGBA, 4, [ACCENT[0], ACCENT[1], ACCENT[2], 0.22]);
+addGlow(nodeA, 22, {intensity * 0.9:.2f}, 30);
+var nodeB = addCircle(comp, "NodeB", bx, cy, 42, accent2Rgba, 4, [accent2[0], accent2[1], accent2[2], 0.22]);
+addGlow(nodeB, 22, {intensity * 0.9:.2f}, 30);
+
+if ({_js(label_a)}) {{
+  var tA = addLabel(comp, {_js(label_a)}, ax - 18, cy + 56, 34, [1, 1, 1]);
+  addDropShadow(tA, 80, 3, 10, 135);
+}}
+if ({_js(label_b)}) {{
+  var tB = addLabel(comp, {_js(label_b)}, bx - 18, cy + 56, 34, [1, 1, 1]);
+  addDropShadow(tB, 80, 3, 10, 135);
+}}
+
+// Comet arc trail (Trim Paths rotating around the ellipse — use literal duration in expression)
+var comet = addPath(comp, "CometArc", trackPts, true, ACCENT_RGBA, 8, null);
+var cg = comet.property("Contents").property(1);
+var cTrim = cg.property("Contents").addProperty("ADBE Vector Filter - Trim");
+cTrim.property("Start").setValue(0);
+cTrim.property("End").setValue(24);
+cTrim.property("Offset").expression = "({loops} * 360.0 * (time / {dur:.4f})) + {(phase_offset * 180.0 / math.pi):.2f}";
+addGlow(comet, 26, {intensity:.2f}, 20);
+
+// Counter-orbiting comet arc
+var comet2 = addPath(comp, "CometArcB", trackPts, true, accent2Rgba, 7, null);
+var cg2 = comet2.property("Contents").property(1);
+var cTrim2 = cg2.property("Contents").addProperty("ADBE Vector Filter - Trim");
+cTrim2.property("Start").setValue(0);
+cTrim2.property("End").setValue(22);
+cTrim2.property("Offset").expression = "({loops} * 360.0 * (time / {dur:.4f})) + {(phase_offset * 180.0 / math.pi + 180.0):.2f}";
+addGlow(comet2, 26, {intensity:.2f}, 20);
+
+// Luminous orb A -> B with native Echo motion-blur trail
+var orb1 = addCircle(comp, "OrbitOrbA", cx, cy, 26, [1, 1, 1, 1], 3, ACCENT_RGBA);
+orb1.property("Position").expression =
+  "var a = ({loops} * Math.PI * 2 * (time / {dur:.4f})) + {phase_offset};" +
+  "[Math.cos(a) * " + rx + ", Math.sin(a) * " + ry + "]";
+var echo1 = orb1.property("Effects").addProperty("Echo");
+echo1.property("Echo Time (seconds)").setValue(-0.025);
+echo1.property("Number Of Echoes").setValue({echo_count});
+echo1.property("Starting Intensity").setValue(0.95);
+echo1.property("Decay").setValue({trail_decay:.3f});
+echo1.property("Echo Operator").setValue(1);
+addGlow(orb1, 32, {intensity * 1.15:.2f}, 18);
+
+// Counter-orbiting luminous orb B -> A with native Echo motion-blur trail
+var orb2 = addCircle(comp, "OrbitOrbB", cx, cy, 24, [1, 1, 1, 1], 3, accent2Rgba);
+orb2.property("Position").expression =
+  "var a = ({loops} * Math.PI * 2 * (time / {dur:.4f})) + {phase_offset} + Math.PI;" +
+  "[Math.cos(a) * " + rx + ", Math.sin(a) * " + ry + "]";
+var echo2 = orb2.property("Effects").addProperty("Echo");
+echo2.property("Echo Time (seconds)").setValue(-0.025);
+echo2.property("Number Of Echoes").setValue({echo_count});
+echo2.property("Starting Intensity").setValue(0.95);
+echo2.property("Decay").setValue({trail_decay:.3f});
+echo2.property("Echo Operator").setValue(1);
+addGlow(orb2, 32, {intensity * 1.15:.2f}, 18);
+"""
+    return jsx, []
+
+
+def _build_particle_burst_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    ax = _clamp(values.get("anchorX"), 0.1, 0.9, 0.5)
+    ay = _clamp(values.get("anchorY"), 0.1, 0.9, 0.48)
+    count = _clamp(values.get("count") if "count" in values else values.get("birthRate"), 1.0, 30.0, 14.0)
+    gravity = _clamp(values.get("gravity"), -2.0, 2.0, 0.25)
+    lifespan = _clamp(values.get("lifespan") if "lifespan" in values else values.get("longevity"), 0.3, 5.0, 1.6)
+    velocity = _clamp(values.get("velocity"), 0.2, 5.0, 2.0)
+    style = str(values.get("style") or "explosive").strip().lower()
+    anim_map = {"explosive": 1, "twirly": 5, "vortex": 6, "fire": 7}
+    anim_idx = anim_map.get(style, 1)
+    accent2_rgb = _hex_to_rgb01(str(values.get("color2") or values.get("accent2") or "#F97316"), (0.98, 0.45, 0.09))
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.7)
+    seed = int(values.get("seed", 42))
+
+    jsx = f"""
+var cx = W * {ax:.4f};
+var cy = H * {ay:.4f};
+var accent2 = {_js(accent2_rgb)};
+var accent2Rgba = [accent2[0], accent2[1], accent2[2], 1.0];
+
+// Expanding radial flash ring at burst center
+var shock = addCircle(comp, "BurstShockwave", cx, cy, 48, ACCENT_RGBA, 7, [ACCENT[0], ACCENT[1], ACCENT[2], 0.15]);
+shock.property("Scale").setValueAtTime(0, [25, 25]);
+shock.property("Scale").setValueAtTime(Math.min(DUR * 0.35, 0.65), [460, 460]);
+shock.property("Opacity").setValueAtTime(0, 95);
+shock.property("Opacity").setValueAtTime(Math.min(DUR * 0.38, 0.72), 0);
+addGlow(shock, 28, {intensity:.2f}, 20);
+
+// Deterministic Particle Emitter 2D burst with color ramp + Unmult alpha
+var burstLayer = comp.layers.addSolid([0, 0, 0], "ParticleBurstEmitter", W, H, 1.0, DUR + 1.0);
+burstLayer.startTime = -0.25;
+var pe = burstLayer.property("Effects").addProperty("Particle Emitter 2D");
+pe.property("Birth Rate").setValueAtTime(-0.25, {count:.2f});
+pe.property("Birth Rate").setValueAtTime(0.18, {count * 1.15:.2f});
+pe.property("Birth Rate").setValueAtTime(Math.min(DUR * 0.45, 0.75), {max(0.5, count * 0.15):.2f});
+pe.property("Longevity (sec)").setValue({lifespan:.2f});
+pe.property("Producer").property("Position").setValue([cx, cy]);
+pe.property("Producer").property("Radius X").setValue(24);
+pe.property("Producer").property("Radius Y").setValue(24);
+pe.property("Physics").property("Animation").setValue({anim_idx});
+pe.property("Physics").property("Velocity").setValue({velocity:.2f});
+pe.property("Physics").property("Gravity").setValue({gravity:.2f});
+pe.property("Particle").property("Particle Type").setValue(3); // Faded Sphere (1-based)
+pe.property("Particle").property("Birth Size").setValue(0.38);
+pe.property("Particle").property("Death Size").setValue(0.04);
+pe.property("Particle").property("Max Opacity").setValue(96.0);
+pe.property("Particle").property("Birth Color").setValue(ACCENT_RGBA);
+pe.property("Particle").property("Death Color").setValue(accent2Rgba);
+pe.property("Random Seed").setValue({seed});
+addGlow(burstLayer, 30, {intensity:.2f}, 25);
+addUnmult(burstLayer);
+"""
+    return jsx, []
+
+
+def _build_gold_seal_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    label = str(values.get("label") or values.get("text") or values.get("title") or "SEAL").strip()
+    subtitle = str(values.get("subtitle") or "").strip()
+    year = str(values.get("year") or "").strip()
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.3)
+    bevel_depth = _clamp(values.get("bevelDepth"), 20.0, 400.0, 180.0)
+    size_frac = _clamp(values.get("size"), 0.22, 0.55, 0.38)
+    stamp_slam = bool(values.get("stampSlam", True))
+
+    # Metallic palette derived from accent_rgb
+    hi_gold = [min(1.0, round(accent_rgb[0] * 1.18 + 0.08, 4)), min(1.0, round(accent_rgb[1] * 1.15 + 0.06, 4)), min(1.0, round(accent_rgb[2] * 1.05 + 0.04, 4)), 1.0]
+    deep_bronze = [round(accent_rgb[0] * 0.42, 4), round(accent_rgb[1] * 0.36, 4), round(accent_rgb[2] * 0.18, 4), 1.0]
+    dark_engrave = [round(accent_rgb[0] * 0.25, 4), round(accent_rgb[1] * 0.20, 4), round(accent_rgb[2] * 0.08, 4)]
+
+    jsx = f"""
+var cx = W * 0.5;
+var cy = H * 0.46;
+var diam = Math.min(W, H) * {size_frac:.4f};
+var rOuter = diam * 0.52;
+var rInner = diam * 0.465;
+var HI_GOLD = {_js(hi_gold)};
+var DEEP_BRONZE = {_js(deep_bronze)};
+var DARK_ENGRAVE = {_js(dark_engrave)};
+
+// 36-tooth serrated medallion perimeter (centered at layer origin so Scale pivots around (cx, cy))
+var teethPts = [];
+var teeth = 36;
+for (var i = 0; i < teeth * 2; i++) {{
+  var ang = (i / (teeth * 2)) * Math.PI * 2;
+  var rad = (i % 2 === 0) ? rOuter : rInner;
+  teethPts.push([Math.cos(ang) * rad, Math.sin(ang) * rad]);
+}}
+var sealBase = comp.layers.addShape();
+sealBase.name = "GoldSealBase";
+var sbg = sealBase.property("Contents").addProperty("ADBE Vector Group");
+var sbpg = sbg.property("Contents").addProperty("ADBE Vector Shape - Group");
+var sbs = new Shape();
+sbs.vertices = teethPts;
+sbs.closed = true;
+sbpg.property("Path").setValue(sbs);
+var sbfl = sbg.property("Contents").addProperty("ADBE Vector Graphic - Fill");
+sbfl.property("Color").setValue(ACCENT_RGBA);
+var sbst = sbg.property("Contents").addProperty("ADBE Vector Graphic - Stroke");
+sbst.property("Color").setValue(HI_GOLD);
+sbst.property("Stroke Width").setValue(5);
+sealBase.property("Position").setValue([cx - W * 0.5, cy - H * 0.5]);
+addLightSweep(sealBase, cx - rOuter, cy - rOuter * 0.6, cx + rOuter, cy + rOuter * 0.6, 85, {min(160.0, 90.0 * intensity):.1f}, [1, 0.96, 0.82, 1]);
+addDropShadow(sealBase, 85, 8, 22, 135);
+
+// Recessed dark-bronze contrast ring
+var recess = addCircle(comp, "GoldSealRecess", cx, cy, diam * 0.82, DEEP_BRONZE, 10, DEEP_BRONZE);
+// Raised brushed-gold inner face
+var face = addCircle(comp, "GoldSealFace", cx, cy, diam * 0.72, HI_GOLD, 6, ACCENT_RGBA);
+addLightSweep(face, cx - rOuter * 0.8, cy - rOuter * 0.5, cx + rOuter * 0.8, cy + rOuter * 0.5, 65, {min(150.0, 80.0 * intensity):.1f}, [1, 0.98, 0.88, 1]);
+
+// Inner filigree hairline ring
+var innerLine = addCircle(comp, "GoldSealFiligree", cx, cy, diam * 0.60, HI_GOLD, 2.5, null);
+
+// Stamp-slam overshoot entrance
+var slamLayers = [sealBase, recess, face, innerLine];
+if ({'true' if stamp_slam else 'false'}) {{
+  for (var k = 0; k < slamLayers.length; k++) {{
+    var ly = slamLayers[k];
+    ly.property("Scale").setValueAtTime(0, [145, 145]);
+    ly.property("Scale").setValueAtTime(Math.min(DUR * 0.18, 0.30), [94, 94]);
+    ly.property("Scale").setValueAtTime(Math.min(DUR * 0.28, 0.48), [100, 100]);
+  }}
+}}
+
+// Engraved central label (center-anchored at cx)
+var lblSize = Math.max(24, Math.round(diam * 0.115));
+var lblTx = addLabel(comp, {_js(label)}, cx, cy + lblSize * 0.28, lblSize, DARK_ENGRAVE);
+lblTx.name = "GoldSealLabel";
+addDropShadow(lblTx, 60, 2, 3, 315);
+
+if ({_js(year)}) {{
+  var yrSize = Math.max(20, Math.round(diam * 0.085));
+  var yrTx = addLabel(comp, {_js(year)}, cx, cy - diam * 0.15, yrSize, [1, 0.96, 0.82]);
+  yrTx.name = "GoldSealYear";
+  addDropShadow(yrTx, 75, 2, 4, 135);
+}}
+if ({_js(subtitle)}) {{
+  var subSize = Math.max(18, Math.round(diam * 0.075));
+  var subTx = addLabel(comp, {_js(subtitle)}, cx, cy + diam * 0.20, subSize, [1, 0.96, 0.82]);
+  subTx.name = "GoldSealSubtitle";
+  addDropShadow(subTx, 75, 2, 4, 135);
+}}
+"""
+    post_commands = [
+        {"command": "layer.style.add", "params": {"style": "bevelEmboss", "layers": ["GoldSealBase", "GoldSealFace"]}},
+        {"command": "layer.style.add", "params": {"style": "satin", "layers": ["GoldSealFace"]}},
+        {"command": "layer.style.add", "params": {"style": "outerGlow", "layers": ["GoldSealBase"]}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/depth", "value": round(bevel_depth, 1)}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/size", "value": 12.0}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/highlightColor", "value": [1.0, 0.97, 0.84, 1.0]}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/highlightOpacity", "value": 88.0}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/shadowColor", "value": [0.22, 0.14, 0.03, 1.0]}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/bevelEmboss/shadowOpacity", "value": 82.0}},
+        {"command": "prop.set", "params": {"layer": "GoldSealFace", "path": "layerStyles/bevelEmboss/depth", "value": round(bevel_depth * 0.85, 1)}},
+        {"command": "prop.set", "params": {"layer": "GoldSealFace", "path": "layerStyles/bevelEmboss/size", "value": 9.0}},
+        {"command": "prop.set", "params": {"layer": "GoldSealFace", "path": "layerStyles/satin/color", "value": [0.42, 0.28, 0.06, 1.0]}},
+        {"command": "prop.set", "params": {"layer": "GoldSealFace", "path": "layerStyles/satin/opacity", "value": 42.0}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/outerGlow/color", "value": hi_gold}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/outerGlow/size", "value": round(18.0 * intensity, 1)}},
+        {"command": "prop.set", "params": {"layer": "GoldSealBase", "path": "layerStyles/outerGlow/opacity", "value": min(100.0, round(58.0 * intensity, 1))}},
+    ]
+    return jsx, post_commands
+
+
+_MATH_SYMBOLS = {
+    r"\pi": "π",
+    r"\theta": "θ",
+    r"\alpha": "α",
+    r"\beta": "β",
+    r"\gamma": "γ",
+    r"\Delta": "Δ",
+    r"\delta": "δ",
+    r"\lambda": "λ",
+    r"\sigma": "σ",
+    r"\Omega": "Ω",
+    r"\omega": "ω",
+    r"\sum": "∑",
+    r"\int": "∫",
+    r"\infty": "∞",
+    r"\pm": "±",
+    r"\times": "×",
+    r"\cdot": "·",
+    r"\div": "÷",
+    r"\approx": "≈",
+    r"\neq": "≠",
+    r"\le": "≤",
+    r"\ge": "≥",
+    r"\to": "→",
+}
+
+
+_SUP_MAP = str.maketrans("0123456789+-=()n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
+_SUB_MAP = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
+
+
+def _format_inline_math(expr: str) -> str:
+    """Format nested \\sqrt{}, ^sup, _sub inside fraction numerators/denominators cleanly as Unicode math."""
+    s = _replace_math_symbols(expr)
+    s = re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", s)
+    s = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(_SUP_MAP), s)
+    s = re.sub(r"\^([0-9n])", lambda m: m.group(1).translate(_SUP_MAP), s)
+    s = re.sub(r"_\{([^{}]+)\}", lambda m: m.group(1).translate(_SUB_MAP), s)
+    s = re.sub(r"_([0-9])", lambda m: m.group(1).translate(_SUB_MAP), s)
+    return s
+
+
+def _replace_math_symbols(expr: str) -> str:
+    out = expr
+    for k, v in sorted(_MATH_SYMBOLS.items(), key=lambda kv: -len(kv[0])):
+        out = out.replace(k, v)
+    return out
+
+
+def _parse_formula_tokens(formula: str) -> List[Dict[str, Any]]:
+    """Parse a math expression into drawable tokens (text, sup, sub, frac, sqrt)."""
+    s = _replace_math_symbols(formula.strip())
+    tokens: List[Dict[str, Any]] = []
+    i = 0
+    n = len(s)
+
+    def _read_group(pos: int) -> Tuple[str, int]:
+        if pos < n and s[pos] == "{":
+            depth = 1
+            j = pos + 1
+            while j < n and depth > 0:
+                if s[j] == "{":
+                    depth += 1
+                elif s[j] == "}":
+                    depth -= 1
+                j += 1
+            return s[pos + 1 : j - 1], j
+        if pos < n:
+            return s[pos], pos + 1
+        return "", pos
+
+    buf: List[str] = []
+
+    def _flush_buf() -> None:
+        if buf:
+            tokens.append({"kind": "text", "value": "".join(buf)})
+            buf.clear()
+
+    while i < n:
+        if s.startswith(r"\frac", i):
+            _flush_buf()
+            num, i2 = _read_group(i + 5)
+            den, i3 = _read_group(i2)
+            tokens.append({"kind": "frac", "num": _format_inline_math(num.strip()), "den": _format_inline_math(den.strip())})
+            i = i3
+        elif s.startswith(r"\sqrt", i):
+            _flush_buf()
+            body, i2 = _read_group(i + 5)
+            tokens.append({"kind": "sqrt", "value": _format_inline_math(body.strip())})
+            i = i2
+        elif s[i] == "^":
+            _flush_buf()
+            sup, i2 = _read_group(i + 1)
+            tokens.append({"kind": "sup", "value": sup.strip()})
+            i = i2
+        elif s[i] == "_":
+            _flush_buf()
+            sub, i2 = _read_group(i + 1)
+            tokens.append({"kind": "sub", "value": sub.strip()})
+            i = i2
+        else:
+            buf.append(s[i])
+            i += 1
+    _flush_buf()
+    return tokens
+
+
+def _build_formula_card_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    formula = str(values.get("formula") or "a^2 + b^2 = c^2").strip()
+    label = str(values.get("label") or values.get("title") or "").strip()
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.5)
+    font_size = _clamp(values.get("fontSize"), 36.0, 110.0, 68.0)
+    ay = _clamp(values.get("anchorY"), 0.2, 0.8, 0.48)
+    show_frame = bool(values.get("showFrame", True))
+
+    tokens = _parse_formula_tokens(formula)
+    char_w = font_size * 0.56
+    sub_size = round(font_size * 0.56, 1)
+    frac_size = round(font_size * 0.72, 1)
+
+    # Measure total width so we can center the entire typeset formula cleanly
+    measured: List[Tuple[Dict[str, Any], float]] = []
+    total_w = 0.0
+    for tok in tokens:
+        k = tok["kind"]
+        if k == "text":
+            tw = max(char_w * 0.5, len(tok["value"]) * char_w)
+        elif k in ("sup", "sub"):
+            tw = max(sub_size * 0.6, len(tok["value"]) * sub_size * 0.58) + 6.0
+        elif k == "frac":
+            tw = max(len(tok["num"]), len(tok["den"]), 2) * (frac_size * 0.62) + 34.0
+        elif k == "sqrt":
+            tw = font_size * 0.65 + max(1, len(tok["value"])) * char_w + 18.0
+        else:
+            tw = char_w
+        measured.append((tok, tw))
+        total_w += tw
+
+    # Fit inside 84% of canvas width if formula is long
+    max_w = w * 0.84
+    scale_f = min(1.0, max_w / max(1.0, total_w))
+    fs = round(font_size * scale_f, 1)
+    ss = round(sub_size * scale_f, 1)
+    frs = round(frac_size * scale_f, 1)
+    total_w_scaled = total_w * scale_f
+    x_cursor = (w - total_w_scaled) * 0.5
+    cy = h * ay
+
+    lines: List[str] = [
+        f"var cx = W * 0.5;",
+        f"var cy = {cy:.1f};",
+        f"var cardW = Math.min(W * 0.88, Math.max(420, {total_w_scaled + 110:.1f}));",
+        f"var cardH = {max(190.0, fs * 3.1):.1f};",
+    ]
+    if show_frame:
+        lines.append(
+            f"""
+var fx0 = cx - cardW * 0.5;
+var fx1 = cx + cardW * 0.5;
+var fy0 = cy - cardH * 0.5;
+var fy1 = cy + cardH * 0.5;
+var bk = 34;
+var bTL = addPath(comp, "FormulaBracketTL", [[fx0, fy0 + bk], [fx0, fy0], [fx0 + bk, fy0]], false, ACCENT_RGBA, 4.5, null);
+var bBR = addPath(comp, "FormulaBracketBR", [[fx1 - bk, fy1], [fx1, fy1], [fx1, fy1 - bk]], false, ACCENT_RGBA, 4.5, null);
+addTrimPath(bTL, 10, 100, 0, Math.min(DUR * 0.4, 0.7));
+addTrimPath(bBR, 10, 100, 0, Math.min(DUR * 0.4, 0.7));
+addGlow(bTL, 18, {intensity * 0.85:.2f}, 25);
+addGlow(bBR, 18, {intensity * 0.85:.2f}, 25);
+"""
+        )
+
+    if label:
+        lines.append(
+            f"""
+var capTx = addLabel(comp, {_js(label)}, cx, cy - cardH * 0.5 - 26, 34, ACCENT);
+addDropShadow(capTx, 80, 3, 10, 135);
+"""
+        )
+
+    glow_layers: List[str] = []
+    for idx, (tok, raw_tw) in enumerate(measured):
+        tw = raw_tw * scale_f
+        tx_mid = x_cursor + tw * 0.5
+        k = tok["kind"]
+        lname = f"FormulaTok{idx}"
+        if k == "text":
+            lines.append(
+                f"""
+var {lname} = addLabel(comp, {_js(tok['value'])}, {tx_mid:.1f}, {cy + fs * 0.30:.1f}, {fs:.1f}, [1, 1, 1]);
+{lname}.name = "{lname}";
+addGlow({lname}, 24, {intensity:.2f}, 22);
+"""
+            )
+            glow_layers.append(lname)
+        elif k == "sup":
+            lines.append(
+                f"""
+var {lname} = addLabel(comp, {_js(tok['value'])}, {tx_mid:.1f}, {cy - fs * 0.24:.1f}, {ss:.1f}, ACCENT);
+{lname}.name = "{lname}";
+addGlow({lname}, 20, {intensity * 1.1:.2f}, 22);
+"""
+            )
+            glow_layers.append(lname)
+        elif k == "sub":
+            lines.append(
+                f"""
+var {lname} = addLabel(comp, {_js(tok['value'])}, {tx_mid:.1f}, {cy + fs * 0.55:.1f}, {ss:.1f}, ACCENT);
+{lname}.name = "{lname}";
+addGlow({lname}, 20, {intensity * 1.1:.2f}, 22);
+"""
+            )
+            glow_layers.append(lname)
+        elif k == "frac":
+            bar_x0 = x_cursor + 8.0
+            bar_x1 = x_cursor + tw - 8.0
+            bar_y = cy + fs * 0.04
+            bar_mid = (bar_x0 + bar_x1) * 0.5
+            lines.append(
+                f"""
+var {lname}Bar = addPath(comp, "{lname}Bar", [[{bar_x0:.1f}, {bar_y:.1f}], [{bar_x1:.1f}, {bar_y:.1f}]], false, ACCENT_RGBA, 4.5, null);
+addTrimPath({lname}Bar, 10, 100, 0, Math.min(DUR * 0.4, 0.7));
+addGlow({lname}Bar, 20, {intensity:.2f}, 20);
+var {lname}Num = addLabel(comp, {_js(tok['num'])}, {bar_mid:.1f}, {bar_y - frs * 0.36:.1f}, {frs:.1f}, [1, 1, 1]);
+{lname}Num.name = "{lname}Num";
+addGlow({lname}Num, 22, {intensity:.2f}, 22);
+var {lname}Den = addLabel(comp, {_js(tok['den'])}, {bar_mid:.1f}, {bar_y + frs * 1.05:.1f}, {frs:.1f}, [1, 1, 1]);
+{lname}Den.name = "{lname}Den";
+addGlow({lname}Den, 22, {intensity:.2f}, 22);
+"""
+            )
+            glow_layers.append(f"{lname}Num")
+        elif k == "sqrt":
+            rx0 = x_cursor + 4.0
+            rad_w = fs * 0.58
+            top_y = cy - fs * 0.52
+            bot_y = cy + fs * 0.36
+            rx1 = x_cursor + tw - 6.0
+            body_mid = (rx0 + rad_w + rx1) * 0.5
+            lines.append(
+                f"""
+var {lname}Rad = addPath(comp, "{lname}Rad", [[{rx0:.1f}, {cy + fs * 0.02:.1f}], [{rx0 + rad_w * 0.38:.1f}, {bot_y:.1f}], [{rx0 + rad_w:.1f}, {top_y:.1f}], [{rx1:.1f}, {top_y:.1f}]], false, ACCENT_RGBA, 4.5, null);
+addTrimPath({lname}Rad, 15, 100, 0, Math.min(DUR * 0.45, 0.75));
+addGlow({lname}Rad, 22, {intensity:.2f}, 20);
+var {lname}Body = addLabel(comp, {_js(tok['value'])}, {body_mid:.1f}, {cy + fs * 0.30:.1f}, {fs:.1f}, [1, 1, 1]);
+{lname}Body.name = "{lname}Body";
+addGlow({lname}Body, 24, {intensity:.2f}, 22);
+"""
+            )
+            glow_layers.append(f"{lname}Body")
+        x_cursor += tw
+
+    post_commands: List[Dict[str, Any]] = []
+    if glow_layers:
+        glow_rgba = [accent_rgb[0], accent_rgb[1], accent_rgb[2], 1.0]
+        target_first = glow_layers[0]
+        post_commands = [
+            {"command": "layer.style.add", "params": {"style": "outerGlow", "layers": [target_first]}},
+            {"command": "prop.set", "params": {"layer": target_first, "path": "layerStyles/outerGlow/color", "value": glow_rgba}},
+            {"command": "prop.set", "params": {"layer": target_first, "path": "layerStyles/outerGlow/size", "value": 16.0}},
+            {"command": "prop.set", "params": {"layer": target_first, "path": "layerStyles/outerGlow/opacity", "value": min(100.0, round(60.0 * intensity, 1))}},
+        ]
+    return "\n".join(lines), post_commands
+
+
+def _build_camera_3d_orbit_spec(values: Dict[str, Any], w: int, h: int, dur: float, accent_rgb: List[float]) -> Tuple[str, List[Dict[str, Any]]]:
+    label = str(values.get("label") or values.get("title") or "HERO").strip()
+    subtitle = str(values.get("subtitle") or "").strip()
+    orbit_deg = _clamp(values.get("orbitDeg"), 15.0, 360.0, 65.0)
+    elev_deg = _clamp(values.get("elevationDeg"), -35.0, 35.0, 12.0)
+    use_dof = bool(values.get("dof", False))
+    intensity = _clamp(values.get("intensity"), 0.2, 4.0, 1.3)
+
+    jsx = f"""
+var cx = W * 0.5;
+var cy = H * 0.48;
+var diam = Math.min(W, H) * 0.40;
+
+// 3D Orbit Null rig at composition center
+var orbitNull = comp.layers.addNull();
+orbitNull.name = "OrbitRig";
+orbitNull.threeDLayer = true;
+orbitNull.property("Position").setValue([cx, cy, 0]);
+orbitNull.property("X Rotation").setValue({elev_deg:.2f});
+orbitNull.property("Y Rotation").setValueAtTime(0, {-orbit_deg * 0.5:.2f});
+orbitNull.property("Y Rotation").setValueAtTime(DUR, {orbit_deg * 0.5:.2f});
+
+// 3D Camera parented to OrbitRig
+var cam = comp.layers.addCamera("HeroCam", [cx, cy]);
+cam.property("Position").setValue([cx, cy, -1600]);
+cam.property("Point of Interest").setValue([cx, cy, 0]);
+cam.parent = orbitNull;
+if ({'true' if use_dof else 'false'}) {{
+  try {{
+    cam.property("Camera Options").property("Depth of Field").setValue(1);
+    cam.property("Camera Options").property("Focus Distance").setValue(1600);
+    cam.property("Camera Options").property("Aperture").setValue(40);
+  }} catch (e) {{}}
+}}
+
+// Key Light & Rim Light
+var keyLight = comp.layers.addLight("KeyLight", [cx - 340, cy - 380]);
+keyLight.property("Position").setValue([cx - 340, cy - 380, -900]);
+try {{
+  keyLight.property("Light Options").property("Intensity").setValue({min(200.0, 110.0 * intensity):.1f});
+}} catch (e) {{}}
+
+// 3D Centerpiece medallion & tilted orbital rings (centered at [cx, cy, z])
+var ringMain = addCircle(comp, "Hero3DRing", cx, cy, diam * 1.18, ACCENT_RGBA, 9, null);
+ringMain.threeDLayer = true;
+ringMain.property("Transform").property("Position").setValue([cx, cy, 0]);
+addGlow(ringMain, 24, {intensity:.2f}, 25);
+
+var ringTiltA = addCircle(comp, "Hero3DOrbitA", cx, cy, diam * 1.24, WHITE_RGBA, 4, null);
+ringTiltA.threeDLayer = true;
+ringTiltA.property("Transform").property("Position").setValue([cx, cy, -40]);
+ringTiltA.property("X Rotation").setValue(62);
+ringTiltA.property("Z Rotation").setValueAtTime(0, 0);
+ringTiltA.property("Z Rotation").setValueAtTime(DUR, 180);
+addGlow(ringTiltA, 18, {intensity * 0.85:.2f}, 30);
+
+var ringTiltB = addCircle(comp, "Hero3DOrbitB", cx, cy, diam * 1.12, ACCENT_RGBA, 4, null);
+ringTiltB.threeDLayer = true;
+ringTiltB.property("Transform").property("Position").setValue([cx, cy, 40]);
+ringTiltB.property("Y Rotation").setValue(55);
+ringTiltB.property("Z Rotation").setValueAtTime(0, 180);
+ringTiltB.property("Z Rotation").setValueAtTime(DUR, 0);
+addGlow(ringTiltB, 18, {intensity * 0.85:.2f}, 30);
+
+// 3D Headline & Subtitle floating in Z depth
+var lbl3d = addLabel(comp, {_js(label)}, cx, cy + 12, 62, [1, 1, 1]);
+lbl3d.name = "Hero3DLabel";
+lbl3d.threeDLayer = true;
+lbl3d.property("Transform").property("Position").setValue([cx, cy + 12, -65]);
+addGlow(lbl3d, 22, {intensity:.2f}, 25);
+
+if ({_js(subtitle)}) {{
+  var sub3d = addLabel(comp, {_js(subtitle)}, cx, cy + 78, 32, ACCENT);
+  sub3d.name = "Hero3DSubtitle";
+  sub3d.threeDLayer = true;
+  sub3d.property("Transform").property("Position").setValue([cx, cy + 78, -35]);
+}}
+"""
+    return jsx, []
+
+
 _DEFAULT_ACCENTS: Dict[str, str] = {
     "radar": "#38BDF8",
     "lightning": "#60A5FA",
@@ -1068,6 +2170,12 @@ _DEFAULT_ACCENTS: Dict[str, str] = {
     "snow": "#F8FAFC",
     "sparks": "#FBBF24",
     "blueprint": "#38BDF8",
+    "glow-text": "#F2C759",
+    "light-trail-orbit": "#38BDF8",
+    "particle-burst": "#FDE047",
+    "gold-seal": "#D4AF37",
+    "formula-card": "#38BDF8",
+    "camera-3d-orbit": "#F2C759",
 }
 
 _BUILDERS = {
@@ -1091,6 +2199,47 @@ _BUILDERS = {
     "quote": _build_quote_jsx,
 }
 
+_SPEC_BUILDERS = {
+    "glow-text": _build_glow_text_spec,
+    "light-trail-orbit": _build_light_trail_orbit_spec,
+    "particle-burst": _build_particle_burst_spec,
+    "gold-seal": _build_gold_seal_spec,
+    "formula-card": _build_formula_card_spec,
+    "camera-3d-orbit": _build_camera_3d_orbit_spec,
+}
+
+
+def build_overlay_spec(
+    template: str,
+    values: Dict[str, Any] | None,
+    *,
+    duration_sec: float,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+) -> Dict[str, Any]:
+    """Validate props and build a complete EffectCraft spec (JSX + optional post_commands + seed)."""
+    tpl = str(template or "").strip().lower()
+    vals = validate_template_values(tpl, values)
+    eff_dur = float(vals.get("duration") or duration_sec)
+    seed = int(vals.get("seed", 42))
+    default_hex = _DEFAULT_ACCENTS.get(tpl, "#F2C759")
+    accent_rgb = _hex_to_rgb01(str(vals.get("accent") or vals.get("color") or default_hex))
+    preamble = _jsx_preamble(width, height, eff_dur, fps, accent_rgb)
+    post_commands: List[Dict[str, Any]] = []
+    if tpl in _SPEC_BUILDERS:
+        body, post_commands = _SPEC_BUILDERS[tpl](vals, width, height, eff_dur, accent_rgb)
+    else:
+        body = _BUILDERS[tpl](vals, width, height, eff_dur)
+    return {
+        "template": tpl,
+        "jsx": preamble + "\n" + body + '\n"ok";\n',
+        "post_commands": post_commands,
+        "seed": seed,
+        "deterministic": True,
+        "duration_sec": eff_dur,
+    }
+
 
 def build_overlay_jsx(
     template: str,
@@ -1101,13 +2250,12 @@ def build_overlay_jsx(
     height: int = 1920,
     fps: int = 30,
 ) -> str:
-    """Build a complete EffectCraft JSX script for one overlay template."""
-    tpl = str(template or "").strip().lower()
-    if tpl not in _BUILDERS:
-        raise ValueError(f"Unknown overlay template '{template}'. Expected one of: {', '.join(OVERLAY_TEMPLATES)}")
-    vals = dict(values or {})
-    default_hex = _DEFAULT_ACCENTS.get(tpl, "#F2C759")
-    accent_rgb = _hex_to_rgb01(str(vals.get("accent") or vals.get("color") or default_hex))
-    preamble = _jsx_preamble(width, height, duration_sec, fps, accent_rgb)
-    body = _BUILDERS[tpl](vals, width, height, duration_sec)
-    return preamble + "\n" + body + '\n"ok";\n'
+    """Build a complete EffectCraft JSX script for one overlay template (validates props)."""
+    return build_overlay_spec(
+        template,
+        values,
+        duration_sec=duration_sec,
+        width=width,
+        height=height,
+        fps=fps,
+    )["jsx"]

@@ -1,4 +1,5 @@
-"""Headless EffectCraft overlay renderer with mandatory alpha verification."""
+"""Headless EffectCraft overlay renderer with mandatory alpha verification,
+live effect catalog discovery, preview stills, preset library, and budget guard."""
 
 from __future__ import annotations
 
@@ -8,15 +9,40 @@ import re
 import shutil
 import subprocess
 import tempfile
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import overlay_templates
 
 DEFAULT_EFFECTCRAFT_CLI = "/home/mohamed/.local/opt/effectcraft/effectcraft-0.26.0-linux-x86_64/bin/effectcraft-cli"
+PINNED_EFFECTCRAFT_VERSION = "0.26.0"
+EFFECTCRAFT_VERSION_CHANGELOG: List[Dict[str, str]] = [
+    {
+        "version": "0.26.0",
+        "date": "2026-12-17",
+        "notes": "Pinned EffectCraft CLI v0.26.0 (308 built-in effects, 766 commands, 9 Layer Styles, 3D cameras/lights, .ecpreset import). Added live effect catalog discovery, preview stills, strict prop validation, 6 preset recipes (glow-text, light-trail-orbit, particle-burst, gold-seal, formula-card, camera-3d-orbit), and render-time budget guard.",
+    },
+]
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ECPRESETS_DIR = os.path.join(ROOT_DIR, "libraries", "ecpresets")
+
+_INFO_CACHE: Dict[str, Any] = {}
+_EFFECTS_CACHE: Dict[str, Any] = {}
+_BUILTIN_PRESETS_CACHE: Dict[str, Any] = {}
 
 
 class OverlayRenderError(RuntimeError):
     """Raised when EffectCraft fails to render an overlay."""
+
+
+class OverlayRenderBudgetError(OverlayRenderError):
+    """Raised when an EffectCraft render exceeds its render-time budget."""
+
+    def __init__(self, message: str, budget_sec: float = 0.0):
+        self.code = "RENDER_BUDGET_EXCEEDED"
+        self.budget_sec = budget_sec
+        super().__init__(f"RENDER_BUDGET_EXCEEDED: {message}")
 
 
 class OverlayAlphaError(RuntimeError):
@@ -27,7 +53,7 @@ def _read_env_var(name: str) -> str:
     val = os.environ.get(name, "").strip()
     if val:
         return val
-    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    env_path = os.path.join(ROOT_DIR, ".env")
     if os.path.isfile(env_path):
         try:
             with open(env_path, "r", encoding="utf-8") as f:
@@ -54,20 +80,286 @@ def get_effectcraft_cli() -> str:
     return configured
 
 
+def _cli_cache_key(cli: str) -> str:
+    try:
+        st = os.stat(cli)
+        return f"{cli}:{int(st.st_mtime)}:{st.st_size}"
+    except OSError:
+        return cli
+
+
+def get_effectcraft_info(force_refresh: bool = False) -> Dict[str, Any]:
+    """Return cached live EffectCraft CLI version, effect/command counts, and version tracking."""
+    cli = get_effectcraft_cli()
+    key = _cli_cache_key(cli)
+    if not force_refresh and _INFO_CACHE.get("key") == key:
+        return dict(_INFO_CACHE["data"])
+
+    proc = subprocess.run(
+        [cli, "--empty", "info", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        stdin=subprocess.DEVNULL,
+    )
+    if proc.returncode != 0:
+        raise OverlayRenderError(f"effectcraft-cli info failed: {(proc.stderr or proc.stdout).strip()}")
+    try:
+        parsed = json.loads(proc.stdout or "{}")
+    except Exception as exc:
+        raise OverlayRenderError(f"Failed to parse effectcraft-cli info JSON: {exc}") from exc
+
+    version = str(parsed.get("version") or "unknown")
+    data = {
+        "ok": True,
+        "cli": cli,
+        "version": version,
+        "pinned_version": PINNED_EFFECTCRAFT_VERSION,
+        "version_matches_pinned": version == PINNED_EFFECTCRAFT_VERSION,
+        "effects_count": int(parsed.get("effects") or 0),
+        "commands_count": int(parsed.get("commands") or 0),
+        "mode": str(parsed.get("mode") or "headless"),
+        "changelog": EFFECTCRAFT_VERSION_CHANGELOG,
+    }
+    _INFO_CACHE["key"] = key
+    _INFO_CACHE["data"] = data
+    return dict(data)
+
+
 def verify_cli() -> Dict[str, Any]:
     """Run `effectcraft-cli info` and return summary."""
+    info = get_effectcraft_info()
+    return {
+        "cli": info["cli"],
+        "ok": True,
+        "version": info["version"],
+        "effects_count": info["effects_count"],
+        "commands_count": info["commands_count"],
+        "summary": f"effectcraft-cli v{info['version']} ({info['effects_count']} effects, {info['commands_count']} commands)",
+    }
+
+
+def _load_all_effects(force_refresh: bool = False) -> Tuple[str, List[Dict[str, Any]]]:
     cli = get_effectcraft_cli()
+    key = _cli_cache_key(cli)
+    if not force_refresh and _EFFECTS_CACHE.get("key") == key:
+        return _EFFECTS_CACHE["version"], _EFFECTS_CACHE["effects"]
+
+    info = get_effectcraft_info(force_refresh=force_refresh)
     proc = subprocess.run(
-        [cli, "info"],
+        [cli, "--empty", "exec", "effect.list", "--json"],
         capture_output=True,
         text=True,
         timeout=30,
         stdin=subprocess.DEVNULL,
     )
     if proc.returncode != 0:
-        raise OverlayRenderError(f"effectcraft-cli info failed: {(proc.stderr or proc.stdout).strip()}")
-    first_line = (proc.stdout or "").splitlines()[0] if proc.stdout else ""
-    return {"cli": cli, "ok": True, "summary": first_line}
+        raise OverlayRenderError(f"effectcraft-cli effect.list failed: {(proc.stderr or proc.stdout).strip()}")
+    try:
+        items = json.loads(proc.stdout or "[]")
+    except Exception as exc:
+        raise OverlayRenderError(f"Failed to parse effect.list JSON: {exc}") from exc
+    if not isinstance(items, list):
+        items = []
+
+    _EFFECTS_CACHE["key"] = key
+    _EFFECTS_CACHE["version"] = info["version"]
+    _EFFECTS_CACHE["effects"] = items
+    return info["version"], items
+
+
+def get_effect_categories() -> List[str]:
+    """Return sorted list of EffectCraft effect categories from the live CLI."""
+    try:
+        _, items = _load_all_effects()
+        cats = sorted({str(it.get("category") or "Other") for it in items if isinstance(it, dict)})
+        return cats
+    except Exception:
+        return []
+
+
+def list_effectcraft_effects(
+    filter_str: str = "",
+    category: str = "",
+    include_params: bool = True,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """Discover built-in effects, categories, and parameter schemas from the installed effectcraft-cli."""
+    version, items = _load_all_effects()
+    all_categories = sorted({str(it.get("category") or "Other") for it in items if isinstance(it, dict)})
+
+    needle = str(filter_str or "").strip().lower()
+    cat_needle = str(category or "").strip().lower()
+
+    matched: List[Dict[str, Any]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        it_cat = str(it.get("category") or "")
+        if cat_needle and cat_needle not in it_cat.lower():
+            continue
+        if needle:
+            hay = " ".join([
+                str(it.get("id") or ""),
+                str(it.get("name") or ""),
+                it_cat,
+                " ".join(str(p.get("name") or "") + " " + str(p.get("id") or "") for p in (it.get("params") or []) if isinstance(p, dict)),
+            ]).lower()
+            if needle not in hay:
+                continue
+        entry: Dict[str, Any] = {
+            "id": it.get("id"),
+            "name": it.get("name"),
+            "category": it_cat,
+            "gpu": bool(it.get("gpu", False)),
+            "float": bool(it.get("float", False)),
+            "jsx_add_property": f'layer.property("Effects").addProperty({json.dumps(it.get("name") or it.get("id"))})',
+            "cli_apply": {"command": "effect.apply", "params": {"effect": it.get("name") or it.get("id")}},
+        }
+        if include_params:
+            entry["params"] = it.get("params") or []
+        else:
+            entry["param_names"] = [p.get("name") for p in (it.get("params") or []) if isinstance(p, dict)]
+        matched.append(entry)
+
+    total_matched = len(matched)
+    lim = max(1, min(500, int(limit or 100)))
+    returned = matched[:lim]
+    return {
+        "cli_version": version,
+        "pinned_version": PINNED_EFFECTCRAFT_VERSION,
+        "total_catalog_effects": len(items),
+        "categories": all_categories,
+        "matched": total_matched,
+        "returned": len(returned),
+        "effects": returned,
+        "note": "Popup/enum param values are 0-based in CLI commands (prop.set) and 1-based in JSX (fx.property('Name').setValue(...)).",
+    }
+
+
+def _load_builtin_presets(force_refresh: bool = False) -> List[Dict[str, Any]]:
+    cli = get_effectcraft_cli()
+    key = _cli_cache_key(cli)
+    if not force_refresh and _BUILTIN_PRESETS_CACHE.get("key") == key:
+        return list(_BUILTIN_PRESETS_CACHE["presets"])
+    proc = subprocess.run(
+        [cli, "--empty", "exec", "anim.builtinPresets", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        stdin=subprocess.DEVNULL,
+    )
+    if proc.returncode != 0:
+        return []
+    try:
+        items = json.loads(proc.stdout or "[]")
+    except Exception:
+        items = []
+    if not isinstance(items, list):
+        items = []
+    _BUILTIN_PRESETS_CACHE["key"] = key
+    _BUILTIN_PRESETS_CACHE["presets"] = items
+    return list(items)
+
+
+def _sanitize_preset_name(name: str) -> str:
+    raw = str(name or "").strip()
+    if raw.lower().endswith(".ecpreset"):
+        raw = raw[:-9]
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw).strip("-._")
+    if not safe:
+        raise ValueError("INVALID_PRESET_NAME: preset name must contain alphanumeric characters.")
+    return safe
+
+
+def list_effectcraft_presets(filter_str: str = "", category: str = "") -> Dict[str, Any]:
+    """List custom .ecpreset files in libraries/ecpresets/ and EffectCraft built-in animation presets."""
+    os.makedirs(ECPRESETS_DIR, exist_ok=True)
+    needle = str(filter_str or "").strip().lower()
+    cat_needle = str(category or "").strip().lower()
+
+    custom: List[Dict[str, Any]] = []
+    for fn in sorted(os.listdir(ECPRESETS_DIR)):
+        if not fn.lower().endswith(".ecpreset"):
+            continue
+        full = os.path.join(ECPRESETS_DIR, fn)
+        if not os.path.isfile(full):
+            continue
+        stem = fn[:-9]
+        if needle and needle not in stem.lower():
+            continue
+        if cat_needle and cat_needle not in "custom":
+            continue
+        custom.append({
+            "name": stem,
+            "filename": fn,
+            "path": full,
+            "size_bytes": os.path.getsize(full),
+            "source": "custom",
+        })
+
+    builtins: List[Dict[str, Any]] = []
+    for item in _load_builtin_presets():
+        if not isinstance(item, dict):
+            continue
+        cat = str(item.get("category") or "")
+        if cat_needle and cat_needle not in cat.lower():
+            continue
+        if needle:
+            hay = f"{item.get('id','')} {item.get('name','')} {item.get('description','')} {cat}".lower()
+            if needle not in hay:
+                continue
+        builtins.append({**item, "source": "builtin"})
+
+    return {
+        "custom_dir": ECPRESETS_DIR,
+        "custom_count": len(custom),
+        "builtin_count": len(builtins),
+        "custom_presets": custom,
+        "builtin_presets": builtins,
+    }
+
+
+def save_effectcraft_preset(name: str, content: bytes) -> Dict[str, Any]:
+    """Save a designer-authored .ecpreset file into libraries/ecpresets/."""
+    if not content:
+        raise ValueError("EMPTY_PRESET: preset content cannot be empty.")
+    safe = _sanitize_preset_name(name)
+    os.makedirs(ECPRESETS_DIR, exist_ok=True)
+    fn = f"{safe}.ecpreset"
+    dest = os.path.join(ECPRESETS_DIR, fn)
+    with open(dest, "wb") as f:
+        f.write(content)
+    return {
+        "ok": True,
+        "name": safe,
+        "filename": fn,
+        "path": dest,
+        "size_bytes": len(content),
+    }
+
+
+def resolve_effectcraft_preset(preset_ref: str) -> Dict[str, str]:
+    """Resolve a preset reference to either a custom .ecpreset file path or a built-in preset ID."""
+    ref = str(preset_ref or "").strip()
+    if not ref:
+        raise ValueError("INVALID_PRESET: preset name is empty.")
+    # Check custom libraries/ecpresets/ first
+    os.makedirs(ECPRESETS_DIR, exist_ok=True)
+    cand_name = ref if ref.lower().endswith(".ecpreset") else f"{ref}.ecpreset"
+    custom_path = os.path.abspath(os.path.join(ECPRESETS_DIR, os.path.basename(cand_name)))
+    if custom_path.startswith(os.path.abspath(ECPRESETS_DIR) + os.sep) and os.path.isfile(custom_path):
+        return {"kind": "custom", "path": custom_path, "name": os.path.basename(custom_path)[:-9]}
+    # Check built-in presets
+    builtins = _load_builtin_presets()
+    ref_low = ref.lower()
+    for b in builtins:
+        if str(b.get("id") or "").lower() == ref_low or str(b.get("name") or "").lower() == ref_low:
+            return {"kind": "builtin", "id": str(b.get("id") or b.get("name")), "name": str(b.get("name") or b.get("id"))}
+    raise ValueError(
+        f"UNKNOWN_PRESET: EffectCraft preset '{ref}' not found in libraries/ecpresets/ or built-in presets. "
+        "Call list_effectcraft_presets to see available presets."
+    )
 
 
 def verify_overlay_alpha(asset_path: str) -> Dict[str, Any]:
@@ -212,6 +504,324 @@ def _detect_comp_name(cli: str, proj_path: str, preferred: str = "Overlay") -> s
     return preferred
 
 
+def _build_overlay_project(
+    cli: str,
+    tmp_dir: str,
+    *,
+    template: Optional[str] = None,
+    values: Optional[Dict[str, Any]] = None,
+    duration_sec: float,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    jsx: Optional[str] = None,
+    commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[List[str]] = None,
+    comp: str = "Overlay",
+) -> Dict[str, Any]:
+    """Build an EffectCraft .ecproj from jsx, commands, or template (+ optional post_commands & preset)."""
+    jsx_path = os.path.join(tmp_dir, "overlay.jsx")
+    cmds_path = os.path.join(tmp_dir, "commands.json")
+    post_cmds_path = os.path.join(tmp_dir, "post_commands.json")
+    proj_path = os.path.join(tmp_dir, "overlay.ecproj")
+    post_commands: List[Dict[str, Any]] = []
+    seed_used: Optional[int] = None
+    deterministic: bool = False
+
+    if jsx and str(jsx).strip():
+        mode = "jsx"
+        with open(jsx_path, "w", encoding="utf-8") as f:
+            f.write(str(jsx))
+        step1 = subprocess.run(
+            [cli, "--empty", "script", jsx_path, "--save-as", proj_path],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        if step1.returncode != 0:
+            raise OverlayRenderError(
+                f"EffectCraft custom JSX failed: {(step1.stderr or step1.stdout).strip()}"
+            )
+    elif isinstance(commands, list) and commands:
+        mode = "commands"
+        with open(cmds_path, "w", encoding="utf-8") as f:
+            json.dump(commands, f, ensure_ascii=False)
+        step1 = subprocess.run(
+            [cli, "--empty", "run", "--commands", cmds_path, "--save-as", proj_path],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        if step1.returncode != 0:
+            raise OverlayRenderError(
+                f"EffectCraft custom commands failed: {(step1.stderr or step1.stdout).strip()}"
+            )
+    else:
+        mode = "template"
+        tpl_name = str(template or "").strip().lower()
+        spec = overlay_templates.build_overlay_spec(
+            tpl_name,
+            values,
+            duration_sec=duration_sec,
+            width=width,
+            height=height,
+            fps=fps,
+        )
+        jsx_code = spec["jsx"]
+        post_commands = list(spec.get("post_commands") or [])
+        seed_used = spec.get("seed")
+        deterministic = bool(spec.get("deterministic", True))
+
+        with open(jsx_path, "w", encoding="utf-8") as f:
+            f.write(jsx_code)
+        step1 = subprocess.run(
+            [cli, "--empty", "script", jsx_path, "--save-as", proj_path],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        if step1.returncode != 0:
+            raise OverlayRenderError(
+                f"EffectCraft script build failed for '{tpl_name}': {(step1.stderr or step1.stdout).strip()}"
+            )
+
+    # Apply optional preset (.ecpreset or built-in preset)
+    applied_preset: Optional[str] = None
+    if preset and str(preset).strip():
+        resolved = resolve_effectcraft_preset(str(preset).strip())
+        applied_preset = resolved["name"]
+        params: Dict[str, Any] = {}
+        if preset_layers:
+            params["layers"] = list(preset_layers)
+        if resolved["kind"] == "custom":
+            params["path"] = resolved["path"]
+            post_commands.append({"command": "anim.applyPreset", "params": params})
+        else:
+            params["preset"] = resolved["id"]
+            post_commands.append({"command": "anim.applyBuiltinPreset", "params": params})
+
+    if post_commands:
+        with open(post_cmds_path, "w", encoding="utf-8") as f:
+            json.dump(post_commands, f, ensure_ascii=False)
+        step_post = subprocess.run(
+            [cli, "--project", proj_path, "run", "--commands", post_cmds_path, "--save"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        if step_post.returncode != 0:
+            raise OverlayRenderError(
+                f"EffectCraft post-build commands failed: {(step_post.stderr or step_post.stdout).strip()}"
+            )
+
+    target_comp = _detect_comp_name(cli, proj_path, preferred=comp or "Overlay")
+    return {
+        "proj_path": proj_path,
+        "mode": mode,
+        "comp": target_comp,
+        "seed": seed_used,
+        "deterministic": deterministic,
+        "preset": applied_preset,
+    }
+
+
+def _build_checkerboard_contact_sheet(still_paths: List[str], labels: List[str], out_path: str) -> str:
+    """Compose candidate transparent PNG stills onto a checkerboard grid PNG for visual alpha QA."""
+    from PIL import Image, ImageDraw
+
+    if not still_paths:
+        raise OverlayRenderError("No stills provided for contact sheet.")
+
+    thumb_w = 360
+    imgs: List[Tuple[Image.Image, str]] = []
+    for sp, lbl in zip(still_paths, labels):
+        im = Image.open(sp).convert("RGBA")
+        scale = thumb_w / max(1, im.width)
+        th = max(1, int(round(im.height * scale)))
+        imgs.append((im.resize((thumb_w, th), Image.Resampling.LANCZOS), lbl))
+
+    pad = 16
+    header_h = 28
+    cell_w = thumb_w
+    cell_h = max(im.height for im, _ in imgs)
+    cols = len(imgs)
+    sheet_w = pad + cols * (cell_w + pad)
+    sheet_h = pad + header_h + cell_h + pad
+
+    sheet = Image.new("RGBA", (sheet_w, sheet_h), (24, 24, 28, 255))
+    draw = ImageDraw.Draw(sheet)
+
+    # Pre-build checkerboard tile for cell background
+    tile = 16
+    checker = Image.new("RGBA", (cell_w, cell_h), (58, 58, 66, 255))
+    cdraw = ImageDraw.Draw(checker)
+    for y in range(0, cell_h, tile):
+        for x in range(0, cell_w, tile):
+            if ((x // tile) + (y // tile)) % 2 == 0:
+                cdraw.rectangle([x, y, x + tile - 1, y + tile - 1], fill=(82, 82, 92, 255))
+
+    for idx, (im, lbl) in enumerate(imgs):
+        x0 = pad + idx * (cell_w + pad)
+        y0 = pad + header_h
+        draw.text((x0 + 4, pad + 4), lbl, fill=(235, 235, 240, 255))
+        cell = checker.copy()
+        cell.alpha_composite(im, (0, 0))
+        sheet.paste(cell, (x0, y0))
+        draw.rectangle([x0, y0, x0 + cell_w - 1, y0 + cell_h - 1], outline=(120, 120, 132, 255), width=1)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    sheet.convert("RGB").save(out_path, "PNG")
+    return out_path
+
+
+def preview_overlay(
+    template: Optional[str] = None,
+    values: Optional[Dict[str, Any]] = None,
+    out_dir: str = "",
+    *,
+    duration_sec: float = 3.0,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    jsx: Optional[str] = None,
+    commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[List[str]] = None,
+    comp: str = "Overlay",
+    times: Optional[List[float]] = None,
+    max_side: int = 720,
+    max_render_sec: float = 60.0,
+) -> Dict[str, Any]:
+    """Render fast transparent candidate PNG stills + checkerboard contact sheet before full video render."""
+    cli = get_effectcraft_cli()
+    dur = max(0.2, float(duration_sec))
+    if not out_dir:
+        raise ValueError("out_dir is required.")
+    out_dir_abs = os.path.abspath(out_dir)
+    os.makedirs(out_dir_abs, exist_ok=True)
+
+    if times and isinstance(times, list):
+        sample_times = [max(0.0, min(dur - (1.0 / max(1, fps)), float(t))) for t in times[:6]]
+    else:
+        sample_times = [
+            round(dur * 0.15, 3),
+            round(dur * 0.50, 3),
+            round(dur * 0.85, 3),
+        ]
+
+    tmp_dir = tempfile.mkdtemp(prefix="ec_preview_")
+    t_start = time.monotonic()
+    budget = max(5.0, float(max_render_sec or 60.0))
+
+    try:
+        built = _build_overlay_project(
+            cli,
+            tmp_dir,
+            template=template,
+            values=values,
+            duration_sec=dur,
+            width=width,
+            height=height,
+            fps=fps,
+            jsx=jsx,
+            commands=commands,
+            preset=preset,
+            preset_layers=preset_layers,
+            comp=comp,
+        )
+        proj_path = built["proj_path"]
+        target_comp = built["comp"]
+
+        stills: List[Dict[str, Any]] = []
+        still_paths: List[str] = []
+        still_labels: List[str] = []
+        for idx, t_sec in enumerate(sample_times):
+            elapsed = time.monotonic() - t_start
+            remaining = budget - elapsed
+            if remaining <= 1.0:
+                raise OverlayRenderBudgetError(
+                    f"Preview exceeded render budget of {budget:.1f}s at still {idx + 1}/{len(sample_times)}.",
+                    budget_sec=budget,
+                )
+            fn = f"still_{idx + 1}_{int(round(t_sec * 1000)):05d}ms.png"
+            out_png = os.path.join(out_dir_abs, fn)
+            cmd = [
+                cli, "--project", proj_path,
+                "render-frame",
+                "--comp", target_comp,
+                "--time", f"{t_sec:.4f}",
+                "--transparent",
+                "--out", out_png,
+            ]
+            if max_side and int(max_side) > 0:
+                cmd.extend(["--max-side", str(int(max_side))])
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(5.0, remaining),
+                    stdin=subprocess.DEVNULL,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise OverlayRenderBudgetError(
+                    f"Preview frame at t={t_sec:.2f}s exceeded render budget ({budget:.1f}s).",
+                    budget_sec=budget,
+                ) from exc
+            if proc.returncode != 0 or not os.path.isfile(out_png):
+                raise OverlayRenderError(
+                    f"EffectCraft render-frame failed at t={t_sec:.2f}s: {(proc.stderr or proc.stdout).strip()}"
+                )
+            alpha_ok = False
+            alpha_stats: Dict[str, Any] = {}
+            alpha_err = ""
+            try:
+                ai = verify_overlay_alpha(out_png)
+                alpha_ok = bool(ai.get("ok"))
+                alpha_stats = ai.get("alpha_stats") or {}
+            except OverlayAlphaError as exc:
+                alpha_err = str(exc)
+
+            still_paths.append(out_png)
+            still_labels.append(f"t={t_sec:.2f}s ({int(round((t_sec / dur) * 100))}%)")
+            stills.append({
+                "index": idx,
+                "time_sec": round(t_sec, 3),
+                "filename": fn,
+                "path": out_png,
+                "size_bytes": os.path.getsize(out_png),
+                "alpha_verified": alpha_ok,
+                "alpha_stats": alpha_stats,
+                **({"alpha_note": alpha_err} if alpha_err else {}),
+            })
+
+        sheet_path = os.path.join(out_dir_abs, "contact_sheet.png")
+        _build_checkerboard_contact_sheet(still_paths, still_labels, sheet_path)
+
+        return {
+            "ok": True,
+            "template": str(template or "custom"),
+            "mode": built["mode"],
+            "comp": target_comp,
+            "renderer": "effectcraft",
+            "duration_sec": round(dur, 4),
+            "seed": built["seed"],
+            "deterministic": built["deterministic"],
+            "preset": built["preset"],
+            "elapsed_sec": round(time.monotonic() - t_start, 3),
+            "stills": stills,
+            "contact_sheet": sheet_path,
+            "any_opaque_still": any(s["alpha_verified"] for s in stills),
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def render_overlay(
     template: Optional[str] = None,
     values: Optional[Dict[str, Any]] = None,
@@ -223,7 +833,11 @@ def render_overlay(
     fps: int = 30,
     jsx: Optional[str] = None,
     commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[List[str]] = None,
     comp: str = "Overlay",
+    output_format: str = "prores",
+    max_render_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Render a transparent local motion overlay via EffectCraft CLI and verify alpha.
 
@@ -237,85 +851,77 @@ def render_overlay(
     if not out_path:
         raise ValueError("out_path is required.")
 
+    fmt = str(output_format or "prores").strip().lower()
+    if fmt not in ("prores", "webm"):
+        raise ValueError(f"INVALID_OUTPUT_FORMAT: output_format must be 'prores' or 'webm' (got '{fmt}').")
+
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     tmp_dir = tempfile.mkdtemp(prefix="ec_overlay_")
-    jsx_path = os.path.join(tmp_dir, "overlay.jsx")
-    cmds_path = os.path.join(tmp_dir, "commands.json")
-    proj_path = os.path.join(tmp_dir, "overlay.ecproj")
-    tmp_out = f"{out_abs}.tmp.mov"
+    ext = ".webm" if fmt == "webm" else ".mov"
+    tmp_out = f"{out_abs}.tmp{ext}"
+
+    # Render-time budget guard (default 180s; tighter default 90s for 3D camera templates)
+    tpl_low = str(template or "").strip().lower()
+    default_budget = 90.0 if tpl_low == "camera-3d-orbit" else 180.0
+    budget = float(max_render_sec) if max_render_sec is not None else default_budget
+    budget = max(5.0, min(600.0, budget))
+    t_start = time.monotonic()
 
     try:
-        if jsx and str(jsx).strip():
-            mode = "jsx"
-            with open(jsx_path, "w", encoding="utf-8") as f:
-                f.write(str(jsx))
-            step1 = subprocess.run(
-                [cli, "--empty", "script", jsx_path, "--save-as", proj_path],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                stdin=subprocess.DEVNULL,
-            )
-            if step1.returncode != 0:
-                raise OverlayRenderError(
-                    f"EffectCraft custom JSX failed: {(step1.stderr or step1.stdout).strip()}"
-                )
-        elif isinstance(commands, list) and commands:
-            mode = "commands"
-            with open(cmds_path, "w", encoding="utf-8") as f:
-                json.dump(commands, f, ensure_ascii=False)
-            step1 = subprocess.run(
-                [cli, "--empty", "run", "--commands", cmds_path, "--save-as", proj_path],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                stdin=subprocess.DEVNULL,
-            )
-            if step1.returncode != 0:
-                raise OverlayRenderError(
-                    f"EffectCraft custom commands failed: {(step1.stderr or step1.stdout).strip()}"
-                )
-        else:
-            mode = "template"
-            tpl_name = str(template or "").strip().lower()
-            jsx_code = overlay_templates.build_overlay_jsx(
-                tpl_name,
-                values,
-                duration_sec=dur,
-                width=width,
-                height=height,
-                fps=fps,
-            )
-            with open(jsx_path, "w", encoding="utf-8") as f:
-                f.write(jsx_code)
-            step1 = subprocess.run(
-                [cli, "--empty", "script", jsx_path, "--save-as", proj_path],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                stdin=subprocess.DEVNULL,
-            )
-            if step1.returncode != 0:
-                raise OverlayRenderError(
-                    f"EffectCraft script build failed for '{tpl_name}': {(step1.stderr or step1.stdout).strip()}"
-                )
-
-        target_comp = _detect_comp_name(cli, proj_path, preferred=comp or "Overlay")
-        step2 = subprocess.run(
-            [
-                cli, "--project", proj_path,
-                "render", "--comp", target_comp,
-                "--out", tmp_out,
-                "--format", "prores", "--prores", "4444",
-                "--channels", "rgba",
-                "--fps", str(int(fps)),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            stdin=subprocess.DEVNULL,
+        built = _build_overlay_project(
+            cli,
+            tmp_dir,
+            template=template,
+            values=values,
+            duration_sec=dur,
+            width=width,
+            height=height,
+            fps=fps,
+            jsx=jsx,
+            commands=commands,
+            preset=preset,
+            preset_layers=preset_layers,
+            comp=comp,
         )
+        proj_path = built["proj_path"]
+        target_comp = built["comp"]
+        mode = built["mode"]
+
+        elapsed = time.monotonic() - t_start
+        remaining = budget - elapsed
+        if remaining <= 2.0:
+            raise OverlayRenderBudgetError(
+                f"Project build consumed render budget ({budget:.1f}s) before render started.",
+                budget_sec=budget,
+            )
+
+        render_cmd = [
+            cli, "--project", proj_path,
+            "render", "--comp", target_comp,
+            "--out", tmp_out,
+            "--channels", "rgba",
+            "--fps", str(int(fps)),
+        ]
+        if fmt == "webm":
+            render_cmd.extend(["--format", "webm", "--webm-codec", "vp9"])
+        else:
+            render_cmd.extend(["--format", "prores", "--prores", "4444"])
+
+        try:
+            step2 = subprocess.run(
+                render_cmd,
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OverlayRenderBudgetError(
+                f"EffectCraft render ({template or mode}) exceeded budget of {budget:.1f}s.",
+                budget_sec=budget,
+            ) from exc
+
         if step2.returncode != 0 or not os.path.isfile(tmp_out):
             raise OverlayRenderError(
                 f"EffectCraft render failed ({mode}): {(step2.stderr or step2.stdout).strip()}"
@@ -328,12 +934,18 @@ def render_overlay(
             "mode": mode,
             "comp": target_comp,
             "renderer": "effectcraft",
+            "output_format": fmt,
             "asset": out_abs,
             "duration_sec": alpha_info["duration_sec"] or round(dur, 4),
             "pix_fmt": alpha_info["pix_fmt"],
             "alpha_verified": True,
             "alpha_stats": alpha_info["alpha_stats"],
             "size_bytes": os.path.getsize(out_abs),
+            "seed": built["seed"],
+            "deterministic": built["deterministic"],
+            "preset": built["preset"],
+            "elapsed_sec": round(time.monotonic() - t_start, 3),
+            "budget_sec": budget,
         }
     finally:
         if os.path.exists(tmp_out):

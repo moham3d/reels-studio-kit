@@ -4883,8 +4883,12 @@ async def _render_overlay_impl(
     values: Optional[Dict[str, Any]] = None,
     jsx: Optional[str] = None,
     commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[list] = None,
     comp: str = "Overlay",
     fps: int = 30,
+    output_format: str = "prores",
+    max_render_sec: Optional[float] = None,
     engine: Optional[str] = None,
     vectorcraft_steps: Optional[list] = None,
     parts: Optional[list] = None,
@@ -4917,14 +4921,10 @@ async def _render_overlay_impl(
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
     overlays_dir = os.path.join(proj_dir, "work", "overlays")
     os.makedirs(overlays_dir, exist_ok=True)
-    out_abs = os.path.join(overlays_dir, f"{safe_scene}.mov")
+    ov_fmt = str(output_format or "prores").strip().lower()
+    ov_ext = ".webm" if ov_fmt == "webm" else ".mov"
+    out_abs = os.path.join(overlays_dir, f"{safe_scene}{ov_ext}")
 
-    use_artcraft = (
-        str(engine or "").strip().lower() == "artcraft"
-        or bool(vectorcraft_steps)
-        or bool(parts)
-        or bool(anicraft_steps)
-    )
     use_chrome = (
         not use_artcraft and (
             str(engine or "").strip().lower() in ("chrome", "chrome-lane", "webgl")
@@ -4935,7 +4935,7 @@ async def _render_overlay_impl(
         res = await asyncio.to_thread(
             artcraft_renderer.render_artcraft_pipeline,
             output_path=out_abs,
-            output_format="prores",
+            output_format=ov_fmt if ov_fmt in ("prores", "webm") else "prores",
             width=width,
             height=height,
             fps=int(fps or 30),
@@ -4975,13 +4975,17 @@ async def _render_overlay_impl(
             fps=int(fps or 30),
             jsx=jsx,
             commands=commands,
+            preset=preset,
+            preset_layers=preset_layers,
             comp=comp or "Overlay",
+            output_format=ov_fmt,
+            max_render_sec=max_render_sec,
         )
 
-    # Copy into data/reels/{slug}/overlays/{safe_scene}.mov so it is listed in reel_files and served at /reels/files/
+    # Copy into data/reels/{slug}/overlays/{safe_scene}{ov_ext} so it is listed in reel_files and served at /reels/files/
     reel_overlays_dir = os.path.join(rdir, "overlays")
     os.makedirs(reel_overlays_dir, exist_ok=True)
-    reel_ov_abs = os.path.join(reel_overlays_dir, f"{safe_scene}.mov")
+    reel_ov_abs = os.path.join(reel_overlays_dir, f"{safe_scene}{ov_ext}")
     if os.path.abspath(out_abs) != os.path.abspath(reel_ov_abs):
         shutil.copy2(out_abs, reel_ov_abs)
 
@@ -4990,12 +4994,16 @@ async def _render_overlay_impl(
         "template": res["template"],
         "mode": res["mode"],
         "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
-        "asset": f"overlays/{safe_scene}.mov",
+        "asset": f"overlays/{safe_scene}{ov_ext}",
         "duration_sec": res["duration_sec"],
         "pix_fmt": res["pix_fmt"],
         "alpha_verified": res["alpha_verified"],
         "alpha_stats": res["alpha_stats"],
     }
+    if res.get("seed") is not None:
+        ov_record["seed"] = res["seed"]
+    if res.get("preset"):
+        ov_record["preset"] = res["preset"]
     if isinstance(values, dict) and values:
         ov_record["values"] = values
     cur_meta = _load_meta(slug)
@@ -5018,9 +5026,9 @@ async def _render_overlay_impl(
         "status": "ok",
         "reel_id": slug,
         "scene_id": safe_scene,
-        "asset": f"overlays/{safe_scene}.mov",
-        "url": f"/reels/files/{slug}/overlays/{safe_scene}.mov",
-        "work_url": f"/reels/files/{slug}/work/overlays/{safe_scene}.mov",
+        "asset": f"overlays/{safe_scene}{ov_ext}",
+        "url": f"/reels/files/{slug}/overlays/{safe_scene}{ov_ext}",
+        "work_url": f"/reels/files/{slug}/work/overlays/{safe_scene}{ov_ext}",
         "renderer": res.get("renderer", "chrome-lane" if use_chrome else "effectcraft"),
         "mode": res["mode"],
         "template": res["template"],
@@ -5030,6 +5038,87 @@ async def _render_overlay_impl(
         "alpha_verified": res["alpha_verified"],
         "alpha_stats": res["alpha_stats"],
         "size_bytes": res["size_bytes"],
+        **({"seed": res["seed"], "deterministic": res.get("deterministic", True)} if res.get("seed") is not None else {}),
+        **({"preset": res["preset"]} if res.get("preset") else {}),
+        **({"elapsed_sec": res["elapsed_sec"]} if res.get("elapsed_sec") is not None else {}),
+    }
+
+
+async def _preview_overlay_impl(
+    slug: str,
+    scene_id: str,
+    duration_sec: float,
+    *,
+    template: Optional[str] = None,
+    values: Optional[Dict[str, Any]] = None,
+    jsx: Optional[str] = None,
+    commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[list] = None,
+    comp: str = "Overlay",
+    fps: int = 30,
+    times: Optional[list] = None,
+    max_side: int = 720,
+    max_render_sec: float = 60.0,
+) -> dict:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "preview").strip()).strip("_") or "preview"
+    dur = float(duration_sec)
+    if dur <= 0:
+        raise ValueError("duration_sec must be > 0")
+    if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
+        raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
+
+    meta = _load_meta(slug)
+    fmt = meta.get("format") or "reel"
+    width, height = (1920, 1080) if fmt == "long" else (1080, 1920)
+    prev_dir = os.path.join(rdir, "overlays", f"preview_{safe_scene}")
+    os.makedirs(prev_dir, exist_ok=True)
+
+    res = await asyncio.to_thread(
+        overlay_renderer.preview_overlay,
+        template,
+        values,
+        prev_dir,
+        duration_sec=dur,
+        width=width,
+        height=height,
+        fps=int(fps or 30),
+        jsx=jsx,
+        commands=commands,
+        preset=preset,
+        preset_layers=preset_layers,
+        comp=comp or "Overlay",
+        times=times,
+        max_side=int(max_side or 720),
+        max_render_sec=float(max_render_sec or 60.0),
+    )
+
+    stills_out = []
+    for st in res.get("stills") or []:
+        fn = st["filename"]
+        stills_out.append({
+            **st,
+            "url": f"/reels/files/{slug}/overlays/preview_{safe_scene}/{fn}",
+        })
+    return {
+        "status": "ok",
+        "reel_id": slug,
+        "scene_id": safe_scene,
+        "template": res["template"],
+        "mode": res["mode"],
+        "comp": res["comp"],
+        "renderer": res["renderer"],
+        "duration_sec": res["duration_sec"],
+        "seed": res.get("seed"),
+        "deterministic": res.get("deterministic", True),
+        "preset": res.get("preset"),
+        "elapsed_sec": res.get("elapsed_sec"),
+        "any_opaque_still": res.get("any_opaque_still", False),
+        "contact_sheet_url": f"/reels/files/{slug}/overlays/preview_{safe_scene}/contact_sheet.png",
+        "stills": stills_out,
     }
 
 
@@ -5042,8 +5131,12 @@ async def _enqueue_overlay_render(
     values: Optional[Dict[str, Any]] = None,
     jsx: Optional[str] = None,
     commands: Optional[list] = None,
+    preset: Optional[str] = None,
+    preset_layers: Optional[list] = None,
     comp: str = "Overlay",
     fps: int = 30,
+    output_format: str = "prores",
+    max_render_sec: Optional[float] = None,
     engine: Optional[str] = None,
     vectorcraft_steps: Optional[list] = None,
     parts: Optional[list] = None,
@@ -5077,6 +5170,10 @@ async def _enqueue_overlay_render(
             or chrome_overlay_renderer.is_chrome_template(template)
         )
     )
+    # Validate EffectCraft template props synchronously before queueing so unknown/invalid props fail immediately with named errors.
+    if not use_artcraft and not use_chrome and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and template:
+        overlay_templates.validate_template_values(str(template), values)
+
     # Chrome WebGL & ArtCraft multi-stage renders default to async queued jobs (wait=False) so MCP requests never time out.
     should_wait = (not use_chrome and not use_artcraft) if wait is None else bool(wait)
     if should_wait and not use_chrome and not use_artcraft:
@@ -5088,8 +5185,12 @@ async def _enqueue_overlay_render(
             values=values,
             jsx=jsx,
             commands=commands,
+            preset=preset,
+            preset_layers=preset_layers,
             comp=comp,
             fps=fps,
+            output_format=output_format,
+            max_render_sec=max_render_sec,
             engine=engine,
         )
 
@@ -5106,8 +5207,12 @@ async def _enqueue_overlay_render(
             values=values,
             jsx=jsx,
             commands=commands,
+            preset=preset,
+            preset_layers=preset_layers,
             comp=comp,
             fps=fps,
+            output_format=output_format,
+            max_render_sec=max_render_sec,
             engine=engine,
             vectorcraft_steps=vectorcraft_steps,
             parts=parts,
@@ -5444,8 +5549,12 @@ async def api_render_overlay(reel_id: str, request: Request):
             values=body.get("values") if isinstance(body.get("values"), dict) else None,
             jsx=body.get("jsx"),
             commands=body.get("commands") if isinstance(body.get("commands"), list) else None,
+            preset=body.get("preset"),
+            preset_layers=body.get("preset_layers") if isinstance(body.get("preset_layers"), list) else None,
             comp=str(body.get("comp") or "Overlay"),
             fps=int(body.get("fps") or 30),
+            output_format=str(body.get("output_format") or "prores"),
+            max_render_sec=float(body["max_render_sec"]) if body.get("max_render_sec") is not None else None,
             engine=body.get("engine"),
             vectorcraft_steps=body.get("vectorcraft_steps") if isinstance(body.get("vectorcraft_steps"), list) else None,
             parts=body.get("parts") if isinstance(body.get("parts"), list) else None,
@@ -5455,6 +5564,119 @@ async def api_render_overlay(reel_id: str, request: Request):
         )
     except FileNotFoundError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        code = getattr(exc, "code", None)
+        payload = {"error": str(exc)}
+        if code:
+            payload["code"] = code
+        return Response(content=json.dumps(payload), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/{reel_id}/overlays/preview")
+async def api_preview_overlay(reel_id: str, request: Request):
+    """Render fast transparent candidate PNG stills + checkerboard contact sheet for an EffectCraft overlay."""
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    try:
+        raw_dur = body.get("duration_sec")
+        if raw_dur is None and body.get("end_sec") is not None and body.get("start_sec") is not None:
+            raw_dur = float(body["end_sec"]) - float(body["start_sec"])
+        return await _preview_overlay_impl(
+            slug=slug,
+            scene_id=str(body.get("scene_id") or "preview"),
+            duration_sec=float(raw_dur or 3.0),
+            template=body.get("template"),
+            values=body.get("values") if isinstance(body.get("values"), dict) else None,
+            jsx=body.get("jsx"),
+            commands=body.get("commands") if isinstance(body.get("commands"), list) else None,
+            preset=body.get("preset"),
+            preset_layers=body.get("preset_layers") if isinstance(body.get("preset_layers"), list) else None,
+            comp=str(body.get("comp") or "Overlay"),
+            fps=int(body.get("fps") or 30),
+            times=body.get("times") if isinstance(body.get("times"), list) else None,
+            max_side=int(body.get("max_side") or 720),
+            max_render_sec=float(body.get("max_render_sec") or 60.0),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        code = getattr(exc, "code", None)
+        payload = {"error": str(exc)}
+        if code:
+            payload["code"] = code
+        return Response(content=json.dumps(payload), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/effectcraft/effects")
+async def api_list_effectcraft_effects(
+    filter: str = "",
+    q: str = "",
+    category: str = "",
+    include_params: bool = True,
+    limit: int = 100,
+):
+    """Discover built-in EffectCraft effects, categories, and exact parameter schemas from the installed CLI."""
+    try:
+        return await asyncio.to_thread(
+            overlay_renderer.list_effectcraft_effects,
+            filter_str=(filter or q or ""),
+            category=category or "",
+            include_params=bool(include_params),
+            limit=int(limit or 100),
+        )
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/effectcraft/presets")
+async def api_list_effectcraft_presets(filter: str = "", q: str = "", category: str = ""):
+    """List custom .ecpreset files in libraries/ecpresets/ and EffectCraft built-in animation presets."""
+    try:
+        return await asyncio.to_thread(
+            overlay_renderer.list_effectcraft_presets,
+            filter_str=(filter or q or ""),
+            category=category or "",
+        )
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/effectcraft/presets")
+async def api_save_effectcraft_preset(request: Request):
+    """Save a designer-authored .ecpreset file into libraries/ecpresets/ (JSON with name + content_base64 or content_json)."""
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON object"}', status_code=400, media_type="application/json")
+    name = str(body.get("name") or "").strip()
+    if not name:
+        return Response(content='{"error":"name is required"}', status_code=400, media_type="application/json")
+    raw_bytes: bytes = b""
+    if body.get("content_base64"):
+        import base64
+        try:
+            raw_bytes = base64.b64decode(str(body["content_base64"]))
+        except Exception as exc:
+            return Response(content=json.dumps({"error": f"Invalid base64: {exc}"}), status_code=400, media_type="application/json")
+    elif body.get("content_json") is not None:
+        raw_bytes = json.dumps(body["content_json"], ensure_ascii=False, indent=2).encode("utf-8")
+    elif body.get("content"):
+        raw_bytes = str(body["content"]).encode("utf-8")
+    else:
+        return Response(content='{"error":"Provide content_base64, content_json, or content"}', status_code=400, media_type="application/json")
+    try:
+        return await asyncio.to_thread(overlay_renderer.save_effectcraft_preset, name, raw_bytes)
     except ValueError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
     except Exception as exc:

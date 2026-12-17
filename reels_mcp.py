@@ -23,6 +23,7 @@ import bgm_catalog
 import motion_lane_renderer
 import chrome_overlay_renderer
 import job_queue
+import overlay_renderer
 import overlay_templates
 import rate_limit
 import reel_review
@@ -257,12 +258,84 @@ MCP_TOOLS_SPEC = [
                 "parts": {"type": "array", "items": {"type": "object"}, "description": "Optional multi-part VectorCraft SVGs [{name, steps}] (when engine='artcraft')."},
                 "vector_assets": {"type": "array", "items": {"type": ["string", "object"]}, "description": "Optional library SVGs by name (e.g. ['lucide:compass', 'my_icon.svg'] or [{name, color?}]) from list_vectors."},
                 "anicraft_steps": {"type": "array", "items": {"type": "object"}, "description": "Optional Stage 2 AniCraft {cmd, params} steps (when engine='artcraft')."},
-                "values": {"type": "object", "description": "Template parameter values."},
+                "values": {"type": "object", "description": "Template parameter values (strictly validated; unknown or out-of-range props raise named errors)."},
+                "preset": {"type": "string", "description": "Optional EffectCraft preset name (.ecpreset in libraries/ecpresets/ or built-in preset ID from list_effectcraft_presets)."},
+                "preset_layers": {"type": "array", "items": {"type": "string"}, "description": "Optional target layer names for preset application."},
+                "output_format": {"type": "string", "enum": ["prores", "webm"], "default": "prores", "description": "Output RGBA video format: 'prores' (.mov ProRes 4444, default) or 'webm' (VP9 RGBA)."},
+                "max_render_sec": {"type": "number", "description": "Optional render-time budget guard in seconds (default 180s; 90s for camera-3d-orbit)."},
                 "comp": {"type": "string", "description": "Composition name to render (default Overlay; auto-detected if different)."},
                 "fps": {"type": "integer", "default": 30},
                 "wait": {"type": "boolean", "description": "Wait synchronously for completion. Defaults to false for Chrome WebGL / ArtCraft renders (returns job_id immediately; poll get_queue) and true for fast EffectCraft templates."},
             },
             "required": ["reel_id", "scene_id", "duration_sec"],
+        },
+    },
+    {
+        "name": "preview_overlay",
+        "description": (
+            "Render fast transparent candidate PNG stills + a checkerboard contact sheet (contact_sheet.png) "
+            "for an EffectCraft overlay (template, jsx, commands, or preset) before committing to a full ProRes/WebM render."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string", "default": "preview"},
+                "duration_sec": {"type": "number", "default": 3.0},
+                "template": {"type": "string", "description": f"Optional EffectCraft template id ({', '.join(overlay_templates.OVERLAY_TEMPLATES)})."},
+                "values": {"type": "object", "description": "Template parameter values (strictly validated)."},
+                "jsx": {"type": "string", "description": "Optional custom EffectCraft JSX script."},
+                "commands": {"type": "array", "items": {"type": "object"}, "description": "Optional EffectCraft CLI commands array."},
+                "preset": {"type": "string", "description": "Optional .ecpreset or built-in preset name."},
+                "preset_layers": {"type": "array", "items": {"type": "string"}, "description": "Optional layer names for preset."},
+                "comp": {"type": "string", "default": "Overlay"},
+                "fps": {"type": "integer", "default": 30},
+                "times": {"type": "array", "items": {"type": "number"}, "description": "Optional list of timestamps (sec) to sample (defaults to 15%, 50%, 85% of duration)."},
+                "max_side": {"type": "integer", "default": 720, "description": "Max pixel dimension for preview stills (default 720 for speed)."},
+                "max_render_sec": {"type": "number", "default": 60.0, "description": "Render-time budget guard in seconds (default 60s)."},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "list_effectcraft_effects",
+        "description": (
+            "Discover built-in EffectCraft effects, categories, and exact parameter names/defaults/ranges "
+            "directly from the installed effectcraft-cli binary (no guessing JSX property paths)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "description": "Optional substring filter matching effect id, name, category, or parameter name (e.g. 'glow', 'particle', 'echo', 'bevel')."},
+                "category": {"type": "string", "description": "Optional effect category filter (e.g. 'Stylize', 'Simulation', 'Generate', 'Time', 'Perspective')."},
+                "include_params": {"type": "boolean", "default": True, "description": "Include full parameter schemas (default true; set false for compact param_names list)."},
+                "limit": {"type": "integer", "default": 100, "description": "Max effects returned (1..500, default 100)."},
+            },
+        },
+    },
+    {
+        "name": "list_effectcraft_presets",
+        "description": "List custom .ecpreset files installed in libraries/ecpresets/ and EffectCraft built-in animation presets.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "description": "Optional substring filter."},
+                "category": {"type": "string", "description": "Optional category filter."},
+            },
+        },
+    },
+    {
+        "name": "save_effectcraft_preset",
+        "description": "Save a designer-authored .ecpreset file into libraries/ecpresets/ so agents can invoke it by name via render_overlay(preset=...).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Preset name (without .ecpreset extension)."},
+                "content_base64": {"type": "string", "description": "Base64-encoded .ecpreset bytes."},
+                "content_json": {"type": "object", "description": "JSON object to serialize as .ecpreset."},
+                "content": {"type": "string", "description": "Plain text .ecpreset content."},
+            },
+            "required": ["name"],
         },
     },
     {
@@ -1276,6 +1349,7 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
     _assert_reel_unlocked = _rr._assert_reel_unlocked
     _enqueue_gpu_parallax = _rr._enqueue_gpu_parallax
     _enqueue_overlay_render = _rr._enqueue_overlay_render
+    _preview_overlay_impl = _rr._preview_overlay_impl
     _enqueue_post_generation = _rr._enqueue_post_generation
     _enqueue_scenes_generation = _rr._enqueue_scenes_generation
     _ensure_brolls_symlink = _rr._ensure_brolls_symlink
@@ -1440,6 +1514,56 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             qa_sheet=bool(args.get("qa_sheet", False)),
             wait=bool(args["wait"]) if "wait" in args and args["wait"] is not None else None,
         )
+    if name == "list_effectcraft_effects":
+        return {
+            "ok": True,
+            **(await asyncio.to_thread(
+                overlay_renderer.list_effectcraft_effects,
+                filter_str=str(args.get("filter") or ""),
+                category=str(args.get("category") or ""),
+                include_params=bool(args.get("include_params", True)),
+                limit=int(args.get("limit") or 100),
+            )),
+        }
+    if name == "list_effectcraft_presets":
+        return {
+            "ok": True,
+            **(await asyncio.to_thread(
+                overlay_renderer.list_effectcraft_presets,
+                filter_str=str(args.get("filter") or ""),
+                category=str(args.get("category") or ""),
+            )),
+        }
+    if name == "save_effectcraft_preset":
+        _mcp_require(args, "name")
+        raw_bytes: bytes = b""
+        if args.get("content_base64"):
+            raw_bytes = base64.b64decode(str(args["content_base64"]))
+        elif args.get("content_json") is not None:
+            raw_bytes = json.dumps(args["content_json"], ensure_ascii=False, indent=2).encode("utf-8")
+        elif args.get("content") is not None:
+            raw_bytes = str(args["content"]).encode("utf-8")
+        else:
+            raise ValueError("Provide content_base64, content_json, or content")
+        return await asyncio.to_thread(overlay_renderer.save_effectcraft_preset, str(args["name"]), raw_bytes)
+    if name == "preview_overlay":
+        _mcp_require(args, "reel_id")
+        return await _preview_overlay_impl(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args.get("scene_id") or "preview"),
+            duration_sec=float(args.get("duration_sec") or 3.0),
+            template=args.get("template"),
+            values=args.get("values") if isinstance(args.get("values"), dict) else None,
+            jsx=args.get("jsx"),
+            commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
+            preset=args.get("preset"),
+            preset_layers=args.get("preset_layers") if isinstance(args.get("preset_layers"), list) else None,
+            comp=str(args.get("comp") or "Overlay"),
+            fps=int(args.get("fps") or 30),
+            times=args.get("times") if isinstance(args.get("times"), list) else None,
+            max_side=int(args.get("max_side") or 720),
+            max_render_sec=float(args.get("max_render_sec") or 60.0),
+        )
     if name == "render_overlay":
         _mcp_require(args, "reel_id", "scene_id", "duration_sec")
         return await _enqueue_overlay_render(
@@ -1450,8 +1574,12 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             values=args.get("values") if isinstance(args.get("values"), dict) else None,
             jsx=args.get("jsx"),
             commands=args.get("commands") if isinstance(args.get("commands"), list) else None,
+            preset=args.get("preset"),
+            preset_layers=args.get("preset_layers") if isinstance(args.get("preset_layers"), list) else None,
             comp=str(args.get("comp") or "Overlay"),
             fps=int(args.get("fps") or 30),
+            output_format=str(args.get("output_format") or "prores"),
+            max_render_sec=float(args["max_render_sec"]) if args.get("max_render_sec") is not None else None,
             engine=args.get("engine"),
             vectorcraft_steps=args.get("vectorcraft_steps") if isinstance(args.get("vectorcraft_steps"), list) else None,
             parts=args.get("parts") if isinstance(args.get("parts"), list) else None,

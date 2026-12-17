@@ -12,8 +12,22 @@ import bgm_catalog
 import chrome_overlay_renderer
 import flow_media
 import gpu_preprocess
+import overlay_renderer
 import overlay_templates
 import snippet_catalog
+
+try:
+    _EC_INFO = overlay_renderer.get_effectcraft_info()
+    _EC_CATEGORIES = overlay_renderer.get_effect_categories()
+except Exception:
+    _EC_INFO = {
+        "version": overlay_renderer.PINNED_EFFECTCRAFT_VERSION,
+        "pinned_version": overlay_renderer.PINNED_EFFECTCRAFT_VERSION,
+        "effects_count": 308,
+        "commands_count": 766,
+        "changelog": overlay_renderer.EFFECTCRAFT_VERSION_CHANGELOG,
+    }
+    _EC_CATEGORIES = []
 
 router = APIRouter()
 MAX_IMAGE_UPLOAD_MB = max(1, int(os.environ.get("REELS_MAX_IMAGE_UPLOAD_MB", "10") or "10"))
@@ -248,11 +262,29 @@ SERVER_CAPABILITIES = {
     },
     "effectcraft_overlay": {
         "endpoint": "POST /reels/api/{reel_id}/overlays/render",
+        "preview_endpoint": "POST /reels/api/{reel_id}/overlays/preview",
+        "effect_catalog_endpoint": "GET /reels/api/effectcraft/effects?filter=...&category=...&include_params=true",
+        "presets_endpoint": "GET|POST /reels/api/effectcraft/presets",
         "mcp_tool": "render_overlay",
-        "engines": ["effectcraft", "chrome"],
+        "preview_mcp_tool": "preview_overlay",
+        "effect_catalog_mcp_tool": "list_effectcraft_effects",
+        "presets_mcp_tool": "list_effectcraft_presets / save_effectcraft_preset",
+        "cli_version": _EC_INFO.get("version", overlay_renderer.PINNED_EFFECTCRAFT_VERSION),
+        "pinned_version": overlay_renderer.PINNED_EFFECTCRAFT_VERSION,
+        "effect_count": _EC_INFO.get("effects_count", 308),
+        "command_count": _EC_INFO.get("commands_count", 766),
+        "effect_categories": _EC_CATEGORIES,
+        "version_changelog": overlay_renderer.EFFECTCRAFT_VERSION_CHANGELOG,
+        "engines": ["effectcraft", "chrome", "artcraft"],
         "modes": ["jsx", "commands", "template", "chrome-template"],
         "reusable_templates": list(overlay_templates.OVERLAY_TEMPLATES),
+        "named_hero_presets": ["glow-text", "light-trail-orbit", "particle-burst", "gold-seal", "formula-card", "camera-3d-orbit"],
         "effectcraft_template_props": overlay_templates.OVERLAY_TEMPLATE_PROPS,
+        "validation": "Strict prop validation on all EffectCraft templates: unknown props, out-of-range numbers, invalid enums, or invalid hex colors raise named errors (UNKNOWN_TEMPLATE, UNKNOWN_PROP, OUT_OF_RANGE, INVALID_ENUM, INVALID_COLOR, INVALID_TYPE) instead of silent ignore.",
+        "determinism": "Every EffectCraft template accepts an integer `seed` (default 42) and produces deterministic, bit-identical frames for identical props + seed.",
+        "render_budget_guard": "Optional max_render_sec (default 180s; 90s for camera-3d-orbit) terminates over-budget renders cleanly with RENDER_BUDGET_EXCEEDED.",
+        "presets_support": "Pass preset='<name>' (custom .ecpreset from libraries/ecpresets/ or built-in preset ID) + optional preset_layers[] on render_overlay or preview_overlay.",
+        "jsx_guide_snippets": "Call get_artcraft_guide (GET /reels/api/artcraft/guide) for copy-paste verified EffectCraft JSX & Layer Style helper snippets (add_comp_boilerplate, glow_layer_style, particle_emitter, trim_path_write_on, expression_wiggle, camera_3d_orbit).",
         "chrome_templates": list(chrome_overlay_renderer.CHROME_TEMPLATES),
         "chrome_template_props": {
             "pixi-god-rays": {"color": "#F59E0B", "gain": "0.15..1.0 (default 0.42)", "angle": "degrees (default 18)", "use": "Volumetric golden sunbeams + dust motes over upper art band"},

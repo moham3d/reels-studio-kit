@@ -59,6 +59,12 @@ class VisualPolishAndDocsParityTests(unittest.TestCase):
             "progress",
             "frame",
             "quote",
+            "glow-text",
+            "light-trail-orbit",
+            "particle-burst",
+            "gold-seal",
+            "formula-card",
+            "camera-3d-orbit",
         }
         self.assertEqual(set(overlay_templates.OVERLAY_TEMPLATES), expected)
         self.assertEqual(set(overlay_templates.OVERLAY_TEMPLATE_PROPS.keys()), expected)
@@ -70,7 +76,7 @@ class VisualPolishAndDocsParityTests(unittest.TestCase):
         tpl_desc = render_tool["inputSchema"]["properties"]["template"]["description"]
         for name in expected:
             self.assertIn(name, tpl_desc)
-            jsx = overlay_templates.build_overlay_jsx(name, {"label": "Test"}, duration_sec=2.0)
+            jsx = overlay_templates.build_overlay_jsx(name, {"seed": 42}, duration_sec=2.0)
             self.assertIn('app.project.items.addComp("Overlay"', jsx)
             self.assertIn('"ok";', jsx)
 
