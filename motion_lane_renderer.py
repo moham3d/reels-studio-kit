@@ -726,17 +726,39 @@ def _start_motion_server(reel_dir: Optional[str] = None) -> Tuple[http.server.Th
 
 def _playwright_launch_kwargs() -> Dict[str, Any]:
     chrome_bin = chrome_overlay_renderer._resolve_chrome_executable()
+    args = [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--ignore-gpu-blocklist",
+    ]
+    if os.environ.get("REELS_MOTION_GPU", "1").strip().lower() not in ("0", "false", "no", "off"):
+        args.extend([
+            "--use-gl=angle",
+            "--use-angle=gl-egl",
+            "--enable-gpu-rasterization",
+        ])
     kwargs: Dict[str, Any] = {
         "headless": True,
-        "args": [
-            "--no-sandbox",
-            "--disable-dev-shm-usage",
-            "--ignore-gpu-blocklist",
-        ],
+        "args": args,
     }
     if chrome_bin:
         kwargs["executable_path"] = chrome_bin
     return kwargs
+
+
+@functools.lru_cache(maxsize=4)
+def _has_h264_nvenc(ffmpeg_bin: str) -> bool:
+    """Return True if the given ffmpeg binary advertises the h264_nvenc encoder."""
+    try:
+        out = subprocess.check_output(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        return bool(re.search(r"\bh264_nvenc\b", out))
+    except Exception:
+        return False
 
 
 def render_motion_stills(
@@ -841,11 +863,20 @@ def render_motion_video(
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     tmp_out = f"{out_abs}.tmp.mp4"
 
+    frame_fmt = os.environ.get("REELS_MOTION_FRAME_FORMAT", "jpeg").strip().lower()
+    if frame_fmt not in ("jpeg", "png"):
+        frame_fmt = "jpeg"
+    pipe_vcodec = "mjpeg" if frame_fmt == "jpeg" else "png"
+
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    use_nvenc = (
+        os.environ.get("REELS_MOTION_NVENC", "1").strip().lower() not in ("0", "false", "no", "off")
+        and _has_h264_nvenc(ffmpeg)
+    )
     ff_cmd: List[str] = [
         ffmpeg, "-y",
         "-f", "image2pipe",
-        "-vcodec", "png",
+        "-vcodec", pipe_vcodec,
         "-framerate", str(fps),
         "-i", "-",
     ]
@@ -857,12 +888,14 @@ def render_motion_video(
         vf_parts.append("noise=alls=2:allf=t")
     vf_parts.append("format=yuv420p")
 
+    vcodec_args = (
+        ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0"]
+        if use_nvenc
+        else ["-c:v", "libx264", "-profile:v", "high", "-crf", "16", "-preset", "veryfast"]
+    )
     ff_cmd.extend([
         "-vf", ",".join(vf_parts),
-        "-c:v", "libx264",
-        "-profile:v", "high",
-        "-crf", "16",
-        "-preset", "veryfast",
+        *vcodec_args,
         "-r", str(fps),
         "-movflags", "+faststart",
     ])
@@ -890,8 +923,12 @@ def render_motion_video(
                 assert ff_proc.stdin is not None
                 for frame_idx in range(total_frames):
                     page.evaluate("(i) => window.__seekFrame(i)", frame_idx)
-                    png_bytes = page.screenshot(type="png")
-                    ff_proc.stdin.write(png_bytes)
+                    frame_bytes = (
+                        page.screenshot(type="jpeg", quality=95)
+                        if frame_fmt == "jpeg"
+                        else page.screenshot(type="png")
+                    )
+                    ff_proc.stdin.write(frame_bytes)
                     if on_progress and (frame_idx % 10 == 0 or frame_idx == total_frames - 1):
                         pct = 10 + int(82 * (frame_idx + 1) / total_frames)
                         on_progress(pct, "rendering", f"motion_lane ({norm['style']}): frame {frame_idx + 1}/{total_frames}")
