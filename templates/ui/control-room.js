@@ -99,7 +99,7 @@
 
   function locked() { return !!(S.meta && S.meta.locked); }
   function lockReason() {
-    return "Reel is locked — unlock it with the lock button in the page header before writing.";
+    return "Reel is locked because it is published on all platforms.";
   }
   function planDirty() { return !!S.plan && !sameJson(S.plan, S.savedPlan); }
   function segmentsDirty() { return !sameJson(normSegments(S.segments), normSegments(S.savedSegments)); }

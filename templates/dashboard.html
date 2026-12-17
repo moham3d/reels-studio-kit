@@ -125,7 +125,8 @@
   const hasVideo = (reel) => !!(reel && reel.assets && reel.assets.video);
   const platformBadges = (reel) => PLATFORMS.filter(([field]) => reel && reel[field]).map(([, label]) => label);
   const statusOf = (reel) => String((reel && reel.status) || "draft").toLowerCase();
-  const isPublished = (reel) => platformBadges(reel).length > 0 || statusOf(reel) === "published";
+  const isAllPublished = (reel) => !!(reel && reel.all_platforms_published);
+  const isPublished = (reel) => !isAllPublished(reel) && (platformBadges(reel).length > 0 || statusOf(reel) === "published");
   const isRendered = (reel) =>
     hasVideo(reel) || ["rendered", "scheduled", "published"].includes(statusOf(reel)) || isPublished(reel);
   const isReady = (reel) =>
@@ -200,12 +201,14 @@
     const tools = toolCountOf(cap);
     if (tools !== null) cells.push(["MCP tools", App.fmtInt(tools), "reported by capabilities"]);
     if (list) {
-      const reels = list.reels || [];
+      const allReels = list.reels || [];
+      const reels = allReels.filter((r) => !isAllPublished(r));
+      const allPubCount = allReels.length - reels.length;
       const editors = new Set(reels.map(editorOf).filter(Boolean));
       cells.push(["Reels", App.fmtInt(reels.length),
                   App.fmtInt(editors.size) + (editors.size === 1 ? " editor" : " editors")]);
-      cells.push(["Published", App.fmtInt(reels.filter(isPublished).length),
-                  "on at least one platform"]);
+      cells.push(["Partially Published", App.fmtInt(reels.filter(isPublished).length),
+                  allPubCount > 0 ? `${App.fmtInt(allPubCount)} all-platform locked` : "on some platforms"]);
     }
     if (queue) {
       const running = (queue.running || []).length;
@@ -467,14 +470,15 @@
       if (authFailed) { showAuth(); return; }  // App already opened the login dialog
       showBody();
 
+      const visibleList = list.ok ? { ...list.value, reels: (list.value.reels || []).filter((r) => !isAllPublished(r)) } : null;
       renderStrip(list.ok ? list.value : null, queue.ok ? queue.value : null,
                   cap.ok ? cap.value : null, bgm.ok ? bgm.value : null);
 
-      if (list.ok) {
-        const reels = list.value.reels || [];
+      if (visibleList) {
+        const reels = visibleList.reels;
         renderFunnel(reels);
         renderAttention(reels, bgm.ok ? bgm.value : null, bgm.ok ? null : bgm.error);
-        renderEditors(list.value);
+        renderEditors(visibleList);
         renderRecent(reels);
       } else {
         sectionError(qs("#dashFunnel"), "Reel list", list.error);

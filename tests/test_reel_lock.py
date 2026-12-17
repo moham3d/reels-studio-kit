@@ -67,6 +67,94 @@ class ReelUnlockedAfterRenderTests(unittest.TestCase):
                 # Lock endpoint removed
                 self.assertFalse(hasattr(reels_routes, "api_toggle_reel_lock"))
 
+    def test_all_platform_published_reel_is_locked_while_partial_stays_unlocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reels_dir = os.path.join(tmp, "reels")
+            viedit_dir = os.path.join(tmp, "viedit_projects")
+            os.makedirs(reels_dir, exist_ok=True)
+            os.makedirs(viedit_dir, exist_ok=True)
+
+            # 1. Partially published reel (3/4 platforms) -> unlocked
+            partial_slug = "partial-reel"
+            os.makedirs(os.path.join(reels_dir, partial_slug), exist_ok=True)
+            with open(os.path.join(reels_dir, partial_slug, "metadata.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "reel_id": partial_slug,
+                    "status": "published",
+                    "title": "Partial",
+                    "youtube_url": "https://youtube.com/watch?v=1",
+                    "facebook_url": "https://facebook.com/reel/1",
+                    "instagram_url": "https://instagram.com/reel/1",
+                    "tiktok_url": "",
+                }, f)
+
+            # 2. All-platform published reel (4/4 platforms) -> locked
+            full_slug = "full-reel"
+            os.makedirs(os.path.join(reels_dir, full_slug), exist_ok=True)
+            with open(os.path.join(reels_dir, full_slug, "metadata.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "reel_id": full_slug,
+                    "status": "published",
+                    "title": "Full",
+                    "youtube_url": "https://youtube.com/watch?v=2",
+                    "facebook_url": "https://facebook.com/reel/2",
+                    "instagram_url": "https://instagram.com/reel/2",
+                    "tiktok_url": "https://tiktok.com/@x/video/2",
+                }, f)
+
+            # 3. All-platform published long video (2/2 platforms) -> locked
+            long_slug = "full-long"
+            os.makedirs(os.path.join(reels_dir, long_slug), exist_ok=True)
+            with open(os.path.join(reels_dir, long_slug, "metadata.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "reel_id": long_slug,
+                    "format": "long",
+                    "status": "published",
+                    "title": "Full Long",
+                    "youtube_url": "https://youtube.com/watch?v=3",
+                    "facebook_url": "https://facebook.com/watch/3",
+                }, f)
+
+            with mock.patch.object(reels_routes, "REELS_BASE", reels_dir), \
+                 mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", viedit_dir):
+                partial_meta = reels_routes._load_meta(partial_slug)
+                self.assertFalse(partial_meta["locked"])
+                self.assertFalse(partial_meta["all_platforms_published"])
+                self.assertTrue(partial_meta["partially_published"])
+                self.assertFalse(reels_routes._is_reel_locked(partial_slug))
+
+                full_meta = reels_routes._load_meta(full_slug)
+                self.assertTrue(full_meta["locked"])
+                self.assertTrue(full_meta["all_platforms_published"])
+                self.assertFalse(full_meta["partially_published"])
+                self.assertTrue(reels_routes._is_reel_locked(full_slug))
+
+                self.assertTrue(reels_routes._is_reel_locked(long_slug))
+
+                # Update on partial succeeds
+                r_partial = asyncio.run(
+                    reels_routes.api_update_reel(partial_slug, _FakeRequest({"title": "Partial Updated"}))
+                )
+                self.assertEqual(r_partial["title"], "Partial Updated")
+
+                # Update on all-platform published returns 423 REEL_LOCKED
+                r_full = asyncio.run(
+                    reels_routes.api_update_reel(full_slug, _FakeRequest({"title": "Should Fail"}))
+                )
+                self.assertEqual(r_full.status_code, 423)
+                self.assertIn("REEL_LOCKED", r_full.body.decode("utf-8"))
+
+                with self.assertRaises(reels_routes.ReelLockedError):
+                    reels_routes._assert_reel_unlocked(full_slug)
+
+                # Separate list filters
+                all_pub_list = asyncio.run(reels_routes.api_list_reels(status="all_published"))
+                self.assertEqual({r["reel_id"] for r in all_pub_list["reels"]}, {full_slug, long_slug})
+                partial_list = asyncio.run(reels_routes.api_list_reels(status="partially_published"))
+                self.assertEqual({r["reel_id"] for r in partial_list["reels"]}, {partial_slug})
+                self.assertEqual(partial_list["stats"]["counts"]["all_published"], 2)
+                self.assertEqual(partial_list["stats"]["counts"]["partially_published"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

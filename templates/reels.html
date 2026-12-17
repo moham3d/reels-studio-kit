@@ -375,15 +375,26 @@
     syncUrl();
   }
 
+  function isAllPublished(reel) {
+    if (!reel) return false;
+    if (typeof reel.all_platforms_published === "boolean") return reel.all_platforms_published;
+    var isLong = (reel.format || "reel") === "long";
+    return isLong
+      ? !!(reel.youtube_url && reel.facebook_url)
+      : !!(reel.youtube_url && reel.facebook_url && reel.instagram_url && reel.tiktok_url);
+  }
+
   function renderSummary() {
     var c = state.stats.counts || {};
-    var total = state.stats.total || state.reels.length || 0;
+    var activeReels = state.reels.filter(function (r) { return !isAllPublished(r); });
+    var total = activeReels.length;
+    var partialCount = c.partially_published != null ? c.partially_published : activeReels.filter(function (r) { return r.status === "published"; }).length;
     var noun = state.mode === "long" ? "video" : "reel";
     $("libraryCount").textContent = total + " " + noun + (total === 1 ? "" : "s");
     var meta = $("libraryMeta");
     meta.replaceChildren();
     var bits = [
-      ["published", c.published || 0],
+      ["partially published", partialCount],
       ["rendered", c.rendered || 0],
       ["scheduled", c.scheduled || 0],
       ["ready", c.ready || 0],
@@ -402,14 +413,18 @@
     var box = $("filterChips");
     box.replaceChildren();
     var c = state.stats.counts || {};
-    var total = state.stats.total || state.reels.length || 0;
+    var activeReels = state.reels.filter(function (r) { return !isAllPublished(r); });
+    var total = activeReels.length;
+    var partialCount = c.partially_published != null ? c.partially_published : activeReels.filter(function (r) { return r.status === "published"; }).length;
+    var allPubCount = c.all_published != null ? c.all_published : state.reels.filter(isAllPublished).length;
     var statuses = [
       ["all", "All", total],
       ["draft", "Draft", c.draft || 0],
       ["ready", "Ready", c.ready || 0],
       ["rendered", "Rendered", c.rendered || 0],
       ["scheduled", "Scheduled", c.scheduled || 0],
-      ["published", "Published", c.published || 0]
+      ["published", "Partially Published", partialCount],
+      ["all_published", "All Published (Locked)", allPubCount]
     ];
     statuses.forEach(function (entry) {
       var btn = make("button", "chip", entry[1]);
@@ -516,7 +531,13 @@
   function filteredReels() {
     var q = state.q.trim().toLowerCase();
     var list = state.reels.filter(function (reel) {
-      if (state.status !== "all" && reel.status !== state.status) return false;
+      var allPub = isAllPublished(reel);
+      if (state.status === "all_published") {
+        if (!allPub) return false;
+      } else {
+        if (allPub) return false;
+        if (state.status !== "all" && reel.status !== state.status) return false;
+      }
       if (state.format && (reel.format || "reel") !== state.format) return false;
       if (state.category && reel.category !== state.category) return false;
       if (state.editor && (reel.editor || "").toLowerCase() !== state.editor.toLowerCase()) return false;

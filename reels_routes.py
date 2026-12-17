@@ -593,6 +593,10 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
 
     fmt_norm = _normalize_format(meta.get("format"))
     default_pub_platforms = "youtube,facebook" if fmt_norm == "long" else "youtube,facebook,instagram,tiktok"
+    required_pub = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
+    all_pub = all(bool(str(meta.get(f"{p}_url") or "").strip()) for p in required_pub)
+    any_pub = any(bool(str(meta.get(f"{p}_url") or "").strip()) for p in publish_all.ALL_REEL_PLATFORMS)
+    partial_pub = bool((status == "published" or any_pub) and not all_pub)
 
     return {
         "reel_id": reel_id,
@@ -632,7 +636,9 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_job": _overlay_live_job(meta.get("publish_job")),
         "prompt_version": int(meta.get("prompt_version") or 1),
         "prompt_dirty": bool(meta.get("prompt_dirty", False)),
-        "locked": False,
+        "locked": all_pub,
+        "all_platforms_published": all_pub,
+        "partially_published": partial_pub,
         "render_lane": str(meta.get("render_lane") or "").strip(),
         "motion_style": str(meta.get("motion_style") or "").strip(),
         "motion_qa": meta.get("motion_qa"),
@@ -658,20 +664,27 @@ class ReelLockedError(PermissionError):
     def __init__(self, reel_id: str, message: Optional[str] = None):
         self.reel_id = reel_id
         self.message = message or (
-            f"Reel '{reel_id}' is locked because rendering has finished. "
-            "Unlock it from the Studio Web UI before modifying."
+            f"Reel '{reel_id}' is locked because it is published on all platforms."
         )
         super().__init__(self.message)
 
 
+def _is_all_platforms_published(meta: Dict[str, Any]) -> bool:
+    fmt_norm = _normalize_format(meta.get("format"))
+    required_pub = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
+    return all(bool(str(meta.get(f"{p}_url") or "").strip()) for p in required_pub)
+
+
 def _is_reel_locked(reel_id: str) -> bool:
-    return False
+    slug = _sanitize_reel_id(reel_id)
+    if not os.path.isdir(_reel_dir(slug)):
+        return False
+    return _is_all_platforms_published(_load_meta(slug))
 
 
 def _locked_response(reel_id: str, message: Optional[str] = None) -> Response:
     msg = message or (
-        f"Reel '{reel_id}' is locked because rendering has finished. "
-        "Unlock it from the Studio Web UI before modifying."
+        f"Reel '{reel_id}' is locked because it is published on all platforms."
     )
     return Response(
         content=json.dumps({
@@ -686,7 +699,10 @@ def _locked_response(reel_id: str, message: Optional[str] = None) -> Response:
 
 
 def _assert_reel_unlocked(reel_id: str) -> str:
-    return _sanitize_reel_id(reel_id)
+    slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        raise ReelLockedError(slug)
+    return slug
 
 
 def migrate_existing_uploads() -> List[str]:
@@ -970,7 +986,10 @@ async def api_list_reels(
     filter_status = status.strip().lower() if status and status.strip() else None
     filter_editor = editor.strip().lower() if editor and editor.strip() else None
     reels = []
-    counts = {"draft": 0, "ready": 0, "rendered": 0, "scheduled": 0, "published": 0}
+    counts = {
+        "draft": 0, "ready": 0, "rendered": 0, "scheduled": 0,
+        "published": 0, "partially_published": 0, "all_published": 0,
+    }
     editors_set = set()
     if os.path.isdir(REELS_BASE):
         for entry in os.listdir(REELS_BASE):
@@ -986,8 +1005,20 @@ async def api_list_reels(
             if filter_editor and ed.lower() != filter_editor:
                 continue
             st = meta["status"]
+            all_pub = bool(meta.get("all_platforms_published"))
+            partial_pub = bool(meta.get("partially_published"))
             counts[st] = counts.get(st, 0) + 1
-            if filter_status and st != filter_status:
+            if all_pub:
+                counts["all_published"] += 1
+            elif partial_pub:
+                counts["partially_published"] += 1
+            if filter_status == "all_published":
+                if not all_pub:
+                    continue
+            elif filter_status == "partially_published":
+                if not partial_pub:
+                    continue
+            elif filter_status and st != filter_status:
                 continue
             reels.append(meta)
 
