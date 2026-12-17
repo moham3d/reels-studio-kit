@@ -70,7 +70,23 @@
     savedSegments: [],     // meta.bgm_segments as saved
     segments: [],          // candidate bgm_segments rows
     bgmTracks: [],         // GET /reels/api/bgm .tracks
+    sfxItems: [],          // GET /reels/api/sfx .sfx
     audioTiming: null,     // GET audio-timing (404 -> null)
+    audioUI: {
+      playhead: 0,
+      playing: false,
+      zoom: 1,
+      snap: "0.1",
+      selected: null,      // {kind:"seg"|"sfx", index:number} | null
+      muteVo: false,
+      muteBeds: false,
+      muteStings: false,
+      muteSfx: false,
+      voVolume: 1.0,
+      showTable: false,
+      undoStack: [],
+      redoStack: []
+    },
     savedMotion: null,     // GET motion-plan (404 -> null)
     motion: null,          // candidate motion plan
     motionPreviewHash: "", // candidate hash last previewed unsaved
@@ -296,6 +312,9 @@
   }
 
   function selectTab(key, scroll) {
+    if (key !== "audio" && typeof AudioEngine !== "undefined" && AudioEngine.isPlaying()) {
+      AudioEngine.stop();
+    }
     activeTab = key;
     TABS.forEach(function (t) {
       var on = t[0] === key;
@@ -446,11 +465,6 @@
     var renderJob = m.render_job || {};
     var renderActive = renderJob.status === "running" || renderJob.status === "queued";
     var dirty = dirtyNames();
-
-    var lockChip = el("span", "cr-chip " + (locked() ? "cr-chip--locked" : "cr-chip--unlocked"),
-      locked() ? "Locked" : "Unlocked");
-    lockChip.title = locked() ? lockReason() : "Writes are enabled. Lock/unlock stays with the header lock button.";
-    barEl.appendChild(lockChip);
 
     var editorChip = el("span", "cr-chip");
     editorChip.appendChild(document.createTextNode("Editor "));
@@ -731,47 +745,1335 @@
     return flags;
   }
 
+  /* ---------------------------------------------- interactive audio studio */
+
+  function mediaUrl(u) {
+    if (!u) return "";
+    return (window.App && App.mediaUrl) ? App.mediaUrl(u) : u;
+  }
+  function round2(v) { return Math.round(v * 100) / 100; }
+  function round3(v) { return Math.round(v * 1000) / 1000; }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function fmtClock(sec) {
+    var s = Math.max(0, num(sec, 0));
+    var m = Math.floor(s / 60);
+    var r = s - m * 60;
+    return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(2);
+  }
+  function volToDb(v) {
+    var n = num(v, 0);
+    if (n <= 0.0001) return "-∞ dB";
+    var db = 20 * Math.log10(n);
+    return (db >= 0 ? "+" : "") + db.toFixed(1) + " dB";
+  }
+  function sfxById(id) {
+    return S.sfxItems.filter(function (x) { return x.id === id || x.filename === id; })[0] || null;
+  }
+  function voUrl() {
+    var a = S.meta && S.meta.assets && S.meta.assets.vo;
+    return a && a.url ? mediaUrl(a.url) : "";
+  }
+  function bgmUrl(filename) {
+    return filename ? mediaUrl("/reels/bgm/" + encodeURIComponent(filename)) : "";
+  }
+  function sfxUrl(asset) {
+    var item = sfxById(asset);
+    if (item && item.url) return mediaUrl(item.url);
+    return asset ? mediaUrl("/reels/sfx/" + encodeURIComponent(asset)) : "";
+  }
+
+  function pushAudioUndo() {
+    var ui = S.audioUI;
+    ui.undoStack.push({
+      segments: clone(S.segments),
+      sfx: S.plan ? clone(S.plan.sfx || []) : null
+    });
+    if (ui.undoStack.length > 40) ui.undoStack.shift();
+    ui.redoStack = [];
+  }
+  function undoAudio() {
+    var ui = S.audioUI;
+    if (!ui.undoStack.length || locked()) return;
+    ui.redoStack.push({
+      segments: clone(S.segments),
+      sfx: S.plan ? clone(S.plan.sfx || []) : null
+    });
+    var snap = ui.undoStack.pop();
+    S.segments = snap.segments;
+    if (S.plan && snap.sfx != null) S.plan.sfx = snap.sfx;
+    renderAll();
+  }
+  function redoAudio() {
+    var ui = S.audioUI;
+    if (!ui.redoStack.length || locked()) return;
+    ui.undoStack.push({
+      segments: clone(S.segments),
+      sfx: S.plan ? clone(S.plan.sfx || []) : null
+    });
+    var snap = ui.redoStack.pop();
+    S.segments = snap.segments;
+    if (S.plan && snap.sfx != null) S.plan.sfx = snap.sfx;
+    renderAll();
+  }
+
+  var AudioEngine = (function () {
+    var ctx = null;
+    var buffers = {};   // url -> AudioBuffer
+    var inflight = {};  // url -> Promise<AudioBuffer|null>
+    var peaks = {};     // url -> Float32Array (normalized 0..1)
+    var activeNodes = [];
+    var rafId = 0;
+    var startCtxTime = 0;
+    var startOffsetSec = 0;
+    var totalDur = 0;
+    var playing = false;
+
+    function ensureCtx() {
+      if (!ctx) {
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        ctx = new Ctor();
+      }
+      if (ctx.state === "suspended") ctx.resume().catch(function () {});
+      return ctx;
+    }
+
+    function loadBuffer(url) {
+      if (!url) return Promise.resolve(null);
+      if (buffers[url]) return Promise.resolve(buffers[url]);
+      if (inflight[url]) return inflight[url];
+      var ac = ensureCtx();
+      if (!ac) return Promise.resolve(null);
+      inflight[url] = fetch(url, { credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.arrayBuffer() : null; })
+        .then(function (ab) {
+          if (!ab) return null;
+          return ac.decodeAudioData(ab.slice(0));
+        })
+        .then(function (buf) {
+          if (buf) buffers[url] = buf;
+          delete inflight[url];
+          return buf;
+        })
+        .catch(function () {
+          delete inflight[url];
+          return null;
+        });
+      return inflight[url];
+    }
+
+    function computePeaks(url, buf, bins) {
+      if (!buf) return null;
+      if (peaks[url] && peaks[url].length === bins) return peaks[url];
+      var data = buf.getChannelData(0);
+      var out = new Float32Array(bins);
+      var step = Math.max(1, Math.floor(data.length / bins));
+      var maxPeak = 0.001;
+      for (var i = 0; i < bins; i++) {
+        var lo = i * step;
+        var hi = Math.min(data.length, lo + step);
+        var p = 0;
+        for (var j = lo; j < hi; j += Math.max(1, Math.floor((hi - lo) / 32))) {
+          var a = Math.abs(data[j]);
+          if (a > p) p = a;
+        }
+        out[i] = p;
+        if (p > maxPeak) maxPeak = p;
+      }
+      for (var k = 0; k < bins; k++) out[k] = out[k] / maxPeak;
+      peaks[url] = out;
+      return out;
+    }
+
+    function stop() {
+      playing = false;
+      S.audioUI.playing = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      activeNodes.forEach(function (n) {
+        try { n.stop(); } catch (e) {}
+        try { n.disconnect(); } catch (e) {}
+      });
+      activeNodes = [];
+      syncPlayheadDOM();
+      syncPlayButtonDOM();
+    }
+
+    function syncPlayheadDOM() {
+      var dur = Math.max(planDuration(), 1);
+      var ph = $("cr-daw-playhead");
+      if (ph) ph.style.left = (clamp(S.audioUI.playhead, 0, dur) / dur * 100) + "%";
+      var tm = $("cr-daw-time");
+      if (tm) {
+        tm.replaceChildren(
+          document.createTextNode(fmtClock(S.audioUI.playhead) + " "),
+          el("span", "is-muted", "/ " + fmtClock(dur))
+        );
+      }
+    }
+
+    function syncPlayButtonDOM() {
+      var btn = $("cr-daw-play-btn");
+      if (btn) btn.textContent = playing ? "⏸ Pause" : "▶ Play";
+    }
+
+    function tick() {
+      if (!playing || !ctx) return;
+      var elapsed = ctx.currentTime - startCtxTime;
+      var cur = startOffsetSec + elapsed;
+      if (cur >= totalDur) {
+        S.audioUI.playhead = totalDur;
+        stop();
+        return;
+      }
+      S.audioUI.playhead = cur;
+      syncPlayheadDOM();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function scheduleSegment(ac, now, playFromSec, seg, buf) {
+      if (!buf) return;
+      var sStart = Math.max(0, num(seg.start_sec, 0));
+      var sEnd = Math.max(sStart, num(seg.end_sec, 0));
+      var segDur = sEnd - sStart;
+      if (segDur <= 0.01 || sEnd <= playFromSec) return;
+      var offset = Math.max(0, num(seg.offset_sec, 0));
+      var fi = clamp(num(seg.fade_in_sec, 0), 0, segDur);
+      var fo = clamp(num(seg.fade_out_sec, 0), 0, Math.max(0, segDur - fi));
+      var vol = clamp(num(seg.volume, 0.22), 0, 1.5);
+
+      var skip = Math.max(0, playFromSec - sStart);
+      var when = now + Math.max(0, sStart - playFromSec);
+      var srcOffset = offset + skip;
+      var remDur = sEnd - Math.max(playFromSec, sStart);
+      if (srcOffset >= buf.duration || remDur <= 0.01) return;
+      remDur = Math.min(remDur, buf.duration - srcOffset);
+
+      var src = ac.createBufferSource();
+      src.buffer = buf;
+      var gain = ac.createGain();
+      src.connect(gain);
+      gain.connect(ac.destination);
+
+      // Compute exact gain envelope relative to [sStart, sEnd]
+      var t0 = when;
+      var tEnd = when + remDur;
+      var fadeInEnd = now + (sStart + fi - playFromSec);
+      var fadeOutStart = now + (sEnd - fo - playFromSec);
+
+      var initialGain = vol;
+      if (fi > 0.005 && skip < fi) {
+        initialGain = vol * (skip / fi);
+      } else if (fo > 0.005 && skip > segDur - fo) {
+        initialGain = vol * Math.max(0, (segDur - skip) / fo);
+      }
+      gain.gain.setValueAtTime(initialGain, t0);
+      if (fi > 0.005 && fadeInEnd > t0 + 0.002) {
+        gain.gain.linearRampToValueAtTime(vol, Math.min(fadeInEnd, tEnd));
+      }
+      if (fo > 0.005 && fadeOutStart < tEnd - 0.002) {
+        if (fadeOutStart > t0 + 0.002) {
+          gain.gain.setValueAtTime(vol, fadeOutStart);
+        }
+        gain.gain.linearRampToValueAtTime(0.0001, tEnd);
+      }
+
+      src.start(t0, srcOffset, remDur);
+      activeNodes.push(src);
+    }
+
+    function play(fromSec, opts) {
+      opts = opts || {};
+      stop();
+      var ac = ensureCtx();
+      if (!ac) { toast("Web Audio API is not supported in this browser.", "error"); return; }
+      var dur = Math.max(planDuration(), 1);
+      var pos = clamp(fromSec == null ? S.audioUI.playhead : fromSec, 0, dur);
+      if (pos >= dur - 0.05) pos = 0;
+      S.audioUI.playhead = pos;
+      playing = true;
+      S.audioUI.playing = true;
+      syncPlayButtonDOM();
+
+      var jobs = [];
+      var vo = voUrl();
+      var wantVo = !opts.soloSegIndex && opts.soloSegIndex !== 0 && !opts.soloSfxIndex && opts.soloSfxIndex !== 0 && !S.audioUI.muteVo && !!vo;
+      if (wantVo) {
+        jobs.push(loadBuffer(vo).then(function (b) { return { kind: "vo", buf: b }; }));
+      }
+      var segs = normSegments(S.segments);
+      segs.forEach(function (seg, i) {
+        if (opts.soloSfxIndex != null) return;
+        if (opts.soloSegIndex != null && opts.soloSegIndex !== i) return;
+        var track = trackByName(seg.track);
+        var kind = track ? track.kind : "bed";
+        if (opts.soloSegIndex == null) {
+          if (kind === "bed" && S.audioUI.muteBeds) return;
+          if (kind === "sting" && S.audioUI.muteStings) return;
+        }
+        if (seg.end_sec <= pos) return;
+        jobs.push(loadBuffer(bgmUrl(seg.track)).then(function (b) { return { kind: "seg", seg: seg, buf: b }; }));
+      });
+      var sfxList = (S.plan && S.plan.sfx) || [];
+      sfxList.forEach(function (ev, i) {
+        if (opts.soloSegIndex != null) return;
+        if (opts.soloSfxIndex != null && opts.soloSfxIndex !== i) return;
+        if (opts.soloSfxIndex == null && S.audioUI.muteSfx) return;
+        if (num(ev.atSec, 0) + 3 < pos) return;
+        jobs.push(loadBuffer(sfxUrl(ev.asset)).then(function (b) { return { kind: "sfx", ev: ev, buf: b }; }));
+      });
+
+      if (!jobs.length) {
+        // Still advance playhead silently so user can inspect timing
+        totalDur = dur;
+        startOffsetSec = pos;
+        startCtxTime = ac.currentTime;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      Promise.all(jobs).then(function (items) {
+        if (!playing) return;
+        var now = ac.currentTime + 0.04;
+        totalDur = opts.soloSegIndex != null ? segs[opts.soloSegIndex].end_sec : dur;
+        startOffsetSec = pos;
+        startCtxTime = now;
+        items.forEach(function (it) {
+          if (!it.buf) return;
+          if (it.kind === "vo") {
+            if (pos < it.buf.duration) {
+              var src = ac.createBufferSource();
+              src.buffer = it.buf;
+              var g = ac.createGain();
+              g.gain.setValueAtTime(clamp(S.audioUI.voVolume, 0, 1.5), now);
+              src.connect(g); g.connect(ac.destination);
+              src.start(now, pos);
+              activeNodes.push(src);
+            }
+          } else if (it.kind === "seg") {
+            scheduleSegment(ac, now, pos, it.seg, it.buf);
+          } else if (it.kind === "sfx") {
+            var at = Math.max(0, num(it.ev.atSec, 0));
+            if (at >= pos) {
+              var ssrc = ac.createBufferSource();
+              ssrc.buffer = it.buf;
+              var sg = ac.createGain();
+              sg.gain.setValueAtTime(clamp(num(it.ev.volume, 0.35), 0, 1.5), now + (at - pos));
+              ssrc.connect(sg); sg.connect(ac.destination);
+              ssrc.start(now + (at - pos));
+              activeNodes.push(ssrc);
+            }
+          }
+        });
+        rafId = requestAnimationFrame(tick);
+      });
+    }
+
+    function drawVoWaveform(canvas) {
+      var u = voUrl();
+      if (!u || !canvas) return;
+      function paint(buf) {
+        if (!buf || !canvas.isConnected) return;
+        var w = Math.max(300, canvas.clientWidth || 600);
+        var h = Math.max(32, canvas.clientHeight || 44);
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        var c2d = canvas.getContext("2d");
+        if (!c2d) return;
+        c2d.scale(dpr, dpr);
+        c2d.clearRect(0, 0, w, h);
+        var dur = Math.max(planDuration(), buf.duration, 1);
+        var voWidth = Math.min(w, (buf.duration / dur) * w);
+        var bins = Math.min(600, Math.max(120, Math.floor(voWidth / 2)));
+        var pk = computePeaks(u, buf, bins);
+        if (!pk) return;
+        var mid = h / 2;
+        var barW = voWidth / bins;
+        c2d.fillStyle = S.audioUI.muteVo ? "rgba(169, 184, 207, 0.22)" : "rgba(124, 227, 215, 0.55)";
+        for (var i = 0; i < bins; i++) {
+          var amp = Math.max(1, pk[i] * (mid - 3));
+          c2d.fillRect(i * barW, mid - amp, Math.max(1, barW - 0.6), amp * 2);
+        }
+      }
+      if (buffers[u]) { paint(buffers[u]); return; }
+      loadBuffer(u).then(paint);
+    }
+
+    return {
+      play: play,
+      stop: stop,
+      isPlaying: function () { return playing; },
+      syncPlayheadDOM: syncPlayheadDOM,
+      drawVoWaveform: drawVoWaveform,
+      loadBuffer: loadBuffer
+    };
+  })();
+
+  function snapTime(sec, ignoreSegIdx) {
+    var mode = S.audioUI.snap || "0.1";
+    var t = Math.max(0, sec);
+    if (mode === "off") return round2(t);
+    if (mode === "0.1") return Math.round(t * 10) / 10;
+    if (mode === "0.25") return Math.round(t * 4) / 4;
+    // "smart": snap to playhead, 0, speech phrases, captions, and other segment edges
+    var targets = [0, S.audioUI.playhead];
+    normSegments(S.segments).forEach(function (s, i) {
+      if (i === ignoreSegIdx) return;
+      targets.push(s.start_sec, s.end_sec);
+    });
+    if (S.audioTiming && S.audioTiming.speech_phrases) {
+      S.audioTiming.speech_phrases.forEach(function (p) {
+        targets.push(num(p.startSec, 0), num(p.endSec, 0));
+      });
+    }
+    var caps = (S.plan && S.plan.captions) || (S.savedPlan && S.savedPlan.captions) || [];
+    caps.forEach(function (c) { targets.push(num(c.startSec, 0), num(c.endSec, 0)); });
+    var best = null, bestDist = 0.22;
+    for (var i = 0; i < targets.length; i++) {
+      var d = Math.abs(targets[i] - t);
+      if (d < bestDist) { bestDist = d; best = targets[i]; }
+    }
+    return best != null ? round2(best) : (Math.round(t * 10) / 10);
+  }
+
+  var dragTipEl = null;
+  function showDragTip(clientX, clientY, text) {
+    if (!dragTipEl) {
+      dragTipEl = el("div", "cr-daw-tooltip");
+      document.body.appendChild(dragTipEl);
+    }
+    dragTipEl.textContent = text;
+    dragTipEl.style.left = Math.min(window.innerWidth - 220, clientX + 14) + "px";
+    dragTipEl.style.top = Math.max(8, clientY - 36) + "px";
+  }
+  function hideDragTip() {
+    if (dragTipEl && dragTipEl.parentNode) dragTipEl.parentNode.removeChild(dragTipEl);
+    dragTipEl = null;
+  }
+
+  function updateClipSvg(svg, seg) {
+    var segDur = Math.max(0.01, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+    var fiPct = clamp(num(seg.fade_in_sec, 0) / segDur, 0, 1) * 100;
+    var foPct = clamp(num(seg.fade_out_sec, 0) / segDur, 0, 1) * 100;
+    var vol = clamp(num(seg.volume, 0.22), 0, 1.5);
+    var volY = clamp(100 - (vol / 1.5) * 90 - 5, 5, 95);
+    var ns = "http://www.w3.org/2000/svg";
+    svg.replaceChildren();
+    // Fade-in shaded triangle
+    if (fiPct > 0.2) {
+      var pIn = document.createElementNS(ns, "polygon");
+      pIn.setAttribute("points", "0,0 " + fiPct.toFixed(2) + ",0 0,100");
+      pIn.setAttribute("fill", "rgba(5, 13, 26, 0.52)");
+      svg.appendChild(pIn);
+      var lIn = document.createElementNS(ns, "line");
+      lIn.setAttribute("x1", "0"); lIn.setAttribute("y1", "100");
+      lIn.setAttribute("x2", fiPct.toFixed(2)); lIn.setAttribute("y2", volY.toFixed(2));
+      lIn.setAttribute("stroke", "rgba(255, 255, 255, 0.85)");
+      lIn.setAttribute("stroke-width", "1.6");
+      lIn.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.appendChild(lIn);
+    }
+    // Fade-out shaded triangle
+    if (foPct > 0.2) {
+      var foX = (100 - foPct).toFixed(2);
+      var pOut = document.createElementNS(ns, "polygon");
+      pOut.setAttribute("points", foX + ",0 100,0 100,100");
+      pOut.setAttribute("fill", "rgba(5, 13, 26, 0.52)");
+      svg.appendChild(pOut);
+      var lOut = document.createElementNS(ns, "line");
+      lOut.setAttribute("x1", foX); lOut.setAttribute("y1", volY.toFixed(2));
+      lOut.setAttribute("x2", "100"); lOut.setAttribute("y2", "100");
+      lOut.setAttribute("stroke", "rgba(255, 255, 255, 0.85)");
+      lOut.setAttribute("stroke-width", "1.6");
+      lOut.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.appendChild(lOut);
+    }
+    // Sustain volume line between fade-in and fade-out
+    var lMid = document.createElementNS(ns, "line");
+    lMid.setAttribute("x1", fiPct.toFixed(2)); lMid.setAttribute("y1", volY.toFixed(2));
+    lMid.setAttribute("x2", (100 - foPct).toFixed(2)); lMid.setAttribute("y2", volY.toFixed(2));
+    lMid.setAttribute("stroke", "rgba(255, 255, 255, 0.55)");
+    lMid.setAttribute("stroke-width", "1.4");
+    lMid.setAttribute("stroke-dasharray", "3 2");
+    lMid.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.appendChild(lMid);
+  }
+
+  function addNewSegment(kind) {
+    if (locked() || !S.bgmTracks.length) return;
+    var candidates = S.bgmTracks.filter(function (t) { return t.kind === kind; });
+    var pick = candidates[0] || S.bgmTracks[0];
+    if (!pick) return;
+    pushAudioUndo();
+    var sameKindEnd = normSegments(S.segments).reduce(function (m, s) {
+      var tr = trackByName(s.track);
+      return (!kind || (tr && tr.kind === kind)) ? Math.max(m, s.end_sec) : m;
+    }, 0);
+    var start = round2(kind === "sting" ? clamp(S.audioUI.playhead, 0, Math.max(0, planDuration() - 1)) : sameKindEnd);
+    var maxDur = num(pick.duration_s, 10);
+    var segDur = kind === "sting" ? Math.min(maxDur, 4) : Math.min(maxDur, 10);
+    S.segments.push({
+      track: pick.filename,
+      start_sec: start,
+      end_sec: round2(start + segDur),
+      offset_sec: 0,
+      fade_in_sec: kind === "sting" ? 0.0 : Math.min(0.5, round2(segDur / 4)),
+      fade_out_sec: kind === "sting" ? Math.min(0.4, round2(segDur / 3)) : Math.min(0.8, round2(segDur / 4)),
+      volume: num(pick.suggested_volume, kind === "sting" ? 0.35 : 0.22)
+    });
+    S.audioUI.selected = { kind: "seg", index: S.segments.length - 1 };
+    renderAll();
+  }
+
+  function addNewSfx() {
+    if (locked() || !S.plan || !S.sfxItems.length) return;
+    pushAudioUndo();
+    if (!Array.isArray(S.plan.sfx)) S.plan.sfx = [];
+    var pick = S.sfxItems[0];
+    S.plan.sfx.push({
+      asset: pick.id || pick.filename,
+      atSec: round2(S.audioUI.playhead),
+      volume: 0.35
+    });
+    S.audioUI.selected = { kind: "sfx", index: S.plan.sfx.length - 1 };
+    renderAll();
+  }
+
+  function splitSegmentAtPlayhead(idx) {
+    if (locked()) return;
+    var seg = S.segments[idx];
+    if (!seg) return;
+    var cut = round2(S.audioUI.playhead);
+    var s = num(seg.start_sec, 0), e = num(seg.end_sec, 0);
+    if (cut <= s + 0.25 || cut >= e - 0.25) {
+      toast("Move the playhead inside the clip to split it.", "info");
+      return;
+    }
+    pushAudioUndo();
+    var leftDur = round2(cut - s);
+    var rightDur = round2(e - cut);
+    var origOffset = num(seg.offset_sec, 0);
+    var origFi = num(seg.fade_in_sec, 0);
+    var origFo = num(seg.fade_out_sec, 0);
+    var leftSeg = clone(seg);
+    leftSeg.end_sec = cut;
+    leftSeg.fade_in_sec = round2(Math.min(origFi, leftDur * 0.5));
+    leftSeg.fade_out_sec = round2(Math.min(0.25, leftDur - leftSeg.fade_in_sec));
+    var rightSeg = clone(seg);
+    rightSeg.start_sec = cut;
+    rightSeg.offset_sec = round2(origOffset + leftDur);
+    rightSeg.fade_in_sec = round2(Math.min(0.25, rightDur * 0.5));
+    rightSeg.fade_out_sec = round2(Math.min(origFo, rightDur - rightSeg.fade_in_sec));
+    S.segments.splice(idx, 1, leftSeg, rightSeg);
+    S.audioUI.selected = { kind: "seg", index: idx + 1 };
+    renderAll();
+  }
+
+  function duplicateSelectedClip() {
+    if (locked() || !S.audioUI.selected) return;
+    var sel = S.audioUI.selected;
+    if (sel.kind === "seg" && S.segments[sel.index]) {
+      pushAudioUndo();
+      var orig = S.segments[sel.index];
+      var copy = clone(orig);
+      var dur = Math.max(0.5, num(orig.end_sec, 0) - num(orig.start_sec, 0));
+      copy.start_sec = round2(num(orig.end_sec, 0));
+      copy.end_sec = round2(copy.start_sec + dur);
+      S.segments.push(copy);
+      S.audioUI.selected = { kind: "seg", index: S.segments.length - 1 };
+      renderAll();
+    } else if (sel.kind === "sfx" && S.plan && S.plan.sfx && S.plan.sfx[sel.index]) {
+      pushAudioUndo();
+      var sCopy = clone(S.plan.sfx[sel.index]);
+      sCopy.atSec = round2(num(sCopy.atSec, 0) + 1.0);
+      S.plan.sfx.push(sCopy);
+      S.audioUI.selected = { kind: "sfx", index: S.plan.sfx.length - 1 };
+      renderAll();
+    }
+  }
+
+  function deleteSelectedClip() {
+    if (locked() || !S.audioUI.selected) return;
+    var sel = S.audioUI.selected;
+    if (sel.kind === "seg" && S.segments[sel.index]) {
+      pushAudioUndo();
+      S.segments.splice(sel.index, 1);
+      S.audioUI.selected = null;
+      renderAll();
+    } else if (sel.kind === "sfx" && S.plan && S.plan.sfx && S.plan.sfx[sel.index]) {
+      pushAudioUndo();
+      S.plan.sfx.splice(sel.index, 1);
+      S.audioUI.selected = null;
+      renderAll();
+    }
+  }
+
+  // Global keyboard shortcuts when Audio tab is active
+  document.addEventListener("keydown", function (e) {
+    if (activeTab !== "audio") return;
+    var tag = e.target && e.target.tagName;
+    if (tag && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(tag)) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (AudioEngine.isPlaying()) AudioEngine.stop(); else AudioEngine.play();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (e.shiftKey) redoAudio(); else undoAudio();
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      if (S.audioUI.selected && !locked()) { e.preventDefault(); deleteSelectedClip(); }
+    } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
+      if (S.audioUI.selected && S.audioUI.selected.kind === "seg" && !locked()) {
+        e.preventDefault();
+        splitSegmentAtPlayhead(S.audioUI.selected.index);
+      }
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      var step = e.shiftKey ? 0.5 : 0.1;
+      var delta = e.key === "ArrowRight" ? step : -step;
+      var sel = S.audioUI.selected;
+      if (sel && !locked() && sel.kind === "seg" && S.segments[sel.index]) {
+        e.preventDefault();
+        pushAudioUndo();
+        var seg = S.segments[sel.index];
+        var d = num(seg.end_sec, 0) - num(seg.start_sec, 0);
+        var ns = Math.max(0, round2(num(seg.start_sec, 0) + delta));
+        seg.start_sec = ns;
+        seg.end_sec = round2(ns + d);
+        renderAll();
+      } else if (sel && !locked() && sel.kind === "sfx" && S.plan && S.plan.sfx && S.plan.sfx[sel.index]) {
+        e.preventDefault();
+        pushAudioUndo();
+        S.plan.sfx[sel.index].atSec = Math.max(0, round2(num(S.plan.sfx[sel.index].atSec, 0) + delta));
+        renderAll();
+      } else {
+        e.preventDefault();
+        S.audioUI.playhead = clamp(round2(S.audioUI.playhead + delta), 0, Math.max(planDuration(), 1));
+        AudioEngine.syncPlayheadDOM();
+      }
+    }
+  });
+
+  function buildAudioStudio(v) {
+    var dur = Math.max(planDuration(), 1);
+    var ui = S.audioUI;
+    var daw = el("div", "cr-daw");
+
+    /* ---- Toolbar ---- */
+    var bar = el("div", "cr-daw-toolbar");
+    var transport = el("div", "cr-daw-group");
+    var playBtn = barButton(AudioEngine.isPlaying() ? "⏸ Pause" : "▶ Play", "cr-btn--sm cr-btn--teal", function () {
+      if (AudioEngine.isPlaying()) AudioEngine.stop(); else AudioEngine.play();
+    });
+    playBtn.id = "cr-daw-play-btn";
+    playBtn.title = "Play / Pause live mix preview (Space)";
+    transport.appendChild(playBtn);
+    var stopBtn = barButton("⏹", "cr-btn--sm", function () {
+      AudioEngine.stop();
+      ui.playhead = 0;
+      AudioEngine.syncPlayheadDOM();
+    });
+    stopBtn.title = "Stop and return to 00:00";
+    transport.appendChild(stopBtn);
+    var timeEl = el("span", "cr-daw-time");
+    timeEl.id = "cr-daw-time";
+    timeEl.appendChild(document.createTextNode(fmtClock(ui.playhead) + " "));
+    timeEl.appendChild(el("span", "is-muted", "/ " + fmtClock(dur)));
+    transport.appendChild(timeEl);
+    bar.appendChild(transport);
+    bar.appendChild(el("span", "cr-daw-sep"));
+
+    // Zoom controls
+    var zoomGrp = el("div", "cr-daw-group");
+    zoomGrp.appendChild(el("span", "cr-daw-pill", "Zoom"));
+    var zOut = barButton("−", "cr-btn--sm", function () { ui.zoom = Math.max(1, round2(ui.zoom / 1.5)); renderAudio(); });
+    zOut.disabled = ui.zoom <= 1;
+    var zVal = el("span", "cr-daw-pill", Math.round(ui.zoom * 100) + "%");
+    var zIn = barButton("+", "cr-btn--sm", function () { ui.zoom = Math.min(8, round2(ui.zoom * 1.5)); renderAudio(); });
+    zIn.disabled = ui.zoom >= 8;
+    var zFit = barButton("Fit", "cr-btn--sm", function () { ui.zoom = 1; renderAudio(); });
+    zoomGrp.appendChild(zOut); zoomGrp.appendChild(zVal); zoomGrp.appendChild(zIn); zoomGrp.appendChild(zFit);
+    bar.appendChild(zoomGrp);
+    bar.appendChild(el("span", "cr-daw-sep"));
+
+    // Snap selector
+    var snapGrp = el("div", "cr-daw-group");
+    snapGrp.appendChild(el("span", "cr-daw-pill", "Snap"));
+    var snapSel = el("select", "cr-daw-select");
+    snapSel.setAttribute("aria-label", "Timeline snap mode");
+    [["smart", "Smart (speech/clips)"], ["0.1", "0.1s grid"], ["0.25", "0.25s grid"], ["off", "Free"]].forEach(function (o) {
+      var opt = el("option", "", o[1]);
+      opt.value = o[0];
+      snapSel.appendChild(opt);
+    });
+    snapSel.value = ui.snap;
+    snapSel.addEventListener("change", function () { ui.snap = snapSel.value; });
+    snapGrp.appendChild(snapSel);
+    bar.appendChild(snapGrp);
+    bar.appendChild(el("span", "cr-daw-sep"));
+
+    // Undo / Redo
+    var histGrp = el("div", "cr-daw-group");
+    var undoBtn = barButton("↶", "cr-btn--sm", undoAudio);
+    undoBtn.title = "Undo (Ctrl+Z)";
+    undoBtn.disabled = locked() || !ui.undoStack.length;
+    var redoBtn = barButton("↷", "cr-btn--sm", redoAudio);
+    redoBtn.title = "Redo (Ctrl+Shift+Z)";
+    redoBtn.disabled = locked() || !ui.redoStack.length;
+    histGrp.appendChild(undoBtn); histGrp.appendChild(redoBtn);
+    bar.appendChild(histGrp);
+    bar.appendChild(el("span", "cr-daw-sep"));
+
+    // Quick add buttons
+    var addGrp = el("div", "cr-daw-group");
+    var addBedBtn = barButton("+ Bed", "cr-btn--sm", function () { addNewSegment("bed"); });
+    addBedBtn.disabled = locked() || !S.bgmTracks.length;
+    var addStingBtn = barButton("+ Sting", "cr-btn--sm", function () { addNewSegment("sting"); });
+    addStingBtn.disabled = locked() || !S.bgmTracks.some(function (t) { return t.kind === "sting"; });
+    addGrp.appendChild(addBedBtn);
+    addGrp.appendChild(addStingBtn);
+    if (S.plan && S.sfxItems.length) {
+      var addSfxBtn = barButton("+ SFX", "cr-btn--sm", addNewSfx);
+      addSfxBtn.disabled = locked();
+      addGrp.appendChild(addSfxBtn);
+    }
+    bar.appendChild(addGrp);
+    daw.appendChild(bar);
+
+    /* ---- Body (Headers + Scrollable Canvas) ---- */
+    var body = el("div", "cr-daw-body");
+    var headers = el("div", "cr-daw-headers");
+    headers.appendChild(el("div", "cr-daw-hdr-ruler", "Tracks"));
+
+    function addHeaderLane(name, modCls, heightPx, muted, onToggleMute, subText) {
+      var h = el("div", "cr-daw-hdr-lane");
+      h.style.height = heightPx + "px";
+      var top = el("div", "cr-daw-hdr-top");
+      top.appendChild(el("span", "cr-daw-hdr-name " + (modCls || ""), name));
+      if (onToggleMute) {
+        var m = el("button", "cr-daw-hdr-btn" + (muted ? " is-active" : ""), "M");
+        m.type = "button";
+        m.title = muted ? "Unmute " + name + " in preview" : "Mute " + name + " in preview";
+        m.addEventListener("click", function () {
+          onToggleMute();
+          if (AudioEngine.isPlaying()) AudioEngine.play(ui.playhead);
+          renderAudio();
+        });
+        top.appendChild(m);
+      }
+      h.appendChild(top);
+      if (subText) h.appendChild(el("span", "cr-daw-hdr-sub", subText));
+      headers.appendChild(h);
+    }
+
+    var caps = (S.plan && S.plan.captions) || (S.savedPlan && S.savedPlan.captions) || [];
+    var sfxList = (S.plan && S.plan.sfx) || [];
+    var hasSfxLane = !!S.plan;
+    var hasCapLane = caps.length > 0;
+
+    addHeaderLane("VO", "cr-daw-hdr-name--vo", 48, ui.muteVo, function () { ui.muteVo = !ui.muteVo; },
+      voUrl() ? "waveform" : "no vo");
+    addHeaderLane("Beds", "cr-daw-hdr-name--bed", 52, ui.muteBeds, function () { ui.muteBeds = !ui.muteBeds; },
+      normSegments(S.segments).filter(function (s) { var t = trackByName(s.track); return !t || t.kind === "bed"; }).length + " clip(s)");
+    addHeaderLane("Stings", "cr-daw-hdr-name--sting", 46, ui.muteStings, function () { ui.muteStings = !ui.muteStings; },
+      normSegments(S.segments).filter(function (s) { var t = trackByName(s.track); return t && t.kind === "sting"; }).length + " clip(s)");
+    if (hasSfxLane) {
+      addHeaderLane("SFX", "cr-daw-hdr-name--sfx", 34, ui.muteSfx, function () { ui.muteSfx = !ui.muteSfx; },
+        sfxList.length + " event(s)");
+    }
+    if (hasCapLane) {
+      addHeaderLane("Captions", "", 28, false, null, caps.length + " cues");
+    }
+    body.appendChild(headers);
+
+    var scroll = el("div", "cr-daw-scroll");
+    var canvas = el("div", "cr-daw-canvas");
+    canvas.style.width = (ui.zoom * 100) + "%";
+
+    /* ---- Interactive Time Ruler ---- */
+    var rulerEl = el("div", "cr-daw-ruler");
+    rulerEl.setAttribute("aria-label", "Audio timeline ruler, 0 to " + fmt(dur, 1) + " seconds");
+    var majorStep = dur / ui.zoom > 90 ? 15 : dur / ui.zoom > 45 ? 10 : dur / ui.zoom > 18 ? 5 : dur / ui.zoom > 8 ? 2 : 1;
+    var minorStep = majorStep >= 5 ? majorStep / 5 : majorStep / 2;
+    for (var t = 0; t <= dur + 0.001; t += minorStep) {
+      var isMajor = Math.abs(Math.round(t / majorStep) * majorStep - t) < 0.02;
+      var leftPct = (t / dur * 100) + "%";
+      var tick = el("div", "cr-daw-tick" + (isMajor ? "" : " cr-daw-tick--minor"));
+      tick.style.left = leftPct;
+      if (isMajor) tick.appendChild(el("span", "cr-daw-tick-label", fmt(t, majorStep < 2 ? 1 : 0) + "s"));
+      rulerEl.appendChild(tick);
+      if (isMajor && t > 0) {
+        var gl = el("div", "cr-daw-gridline");
+        gl.style.left = leftPct;
+        canvas.appendChild(gl);
+      }
+    }
+    rulerEl.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      var wasPlaying = AudioEngine.isPlaying();
+      if (wasPlaying) AudioEngine.stop();
+      function seekFromEvent(ev) {
+        var rect = canvas.getBoundingClientRect();
+        var ratio = clamp((ev.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+        ui.playhead = round2(ratio * dur);
+        AudioEngine.syncPlayheadDOM();
+      }
+      seekFromEvent(e);
+      function onMove(ev) { seekFromEvent(ev); }
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (wasPlaying) AudioEngine.play(ui.playhead);
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    canvas.appendChild(rulerEl);
+
+    /* ---- VO Waveform Lane ---- */
+    var voLane = el("div", "cr-daw-lane cr-daw-lane--vo");
+    if (S.audioTiming && (S.audioTiming.speech_phrases || []).length) {
+      S.audioTiming.speech_phrases.forEach(function (p) {
+        var b = el("div", "cr-block cr-block--speech");
+        b.style.top = "2px"; b.style.bottom = "2px"; b.style.height = "auto";
+        b.style.left = (Math.max(0, num(p.startSec)) / dur * 100) + "%";
+        b.style.width = Math.max(0.3, (num(p.endSec) - num(p.startSec)) / dur * 100) + "%";
+        b.title = "Speech " + fmt(p.startSec) + "–" + fmt(p.endSec) + "s";
+        voLane.appendChild(b);
+      });
+    }
+    if (voUrl()) {
+      var waveCanvas = document.createElement("canvas");
+      waveCanvas.className = "cr-daw-wave";
+      voLane.appendChild(waveCanvas);
+      setTimeout(function () { AudioEngine.drawVoWaveform(waveCanvas); }, 0);
+    } else {
+      voLane.appendChild(el("div", "cr-daw-lane-empty", "No voiceover uploaded yet."));
+    }
+    canvas.appendChild(voLane);
+
+    /* ---- Beds & Stings Lanes ---- */
+    var bedLane = el("div", "cr-daw-lane cr-daw-lane--bed");
+    var stingLane = el("div", "cr-daw-lane cr-daw-lane--sting");
+    if (!S.segments.length) {
+      bedLane.appendChild(el("div", "cr-daw-lane-empty", "No BGM segments — click '+ Bed' or '+ Sting' to start building your timeline."));
+    }
+
+    function startClipDrag(e, segIdx, mode, clipEl, svgEl, fadeInHandle, fadeOutHandle, volHandle, metaEl) {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      ui.selected = { kind: "seg", index: segIdx };
+      if (locked()) { renderAudio(); return; }
+
+      var seg = S.segments[segIdx];
+      var track = trackByName(seg.track);
+      var trackDur = track ? num(track.duration_s, 0) : 0;
+      var orig = clone(seg);
+      var rect = canvas.getBoundingClientRect();
+      var clipRect = clipEl.getBoundingClientRect();
+      var startX = e.clientX;
+      var startY = e.clientY;
+      var moved = false;
+      var undoPushed = false;
+
+      function ensureUndo() {
+        if (!undoPushed) { pushAudioUndo(); undoPushed = true; }
+      }
+
+      clipEl.classList.add("is-dragging");
+
+      function onMove(ev) {
+        var dx = ev.clientX - startX;
+        var dy = ev.clientY - startY;
+        if (!moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+        moved = true;
+        ensureUndo();
+        var dt = (dx / Math.max(1, rect.width)) * dur;
+
+        if (mode === "move") {
+          var segDur = Math.max(0.2, num(orig.end_sec, 0) - num(orig.start_sec, 0));
+          var newStart = snapTime(Math.max(0, num(orig.start_sec, 0) + dt), segIdx);
+          seg.start_sec = round2(newStart);
+          seg.end_sec = round2(newStart + segDur);
+          clipEl.style.left = (seg.start_sec / dur * 100) + "%";
+          clipEl.style.width = Math.max(0.4, (seg.end_sec - seg.start_sec) / dur * 100) + "%";
+          showDragTip(ev.clientX, ev.clientY, fmt(seg.start_sec) + "s – " + fmt(seg.end_sec) + "s");
+        } else if (mode === "trim-l") {
+          var maxEnd = num(orig.end_sec, 0);
+          var minStart = 0;
+          if (trackDur > 0 && !ev.altKey) {
+            minStart = Math.max(0, maxEnd - (trackDur - num(orig.offset_sec, 0) + 0.4));
+          }
+          var ns = clamp(snapTime(num(orig.start_sec, 0) + dt, segIdx), minStart, maxEnd - 0.2);
+          if (ev.altKey) {
+            var slip = ns - num(orig.start_sec, 0);
+            var newOff = Math.max(0, round2(num(orig.offset_sec, 0) + slip));
+            ns = round2(num(orig.start_sec, 0) + (newOff - num(orig.offset_sec, 0)));
+            seg.offset_sec = newOff;
+          }
+          seg.start_sec = round2(ns);
+          var newDurL = Math.max(0.2, seg.end_sec - seg.start_sec);
+          if (num(seg.fade_in_sec, 0) + num(seg.fade_out_sec, 0) > newDurL) {
+            seg.fade_in_sec = round2(Math.min(num(seg.fade_in_sec, 0), newDurL * 0.5));
+            seg.fade_out_sec = round2(Math.min(num(seg.fade_out_sec, 0), newDurL - seg.fade_in_sec));
+          }
+          clipEl.style.left = (seg.start_sec / dur * 100) + "%";
+          clipEl.style.width = Math.max(0.4, newDurL / dur * 100) + "%";
+          updateClipSvg(svgEl, seg);
+          showDragTip(ev.clientX, ev.clientY, "Start: " + fmt(seg.start_sec) + "s (dur " + fmt(newDurL) + "s)" +
+            (ev.altKey ? " · offset " + fmt(seg.offset_sec) + "s" : ""));
+        } else if (mode === "trim-r") {
+          var minEnd = num(orig.start_sec, 0) + 0.2;
+          var maxEndR = trackDur > 0 ? num(orig.start_sec, 0) + Math.max(0.2, trackDur - num(orig.offset_sec, 0)) : dur + 60;
+          var ne = clamp(snapTime(num(orig.end_sec, 0) + dt, segIdx), minEnd, maxEndR);
+          seg.end_sec = round2(ne);
+          var newDurR = Math.max(0.2, seg.end_sec - seg.start_sec);
+          if (num(seg.fade_in_sec, 0) + num(seg.fade_out_sec, 0) > newDurR) {
+            seg.fade_out_sec = round2(Math.min(num(seg.fade_out_sec, 0), newDurR * 0.5));
+            seg.fade_in_sec = round2(Math.min(num(seg.fade_in_sec, 0), newDurR - seg.fade_out_sec));
+          }
+          clipEl.style.width = Math.max(0.4, newDurR / dur * 100) + "%";
+          updateClipSvg(svgEl, seg);
+          showDragTip(ev.clientX, ev.clientY, "End: " + fmt(seg.end_sec) + "s (dur " + fmt(newDurR) + "s)");
+        } else if (mode === "fade-in") {
+          var sDurI = Math.max(0.2, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+          var maxFi = Math.max(0, sDurI - num(seg.fade_out_sec, 0));
+          var newFi = clamp(round2(num(orig.fade_in_sec, 0) + dt), 0, maxFi);
+          seg.fade_in_sec = newFi;
+          fadeInHandle.style.left = (newFi / sDurI * 100) + "%";
+          updateClipSvg(svgEl, seg);
+          showDragTip(ev.clientX, ev.clientY, "Fade in: " + fmt(newFi) + "s");
+        } else if (mode === "fade-out") {
+          var sDurO = Math.max(0.2, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+          var maxFo = Math.max(0, sDurO - num(seg.fade_in_sec, 0));
+          var newFo = clamp(round2(num(orig.fade_out_sec, 0) - dt), 0, maxFo);
+          seg.fade_out_sec = newFo;
+          fadeOutHandle.style.left = ((1 - newFo / sDurO) * 100) + "%";
+          updateClipSvg(svgEl, seg);
+          showDragTip(ev.clientX, ev.clientY, "Fade out: " + fmt(newFo) + "s");
+        } else if (mode === "vol") {
+          var h = Math.max(24, clipRect.height);
+          var newVol = clamp(round2(num(orig.volume, 0.22) - (dy / h) * 1.5), 0, 1.5);
+          seg.volume = newVol;
+          var topPct = clamp(100 - (newVol / 1.5) * 90 - 5, 5, 95);
+          volHandle.style.top = topPct + "%";
+          updateClipSvg(svgEl, seg);
+          if (metaEl) metaEl.textContent = Math.round(newVol * 100) + "%";
+          showDragTip(ev.clientX, ev.clientY, "Volume: " + Math.round(newVol * 100) + "% (" + volToDb(newVol) + ")");
+        }
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        clipEl.classList.remove("is-dragging");
+        hideDragTip();
+        if (moved && AudioEngine.isPlaying()) AudioEngine.play(ui.playhead);
+        renderAll();
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    }
+
+    normSegments(S.segments).forEach(function (s, i) {
+      var track = trackByName(s.track);
+      var kind = track ? track.kind : "bed";
+      var invalid = v.errors.some(function (e) { return e.indexOf("bgm_segments[" + i + "]") >= 0; });
+      var selected = ui.selected && ui.selected.kind === "seg" && ui.selected.index === i;
+      var segDur = Math.max(0.01, s.end_sec - s.start_sec);
+
+      var clip = el("div", "cr-clip cr-clip--" + kind + (selected ? " is-selected" : "") +
+        (invalid ? " is-invalid" : "") + (locked() ? " is-locked" : ""));
+      clip.id = "cr-clip-seg-" + i;
+      clip.style.left = (Math.max(0, s.start_sec) / dur * 100) + "%";
+      clip.style.width = Math.max(0.4, segDur / dur * 100) + "%";
+      clip.title = s.track + " · " + fmt(s.start_sec) + "–" + fmt(s.end_sec) + "s · vol " +
+        Math.round(s.volume * 100) + "% · fade " + fmt(s.fade_in_sec) + "s / " + fmt(s.fade_out_sec) + "s";
+
+      var inner = el("div", "cr-clip__inner");
+      var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "cr-clip__svg");
+      svg.setAttribute("viewBox", "0 0 100 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      updateClipSvg(svg, s);
+      inner.appendChild(svg);
+
+      // Sting t_hit impact marker inside clip
+      if (track && track.t_hit != null) {
+        var hitRel = num(track.t_hit) - num(s.offset_sec, 0);
+        if (hitRel > 0 && hitRel < segDur) {
+          var hitEl = el("div", "cr-clip__hit");
+          hitEl.style.left = (hitRel / segDur * 100) + "%";
+          hitEl.title = "Sting impact (t_hit) at " + fmt(s.start_sec + hitRel) + "s";
+          inner.appendChild(hitEl);
+        }
+      }
+
+      var label = el("div", "cr-clip__label");
+      var nameSpan = el("span", "", s.track.replace(/\.[^.]+$/, ""));
+      var metaSpan = el("span", "cr-clip__meta", Math.round(s.volume * 100) + "%");
+      label.appendChild(nameSpan);
+      label.appendChild(metaSpan);
+      inner.appendChild(label);
+      clip.appendChild(inner);
+
+      // Trim left / right handles
+      var trimL = el("div", "cr-clip__trim cr-clip__trim--l");
+      trimL.title = "Drag to trim start (hold Alt to slip offset)";
+      var trimR = el("div", "cr-clip__trim cr-clip__trim--r");
+      trimR.title = "Drag to trim end";
+
+      // Fade-in / Fade-out handles
+      var fadeInH = el("div", "cr-clip__fade cr-clip__fade--in");
+      fadeInH.style.left = (clamp(s.fade_in_sec / segDur, 0, 1) * 100) + "%";
+      fadeInH.title = "Drag to adjust fade-in (" + fmt(s.fade_in_sec) + "s)";
+      var fadeOutH = el("div", "cr-clip__fade cr-clip__fade--out");
+      fadeOutH.style.left = (clamp(1 - s.fade_out_sec / segDur, 0, 1) * 100) + "%";
+      fadeOutH.title = "Drag to adjust fade-out (" + fmt(s.fade_out_sec) + "s)";
+
+      // Volume drag bar
+      var volH = el("div", "cr-clip__vol");
+      volH.style.top = clamp(100 - (clamp(s.volume, 0, 1.5) / 1.5) * 90 - 5, 5, 95) + "%";
+      volH.title = "Drag vertically to adjust volume (" + Math.round(s.volume * 100) + "%)";
+
+      if (!locked()) {
+        clip.appendChild(trimL);
+        clip.appendChild(trimR);
+        clip.appendChild(fadeInH);
+        clip.appendChild(fadeOutH);
+        clip.appendChild(volH);
+      }
+
+      clip.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "move", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      trimL.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "trim-l", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      trimR.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "trim-r", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      fadeInH.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "fade-in", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      fadeOutH.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "fade-out", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      volH.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "vol", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+
+      (kind === "sting" ? stingLane : bedLane).appendChild(clip);
+    });
+    canvas.appendChild(bedLane);
+    canvas.appendChild(stingLane);
+
+    /* ---- SFX Lane ---- */
+    if (hasSfxLane) {
+      var sfxLane = el("div", "cr-daw-lane cr-daw-lane--sfx");
+      if (!sfxList.length) {
+        sfxLane.appendChild(el("div", "cr-daw-lane-empty", "No SFX events in edit plan — click '+ SFX' to place one at the playhead."));
+      }
+      sfxList.forEach(function (ev, idx) {
+        var item = sfxById(ev.asset);
+        var sDur = item ? Math.max(0.4, num(item.duration_s, 0.8)) : 0.8;
+        var selected = ui.selected && ui.selected.kind === "sfx" && ui.selected.index === idx;
+        var pin = el("div", "cr-sfx-clip" + (selected ? " is-selected" : ""), String(ev.asset || "sfx"));
+        pin.style.left = (Math.max(0, num(ev.atSec, 0)) / dur * 100) + "%";
+        pin.style.width = Math.max(1.2, (sDur / dur * 100)) + "%";
+        pin.title = "SFX " + ev.asset + " at " + fmt(ev.atSec) + "s · vol " + Math.round(num(ev.volume, 0.35) * 100) + "%";
+        pin.addEventListener("pointerdown", function (e) {
+          if (e.button !== 0) return;
+          e.stopPropagation(); e.preventDefault();
+          ui.selected = { kind: "sfx", index: idx };
+          if (locked()) { renderAudio(); return; }
+          var origAt = num(ev.atSec, 0);
+          var rect = canvas.getBoundingClientRect();
+          var sx = e.clientX, moved = false, pushed = false;
+          pin.classList.add("is-dragging");
+          function onMove(mv) {
+            var dx = mv.clientX - sx;
+            if (!moved && Math.abs(dx) < 3) return;
+            moved = true;
+            if (!pushed) { pushAudioUndo(); pushed = true; }
+            var dt = (dx / Math.max(1, rect.width)) * dur;
+            ev.atSec = round2(snapTime(Math.max(0, origAt + dt), -1));
+            pin.style.left = (ev.atSec / dur * 100) + "%";
+            showDragTip(mv.clientX, mv.clientY, ev.asset + " @ " + fmt(ev.atSec) + "s");
+          }
+          function onUp() {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            pin.classList.remove("is-dragging");
+            hideDragTip();
+            renderAll();
+          }
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        });
+        sfxLane.appendChild(pin);
+      });
+      canvas.appendChild(sfxLane);
+    }
+
+    /* ---- Captions Reference Lane ---- */
+    if (hasCapLane) {
+      var capLane = el("div", "cr-daw-lane cr-daw-lane--captions");
+      caps.forEach(function (c, i) {
+        var flags = captionFlags(c, i, caps);
+        var b = el("div", "cr-block cr-block--caption" + (flags.length ? " is-flagged" : ""), String(c.text || ""));
+        b.style.left = (Math.max(0, num(c.startSec)) / dur * 100) + "%";
+        b.style.width = Math.max(0.4, (num(c.endSec) - num(c.startSec)) / dur * 100) + "%";
+        b.title = "Caption " + (i + 1) + " " + fmt(c.startSec) + "–" + fmt(c.endSec) + "s" +
+          (flags.length ? " · " + flags.join("; ") : "");
+        b.dir = "auto";
+        capLane.appendChild(b);
+      });
+      canvas.appendChild(capLane);
+    }
+
+    /* ---- Playhead ---- */
+    var playhead = el("div", "cr-daw-playhead");
+    playhead.id = "cr-daw-playhead";
+    playhead.style.left = (clamp(ui.playhead, 0, dur) / dur * 100) + "%";
+    canvas.appendChild(playhead);
+
+    scroll.appendChild(canvas);
+    scroll.addEventListener("scroll", function () { ui._scrollLeft = scroll.scrollLeft; });
+    if (ui._scrollLeft) setTimeout(function () { scroll.scrollLeft = ui._scrollLeft; }, 0);
+    body.appendChild(scroll);
+    daw.appendChild(body);
+    return daw;
+  }
+
+  function syncClipVisualDOM(segIdx) {
+    var clip = $("cr-clip-seg-" + segIdx);
+    var seg = S.segments[segIdx];
+    if (!clip || !seg) return;
+    var segDur = Math.max(0.01, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+    var svg = clip.querySelector(".cr-clip__svg");
+    if (svg) updateClipSvg(svg, seg);
+    var fiH = clip.querySelector(".cr-clip__fade--in");
+    if (fiH) fiH.style.left = (clamp(num(seg.fade_in_sec, 0) / segDur, 0, 1) * 100) + "%";
+    var foH = clip.querySelector(".cr-clip__fade--out");
+    if (foH) foH.style.left = (clamp(1 - num(seg.fade_out_sec, 0) / segDur, 0, 1) * 100) + "%";
+    var volH = clip.querySelector(".cr-clip__vol");
+    if (volH) volH.style.top = clamp(100 - (clamp(num(seg.volume, 0.22), 0, 1.5) / 1.5) * 90 - 5, 5, 95) + "%";
+    var meta = clip.querySelector(".cr-clip__meta");
+    if (meta) meta.textContent = Math.round(num(seg.volume, 0.22) * 100) + "%";
+  }
+
+  function buildClipInspector() {
+    var sel = S.audioUI.selected;
+    if (!sel) return null;
+
+    if (sel.kind === "seg") {
+      var seg = S.segments[sel.index];
+      if (!seg) return null;
+      var track = trackByName(seg.track);
+      var trackDur = track ? num(track.duration_s, 0) : 0;
+      var segDur = Math.max(0.1, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+
+      var box = el("div", "cr-inspector");
+      var head = el("div", "cr-inspector-head");
+      var title = el("div", "cr-inspector-title");
+      title.appendChild(el("span", "cr-kind cr-kind--" + (track ? track.kind : "bed"), track ? track.kind : "bed"));
+      title.appendChild(document.createTextNode("Segment #" + sel.index + " — " + (seg.track || "(no track)")));
+      head.appendChild(title);
+
+      var acts = el("div", "cr-daw-group");
+      var auditionBtn = barButton("▶ Solo", "cr-btn--sm cr-btn--teal", function () {
+        AudioEngine.play(num(seg.start_sec, 0), { soloSegIndex: sel.index });
+      });
+      var splitBtn = barButton("✂ Split at playhead", "cr-btn--sm", function () { splitSegmentAtPlayhead(sel.index); });
+      splitBtn.disabled = locked();
+      var dupBtn = barButton("Duplicate", "cr-btn--sm", duplicateSelectedClip);
+      dupBtn.disabled = locked();
+      var delBtn = barButton("Remove", "cr-btn--sm cr-btn--danger", deleteSelectedClip);
+      delBtn.disabled = locked();
+      acts.appendChild(auditionBtn); acts.appendChild(splitBtn); acts.appendChild(dupBtn); acts.appendChild(delBtn);
+      head.appendChild(acts);
+      box.appendChild(head);
+
+      var grid = el("div", "cr-inspector-grid");
+
+      // Track picker
+      var trField = el("div", "cr-insp-field");
+      trField.appendChild(el("div", "cr-insp-label", "Track"));
+      var select = el("select", "cr-select");
+      select.disabled = locked() || !S.bgmTracks.length;
+      ["bed", "sting"].forEach(function (kind) {
+        var group = document.createElement("optgroup");
+        group.label = kind === "bed" ? "Beds" : "Stings";
+        S.bgmTracks.filter(function (t) { return t.kind === kind; }).forEach(function (t) {
+          var opt = el("option", "", t.filename + " · " + fmt(t.duration_s, 1) + "s");
+          opt.value = t.filename;
+          group.appendChild(opt);
+        });
+        select.appendChild(group);
+      });
+      select.value = seg.track || "";
+      select.addEventListener("change", function () { pushAudioUndo(); seg.track = select.value; renderAll(); });
+      trField.appendChild(select);
+      grid.appendChild(trField);
+
+      // Start & End
+      function addRangeField(label, value, min, max, step, unit, presets, onInput) {
+        var f = el("div", "cr-insp-field");
+        var lbl = el("div", "cr-insp-label");
+        lbl.appendChild(el("span", "", label));
+        var valEl = el("span", "cr-insp-val", unit === "%" ? (Math.round(value * 100) + "% (" + volToDb(value) + ")") : (fmt(value) + unit));
+        lbl.appendChild(valEl);
+        f.appendChild(lbl);
+        var rng = el("input", "cr-insp-range");
+        rng.type = "range"; rng.min = String(min); rng.max = String(max); rng.step = String(step);
+        rng.value = String(value);
+        rng.disabled = locked();
+        rng.addEventListener("input", function () {
+          var v = num(rng.value, 0);
+          valEl.textContent = unit === "%" ? (Math.round(v * 100) + "% (" + volToDb(v) + ")") : (fmt(v) + unit);
+          onInput(v, false);
+        });
+        rng.addEventListener("change", function () {
+          onInput(num(rng.value, 0), true);
+        });
+        f.appendChild(rng);
+        if (presets && presets.length) {
+          var pr = el("div", "cr-insp-presets");
+          presets.forEach(function (p) {
+            var b = el("button", "cr-chip-btn" + (Math.abs(value - p) < 0.015 ? " is-active" : ""),
+              unit === "%" ? Math.round(p * 100) + "%" : p + "s");
+            b.type = "button";
+            b.disabled = locked();
+            b.addEventListener("click", function () { pushAudioUndo(); onInput(p, true); });
+            pr.appendChild(b);
+          });
+          f.appendChild(pr);
+        }
+        grid.appendChild(f);
+      }
+
+      var maxFadeIn = round2(Math.max(0, segDur - num(seg.fade_out_sec, 0)));
+      var maxFadeOut = round2(Math.max(0, segDur - num(seg.fade_in_sec, 0)));
+
+      addRangeField("Volume", num(seg.volume, 0.22), 0, 1.5, 0.01, "%", [0.15, 0.22, 0.35, 0.6, 1.0], function (v, commit) {
+        seg.volume = round2(v);
+        syncClipVisualDOM(sel.index);
+        if (commit) renderAll(); else softEdit();
+      });
+      addRangeField("Fade In", num(seg.fade_in_sec, 0), 0, Math.max(0.1, maxFadeIn), 0.05, "s", [0, 0.3, 0.5, 1.0, 2.0].filter(function (x) { return x <= maxFadeIn + 0.01; }), function (v, commit) {
+        seg.fade_in_sec = round2(clamp(v, 0, maxFadeIn));
+        syncClipVisualDOM(sel.index);
+        if (commit) renderAll(); else softEdit();
+      });
+      addRangeField("Fade Out", num(seg.fade_out_sec, 0), 0, Math.max(0.1, maxFadeOut), 0.05, "s", [0, 0.4, 0.8, 1.5, 2.5].filter(function (x) { return x <= maxFadeOut + 0.01; }), function (v, commit) {
+        seg.fade_out_sec = round2(clamp(v, 0, maxFadeOut));
+        syncClipVisualDOM(sel.index);
+        if (commit) renderAll(); else softEdit();
+      });
+      var maxOff = trackDur > segDur ? round2(trackDur - segDur) : 0;
+      addRangeField("Source Offset", num(seg.offset_sec, 0), 0, Math.max(0.1, maxOff), 0.1, "s", maxOff > 0 ? [0, round2(maxOff / 4), round2(maxOff / 2)] : [0], function (v, commit) {
+        seg.offset_sec = round2(clamp(v, 0, Math.max(0, maxOff)));
+        if (commit) renderAll(); else softEdit();
+      });
+
+      box.appendChild(grid);
+      return box;
+    }
+
+    if (sel.kind === "sfx" && S.plan && S.plan.sfx && S.plan.sfx[sel.index]) {
+      var ev = S.plan.sfx[sel.index];
+      var sBox = el("div", "cr-inspector");
+      var sHead = el("div", "cr-inspector-head");
+      var sTitle = el("div", "cr-inspector-title");
+      sTitle.appendChild(el("span", "cr-kind cr-kind--snippet", "SFX"));
+      sTitle.appendChild(document.createTextNode("SFX #" + sel.index + " — " + (ev.asset || "")));
+      sHead.appendChild(sTitle);
+      var sActs = el("div", "cr-daw-group");
+      sActs.appendChild(barButton("▶ Audition", "cr-btn--sm cr-btn--teal", function () {
+        AudioEngine.play(Math.max(0, num(ev.atSec, 0) - 0.05), { soloSfxIndex: sel.index });
+      }));
+      var mvPh = barButton("Move to playhead", "cr-btn--sm", function () {
+        pushAudioUndo(); ev.atSec = round2(S.audioUI.playhead); renderAll();
+      });
+      mvPh.disabled = locked();
+      var sDup = barButton("Duplicate", "cr-btn--sm", duplicateSelectedClip); sDup.disabled = locked();
+      var sDel = barButton("Remove", "cr-btn--sm cr-btn--danger", deleteSelectedClip); sDel.disabled = locked();
+      sActs.appendChild(mvPh); sActs.appendChild(sDup); sActs.appendChild(sDel);
+      sHead.appendChild(sActs);
+      sBox.appendChild(sHead);
+
+      var sGrid = el("div", "cr-inspector-grid");
+      var af = el("div", "cr-insp-field");
+      af.appendChild(el("div", "cr-insp-label", "SFX Asset"));
+      var sSel = el("select", "cr-select");
+      sSel.disabled = locked();
+      S.sfxItems.forEach(function (it) {
+        var opt = el("option", "", (it.id || it.filename) + " · " + fmt(it.duration_s, 2) + "s");
+        opt.value = it.id || it.filename;
+        sSel.appendChild(opt);
+      });
+      sSel.value = ev.asset || "";
+      sSel.addEventListener("change", function () { pushAudioUndo(); ev.asset = sSel.value; renderAll(); });
+      af.appendChild(sSel);
+      sGrid.appendChild(af);
+
+      var tf = el("div", "cr-insp-field");
+      tf.appendChild(el("div", "cr-insp-label", "Trigger Time (s)"));
+      var tIn = numInput(ev.atSec, "0.05", function (val) { ev.atSec = round2(val); softEdit(); });
+      tf.appendChild(tIn);
+      sGrid.appendChild(tf);
+
+      var vf = el("div", "cr-insp-field");
+      var vLbl = el("div", "cr-insp-label");
+      vLbl.appendChild(el("span", "", "Volume"));
+      var vVal = el("span", "cr-insp-val", Math.round(num(ev.volume, 0.35) * 100) + "%");
+      vLbl.appendChild(vVal);
+      vf.appendChild(vLbl);
+      var vRng = el("input", "cr-insp-range");
+      vRng.type = "range"; vRng.min = "0"; vRng.max = "1.5"; vRng.step = "0.01";
+      vRng.value = String(num(ev.volume, 0.35));
+      vRng.disabled = locked();
+      vRng.addEventListener("input", function () {
+        ev.volume = round2(num(vRng.value, 0.35));
+        vVal.textContent = Math.round(ev.volume * 100) + "%";
+        softEdit();
+      });
+      vRng.addEventListener("change", function () { renderAll(); });
+      vf.appendChild(vRng);
+      sGrid.appendChild(vf);
+
+      sBox.appendChild(sGrid);
+      sBox.appendChild(el("p", "cr-panel-sub", "SFX events are stored in edit_plan.sfx[] — save via the Scenes & Assets / Edit Plan save button."));
+      return sBox;
+    }
+    return null;
+  }
+
   function renderAudio() {
     var panel = tabPanels.audio;
     panel.replaceChildren();
     var head = el("div", "cr-panel-head");
     var titleWrap = el("div");
-    titleWrap.appendChild(el("div", "cr-panel-title", "Audio — BGM segments, captions, sting placement"));
+    titleWrap.appendChild(el("div", "cr-panel-title", "Audio Studio — Interactive Timeline, Fades, SFX & Captions"));
     titleWrap.appendChild(el("p", "cr-panel-sub",
-      "bgm_segments override bgm_track whenever non-empty; stings may layer over beds, " +
-      "same-kind overlaps and over-long fades are rejected (mirrored client-side, re-checked by the server on save). " +
-      "Saving uses PUT /reels/api/{id} {bgm_segments} only, and re-mixes the VO+BGM track when a voiceover exists."));
+      "Drag clips to move, drag edges to trim (Alt+drag left edge to slip offset), drag corner dots for fade-in/out, " +
+      "drag the center line for volume, and press Space to audition the live mix before saving."));
     head.appendChild(titleWrap);
     panel.appendChild(head);
     panel.appendChild(candidateBanner("audio", segmentsDirty(),
       diffLines(normSegments(S.savedSegments), normSegments(S.segments), "bgm_segments").length,
-      function () { S.segments = clone(S.savedSegments); S.stingResult = null; renderAll(); }));
+      function () { S.segments = clone(S.savedSegments); S.audioUI.selected = null; S.stingResult = null; renderAll(); }));
 
-    /* ---- ruler ---- */
-    var rulerSection = el("div", "cr-section");
-    rulerSection.appendChild(el("div", "cr-section-title", "Timeline ruler"));
-    rulerSection.appendChild(buildRuler());
-    panel.appendChild(rulerSection);
-
-    /* ---- segments editor ---- */
-    var segSection = el("div", "cr-section");
-    segSection.appendChild(el("div", "cr-section-title", "BGM segments (candidate)"));
     var v = validateSegments(S.segments);
-    segSection.appendChild(buildSegmentsTable(v));
+
+    /* ---- Interactive DAW Timeline ---- */
+    var studioSection = el("div", "cr-section");
+    studioSection.appendChild(buildAudioStudio(v));
+
+    var hint = el("div", "cr-daw-hint");
+    hint.innerHTML =
+      "<span><kbd>Space</kbd> Play/Pause</span>" +
+      "<span><kbd>S</kbd> Split clip at playhead</span>" +
+      "<span><kbd>←</kbd><kbd>→</kbd> Nudge 0.1s (Shift 0.5s)</span>" +
+      "<span><kbd>Del</kbd> Remove clip</span>" +
+      "<span><kbd>Ctrl+Z</kbd> Undo</span>";
+    studioSection.appendChild(hint);
+
+    var insp = buildClipInspector();
+    if (insp) studioSection.appendChild(insp);
+
+    /* ---- Save & Actions bar ---- */
     var segActions = el("div", "cr-actions");
-    segActions.style.marginTop = "10px";
-    var addBtn = barButton("+ Add segment", "cr-btn--sm", function () {
-      var bed = S.bgmTracks.filter(function (t) { return t.kind === "bed"; })[0] || S.bgmTracks[0];
-      var lastEnd = normSegments(S.segments).reduce(function (m, s) { return Math.max(m, s.end_sec); }, 0);
-      S.segments.push({
-        track: bed ? bed.filename : "", start_sec: lastEnd, end_sec: lastEnd + 10,
-        offset_sec: 0, fade_in_sec: 0.5, fade_out_sec: 0.8, volume: 0.22
-      });
-      renderAll();
-    });
-    addBtn.disabled = locked() || !S.bgmTracks.length;
-    addBtn.title = locked() ? lockReason() : (!S.bgmTracks.length ? "BGM catalog has not loaded." : "");
-    segActions.appendChild(addBtn);
+    segActions.style.marginTop = "12px";
     var saveSegBtn = barButton(isBusy("saveSegments") ? "Saving…" : "Save BGM segments (PUT)", "cr-btn--teal", saveSegments);
     var segReason = locked() ? lockReason()
       : isBusy("saveSegments") ? "A save is already running."
@@ -780,85 +2082,40 @@
       : "";
     var segReasons = [];
     segActions.appendChild(gate(saveSegBtn, segReason, segReasons, "Save BGM segments"));
-    segSection.appendChild(segActions);
+    var toggleTableBtn = barButton(S.audioUI.showTable ? "Hide numeric table" : "Show numeric table", "cr-btn--sm", function () {
+      S.audioUI.showTable = !S.audioUI.showTable;
+      renderAudio();
+    });
+    segActions.appendChild(toggleTableBtn);
+    studioSection.appendChild(segActions);
+
     if (segReasons.length) {
       var r = el("div", "cr-reasons");
       renderReasons(r, segReasons);
-      segSection.appendChild(r);
+      studioSection.appendChild(r);
     }
     var issues = v.errors.map(function (t) { return { tone: "error", text: t }; })
       .concat(v.warnings.map(function (t) { return { tone: "warn", text: t }; }));
     if (!S.segments.length)
       issues.push({ tone: "warn", text: "No bgm_segments — the single bgm_track bed (" +
-        ((S.meta && S.meta.bgm_track) || "none set") + ") applies. Add a segment to switch to segmented mixing." });
-    if (issues.length) segSection.appendChild(issueList(issues));
-    segSection.appendChild(resultBox("cr-seg-result"));
-    panel.appendChild(segSection);
+        ((S.meta && S.meta.bgm_track) || "none set") + ") applies. Add a Bed or Sting above to switch to segmented mixing." });
+    if (issues.length) studioSection.appendChild(issueList(issues));
+    studioSection.appendChild(resultBox("cr-seg-result"));
+    panel.appendChild(studioSection);
+
+    /* ---- Collapsible numeric table ---- */
+    if (S.audioUI.showTable) {
+      var segSection = el("div", "cr-section");
+      segSection.appendChild(el("div", "cr-section-title", "BGM segments — Numeric table"));
+      segSection.appendChild(buildSegmentsTable(v));
+      panel.appendChild(segSection);
+    }
 
     /* ---- place sting ---- */
     panel.appendChild(buildPlaceSting());
 
     /* ---- captions lane + transcribe ---- */
     panel.appendChild(buildCaptions());
-  }
-
-  function buildRuler() {
-    var dur = Math.max(planDuration(), 1);
-    var ruler = el("div", "cr-ruler");
-    ruler.setAttribute("aria-label", "Audio timeline ruler, 0 to " + fmt(dur, 1) + " seconds");
-    var step = dur > 90 ? 15 : dur > 45 ? 10 : 5;
-    for (var t = 0; t <= dur + 0.001; t += step) {
-      var tick = el("span", "cr-ruler-tick", fmt(t, 0) + "s");
-      tick.style.left = (t / dur * 100) + "%";
-      ruler.appendChild(tick);
-    }
-    function lane(label) {
-      var l = el("div", "cr-lane");
-      l.appendChild(el("span", "cr-lane-label", label));
-      ruler.appendChild(l);
-      return l;
-    }
-    function block(laneEl, start, end, cls, label, title, onClick) {
-      var b = el("div", "cr-block " + cls, label);
-      b.style.left = (Math.max(0, start) / dur * 100) + "%";
-      b.style.width = Math.max(0.4, (end - start) / dur * 100) + "%";
-      b.title = title;
-      if (onClick) b.addEventListener("click", onClick);
-      laneEl.appendChild(b);
-      return b;
-    }
-    var bedLane = lane("Beds"), stingLane = lane("Stings");
-    var v = validateSegments(S.segments);
-    normSegments(S.segments).forEach(function (s, i) {
-      var track = trackByName(s.track);
-      var kind = track ? track.kind : "bed";
-      var invalid = v.errors.some(function (e) { return e.indexOf("bgm_segments[" + i + "]") >= 0; });
-      block(kind === "sting" ? stingLane : bedLane, s.start_sec, s.end_sec,
-        "cr-block--" + kind + (invalid ? " is-invalid" : ""),
-        s.track, "bgm_segments[" + i + "] " + s.track + " " + fmt(s.start_sec) + "–" + fmt(s.end_sec) +
-          "s · vol " + s.volume + " · offset " + fmt(s.offset_sec) + "s",
-        function () { flash($("cr-seg-row-" + i)); });
-    });
-    if (S.audioTiming && (S.audioTiming.speech_phrases || []).length) {
-      var speechLane = lane("Speech");
-      S.audioTiming.speech_phrases.forEach(function (p) {
-        block(speechLane, num(p.startSec), num(p.endSec), "cr-block--speech", "",
-          "Speech " + fmt(p.startSec) + "–" + fmt(p.endSec) + "s");
-      });
-    }
-    var caps = (S.plan && S.plan.captions) || (S.savedPlan && S.savedPlan.captions) || [];
-    if (caps.length) {
-      var capLane = lane("Captions");
-      caps.forEach(function (c, i) {
-        var flags = captionFlags(c, i, caps);
-        var b = block(capLane, num(c.startSec), num(c.endSec),
-          "cr-block--caption" + (flags.length ? " is-flagged" : ""), String(c.text || ""),
-          "Caption " + (i + 1) + " " + fmt(c.startSec) + "–" + fmt(c.endSec) + "s" +
-            (flags.length ? " · " + flags.join("; ") : ""));
-        b.dir = "auto";
-      });
-    }
-    return ruler;
   }
 
   function numInput(value, step, onChange) {
@@ -2381,10 +3638,12 @@
       motion: soft("motion-plan", api(apiId("/motion-plan"))),
       review: soft("review", api(apiId("/review"))),
       bgm: soft("bgm catalog", api("/reels/api/bgm")),
+      sfx: soft("sfx catalog", api("/reels/api/sfx")),
       audioTiming: soft("audio-timing", api(apiId("/audio-timing")))
     };
-    return Promise.all([jobs.meta, jobs.plan, jobs.motion, jobs.review, jobs.bgm, jobs.audioTiming])
+    return Promise.all([jobs.meta, jobs.plan, jobs.motion, jobs.review, jobs.bgm, jobs.audioTiming, jobs.sfx])
       .then(function (res) {
+        if (typeof AudioEngine !== "undefined" && AudioEngine.stop) AudioEngine.stop();
         S.meta = res[0];
         S.savedPlan = res[1];
         S.plan = clone(res[1]);
@@ -2397,8 +3656,12 @@
         S.reviewLoaded = true;
         S.bgmTracks = (res[4] && res[4].tracks) || [];
         S.audioTiming = res[5];
+        S.sfxItems = (res[6] && res[6].sfx) || [];
         S.savedSegments = clone((S.meta && S.meta.bgm_segments) || []);
         S.segments = clone(S.savedSegments);
+        S.audioUI.selected = null;
+        S.audioUI.undoStack = [];
+        S.audioUI.redoStack = [];
         S.stingResult = null;
         S.loaded = true;
         S.loadError = "";
