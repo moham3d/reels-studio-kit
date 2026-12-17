@@ -3845,6 +3845,10 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
 
         def _on_prog(pct: int, stage: str, msg: str) -> None:
             try:
+                job_queue.queue.update_progress(jid, int(pct), msg, stage=stage)
+            except Exception:
+                pass
+            try:
                 cur = _load_meta(slug)
                 cur["render_job"] = {
                     "status": "running",
