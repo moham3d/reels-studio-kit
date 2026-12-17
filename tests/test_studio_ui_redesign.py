@@ -81,7 +81,7 @@ class StudioUiRedesignTests(unittest.TestCase):
 
     def test_gate_and_lock_language_present(self):
         js = read("templates", "ui", "control-room.js")
-        for token in ("Draft", "Previewed", "Reviewed", "Rendered", "Published", "locked"):
+        for token in ("Draft", "Previewed", "Reviewed", "Rendered", "Published"):
             self.assertIn(token, js)
 
     def test_libraries_bgm_and_sfx_upload_and_delete(self):

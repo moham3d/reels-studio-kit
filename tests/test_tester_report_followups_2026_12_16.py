@@ -34,17 +34,17 @@ class _FakeRequest:
 
 
 class TesterReportFollowupsTests(unittest.TestCase):
-    def test_http_save_motion_plan_on_locked_reel_returns_423(self):
+    def test_http_save_motion_plan_on_rendered_reel_remains_editable(self):
         with tempfile.TemporaryDirectory() as tmp:
             reels_dir = os.path.join(tmp, "reels")
             viedit_dir = os.path.join(tmp, "viedit_projects")
-            slug = "locked-motion-reel"
+            slug = "rendered-motion-reel"
             rdir = os.path.join(reels_dir, slug)
             pdir = os.path.join(viedit_dir, slug)
             os.makedirs(rdir, exist_ok=True)
             os.makedirs(pdir, exist_ok=True)
             with open(os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
-                json.dump({"reel_id": slug, "status": "rendered", "title": "Locked"}, f)
+                json.dump({"reel_id": slug, "status": "rendered", "title": "Rendered", "locked": True}, f)
             with open(os.path.join(pdir, "final.mp4"), "wb") as f:
                 f.write(b"fake")
 
@@ -52,7 +52,7 @@ class TesterReportFollowupsTests(unittest.TestCase):
                 "style": "evidence-board",
                 "lang": "en",
                 "beats": [
-                    {"start_sec": 0.0, "end_sec": 2.0, "template": "polaroid", "text": "Locked test"},
+                    {"start_sec": 0.0, "end_sec": 2.0, "template": "polaroid", "text": "Editable test"},
                 ],
             }
             with mock.patch.object(reels_routes, "REELS_BASE", reels_dir), \
@@ -60,9 +60,8 @@ class TesterReportFollowupsTests(unittest.TestCase):
                 resp = asyncio.run(
                     reels_routes.api_save_motion_plan(slug, _FakeRequest({"plan": plan}))
                 )
-            self.assertEqual(resp.status_code, 423)
-            body = json.loads(resp.body.decode("utf-8"))
-            self.assertEqual(body.get("code"), "REEL_LOCKED")
+            self.assertIsInstance(resp, dict)
+            self.assertEqual(resp.get("render_lane"), "motion")
 
     def test_t_hit_sweep_sting_robust_across_windows(self):
         ffmpeg = shutil.which("ffmpeg")

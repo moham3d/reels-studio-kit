@@ -644,39 +644,6 @@
       viewEl.appendChild(make("span", "", App.fmtNum(views)));
       foot.appendChild(viewEl);
     }
-    var lockBtn = make("button", "frame__lock" + (reel.locked ? " is-locked" : ""));
-    lockBtn.type = "button";
-    lockBtn.title = reel.locked ? "Locked — click to unlock" : "Unlocked — click to lock";
-    lockBtn.setAttribute("aria-label", lockBtn.title);
-    lockBtn.appendChild(icon(reel.locked ? "lock" : "unlock"));
-    lockBtn.addEventListener("click", async function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      lockBtn.disabled = true;
-      try {
-        var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reel.reel_id) + "/lock", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Reels-UI": "1" },
-          body: JSON.stringify({ locked: !reel.locked })
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          App.toast(data.error || ("Lock update failed (" + res.status + ")"), { type: "error" });
-          return;
-        }
-        reel.locked = !!data.locked;
-        lockBtn.classList.toggle("is-locked", reel.locked);
-        lockBtn.title = reel.locked ? "Locked — click to unlock" : "Unlocked — click to lock";
-        lockBtn.setAttribute("aria-label", lockBtn.title);
-        lockBtn.replaceChildren(icon(reel.locked ? "lock" : "unlock"));
-        App.toast(reel.locked ? "Video locked" : "Video unlocked", { type: reel.locked ? "info" : "ok" });
-      } catch (err) {
-        App.toast("Could not update lock: " + err.message, { type: "error" });
-      } finally {
-        lockBtn.disabled = false;
-      }
-    });
-    foot.appendChild(lockBtn);
     foot.appendChild(statusNode(reel.status));
     link.appendChild(foot);
 

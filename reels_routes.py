@@ -632,7 +632,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "publish_job": _overlay_live_job(meta.get("publish_job")),
         "prompt_version": int(meta.get("prompt_version") or 1),
         "prompt_dirty": bool(meta.get("prompt_dirty", False)),
-        "locked": bool(meta["locked"]) if "locked" in meta else (status in ("rendered", "scheduled", "published") or bool(assets.get("video"))),
+        "locked": False,
         "render_lane": str(meta.get("render_lane") or "").strip(),
         "motion_style": str(meta.get("motion_style") or "").strip(),
         "motion_qa": meta.get("motion_qa"),
@@ -665,10 +665,7 @@ class ReelLockedError(PermissionError):
 
 
 def _is_reel_locked(reel_id: str) -> bool:
-    slug = _sanitize_reel_id(reel_id)
-    if not os.path.isdir(_reel_dir(slug)):
-        return False
-    return bool(_load_meta(slug).get("locked", False))
+    return False
 
 
 def _locked_response(reel_id: str, message: Optional[str] = None) -> Response:
@@ -689,10 +686,7 @@ def _locked_response(reel_id: str, message: Optional[str] = None) -> Response:
 
 
 def _assert_reel_unlocked(reel_id: str) -> str:
-    slug = _sanitize_reel_id(reel_id)
-    if _is_reel_locked(slug):
-        raise ReelLockedError(slug)
-    return slug
+    return _sanitize_reel_id(reel_id)
 
 
 def migrate_existing_uploads() -> List[str]:
@@ -2001,43 +1995,6 @@ async def api_update_reel(reel_id: str, request: Request):
         )
 
 
-@router.post("/reels/api/{reel_id}/lock")
-async def api_toggle_reel_lock(reel_id: str, request: Request):
-    """Web-UI-only endpoint to lock or unlock a reel."""
-    if (request.headers.get("X-Reels-UI") or "").strip() != "1":
-        return Response(
-            content=json.dumps({
-                "error": "Lock state can only be changed from the Studio Web UI.",
-                "code": "LOCK_UI_ONLY",
-            }),
-            status_code=403,
-            media_type="application/json",
-        )
-    slug = _sanitize_reel_id(reel_id)
-    rdir = _reel_dir(slug)
-    if not os.path.isdir(rdir):
-        return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
-    meta = _load_meta(slug)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    if "locked" in body and body["locked"] is not None:
-        new_locked = bool(body["locked"])
-    else:
-        new_locked = not bool(meta.get("locked", False))
-    meta["locked"] = new_locked
-    saved = _save_meta(slug, meta)
-    return {
-        "status": "ok",
-        "reel_id": slug,
-        "locked": bool(saved.get("locked", new_locked)),
-        "reel": saved,
-    }
-
-
 def _set_plan_audio_track(proj_dir: str, asset_rel: str) -> bool:
     """Atomically set audioTrack.asset in work/edit_plan.json if it exists."""
     work_dir = os.path.join(proj_dir, "work")
@@ -2413,7 +2370,6 @@ async def api_upload_reel_asset(
     if kind == "video":
         if meta["status"] in ("draft", "ready"):
             meta["status"] = "rendered"
-        meta["locked"] = True
     saved = _save_meta(slug, meta)
     out_resp: Dict[str, Any] = {"status": "ok", "kind": kind, "sync": sync_info, "reel": saved}
     if asr_job:
@@ -3878,7 +3834,6 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
         )
         cur = _load_meta(slug)
         cur["status"] = "rendered"
-        cur["locked"] = True
         cur["motion_qa"] = res.get("qa")
         msg = f"Rendered motion_lane ({norm_plan['style']}) at {_now_iso()}"
         cur["render_job"] = {
@@ -4197,7 +4152,6 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
 
             await asyncio.to_thread(shutil.copy2, out_mp4, os.path.join(rdir, "final.mp4"))
             cur["status"] = "rendered"
-            cur["locked"] = True
             msg = f"Rendered at {_now_iso()}"
             cur["render_job"] = {
                 "status": "done",

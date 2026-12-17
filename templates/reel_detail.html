@@ -33,10 +33,6 @@
       </p>
     </div>
     <div class="page-actions">
-      <button class="btn btn--ghost" type="button" id="editLockBtn" data-action="toggle-edit" hidden>
-        <svg class="icon icon--sm" aria-hidden="true"><use id="editLockIcon" href="/reels/ui/icons.svg#i-lock"></use></svg>
-        <span id="editLockLabel">Locked</span>
-      </button>
       <button class="btn" type="button" id="headerSaveBtn" data-action="save">
         <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-save"></use></svg>
         Save changes
@@ -953,87 +949,8 @@
     applyEditLockState(d);
   }
 
-  function applyEditLockState(d) {
-    var locked = !!(d && d.locked);
-    var editBtn = $("editLockBtn");
-    var editIcon = $("editLockIcon");
-    var editLabel = $("editLockLabel");
-    if (editBtn) {
-      editBtn.hidden = !d;
-      editBtn.classList.toggle("btn--lock-active", locked);
-      editBtn.title = locked
-        ? "Video is locked — agents and edits are blocked. Click to unlock."
-        : "Video is unlocked — click to lock and prevent agent edits.";
-    }
-    if (editIcon) {
-      editIcon.setAttribute("href", locked ? "/reels/ui/icons.svg#i-lock" : "/reels/ui/icons.svg#i-unlock");
-    }
-    if (editLabel) {
-      editLabel.textContent = locked ? "Locked · Unlock" : "Unlocked · Lock";
-    }
-    var lockRoots = [];
-    var layout = $("detailLayout");
-    if (layout) lockRoots.push(layout);
-    document.querySelectorAll('[data-cr-hosted="1"]').forEach(function (n) { lockRoots.push(n); });
-    lockRoots.forEach(function (rootNode) {
-      rootNode.querySelectorAll("input, textarea, select").forEach(function (el) {
-        if (el.id === "planUploadInput") {
-          el.disabled = locked;
-          return;
-        }
-        el.disabled = locked;
-      });
-      rootNode.querySelectorAll(
-        '[data-action="upload-asset"], [data-action="upload-brolls"], [data-action="apply-cover-preset"], [data-action="apply-post-preset"], ' +
-        '[data-action="generate-cover"], [data-action="generate-bg"], [data-action="quick-status"]'
-      ).forEach(function (btn) {
-        btn.disabled = locked;
-      });
-    });
-    document.querySelectorAll(
-      '[data-action="save"], [data-action="render"], [data-action="render-all"], [data-action="render-force"], ' +
-      '[data-action="open-reset"], [data-action="open-reset-work"], [data-action="open-restore"], [data-action="delete-reel"]'
-    ).forEach(function (btn) {
-      btn.disabled = locked;
-    });
-    document.querySelectorAll('[data-action="save"]').forEach(function (btn) {
-      btn.hidden = locked;
-    });
-  }
-
-  async function toggleReelLock() {
-    if (!state.reel) return;
-    var editBtn = $("editLockBtn");
-    var nextLocked = !state.reel.locked;
-    if (editBtn) editBtn.disabled = true;
-    try {
-      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/lock", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Reels-UI": "1" },
-        body: JSON.stringify({ locked: nextLocked })
-      });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) {
-        App.toast(data.error || ("Lock update failed (" + res.status + ")"), { type: "error" });
-        return;
-      }
-      if (data.reel) {
-        state.reel = data.reel;
-      } else {
-        state.reel.locked = !!data.locked;
-      }
-      applyEditLockState(state.reel);
-      App.toast(
-        state.reel.locked
-          ? "Video locked — agents cannot modify it until you unlock."
-          : "Video unlocked — editing enabled.",
-        { type: state.reel.locked ? "info" : "ok" }
-      );
-    } catch (err) {
-      App.toast("Could not update lock: " + err.message, { type: "error" });
-    } finally {
-      if (editBtn) editBtn.disabled = false;
-    }
+  function applyEditLockState(_d) {
+    // Editing remains open after rendering; lock feature removed.
   }
 
   function ensureOption(select, value) {
@@ -2113,11 +2030,6 @@
       if (actionEl) {
         var action = actionEl.getAttribute("data-action");
         if (action === "save") { event.preventDefault(); saveReel(); return; }
-        if (action === "toggle-edit") {
-          event.preventDefault();
-          toggleReelLock();
-          return;
-        }
         if (action === "render") { event.preventDefault(); renderReel(false, false); return; }
         if (action === "render-all") { event.preventDefault(); renderReel(false, true); return; }
         if (action === "render-force") { event.preventDefault(); renderReel(true, false); return; }

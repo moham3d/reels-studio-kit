@@ -55,7 +55,7 @@
         <div class="dash-panel__head">
           <div>
             <h2 class="dash-panel__title" id="dashAttentionTitle">Needs attention</h2>
-            <p class="dash-panel__sub">Publish-ready reels are listed read-only — publishing stays a deliberate action on the reel page. Locked reels are not flagged; locking is an editor's choice, not a problem.</p>
+            <p class="dash-panel__sub">Publish-ready reels are listed read-only — publishing stays a deliberate action on the reel page.</p>
           </div>
         </div>
         <div id="dashAttention"><p class="muted">Loading…</p></div>
@@ -446,7 +446,6 @@
         editorChip(reel) +
         `<span>${App.esc(App.statusLabel(statusOf(reel)))}</span>` +
         (badges.length ? `<span class="mono" title="Published on">${App.esc(badges.join(" · "))}</span>` : "") +
-        (reel.locked ? `<span title="Locked by its editor">locked</span>` : "") +
         `<span title="${App.esc(App.fmtDate(reel.updated_at))}">${App.esc(App.relTime(reel.updated_at))}</span>`);
     }).join("") + `</ul>`;
   }
