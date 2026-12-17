@@ -633,6 +633,9 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "prompt_version": int(meta.get("prompt_version") or 1),
         "prompt_dirty": bool(meta.get("prompt_dirty", False)),
         "locked": bool(meta["locked"]) if "locked" in meta else (status in ("rendered", "scheduled", "published") or bool(assets.get("video"))),
+        "render_lane": str(meta.get("render_lane") or "").strip(),
+        "motion_style": str(meta.get("motion_style") or "").strip(),
+        "motion_qa": meta.get("motion_qa"),
         "scenes": list(meta.get("scenes") or []) if isinstance(meta.get("scenes"), list) else [],
         "assets": assets,
     }
