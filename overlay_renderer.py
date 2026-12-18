@@ -852,6 +852,72 @@ def check_render_budget_envelope(
             )
 
 
+OVERLAY_CACHE_DIR = os.environ.get(
+    "REELS_OVERLAY_CACHE_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "overlay_cache"),
+)
+
+
+def overlay_cache_key(payload: Dict[str, Any]) -> str:
+    """Return a deterministic sha256 cache key for an overlay render request."""
+    import hashlib
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+
+
+def lookup_overlay_cache(cache_key: str, ext: str, dst_path: str) -> Optional[Dict[str, Any]]:
+    """If a cached overlay + metadata exist for cache_key, copy into dst_path and return metadata."""
+    if not cache_key or (os.environ.get("REELS_OVERLAY_CACHE") or "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    cache_dir = OVERLAY_CACHE_DIR
+    cached_media = os.path.join(cache_dir, f"{cache_key}{ext}")
+    cached_meta = os.path.join(cache_dir, f"{cache_key}.json")
+    if not (os.path.isfile(cached_media) and os.path.getsize(cached_media) > 0 and os.path.isfile(cached_meta)):
+        return None
+    try:
+        with open(cached_meta, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
+        tmp_dst = f"{dst_path}.cachetmp{ext}"
+        shutil.copy2(cached_media, tmp_dst)
+        os.replace(tmp_dst, dst_path)
+        size_bytes = os.path.getsize(dst_path)
+        meta["asset"] = os.path.abspath(dst_path)
+        meta["size_bytes"] = size_bytes
+        meta["bytes"] = size_bytes
+        meta["cache_hit"] = True
+        meta["cache_key"] = cache_key
+        meta["elapsed_sec"] = 0.0
+        return meta
+    except Exception:
+        return None
+
+
+def store_overlay_cache(cache_key: str, ext: str, src_path: str, meta: Dict[str, Any]) -> None:
+    """Best-effort store of a verified rendered overlay into the content-addressed cache."""
+    if not cache_key or (os.environ.get("REELS_OVERLAY_CACHE") or "1").strip().lower() in ("0", "false", "no", "off"):
+        return
+    if not os.path.isfile(src_path) or os.path.getsize(src_path) == 0:
+        return
+    try:
+        cache_dir = OVERLAY_CACHE_DIR
+        os.makedirs(cache_dir, exist_ok=True)
+        cached_media = os.path.join(cache_dir, f"{cache_key}{ext}")
+        cached_meta = os.path.join(cache_dir, f"{cache_key}.json")
+        tmp_media = f"{cached_media}.tmp-{os.getpid()}"
+        tmp_meta = f"{cached_meta}.tmp-{os.getpid()}"
+        shutil.copy2(src_path, tmp_media)
+        os.replace(tmp_media, cached_media)
+        to_save = dict(meta)
+        to_save["cache_key"] = cache_key
+        to_save["cache_hit"] = False
+        with open(tmp_meta, "w", encoding="utf-8") as f:
+            json.dump(to_save, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_meta, cached_meta)
+    except Exception:
+        pass
+
+
 def render_overlay(
     template: Optional[str] = None,
     values: Optional[Dict[str, Any]] = None,
@@ -887,8 +953,27 @@ def render_overlay(
 
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
-    tmp_dir = tempfile.mkdtemp(prefix="ec_overlay_")
     ext = ".webm" if fmt == "webm" else ".mov"
+    cache_key = overlay_cache_key({
+        "renderer": "effectcraft",
+        "template": str(template or "custom").strip().lower(),
+        "values": values or {},
+        "duration_sec": round(dur, 4),
+        "width": int(width),
+        "height": int(height),
+        "fps": int(fps),
+        "jsx": jsx or "",
+        "commands": commands or [],
+        "preset": preset or "",
+        "preset_layers": preset_layers or [],
+        "comp": comp,
+        "output_format": fmt,
+    })
+    cached = lookup_overlay_cache(cache_key, ext, out_abs)
+    if cached is not None:
+        return cached
+
+    tmp_dir = tempfile.mkdtemp(prefix="ec_overlay_")
     tmp_out = f"{out_abs}.tmp{ext}"
 
     # Render-time budget guard (default 180s; tighter default 90s for 3D camera templates)
@@ -970,7 +1055,7 @@ def render_overlay(
         alpha_info = verify_overlay_alpha(tmp_out)
         os.replace(tmp_out, out_abs)
         size_bytes = os.path.getsize(out_abs)
-        return {
+        result = {
             "template": str(template or "custom"),
             "mode": mode,
             "comp": target_comp,
@@ -989,7 +1074,11 @@ def render_overlay(
             "preset": built["preset"],
             "elapsed_sec": round(time.monotonic() - t_start, 3),
             "budget_sec": budget,
+            "cache_hit": False,
+            "cache_key": cache_key,
         }
+        store_overlay_cache(cache_key, ext, out_abs, result)
+        return result
     finally:
         if os.path.exists(tmp_out):
             try:

@@ -191,8 +191,132 @@ def upload_facebook_video(mp4_path: str, title: str, description: str, scheduled
     return {"video_id": vid, "url": f"https://www.facebook.com/{pid}/videos/{vid}" if vid else "", "response": res}
 
 
+def is_ig_compliant_mp4(path: str) -> bool:
+    """Return True if path is already H.264 yuv420p <=6.3Mbps with 48kHz stereo AAC."""
+    if not path or not os.path.isfile(path):
+        return False
+    import subprocess
+    try:
+        out = subprocess.check_output(
+            [
+                "ffprobe", "-v", "quiet", "-print_format", "json",
+                "-show_format", "-show_streams", path,
+            ],
+            text=True,
+            timeout=20,
+        )
+        info = json.loads(out)
+        fmt = info.get("format") or {}
+        bitrate = int(fmt.get("bit_rate") or 0)
+        if bitrate <= 0 or bitrate > 6_300_000:
+            return False
+        streams = info.get("streams") or []
+        vs = next((s for s in streams if s.get("codec_type") == "video"), None)
+        aus = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        if not vs or not aus:
+            return False
+        if vs.get("codec_name") != "h264" or vs.get("pix_fmt") not in ("yuv420p", "yuvj420p"):
+            return False
+        if aus.get("codec_name") != "aac":
+            return False
+        if str(aus.get("sample_rate") or "") != "48000":
+            return False
+        if int(aus.get("channels") or 0) > 2:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) -> dict:
+    """Create or reuse a compressed, Instagram-ready publish copy (final.publish.mp4)."""
+    import subprocess
+
+    encoder = (os.environ.get("REELS_PUBLISH_ENCODER") or "libx264").strip()
+    preset = (os.environ.get("REELS_PUBLISH_PRESET") or "veryfast").strip()
+    crf = (os.environ.get("REELS_PUBLISH_CRF") or "23").strip()
+    maxrate = (os.environ.get("REELS_PUBLISH_MAXRATE") or "6M").strip()
+    audio_br = (os.environ.get("REELS_PUBLISH_AUDIO_BITRATE") or "128k").strip()
+    bufsize = "12M" if maxrate.upper() == "6M" else maxrate
+
+    src_bytes = os.path.getsize(src_path)
+    if (
+        not force
+        and os.path.isfile(dst_path)
+        and os.path.getsize(dst_path) > 0
+        and os.path.getmtime(dst_path) >= os.path.getmtime(src_path)
+        and is_ig_compliant_mp4(dst_path)
+    ):
+        return {
+            "path": dst_path,
+            "source_bytes": src_bytes,
+            "publish_bytes": os.path.getsize(dst_path),
+            "encode_sec": 0.0,
+            "reused": True,
+            "encoder": encoder,
+            "crf": crf,
+            "maxrate": maxrate,
+        }
+
+    # If the source master is already IG-compliant and small, reuse without lossy re-encode.
+    if not force and is_ig_compliant_mp4(src_path) and src_bytes <= 30 * 1024 * 1024:
+        return {
+            "path": src_path,
+            "source_bytes": src_bytes,
+            "publish_bytes": src_bytes,
+            "encode_sec": 0.0,
+            "reused": True,
+            "skipped_already_compact": True,
+            "encoder": "copy",
+            "crf": crf,
+            "maxrate": maxrate,
+        }
+
+    os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
+    tmp_dst = f"{dst_path}.tmp-{os.getpid()}.mp4"
+    if encoder == "h264_nvenc":
+        vargs = ["-c:v", "h264_nvenc", "-preset", preset if preset.startswith("p") else "p5", "-rc", "vbr", "-cq", crf]
+    else:
+        vargs = ["-c:v", "libx264", "-preset", preset, "-crf", crf]
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", src_path,
+        *vargs,
+        "-maxrate", maxrate, "-bufsize", bufsize, "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", audio_br,
+        "-movflags", "+faststart",
+        tmp_dst,
+    ]
+    t0 = time.monotonic()
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if res.returncode != 0 or not os.path.isfile(tmp_dst) or os.path.getsize(tmp_dst) == 0:
+            raise RuntimeError(f"publish copy transcode failed (rc={res.returncode}): {(res.stderr or '')[-400:]}")
+        os.replace(tmp_dst, dst_path)
+    finally:
+        if os.path.exists(tmp_dst):
+            try:
+                os.remove(tmp_dst)
+            except OSError:
+                pass
+    dt = round(time.monotonic() - t0, 2)
+    return {
+        "path": dst_path,
+        "source_bytes": src_bytes,
+        "publish_bytes": os.path.getsize(dst_path),
+        "encode_sec": dt,
+        "reused": False,
+        "encoder": encoder,
+        "crf": crf,
+        "maxrate": maxrate,
+    }
+
+
 def _prepare_ig_mp4(src_path: str, dst_path: str) -> None:
     """Ensure Instagram-compliant MP4 (48kHz AAC, yuv420p, +faststart, <=6Mbps)."""
+    if is_ig_compliant_mp4(src_path):
+        shutil.copy2(src_path, dst_path)
+        return
     import subprocess
     cmd = [
         "ffmpeg", "-y", "-i", src_path,

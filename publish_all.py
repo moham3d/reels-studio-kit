@@ -214,9 +214,42 @@ def _normalize_reel_href(base_origin: str, href: str) -> str:
     return clean
 
 
+def _pick_verified_tiktok_href(
+    candidates: List[Dict[str, str]],
+    before_hrefs: set,
+    caption_snippet: str = "",
+) -> Optional[str]:
+    """Return a newly created TikTok /video/ href not in before_hrefs, or None if unverified."""
+    new_items = []
+    seen = set()
+    for item in candidates or []:
+        href = _normalize_reel_href("https://www.tiktok.com", item.get("href") or "")
+        if not href or "/video/" not in href or href in seen:
+            continue
+        seen.add(href)
+        if href in before_hrefs:
+            continue
+        new_items.append((href, str(item.get("text") or "").strip()))
+
+    if not new_items:
+        return None
+
+    needle = " ".join((caption_snippet or "").split())[:28].lower()
+    if needle:
+        for href, row_text in new_items:
+            if needle in " ".join(row_text.split()).lower():
+                return href
+    # Exactly one brand-new video href appeared after posting — safe to accept.
+    if len(new_items) == 1:
+        return new_items[0][0]
+    return None
+
+
 def _publish_tiktok(mp4_path: str, caption: str) -> dict:
     """Publish a Reel to TikTok via Chrome CDP (127.0.0.1:9223) Studio Upload."""
     from playwright.async_api import async_playwright
+
+    caption_snippet = (caption or "").splitlines()[0].strip() if caption else ""
 
     async def _run() -> dict:
         ws_url = _cdp_ws_url()
@@ -225,6 +258,21 @@ def _publish_tiktok(mp4_path: str, caption: str) -> dict:
             ctx = b.contexts[0]
             pg = await ctx.new_page()
             try:
+                # Snapshot existing video hrefs so a stale previous reel is never returned as this reel's URL.
+                before_hrefs: set = set()
+                try:
+                    await pg.goto("https://www.tiktok.com/tiktokstudio/content", wait_until="domcontentloaded", timeout=30000)
+                    await pg.wait_for_timeout(2500)
+                    raw_before = await pg.evaluate(
+                        "() => Array.from(document.querySelectorAll('a[href*=\"/video/\"]')).map(a => a.getAttribute('href') || '')"
+                    )
+                    for h in raw_before or []:
+                        norm = _normalize_reel_href("https://www.tiktok.com", h)
+                        if norm and "/video/" in norm:
+                            before_hrefs.add(norm)
+                except Exception:
+                    pass
+
                 await pg.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60000)
                 await pg.wait_for_timeout(4000)
                 await _check_cdp_auth(pg, "TikTok")
@@ -241,12 +289,16 @@ def _publish_tiktok(mp4_path: str, caption: str) -> dict:
                 await pg.wait_for_timeout(800)
 
                 btn = pg.locator("[data-e2e='post_video_button']").first
+                btn_ready = False
                 for _ in range(60):
                     ad = await btn.get_attribute("aria-disabled")
                     txt = (await btn.inner_text()).strip()
                     if ad == "false" and txt:
+                        btn_ready = True
                         break
                     await pg.wait_for_timeout(2000)
+                if not btn_ready:
+                    raise RuntimeError("TikTok post_video_button stayed disabled after upload (120s timeout).")
                 await btn.scroll_into_view_if_needed()
                 await btn.click()
 
@@ -268,11 +320,23 @@ def _publish_tiktok(mp4_path: str, caption: str) -> dict:
                     await pg.wait_for_timeout(1000)
                 if "/tiktokstudio/content" in pg.url:
                     await pg.wait_for_timeout(2500)
-                    vid_href = await pg.evaluate(
-                        "() => { const a = document.querySelector('a[href*=\"/video/\"]'); return a ? a.getAttribute('href') : ''; }"
+                    candidates = await pg.evaluate(
+                        "() => Array.from(document.querySelectorAll('a[href*=\"/video/\"]')).map(a => ({"
+                        "  href: a.getAttribute('href') || '',"
+                        "  text: (a.closest('[role=\"row\"], tr, li, div')?.innerText || a.innerText || '').slice(0, 300)"
+                        "}))"
                     )
-                    final_url = _normalize_reel_href("https://www.tiktok.com", vid_href) or "https://www.tiktok.com/@taaraf.eg"
-                    return {"url": final_url, "status": "published", "via": "cdp"}
+                    verified_url = _pick_verified_tiktok_href(candidates, before_hrefs, caption_snippet)
+                    if verified_url:
+                        return {"url": verified_url, "status": "published", "via": "cdp", "verified": True}
+                    return {
+                        "url": "",
+                        "status": "published_unverified",
+                        "warning": "PUBLISH_UNVERIFIED",
+                        "verified": False,
+                        "via": "cdp",
+                        "message": "TikTok redirected to content, but no new matching video URL could be verified. Verify manually in TikTok Studio.",
+                    }
                 raise RuntimeError(f"TikTok upload did not redirect to content (url={pg.url})")
             finally:
                 await pg.close()
@@ -567,6 +631,22 @@ def publish_unified(
 
     results: Dict[str, Any] = {"_keys": verify_publish_keys()}
 
+    # Build or reuse compressed, IG-ready publish copy (final.publish.mp4) to cut metered upload 5-8x.
+    upload_mp4 = mp4
+    transcode_enabled = (os.environ.get("REELS_PUBLISH_TRANSCODE") or "1").strip().lower() not in ("0", "false", "no", "off")
+    if transcode_enabled and target_platforms:
+        needs_any = force or any(not json.load(open(mpath, "r", encoding="utf-8")).get(PLATFORM_URL_FIELD[p]) for p in target_platforms)
+        if needs_any:
+            publish_mp4 = os.path.join(rdir, "final.publish.mp4")
+            try:
+                _emit(2, "prepare", "Preparing compressed publish copy (final.publish.mp4)…")
+                pub_info = meta_upload.ensure_publish_copy(mp4, publish_mp4)
+                upload_mp4 = pub_info["path"]
+                results["_publish_copy"] = pub_info
+            except Exception as tc_err:
+                results["_publish_copy"] = {"error": str(tc_err), "fallback": mp4}
+                upload_mp4 = mp4
+
     for idx, plat in enumerate(target_platforms):
         label = PLATFORM_LABELS.get(plat, plat)
         url_field = PLATFORM_URL_FIELD[plat]
@@ -604,7 +684,7 @@ def publish_unified(
                         "tags": tags or ["shorts", "facts"],
                         "privacy": privacy,
                     }
-                    res = youtube_upload.upload_video(mp4, yt_meta, thumbnail=yt_thumb)
+                    res = youtube_upload.upload_video(upload_mp4, yt_meta, thumbnail=yt_thumb)
                     res["via"] = "api"
                     if res.get("url"):
                         _persist_platform_url("youtube_url", res["url"])
@@ -627,9 +707,9 @@ def publish_unified(
         elif plat == "facebook":
             try:
                 if fmt == "long":
-                    res = meta_upload.upload_facebook_video(mp4, title, full_caption)
+                    res = meta_upload.upload_facebook_video(upload_mp4, title, full_caption)
                 else:
-                    res = meta_upload.upload_facebook_reel(mp4, full_caption)
+                    res = meta_upload.upload_facebook_reel(upload_mp4, full_caption)
                 res["via"] = "api"
                 if res.get("url"):
                     _persist_platform_url("facebook_url", res["url"])
@@ -637,7 +717,7 @@ def publish_unified(
             except Exception as e:
                 if fmt != "long" and _should_meta_cdp_fallback(e):
                     try:
-                        res = _publish_facebook_cdp(mp4, full_caption)
+                        res = _publish_facebook_cdp(upload_mp4, full_caption)
                         if res.get("url"):
                             _persist_platform_url("facebook_url", res["url"])
                         results["facebook"] = res
@@ -648,7 +728,7 @@ def publish_unified(
 
         elif plat == "instagram":
             try:
-                res = meta_upload.upload_instagram_reel(mp4, full_caption)
+                res = meta_upload.upload_instagram_reel(upload_mp4, full_caption)
                 res["via"] = "api"
                 if res.get("url"):
                     _persist_platform_url("instagram_url", res["url"])
@@ -656,7 +736,7 @@ def publish_unified(
             except Exception as e:
                 if _should_meta_cdp_fallback(e):
                     try:
-                        res = _publish_instagram_cdp(mp4, full_caption, fmt=fmt)
+                        res = _publish_instagram_cdp(upload_mp4, full_caption, fmt=fmt)
                         if res.get("url"):
                             _persist_platform_url("instagram_url", res["url"])
                         results["instagram"] = res
@@ -667,8 +747,8 @@ def publish_unified(
 
         elif plat == "tiktok":
             try:
-                res = _publish_tiktok(mp4, full_caption)
-                if res.get("url"):
+                res = _publish_tiktok(upload_mp4, full_caption)
+                if res.get("url") and res.get("verified", True):
                     _persist_platform_url("tiktok_url", res["url"])
                 results["tiktok"] = res
             except Exception as e:

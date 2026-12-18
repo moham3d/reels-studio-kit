@@ -2852,7 +2852,7 @@ def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
             kept_files.append(vo_name)
         if cover_name:
             kept_files.append(cover_name)
-        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json"):
+        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json", "final.publish.mp4"):
             if os.path.isfile(os.path.join(rdir, small_keep)):
                 kept_files.append(small_keep)
     kept_files.append("cleanup.json")
@@ -6278,7 +6278,7 @@ async def _publish_reel_impl(
         all_failed = bool(err_count and ok_count == 0 and skip_count == 0)
 
         disk_cleanup: Optional[Dict[str, Any]] = None
-        if not all_failed and ok_count > 0:
+        if not all_failed and ok_count > 0 and _is_all_platforms_published(_load_meta(slug)):
             try:
                 disk_cleanup = await asyncio.to_thread(_cleanup_published_reel_disk_sync, slug)
             except Exception as exc:

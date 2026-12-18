@@ -124,6 +124,19 @@ def render_chrome_overlay(
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     ext = ".webm" if fmt == "webm" else ".mov"
+    cache_key = overlay_renderer.overlay_cache_key({
+        "renderer": "chrome-lane",
+        "template": tpl,
+        "values": values or {},
+        "duration_sec": round(dur, 4),
+        "width": int(width),
+        "height": int(height),
+        "fps": fps_i,
+        "output_format": fmt,
+    })
+    cached = overlay_renderer.lookup_overlay_cache(cache_key, ext, out_abs)
+    if cached is not None:
+        return cached
     tmp_out = f"{out_abs}.tmp{ext}"
 
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
@@ -242,7 +255,7 @@ def render_chrome_overlay(
         alpha_info = overlay_renderer.verify_overlay_alpha(tmp_out)
         os.replace(tmp_out, out_abs)
         size_bytes = os.path.getsize(out_abs)
-        return {
+        result = {
             "template": tpl,
             "mode": "chrome-template",
             "comp": "ChromeStage",
@@ -256,7 +269,11 @@ def render_chrome_overlay(
             "alpha_stats": alpha_info["alpha_stats"],
             "size_bytes": size_bytes,
             "bytes": size_bytes,
+            "cache_hit": False,
+            "cache_key": cache_key,
         }
+        overlay_renderer.store_overlay_cache(cache_key, ext, out_abs, result)
+        return result
     finally:
         server.shutdown()
         server.server_close()
