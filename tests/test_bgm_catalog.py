@@ -72,6 +72,13 @@ def test_bgm_segments_validation_and_mix(tmp_path):
     assert len(segs) == 2
     assert segs[1]["kind"] == "sting"
 
+    # Overlapping beds allowed for crossfades / layering
+    ov_beds = bgm_catalog.validate_bgm_segments([
+        {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 0.0, "end_sec": 3.5, "fade_out_sec": 0.5},
+        {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 3.0, "end_sec": 6.0, "fade_in_sec": 0.5},
+    ])
+    assert len(ov_beds) == 2
+
     # Reject sting stretched past its duration
     try:
         bgm_catalog.validate_bgm_segments([

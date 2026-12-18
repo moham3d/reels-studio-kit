@@ -47,14 +47,15 @@ class ReportFixes20261216Tests(unittest.TestCase):
             })
         self.assertIn("Overlapping motion beats", str(ctx_ov.exception))
 
-    def test_f04_bgm_segments_reject_same_kind_overlap_and_fade_exceeding_segment(self):
-        # Overlapping beds rejected
-        with self.assertRaises(ValueError) as ctx_ov:
-            bgm_catalog.validate_bgm_segments([
-                {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 0.0, "end_sec": 5.0},
-                {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 4.0, "end_sec": 8.0},
-            ])
-        self.assertIn("Overlapping bed", str(ctx_ov.exception))
+    def test_f04_bgm_segments_allow_same_kind_overlap_and_reject_fade_exceeding_segment(self):
+        # Overlapping beds allowed (mixed natively by FFmpeg amix)
+        ov_segs = bgm_catalog.validate_bgm_segments([
+            {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 0.0, "end_sec": 5.0, "fade_out_sec": 1.0},
+            {"track": "Drifting-Choir-Heartbeat.mp3", "start_sec": 4.0, "end_sec": 8.0, "fade_in_sec": 1.0},
+        ])
+        self.assertEqual(len(ov_segs), 2)
+        self.assertEqual(ov_segs[0]["end_sec"], 5.0)
+        self.assertEqual(ov_segs[1]["start_sec"], 4.0)
 
         # Fade longer than segment rejected
         with self.assertRaises(ValueError) as ctx_fade:

@@ -77,6 +77,7 @@
       playing: false,
       zoom: 1,
       snap: "0.1",
+      magnet: (function () { try { return localStorage.getItem("cr_daw_magnet") !== "0"; } catch (e) { return true; } })(),
       selected: null,      // {kind:"seg"|"sfx", index:number} | null
       muteVo: false,
       muteBeds: false,
@@ -677,9 +678,42 @@
       };
     });
   }
+  // Client-side overlap detector for same-kind segments (bed-over-bed, sting-over-sting).
+  function detectOverlaps(list) {
+    var rows = normSegments(list);
+    var overlaps = [];
+    ["bed", "sting"].forEach(function (kind) {
+      var kindRows = rows.map(function (s, i) { return { s: s, i: i, t: trackByName(s.track) }; })
+        .filter(function (r) { return r.t ? r.t.kind === kind : kind === "bed"; })
+        .sort(function (a, b) { return a.s.start_sec - b.s.start_sec || a.s.end_sec - b.s.end_sec; });
+      for (var i = 0; i < kindRows.length; i++) {
+        var a = kindRows[i];
+        for (var j = i + 1; j < kindRows.length; j++) {
+          var b = kindRows[j];
+          if (b.s.start_sec >= a.s.end_sec - 1e-6) break;
+          var ovStart = Math.max(a.s.start_sec, b.s.start_sec);
+          var ovEnd = Math.min(a.s.end_sec, b.s.end_sec);
+          if (ovEnd > ovStart + 1e-6) {
+            overlaps.push({
+              kind: kind,
+              prevIdx: a.i,
+              curIdx: b.i,
+              prevTrack: a.s.track,
+              curTrack: b.s.track,
+              start_sec: round2(ovStart),
+              end_sec: round2(ovEnd),
+              overlap_sec: round2(ovEnd - ovStart)
+            });
+          }
+        }
+      }
+    });
+    return overlaps;
+  }
+
   // Client-side mirror of bgm_catalog.validate_bgm_segments (server re-checks
   // on PUT): known track, 0<=start<end, offset+window<=duration+0.5, fades
-  // within window, same-kind overlaps rejected (sting over bed is allowed).
+  // within window. Same-kind overlaps are allowed and surfaced for auto-fix/crossfade.
   function validateSegments(list) {
     var errors = [], warnings = [];
     var rows = normSegments(list);
@@ -702,19 +736,13 @@
         warnings.push("bgm_segments[" + i + "].volume " + s.volume + " is outside 0..1.5; the server clamps it.");
       if (s.offset_sec < 0) warnings.push("bgm_segments[" + i + "].offset_sec is negative; the server clamps it to 0.");
     });
-    ["bed", "sting"].forEach(function (kind) {
-      var kindRows = rows.map(function (s, i) { return { s: s, i: i, t: trackByName(s.track) }; })
-        .filter(function (r) { return r.t && r.t.kind === kind; })
-        .sort(function (a, b) { return a.s.start_sec - b.s.start_sec || a.s.end_sec - b.s.end_sec; });
-      for (var j = 1; j < kindRows.length; j++) {
-        var prev = kindRows[j - 1], cur = kindRows[j];
-        if (prev.s.end_sec > cur.s.start_sec + 1e-6)
-          errors.push("Overlapping " + kind + " bgm_segments: bgm_segments[" + prev.i + "] (" + prev.s.track +
-            " " + fmt(prev.s.start_sec) + ".." + fmt(prev.s.end_sec) + "s) overlaps bgm_segments[" + cur.i +
-            "] (" + cur.s.track + " " + fmt(cur.s.start_sec) + ".." + fmt(cur.s.end_sec) + "s).");
-      }
+    var overlaps = detectOverlaps(rows);
+    overlaps.forEach(function (ov) {
+      warnings.push("Overlap (" + ov.kind + "): " + ov.prevTrack + " & " + ov.curTrack +
+        " overlap " + fmt(ov.start_sec) + "–" + fmt(ov.end_sec) + "s (" + fmt(ov.overlap_sec) +
+        "s). Mixed natively via amix — use Auto-Fix or right-click to crossfade/trim.");
     });
-    return { errors: errors, warnings: warnings };
+    return { errors: errors, warnings: warnings, overlaps: overlaps };
   }
   function planDuration() {
     var ends = [0];
@@ -1109,32 +1137,163 @@
     };
   })();
 
+  var lastSnapTarget = null;
   function snapTime(sec, ignoreSegIdx) {
     var mode = S.audioUI.snap || "0.1";
     var t = Math.max(0, sec);
+    lastSnapTarget = null;
+    // Magnet mode: magnetically lock to neighboring clip edges, playhead, speech & captions
+    if (S.audioUI.magnet || mode === "smart") {
+      var targets = [0, S.audioUI.playhead];
+      normSegments(S.segments).forEach(function (s, i) {
+        if (i === ignoreSegIdx) return;
+        targets.push(s.start_sec, s.end_sec);
+      });
+      if (S.audioTiming && S.audioTiming.speech_phrases) {
+        S.audioTiming.speech_phrases.forEach(function (p) {
+          targets.push(num(p.startSec, 0), num(p.endSec, 0));
+        });
+      }
+      var caps = (S.plan && S.plan.captions) || (S.savedPlan && S.savedPlan.captions) || [];
+      caps.forEach(function (c) { targets.push(num(c.startSec, 0), num(c.endSec, 0)); });
+      var best = null, bestDist = S.audioUI.magnet ? 0.3 : 0.22;
+      for (var i = 0; i < targets.length; i++) {
+        var d = Math.abs(targets[i] - t);
+        if (d < bestDist) { bestDist = d; best = targets[i]; }
+      }
+      if (best != null) {
+        lastSnapTarget = round2(best);
+        return lastSnapTarget;
+      }
+    }
     if (mode === "off") return round2(t);
     if (mode === "0.1") return Math.round(t * 10) / 10;
     if (mode === "0.25") return Math.round(t * 4) / 4;
-    // "smart": snap to playhead, 0, speech phrases, captions, and other segment edges
-    var targets = [0, S.audioUI.playhead];
-    normSegments(S.segments).forEach(function (s, i) {
-      if (i === ignoreSegIdx) return;
-      targets.push(s.start_sec, s.end_sec);
-    });
-    if (S.audioTiming && S.audioTiming.speech_phrases) {
-      S.audioTiming.speech_phrases.forEach(function (p) {
-        targets.push(num(p.startSec, 0), num(p.endSec, 0));
-      });
-    }
-    var caps = (S.plan && S.plan.captions) || (S.savedPlan && S.savedPlan.captions) || [];
-    caps.forEach(function (c) { targets.push(num(c.startSec, 0), num(c.endSec, 0)); });
-    var best = null, bestDist = 0.22;
-    for (var i = 0; i < targets.length; i++) {
-      var d = Math.abs(targets[i] - t);
-      if (d < bestDist) { bestDist = d; best = targets[i]; }
-    }
-    return best != null ? round2(best) : (Math.round(t * 10) / 10);
+    return Math.round(t * 10) / 10;
   }
+
+  // Greedy interval row packing so overlapping clips sit cleanly in stacked sub-rows
+  function packLaneRows(items) {
+    var sorted = items.slice().sort(function (a, b) {
+      return a.seg.start_sec - b.seg.start_sec || a.seg.end_sec - b.seg.end_sec;
+    });
+    var rowEnds = [];
+    var rows = {};
+    sorted.forEach(function (it) {
+      var placed = -1;
+      for (var r = 0; r < rowEnds.length; r++) {
+        if (it.seg.start_sec >= rowEnds[r] - 0.01) { placed = r; break; }
+      }
+      if (placed === -1) { placed = rowEnds.length; rowEnds.push(it.seg.end_sec); }
+      else { rowEnds[placed] = it.seg.end_sec; }
+      rows[it.idx] = placed;
+    });
+    return { rows: rows, rowCount: Math.max(1, rowEnds.length) };
+  }
+
+  function clampFades(seg) {
+    var segDur = Math.max(0.05, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+    var fi = Math.max(0, num(seg.fade_in_sec, 0));
+    var fo = Math.max(0, num(seg.fade_out_sec, 0));
+    if (fi + fo > segDur) {
+      var scale = segDur / Math.max(0.001, fi + fo);
+      seg.fade_in_sec = round2(fi * scale);
+      seg.fade_out_sec = round2(Math.max(0, segDur - seg.fade_in_sec));
+    }
+  }
+
+  function applyOverlapFix(ov, mode) {
+    var prev = S.segments[ov.prevIdx];
+    var cur = S.segments[ov.curIdx];
+    if (!prev || !cur) return false;
+    var ovDur = Math.max(0.05, round2(num(prev.end_sec, 0) - num(cur.start_sec, 0)));
+    if (mode === "trim") {
+      var newEnd = round2(num(cur.start_sec, 0));
+      if (newEnd > num(prev.start_sec, 0) + 0.2) {
+        prev.end_sec = newEnd;
+        clampFades(prev);
+        return true;
+      }
+      // Fallback: push cur instead if trimming prev would collapse it
+      mode = "push";
+    }
+    if (mode === "push") {
+      var curDur = Math.max(0.2, num(cur.end_sec, 0) - num(cur.start_sec, 0));
+      cur.start_sec = round2(num(prev.end_sec, 0));
+      cur.end_sec = round2(cur.start_sec + curDur);
+      return true;
+    }
+    // Default: "crossfade"
+    var prevDur = Math.max(0.1, num(prev.end_sec, 0) - num(prev.start_sec, 0));
+    var curDurC = Math.max(0.1, num(cur.end_sec, 0) - num(cur.start_sec, 0));
+    prev.fade_out_sec = round2(Math.min(ovDur, Math.max(0, prevDur - num(prev.fade_in_sec, 0))));
+    cur.fade_in_sec = round2(Math.min(ovDur, Math.max(0, curDurC - num(cur.fade_out_sec, 0))));
+    clampFades(prev);
+    clampFades(cur);
+    return true;
+  }
+
+  function autoFixOverlap(ov, mode) {
+    if (locked()) return;
+    pushAudioUndo();
+    if (applyOverlapFix(ov, mode || "crossfade")) {
+      var label = mode === "trim" ? "Trimmed overlap" : mode === "push" ? "Pushed clip after" : "Applied crossfade";
+      toast(label + " (" + fmt(ov.overlap_sec) + "s)", "ok");
+    }
+    renderAll();
+  }
+
+  function autoFixAllOverlaps(mode) {
+    if (locked()) return;
+    var ovs = detectOverlaps(S.segments);
+    if (!ovs.length) { toast("No overlapping tracks detected.", "info"); return; }
+    pushAudioUndo();
+    var fixed = 0;
+    for (var i = 0; i < ovs.length; i++) {
+      if (applyOverlapFix(ovs[i], mode || "crossfade")) fixed++;
+    }
+    var verb = mode === "trim" ? "Trimmed" : mode === "push" ? "Shifted" : "Crossfaded";
+    toast(verb + " " + fixed + " overlap(s).", "ok");
+    renderAll();
+  }
+
+  // Singleton floating context menu
+  var ctxMenuEl = null;
+  function hideContextMenu() {
+    if (ctxMenuEl && ctxMenuEl.parentNode) ctxMenuEl.parentNode.removeChild(ctxMenuEl);
+    ctxMenuEl = null;
+  }
+  function showContextMenu(clientX, clientY, items) {
+    hideContextMenu();
+    var menu = el("div", "cr-ctx-menu");
+    menu.setAttribute("role", "menu");
+    items.forEach(function (it) {
+      if (it.sep) { menu.appendChild(el("div", "cr-ctx-sep")); return; }
+      var btn = el("button", "cr-ctx-item" + (it.danger ? " is-danger" : ""), "");
+      btn.type = "button";
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = !!it.disabled;
+      btn.appendChild(el("span", "cr-ctx-label", it.label));
+      if (it.hint) btn.appendChild(el("span", "cr-ctx-hint", it.hint));
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        hideContextMenu();
+        if (!btn.disabled && it.action) it.action();
+      });
+      menu.appendChild(btn);
+    });
+    document.body.appendChild(menu);
+    var rect = menu.getBoundingClientRect();
+    var left = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - rect.width - 8));
+    var top = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - rect.height - 8));
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+    ctxMenuEl = menu;
+  }
+  document.addEventListener("click", hideContextMenu);
+  document.addEventListener("scroll", hideContextMenu, true);
+  window.addEventListener("resize", hideContextMenu);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideContextMenu(); });
 
   var dragTipEl = null;
   function showDragTip(clientX, clientY, text) {
@@ -1199,17 +1358,13 @@
     svg.appendChild(lMid);
   }
 
-  function addNewSegment(kind) {
+  function addNewSegmentAt(kind, startSec) {
     if (locked() || !S.bgmTracks.length) return;
     var candidates = S.bgmTracks.filter(function (t) { return t.kind === kind; });
     var pick = candidates[0] || S.bgmTracks[0];
     if (!pick) return;
     pushAudioUndo();
-    var sameKindEnd = normSegments(S.segments).reduce(function (m, s) {
-      var tr = trackByName(s.track);
-      return (!kind || (tr && tr.kind === kind)) ? Math.max(m, s.end_sec) : m;
-    }, 0);
-    var start = round2(kind === "sting" ? clamp(S.audioUI.playhead, 0, Math.max(0, planDuration() - 1)) : sameKindEnd);
+    var start = round2(Math.max(0, startSec));
     var maxDur = num(pick.duration_s, 10);
     var segDur = kind === "sting" ? Math.min(maxDur, 4) : Math.min(maxDur, 10);
     S.segments.push({
@@ -1222,6 +1377,76 @@
       volume: num(pick.suggested_volume, kind === "sting" ? 0.35 : 0.22)
     });
     S.audioUI.selected = { kind: "seg", index: S.segments.length - 1 };
+    renderAll();
+  }
+
+  function addNewSegment(kind) {
+    var sameKindEnd = normSegments(S.segments).reduce(function (m, s) {
+      var tr = trackByName(s.track);
+      return (!kind || (tr && tr.kind === kind)) ? Math.max(m, s.end_sec) : m;
+    }, 0);
+    var start = kind === "sting" ? clamp(S.audioUI.playhead, 0, Math.max(0, planDuration() - 1)) : sameKindEnd;
+    addNewSegmentAt(kind, start);
+  }
+
+  function duplicateSegment(idx) {
+    if (locked() || !S.segments[idx]) return;
+    pushAudioUndo();
+    var orig = S.segments[idx];
+    var copy = clone(orig);
+    var dur = Math.max(0.5, num(orig.end_sec, 0) - num(orig.start_sec, 0));
+    copy.start_sec = round2(num(orig.end_sec, 0));
+    copy.end_sec = round2(copy.start_sec + dur);
+    S.segments.push(copy);
+    S.audioUI.selected = { kind: "seg", index: S.segments.length - 1 };
+    renderAll();
+  }
+
+  function deleteSegment(idx, rippleCloseGap) {
+    if (locked() || !S.segments[idx]) return;
+    pushAudioUndo();
+    var removed = S.segments[idx];
+    var tr = trackByName(removed.track);
+    var kind = tr ? tr.kind : "bed";
+    var remStart = num(removed.start_sec, 0);
+    var remDur = Math.max(0, num(removed.end_sec, 0) - remStart);
+    S.segments.splice(idx, 1);
+    if (rippleCloseGap && remDur > 0) {
+      S.segments.forEach(function (s) {
+        var st = trackByName(s.track);
+        var sk = st ? st.kind : "bed";
+        if (sk === kind && num(s.start_sec, 0) >= remStart) {
+          s.start_sec = round2(Math.max(0, num(s.start_sec, 0) - remDur));
+          s.end_sec = round2(Math.max(s.start_sec + 0.2, num(s.end_sec, 0) - remDur));
+        }
+      });
+    }
+    S.audioUI.selected = null;
+    renderAll();
+  }
+
+  function snapSegmentToPrev(idx) {
+    if (locked() || !S.segments[idx]) return;
+    var seg = S.segments[idx];
+    var tr = trackByName(seg.track);
+    var kind = tr ? tr.kind : "bed";
+    var prevEnd = 0;
+    var found = false;
+    S.segments.forEach(function (s, i) {
+      if (i === idx) return;
+      var st = trackByName(s.track);
+      var sk = st ? st.kind : "bed";
+      if (sk !== kind) return;
+      var e = num(s.end_sec, 0);
+      if (num(s.start_sec, 0) <= num(seg.start_sec, 0) && (!found || e > prevEnd)) {
+        prevEnd = e;
+        found = true;
+      }
+    });
+    pushAudioUndo();
+    var dur = Math.max(0.2, num(seg.end_sec, 0) - num(seg.start_sec, 0));
+    seg.start_sec = round2(found ? prevEnd : 0);
+    seg.end_sec = round2(seg.start_sec + dur);
     renderAll();
   }
 
@@ -1422,6 +1647,16 @@
     bar.appendChild(histGrp);
     bar.appendChild(el("span", "cr-daw-sep"));
 
+    // Magnet toggle
+    var magnetBtn = barButton(ui.magnet ? "🧲 Magnet ON" : "Magnet OFF", "cr-btn--sm cr-daw-magnet" + (ui.magnet ? " is-active" : ""), function () {
+      ui.magnet = !ui.magnet;
+      try { localStorage.setItem("cr_daw_magnet", ui.magnet ? "1" : "0"); } catch (e) {}
+      renderAudio();
+    });
+    magnetBtn.title = "Toggle magnetic sticky snapping to neighboring clip edges, playhead, speech & captions";
+    bar.appendChild(magnetBtn);
+    bar.appendChild(el("span", "cr-daw-sep"));
+
     // Quick add buttons
     var addGrp = el("div", "cr-daw-group");
     var addBedBtn = barButton("+ Bed", "cr-btn--sm", function () { addNewSegment("bed"); });
@@ -1435,8 +1670,32 @@
       addSfxBtn.disabled = locked();
       addGrp.appendChild(addSfxBtn);
     }
+    if (v.overlaps && v.overlaps.length) {
+      var fixOvBtn = barButton("Auto-Fix Overlaps (" + v.overlaps.length + ")", "cr-btn--sm cr-btn--warn", function () {
+        autoFixAllOverlaps("crossfade");
+      });
+      fixOvBtn.disabled = locked();
+      fixOvBtn.title = "Auto-crossfade all overlapping same-kind segments";
+      addGrp.appendChild(fixOvBtn);
+    }
     bar.appendChild(addGrp);
     daw.appendChild(bar);
+
+    // Pre-pack beds & stings into stacked sub-rows when overlapping
+    var allNormSegs = normSegments(S.segments);
+    var bedItems = [], stingItems = [];
+    allNormSegs.forEach(function (s, i) {
+      var t = trackByName(s.track);
+      var k = t ? t.kind : "bed";
+      if (k === "sting") stingItems.push({ seg: s, idx: i });
+      else bedItems.push({ seg: s, idx: i });
+    });
+    var bedPack = packLaneRows(bedItems);
+    var stingPack = packLaneRows(stingItems);
+    var bedRowH = bedPack.rowCount > 1 ? 42 : 52;
+    var stingRowH = stingPack.rowCount > 1 ? 38 : 46;
+    var bedLaneH = bedPack.rowCount * bedRowH;
+    var stingLaneH = stingPack.rowCount * stingRowH;
 
     /* ---- Body (Headers + Scrollable Canvas) ---- */
     var body = el("div", "cr-daw-body");
@@ -1471,10 +1730,10 @@
 
     addHeaderLane("VO", "cr-daw-hdr-name--vo", 48, ui.muteVo, function () { ui.muteVo = !ui.muteVo; },
       voUrl() ? "waveform" : "no vo");
-    addHeaderLane("Beds", "cr-daw-hdr-name--bed", 52, ui.muteBeds, function () { ui.muteBeds = !ui.muteBeds; },
-      normSegments(S.segments).filter(function (s) { var t = trackByName(s.track); return !t || t.kind === "bed"; }).length + " clip(s)");
-    addHeaderLane("Stings", "cr-daw-hdr-name--sting", 46, ui.muteStings, function () { ui.muteStings = !ui.muteStings; },
-      normSegments(S.segments).filter(function (s) { var t = trackByName(s.track); return t && t.kind === "sting"; }).length + " clip(s)");
+    addHeaderLane("Beds", "cr-daw-hdr-name--bed", bedLaneH, ui.muteBeds, function () { ui.muteBeds = !ui.muteBeds; },
+      bedItems.length + " clip(s)" + (bedPack.rowCount > 1 ? " · " + bedPack.rowCount + " rows" : ""));
+    addHeaderLane("Stings", "cr-daw-hdr-name--sting", stingLaneH, ui.muteStings, function () { ui.muteStings = !ui.muteStings; },
+      stingItems.length + " clip(s)" + (stingPack.rowCount > 1 ? " · " + stingPack.rowCount + " rows" : ""));
     if (hasSfxLane) {
       addHeaderLane("SFX", "cr-daw-hdr-name--sfx", 34, ui.muteSfx, function () { ui.muteSfx = !ui.muteSfx; },
         sfxList.length + " event(s)");
@@ -1553,10 +1812,54 @@
 
     /* ---- Beds & Stings Lanes ---- */
     var bedLane = el("div", "cr-daw-lane cr-daw-lane--bed");
+    bedLane.style.height = bedLaneH + "px";
     var stingLane = el("div", "cr-daw-lane cr-daw-lane--sting");
+    stingLane.style.height = stingLaneH + "px";
     if (!S.segments.length) {
-      bedLane.appendChild(el("div", "cr-daw-lane-empty", "No BGM segments — click '+ Bed' or '+ Sting' to start building your timeline."));
+      bedLane.appendChild(el("div", "cr-daw-lane-empty", "No BGM segments — click '+ Bed' or right-click to add."));
     }
+    // Snap guide line (shown while dragging when Magnet / Smart snaps)
+    var snapGuide = el("div", "cr-daw-snap-guide");
+    snapGuide.style.display = "none";
+    canvas.appendChild(snapGuide);
+    function updateSnapGuide() {
+      if (lastSnapTarget != null) {
+        snapGuide.style.left = (clamp(lastSnapTarget, 0, dur) / dur * 100) + "%";
+        snapGuide.style.display = "block";
+      } else {
+        snapGuide.style.display = "none";
+      }
+    }
+    // Overlap highlight bands inside bed/sting lanes
+    (v.overlaps || []).forEach(function (ov) {
+      var band = el("div", "cr-clip-overlap-band");
+      band.style.left = (Math.max(0, ov.start_sec) / dur * 100) + "%";
+      band.style.width = Math.max(0.4, ov.overlap_sec / dur * 100) + "%";
+      band.title = "Overlap: " + ov.prevTrack + " & " + ov.curTrack + " (" + fmt(ov.overlap_sec) + "s) — right-click to crossfade/trim";
+      (ov.kind === "sting" ? stingLane : bedLane).appendChild(band);
+    });
+    function bindLaneContextMenu(laneEl, kind) {
+      laneEl.addEventListener("contextmenu", function (e) {
+        e.preventDefault();
+        var rect = canvas.getBoundingClientRect();
+        var ratio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+        var atSec = round2(ratio * dur);
+        var menuItems = [
+          { label: "Add Bed Here (" + fmt(atSec, 1) + "s)", disabled: locked() || !S.bgmTracks.length, action: function () { addNewSegmentAt("bed", atSec); } },
+          { label: "Add Sting Here (" + fmt(atSec, 1) + "s)", disabled: locked() || !S.bgmTracks.some(function (t) { return t.kind === "sting"; }), action: function () { addNewSegmentAt("sting", atSec); } },
+          { sep: true },
+          { label: (ui.magnet ? "✓ " : "") + "Magnet (Sticky Edges)", action: function () { ui.magnet = !ui.magnet; try { localStorage.setItem("cr_daw_magnet", ui.magnet ? "1" : "0"); } catch (err) {} renderAudio(); } }
+        ];
+        if (v.overlaps && v.overlaps.length) {
+          menuItems.push({ sep: true });
+          menuItems.push({ label: "Auto-Crossfade All Overlaps (" + v.overlaps.length + ")", disabled: locked(), action: function () { autoFixAllOverlaps("crossfade"); } });
+          menuItems.push({ label: "Auto-Trim All Overlaps", disabled: locked(), action: function () { autoFixAllOverlaps("trim"); } });
+        }
+        showContextMenu(e.clientX, e.clientY, menuItems);
+      });
+    }
+    bindLaneContextMenu(bedLane, "bed");
+    bindLaneContextMenu(stingLane, "sting");
 
     function startClipDrag(e, segIdx, mode, clipEl, svgEl, fadeInHandle, fadeOutHandle, volHandle, metaEl) {
       if (e.button !== 0) return;
@@ -1597,7 +1900,8 @@
           seg.end_sec = round2(newStart + segDur);
           clipEl.style.left = (seg.start_sec / dur * 100) + "%";
           clipEl.style.width = Math.max(0.4, (seg.end_sec - seg.start_sec) / dur * 100) + "%";
-          showDragTip(ev.clientX, ev.clientY, fmt(seg.start_sec) + "s – " + fmt(seg.end_sec) + "s");
+          updateSnapGuide();
+          showDragTip(ev.clientX, ev.clientY, fmt(seg.start_sec) + "s – " + fmt(seg.end_sec) + "s" + (lastSnapTarget != null ? " (snapped)" : ""));
         } else if (mode === "trim-l") {
           var maxEnd = num(orig.end_sec, 0);
           var minStart = 0;
@@ -1620,6 +1924,7 @@
           clipEl.style.left = (seg.start_sec / dur * 100) + "%";
           clipEl.style.width = Math.max(0.4, newDurL / dur * 100) + "%";
           updateClipSvg(svgEl, seg);
+          updateSnapGuide();
           showDragTip(ev.clientX, ev.clientY, "Start: " + fmt(seg.start_sec) + "s (dur " + fmt(newDurL) + "s)" +
             (ev.altKey ? " · offset " + fmt(seg.offset_sec) + "s" : ""));
         } else if (mode === "trim-r") {
@@ -1634,6 +1939,7 @@
           }
           clipEl.style.width = Math.max(0.4, newDurR / dur * 100) + "%";
           updateClipSvg(svgEl, seg);
+          updateSnapGuide();
           showDragTip(ev.clientX, ev.clientY, "End: " + fmt(seg.end_sec) + "s (dur " + fmt(newDurR) + "s)");
         } else if (mode === "fade-in") {
           var sDurI = Math.max(0.2, num(seg.end_sec, 0) - num(seg.start_sec, 0));
@@ -1667,6 +1973,8 @@
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         clipEl.classList.remove("is-dragging");
+        lastSnapTarget = null;
+        updateSnapGuide();
         hideDragTip();
         if (moved && AudioEngine.isPlaying()) AudioEngine.play(ui.playhead);
         renderAll();
@@ -1684,9 +1992,14 @@
 
       var clip = el("div", "cr-clip cr-clip--" + kind + (selected ? " is-selected" : "") +
         (invalid ? " is-invalid" : "") + (locked() ? " is-locked" : ""));
+      var rowIdx = kind === "sting" ? (stingPack.rows[i] || 0) : (bedPack.rows[i] || 0);
+      var rowH = kind === "sting" ? stingRowH : bedRowH;
       clip.id = "cr-clip-seg-" + i;
       clip.style.left = (Math.max(0, s.start_sec) / dur * 100) + "%";
       clip.style.width = Math.max(0.4, segDur / dur * 100) + "%";
+      clip.style.top = (rowIdx * rowH + 3) + "px";
+      clip.style.height = (rowH - 6) + "px";
+      clip.style.bottom = "auto";
       clip.title = s.track + " · " + fmt(s.start_sec) + "–" + fmt(s.end_sec) + "s · vol " +
         Math.round(s.volume * 100) + "% · fade " + fmt(s.fade_in_sec) + "s / " + fmt(s.fade_out_sec) + "s";
 
@@ -1745,6 +2058,31 @@
       }
 
       clip.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "move", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
+      clip.addEventListener("contextmenu", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        ui.selected = { kind: "seg", index: i };
+        var clipOvs = (v.overlaps || []).filter(function (ov) { return ov.prevIdx === i || ov.curIdx === i; });
+        var cItems = [
+          { label: "Add " + (kind === "sting" ? "Sting" : "Bed") + " After", disabled: locked(), action: function () { addNewSegmentAt(kind, s.end_sec); } },
+          { label: "Split at Playhead", hint: "S", disabled: locked(), action: function () { splitSegmentAtPlayhead(i); } },
+          { label: "Duplicate", disabled: locked(), action: function () { duplicateSegment(i); } },
+          { label: "Snap to Previous", disabled: locked(), action: function () { snapSegmentToPrev(i); } }
+        ];
+        if (clipOvs.length) {
+          var ov = clipOvs[0];
+          cItems.push({ sep: true });
+          cItems.push({ label: "Crossfade Overlap (" + fmt(ov.overlap_sec) + "s)", disabled: locked(), action: function () { autoFixOverlap(ov, "crossfade"); } });
+          cItems.push({ label: "Trim to Meet", disabled: locked(), action: function () { autoFixOverlap(ov, "trim"); } });
+          cItems.push({ label: "Push After Previous", disabled: locked(), action: function () { autoFixOverlap(ov, "push"); } });
+        }
+        cItems.push({ sep: true });
+        cItems.push({ label: "Remove Clip", hint: "Del", danger: true, disabled: locked(), action: function () { deleteSegment(i, false); } });
+        if (ui.magnet) {
+          cItems.push({ label: "Remove & Close Gap", danger: true, disabled: locked(), action: function () { deleteSegment(i, true); } });
+        }
+        showContextMenu(e.clientX, e.clientY, cItems);
+      });
       trimL.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "trim-l", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
       trimR.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "trim-r", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });
       fadeInH.addEventListener("pointerdown", function (e) { startClipDrag(e, i, "fade-in", clip, svg, fadeInH, fadeOutH, volH, metaSpan); });

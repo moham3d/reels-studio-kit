@@ -56,7 +56,7 @@ RULES: List[str] = [
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
     "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
-    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Same-kind overlaps (bed-over-bed or sting-over-sting) and fades exceeding segment duration are rejected; stings MAY layer over beds, and gaps between beds play VO-only (silence).",
+    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Fades exceeding segment duration are rejected; overlapping beds and stings are allowed and mixed natively via FFmpeg amix (use fade_out_sec / fade_in_sec for smooth crossfades), and gaps between beds play VO-only (silence).",
     "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
     "duckDuringSpeech semantics: audioTrack.duckDuringSpeech is a global boolean for the single-track fallback (bgm_track); when bgm_segments is non-empty, segments are pre-mixed into work/brolls/vo_bgm.wav using each segment's volume/fade curves and duckDuringSpeech does not apply per-segment (set segment volume directly, e.g. 0.15-0.25 under VO).",
 ]
@@ -557,22 +557,8 @@ def validate_bgm_segments(value: Any) -> List[Dict[str, Any]]:
             "fade_out_sec": round(fade_out, 3),
             "volume": round(vol, 4),
         })
-    # Reject overlapping segments of the same kind (bed over bed, sting over sting).
-    # Stings are allowed to layer over beds; gaps between beds mean VO-only / silence.
-    for kind in ("bed", "sting"):
-        kind_segs = sorted(
-            [(i, s) for i, s in enumerate(normalized) if s.get("kind") == kind],
-            key=lambda pair: (pair[1]["start_sec"], pair[1]["end_sec"]),
-        )
-        for j in range(1, len(kind_segs)):
-            pi, prev_s = kind_segs[j - 1]
-            ci, cur_s = kind_segs[j]
-            if prev_s["end_sec"] > cur_s["start_sec"] + 1e-6:
-                raise ValueError(
-                    f"Overlapping {kind} bgm_segments: bgm_segments[{pi}] ({prev_s['track']} "
-                    f"{prev_s['start_sec']}..{prev_s['end_sec']}s) overlaps bgm_segments[{ci}] "
-                    f"({cur_s['track']} {cur_s['start_sec']}..{cur_s['end_sec']}s)."
-                )
+    # Same-kind overlaps (bed-over-bed, sting-over-sting) are allowed and mixed
+    # natively via FFmpeg amix in _sync_vo_to_viedit (e.g. for crossfades/layering).
     return normalized
 
 
