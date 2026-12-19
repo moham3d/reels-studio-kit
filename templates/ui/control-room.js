@@ -540,20 +540,31 @@
       overviewCardsEl.appendChild(scCard);
     }
 
-    // 5. Read-only cover prompt card (compact)
+    // 5. Read-only cover prompt card (compact) + direct Generate cover button
     var coverPrompt = fieldVal("f_thumb_prompt") || "";
+    var cpCard = el("div", "cr-ro-card");
+    var cpHead = el("div", "cr-ro-card-head");
+    cpHead.appendChild(el("span", "cr-ro-kicker", coverPrompt ? "Cover Prompt (read-only)" : "Cover"));
+    var cpActions = el("div", "cr-ro-pills");
+    var genCoverBtn = barButton("Generate cover", "cr-btn--gold cr-btn--sm", function () {
+      var target = document.querySelector('[data-action="generate-cover"]');
+      if (target) target.click();
+    });
+    cpActions.appendChild(genCoverBtn);
     if (coverPrompt) {
-      var cpCard = el("div", "cr-ro-card");
-      var cpHead = el("div", "cr-ro-card-head");
-      cpHead.appendChild(el("span", "cr-ro-kicker", "Cover Prompt (read-only)"));
       var cpCopy = barButton("Copy", "cr-btn--ghost cr-btn--sm", function () { copyText(coverPrompt, cpCopy); });
-      cpHead.appendChild(cpCopy);
-      cpCard.appendChild(cpHead);
+      cpActions.appendChild(cpCopy);
+    }
+    cpHead.appendChild(cpActions);
+    cpCard.appendChild(cpHead);
+    if (coverPrompt) {
       var cpBody = el("pre", "cr-ro-text cr-ro-text--mono", coverPrompt);
       cpBody.setAttribute("dir", "auto");
       cpCard.appendChild(cpBody);
-      overviewCardsEl.appendChild(cpCard);
+    } else {
+      cpCard.appendChild(el("p", "cr-ro-desc", "No cover prompt saved yet."));
     }
+    overviewCardsEl.appendChild(cpCard);
   }
 
   function renderGates() {
