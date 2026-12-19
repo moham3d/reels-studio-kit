@@ -177,6 +177,8 @@
   ];
   var activeTab = "overview";
   var scenesDynamicEl = null;
+  var overviewCardsEl = null;
+  var editDrawerEl = null;
 
   function buildShell() {
     root = el("section", "cr-root");
@@ -250,8 +252,8 @@
     var ov = tabPanels.overview;
     var ovHead = el("div", "cr-panel-head");
     var ovTitle = el("div");
-    ovTitle.appendChild(el("div", "cr-panel-title", "Overview — preview, identity, presets & script"));
-    ovTitle.appendChild(el("p", "cr-panel-sub", "Edit reel metadata, presets, narration script, and cover/background prompts. Nothing saves until you press Save metadata."));
+    ovTitle.appendChild(el("div", "cr-panel-title", "Overview"));
+    ovTitle.appendChild(el("p", "cr-panel-sub", "Preview on top, with read-only reel summary, platform status, specs, and script cards below."));
     ovHead.appendChild(ovTitle);
     var metaSaveWrap = el("div", "cr-actions");
     var metaSaveBtn = barButton("Save metadata", "cr-btn--teal", function () {
@@ -260,6 +262,7 @@
     });
     metaSaveBtn.id = "crMetaSaveBtn";
     metaSaveBtn.disabled = true;
+    metaSaveBtn.hidden = true;
     metaSaveWrap.appendChild(metaSaveBtn);
     ovHead.appendChild(metaSaveWrap);
     ov.appendChild(ovHead);
@@ -279,9 +282,27 @@
     ovGrid.setAttribute("data-cr-hosted", "1");
     var form = $("reelForm");
     var previewPanel = $("previewPanel");
-    if (form) ovGrid.appendChild(form);
     if (previewPanel) ovGrid.appendChild(previewPanel);
+
+    overviewCardsEl = el("div", "cr-ov-cards");
+    overviewCardsEl.id = "crOverviewCards";
+    ovGrid.appendChild(overviewCardsEl);
+
+    if (form) {
+      editDrawerEl = document.createElement("details");
+      editDrawerEl.className = "cr-edit-drawer";
+      editDrawerEl.id = "crEditDrawer";
+      var summary = document.createElement("summary");
+      summary.textContent = "Edit raw fields (optional)";
+      editDrawerEl.appendChild(summary);
+      editDrawerEl.appendChild(form);
+      editDrawerEl.addEventListener("toggle", function () {
+        if (metaSaveBtn) metaSaveBtn.hidden = !editDrawerEl.open;
+      });
+      ovGrid.appendChild(editDrawerEl);
+    }
     ov.appendChild(ovGrid);
+    renderOverviewCards();
 
     // Scenes tab: dynamic shot inspector + persistent adopted Assets & B-rolls
     scenesDynamicEl = el("div");
@@ -374,6 +395,165 @@
         : "not published"
     ];
     return { furthest: furthest, reviewBlocked: reviewBlocked, evidence: evidence };
+  }
+
+  function copyText(txt, btn) {
+    if (!txt) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () {
+        if (btn) {
+          var prev = btn.textContent;
+          btn.textContent = "Copied";
+          setTimeout(function () { btn.textContent = prev; }, 1200);
+        }
+      });
+    }
+  }
+
+  function fieldVal(id) {
+    var node = $(id);
+    return node && node.value != null ? String(node.value).trim() : "";
+  }
+
+  function renderOverviewCards() {
+    if (!overviewCardsEl) return;
+    overviewCardsEl.innerHTML = "";
+    var meta = (state && state.meta) || {};
+    var title = meta.title || fieldVal("f_title") || state.reelId || "Untitled reel";
+    var desc = meta.description || fieldVal("f_desc") || "";
+    var category = meta.category || fieldVal("f_category") || "";
+    var editor = meta.editor || fieldVal("f_editor") || "";
+    var status = meta.status || fieldVal("f_status") || "draft";
+    var fmt = meta.format || fieldVal("f_format") || "reel";
+    var scheduledAt = meta.scheduled_at || fieldVal("f_scheduled_at") || "";
+    var hashtags = meta.hashtags || fieldVal("f_hashtags") || "";
+
+    // 1. Hero identity card
+    var hero = el("div", "cr-ro-card");
+    var pills = el("div", "cr-ro-pills");
+    var stPill = el("span", "cr-ro-pill " + (status === "published" ? "cr-ro-pill--teal" : "cr-ro-pill--gold"));
+    stPill.textContent = status.toUpperCase();
+    pills.appendChild(stPill);
+    if (editor) {
+      var edPill = el("span", "cr-ro-pill");
+      edPill.appendChild(document.createTextNode("Editor "));
+      edPill.appendChild(el("strong", "", editor));
+      pills.appendChild(edPill);
+    }
+    if (category) pills.appendChild(el("span", "cr-ro-pill", category));
+    pills.appendChild(el("span", "cr-ro-pill", fmt === "long" ? "16:9 Long" : "9:16 Reel"));
+    if (scheduledAt) pills.appendChild(el("span", "cr-ro-pill", "Sched: " + scheduledAt));
+    var heroHead = el("div", "cr-ro-card-head");
+    heroHead.appendChild(el("span", "cr-ro-kicker", "Reel Summary"));
+    heroHead.appendChild(pills);
+    hero.appendChild(heroHead);
+
+    var hTitle = el("h3", "cr-ro-title", title);
+    hTitle.setAttribute("dir", "auto");
+    hero.appendChild(hTitle);
+
+    if (desc) {
+      var hDesc = el("p", "cr-ro-desc", desc);
+      hDesc.setAttribute("dir", "auto");
+      hero.appendChild(hDesc);
+    }
+    if (hashtags) {
+      var tagWrap = el("div", "cr-ro-pills");
+      hashtags.split(/\s+/).filter(Boolean).slice(0, 14).forEach(function (t) {
+        tagWrap.appendChild(el("span", "cr-ro-pill cr-ro-pill--tag", t));
+      });
+      hero.appendChild(tagWrap);
+    }
+    overviewCardsEl.appendChild(hero);
+
+    // 2. Platform status cards
+    var platCard = el("div", "cr-ro-card");
+    var platHead = el("div", "cr-ro-card-head");
+    platHead.appendChild(el("span", "cr-ro-kicker", "Platforms"));
+    platCard.appendChild(platHead);
+    var platGrid = el("div", "cr-plat-grid");
+    [
+      ["YouTube", meta.youtube_url || fieldVal("f_yt")],
+      ["Facebook", meta.facebook_url || fieldVal("f_fb")],
+      ["Instagram", meta.instagram_url || fieldVal("f_ig")],
+      ["TikTok", meta.tiktok_url || fieldVal("f_tt")],
+    ].forEach(function (pair) {
+      var name = pair[0], url = String(pair[1] || "").trim();
+      var node = document.createElement(url ? "a" : "div");
+      node.className = "cr-plat-card" + (url ? " is-live" : "");
+      if (url) {
+        node.href = url;
+        node.target = "_blank";
+        node.rel = "noopener noreferrer";
+      }
+      node.appendChild(el("span", "cr-plat-name", name));
+      node.appendChild(el("span", "cr-plat-state", url ? "Live ↗" : "Pending"));
+      platGrid.appendChild(node);
+    });
+    platCard.appendChild(platGrid);
+    overviewCardsEl.appendChild(platCard);
+
+    // 3. Production specs grid (only non-empty items)
+    var specs = [
+      ["Lane", meta.render_lane || ""],
+      ["Motion Style", meta.motion_style || ""],
+      ["Template", meta.template || fieldVal("f_template")],
+      ["Art Style", meta.art_style || fieldVal("f_art_style")],
+      ["Captions", meta.caption_style || fieldVal("f_caption_style")],
+      ["Tone", meta.audience_tone || fieldVal("f_audience_tone")],
+      ["BGM", meta.bgm || fieldVal("f_bgm")],
+      ["Hook 1", meta.hook_line_1 || fieldVal("f_hook1")],
+      ["Hook 2", meta.hook_line_2 || fieldVal("f_hook2")],
+      ["BG Source", meta.bg_source || fieldVal("f_bg_source")],
+    ].filter(function (kv) { return Boolean(String(kv[1] || "").trim()); });
+
+    if (specs.length) {
+      var specCard = el("div", "cr-ro-card");
+      var specHead = el("div", "cr-ro-card-head");
+      specHead.appendChild(el("span", "cr-ro-kicker", "Production Specs"));
+      specCard.appendChild(specHead);
+      var specGrid = el("div", "cr-spec-grid");
+      specs.forEach(function (kv) {
+        var item = el("div", "cr-spec-item");
+        item.appendChild(el("div", "cr-spec-k", kv[0]));
+        var v = el("div", "cr-spec-v", String(kv[1]));
+        v.setAttribute("dir", "auto");
+        item.appendChild(v);
+        specGrid.appendChild(item);
+      });
+      specCard.appendChild(specGrid);
+      overviewCardsEl.appendChild(specCard);
+    }
+
+    // 4. Read-only script card
+    var scriptText = fieldVal("f_script") || meta.script || "";
+    if (scriptText) {
+      var scCard = el("div", "cr-ro-card");
+      var scHead = el("div", "cr-ro-card-head");
+      scHead.appendChild(el("span", "cr-ro-kicker", "Script (read-only)"));
+      var scCopy = barButton("Copy", "cr-btn--ghost cr-btn--sm", function () { copyText(scriptText, scCopy); });
+      scHead.appendChild(scCopy);
+      scCard.appendChild(scHead);
+      var scBody = el("pre", "cr-ro-text", scriptText);
+      scBody.setAttribute("dir", "auto");
+      scCard.appendChild(scBody);
+      overviewCardsEl.appendChild(scCard);
+    }
+
+    // 5. Read-only cover prompt card (compact)
+    var coverPrompt = fieldVal("f_thumb_prompt") || "";
+    if (coverPrompt) {
+      var cpCard = el("div", "cr-ro-card");
+      var cpHead = el("div", "cr-ro-card-head");
+      cpHead.appendChild(el("span", "cr-ro-kicker", "Cover Prompt (read-only)"));
+      var cpCopy = barButton("Copy", "cr-btn--ghost cr-btn--sm", function () { copyText(coverPrompt, cpCopy); });
+      cpHead.appendChild(cpCopy);
+      cpCard.appendChild(cpHead);
+      var cpBody = el("pre", "cr-ro-text cr-ro-text--mono", coverPrompt);
+      cpBody.setAttribute("dir", "auto");
+      cpCard.appendChild(cpBody);
+      overviewCardsEl.appendChild(cpCard);
+    }
   }
 
   function renderGates() {
@@ -3938,6 +4118,7 @@
     captureTransient();
     renderGates();
     renderBar();
+    renderOverviewCards();
     renderAudio();
     renderScenes();
     renderMotion();
