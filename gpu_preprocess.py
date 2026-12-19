@@ -218,6 +218,22 @@ async def run_cutout_pipeline(
     }
 
 
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _depth_cache_path(image_path: str, depth_model: str, cache_dir: Optional[str] = None) -> str:
+    img_hash = _file_sha256(image_path)[:16]
+    root = cache_dir or os.path.join(BASE_DIR, "data", "depth_cache")
+    os.makedirs(root, exist_ok=True)
+    safe_model = str(depth_model or "small").strip().lower().replace("/", "_")
+    return os.path.join(root, f"{img_hash}_{safe_model}.png")
+
+
 async def run_parallax_pipeline(
     image_path: str,
     work_dir: str,
@@ -236,23 +252,43 @@ async def run_parallax_pipeline(
     job_id: Optional[str] = None,
     on_progress: Optional[Callable[[int, str, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run Depth Anything V2 + optional BiRefNet/LaMa -> 2.5D parallax MP4 clip."""
+    """Run Depth Anything V2 + optional BiRefNet/LaMa -> 2.5D parallax MP4 clip.
+
+    Depth maps are cached globally by image content SHA-256 + depth_model so tweaking
+    parallax direction/strength/focus never re-runs depth estimation.
+    """
     if not os.path.isfile(image_path):
         raise FileNotFoundError(f"Scene image not found: {image_path}")
     os.makedirs(work_dir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
 
     depth_path = os.path.join(work_dir, f"{stem}_depth.png")
+    cached_depth = _depth_cache_path(image_path, depth_model)
+    depth_cache_hit = False
     fg_path = ""
     bg_path = ""
 
-    if on_progress:
-        on_progress(10, "depth", f"Estimating depth map (Depth Anything V2 {depth_model})…")
-    depth_res = await _run_worker(
-        "depth_worker.py",
-        ["--input", image_path, "--output", depth_path, "--model", depth_model],
-        job_id=job_id,
-    )
+    if os.path.isfile(cached_depth) and os.path.getsize(cached_depth) > 0:
+        shutil.copy2(cached_depth, depth_path)
+        depth_cache_hit = True
+        depth_res: Dict[str, Any] = {"ok": True, "cache_hit": True, "output": depth_path, "cache_path": cached_depth}
+        if on_progress:
+            on_progress(20, "depth", f"Depth map cache hit ({os.path.basename(cached_depth)})")
+    else:
+        if on_progress:
+            on_progress(10, "depth", f"Estimating depth map (Depth Anything V2 {depth_model})…")
+        depth_res = await _run_worker(
+            "depth_worker.py",
+            ["--input", image_path, "--output", depth_path, "--model", depth_model],
+            job_id=job_id,
+        )
+        depth_res["cache_hit"] = False
+        if os.path.isfile(depth_path) and os.path.getsize(depth_path) > 0:
+            try:
+                shutil.copy2(depth_path, cached_depth)
+                depth_res["cache_path"] = cached_depth
+            except OSError:
+                pass
 
     cutout_info: Optional[Dict[str, Any]] = None
     if use_cutout_lama:
@@ -299,6 +335,7 @@ async def run_parallax_pipeline(
         "ok": True,
         "output_mp4": os.path.abspath(out_mp4),
         "depth_path": depth_path,
+        "depth_cache_hit": depth_cache_hit,
         "fg_path": fg_path,
         "bg_inpainted_path": bg_path,
         "depth": depth_res,

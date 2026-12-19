@@ -352,6 +352,34 @@
         </div>
       </section>
 
+      <section class="panel" id="testerReviewsPanel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Tester reviews</h2>
+            <p class="panel-sub">Append-only version-bound reviews and recommendations (preserved after publish cleanup).</p>
+          </div>
+          <span id="testerLatestBadge" class="badge muted" hidden></span>
+        </div>
+        <div id="testerOpenCount" class="muted" style="margin-bottom:8px;">Loading review history…</div>
+        <div id="testerReviewsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
+        <form id="testerReviewForm" style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border,rgba(255,255,255,.1));padding-top:10px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="trTester" class="input" placeholder="Tester (e.g. muse, user)" style="flex:1;min-width:140px;" required />
+            <select id="trVerdict" class="input" style="min-width:150px;">
+              <option value="ok">ok</option>
+              <option value="publishable">publishable</option>
+              <option value="needs_changes" selected>needs_changes</option>
+              <option value="fix_first">fix_first</option>
+              <option value="do_not_publish">do_not_publish</option>
+            </select>
+            <input id="trScore" class="input" type="number" step="1" min="0" max="100" placeholder="Score" style="width:90px;" />
+          </div>
+          <textarea id="trNotes" class="input" rows="2" placeholder="Review notes…"></textarea>
+          <textarea id="trRecs" class="input" rows="2" placeholder="Recommendations (one per line, optional)…"></textarea>
+          <div><button class="btn btn--sm btn--primary" type="submit">Save tester review</button></div>
+        </form>
+      </section>
+
       <section class="panel" id="assetsPanel">
         <div class="panel-head"><h2 class="panel-title">Assets</h2></div>
         <div class="field">
@@ -1241,6 +1269,90 @@
       if (e.status !== 401) renderReview(null);
     }
   }
+
+  async function loadTesterReviews() {
+    var listEl = $("testerReviewsList");
+    var countEl = $("testerOpenCount");
+    var badgeEl = $("testerLatestBadge");
+    if (!listEl || !countEl) return;
+    try {
+      var data = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews");
+      var openN = Number(data.open_recommendations_count || 0);
+      countEl.textContent = (data.total_count || 0) + " review(s) · " + openN + " open recommendation(s)";
+      if (badgeEl) {
+        if (data.latest_verdict) {
+          badgeEl.hidden = false;
+          badgeEl.textContent = data.latest_verdict;
+          badgeEl.className = "badge " + (data.latest_verdict === "ok" || data.latest_verdict === "publishable" ? "badge--ok" : "badge--warning");
+        } else {
+          badgeEl.hidden = true;
+        }
+      }
+      listEl.innerHTML = "";
+      (data.reviews || []).forEach(function (rv) {
+        var card = make("div", "review-check");
+        card.style.flexDirection = "column";
+        card.style.alignItems = "stretch";
+        card.style.gap = "4px";
+        var hdr = make("div", "", "");
+        hdr.style.display = "flex";
+        hdr.style.justifyContent = "space-between";
+        hdr.style.gap = "8px";
+        var ver = rv.version || {};
+        hdr.appendChild(make("strong", "", (rv.tester || "unknown") + " — " + (rv.verdict || "") + (rv.score != null ? " (" + rv.score + ")" : "")));
+        hdr.appendChild(make("span", "mono muted", (ver.plan_hash ? "plan:" + ver.plan_hash : "") + (rv.version_unknown ? " REVIEW_VERSION_UNKNOWN" : "") + " · " + (rv.created_at || "")));
+        card.appendChild(hdr);
+        if (rv.notes) card.appendChild(make("div", "content", rv.notes));
+        (rv.recommendations || []).forEach(function (rec, ridx) {
+          var row = make("div", "muted", "");
+          row.style.display = "flex";
+          row.style.justifyContent = "space-between";
+          row.style.gap = "8px";
+          row.appendChild(make("span", "", "[" + (rec.status || "open") + "] " + (rec.recommendation || "")));
+          if (rec.status === "open") {
+            var btn = make("button", "btn btn--sm", "Mark applied");
+            btn.type = "button";
+            btn.addEventListener("click", async function () {
+              await App.apiFetch(
+                "/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews/" + encodeURIComponent(rv.review_id) + "/recommendations/" + String(ridx),
+                { method: "PATCH", body: JSON.stringify({ status: "applied", decided_by: "studio-ui" }) }
+              );
+              loadTesterReviews();
+            });
+            row.appendChild(btn);
+          }
+          card.appendChild(row);
+        });
+        listEl.appendChild(card);
+      });
+    } catch (e) {
+      countEl.textContent = "Could not load tester reviews.";
+    }
+  }
+  (function initTesterReviewForm() {
+    var form = $("testerReviewForm");
+    if (!form) return;
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var recsRaw = String(($("trRecs") && $("trRecs").value) || "").split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
+      var payload = {
+        tester: ($("trTester") && $("trTester").value) || "user",
+        verdict: ($("trVerdict") && $("trVerdict").value) || "needs_changes",
+        notes: ($("trNotes") && $("trNotes").value) || "",
+        recommendations: recsRaw.map(function (t) { return { severity: "medium", recommendation: t }; }),
+      };
+      var sc = ($("trScore") && $("trScore").value) || "";
+      if (sc !== "") payload.score = Number(sc);
+      await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews", {
+        method: "POST",
+        body: JSON.stringify({ entry: payload }),
+      });
+      if ($("trNotes")) $("trNotes").value = "";
+      if ($("trRecs")) $("trRecs").value = "";
+      loadTesterReviews();
+    });
+    loadTesterReviews();
+  })();
 
   function renderReview(review) {
     var verdictBox = $("reviewVerdict");

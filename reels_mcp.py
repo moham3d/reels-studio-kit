@@ -539,15 +539,63 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "save_motion_plan",
-        "description": "Validate, optionally Whisper-ASR-align (-0.08s..-0.15s visual-leads-voice), and save motion_plan.json for a reel so render_reel uses the full-reel Playwright motion_lane renderer.",
+        "description": "Validate, optionally Whisper-ASR-align (-0.08s..-0.15s visual-leads-voice), and save motion_plan.json for a reel so render_reel uses the full-reel Playwright motion_lane renderer. Returns align_warnings (MOTION_ALIGN_BEAT_MOVED) if alignment moves any beat > 0.5s.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "reel_id": {"type": "string", "description": "Reel slug/ID."},
-                "plan": {"type": "object", "description": "motion_plan.json object (style, lang, beats[])."},
-                "auto_align": {"type": "boolean", "default": True, "description": "Auto-align beats to Whisper ASR word timestamps if available."},
+                "plan": {"type": "object", "description": "motion_plan.json object (style, lang, fps, caption_mode, auto_align, tail, beats[], overlays[])."},
+                "auto_align": {"type": "boolean", "description": "Override plan.auto_align (default true). Pass false to preserve hand-timed beats verbatim."},
             },
             "required": ["reel_id", "plan"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "save_tester_review",
+        "description": "Append a version-bound tester review & recommendations entry to data/reels/<reel_id>/tester_reviews.json (survives publish cleanup; unknown version hashes are stored flagged REVIEW_VERSION_UNKNOWN).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "entry": {
+                    "type": "object",
+                    "description": "Review object: {tester, verdict (ok|needs_changes|fix_first|publishable|do_not_publish), score?, notes?, recommendations?: [{severity, time_range?, recommendation, status?}], evidence?: [], version?: {render_job_id?, plan_hash?, file_hash?}}.",
+                },
+            },
+            "required": ["reel_id", "entry"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_tester_reviews",
+        "description": "List append-only tester review entries for a reel (newest first), filterable by version, verdict, tester, or open recommendations.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "version": {"type": "string", "description": "Optional render_job_id, plan_hash, or file_hash filter."},
+                "verdict": {"type": "string", "description": "Optional verdict filter."},
+                "tester": {"type": "string", "description": "Optional tester name filter."},
+                "has_open_recommendations": {"type": "boolean", "description": "Optional filter for reviews with open recommendations."},
+            },
+            "required": ["reel_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "update_recommendation_status",
+        "description": "Update a recommendation item's status (open|applied|rejected) and decider without altering the original recommendation text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "review_id": {"type": "string", "description": "Review entry ID (e.g. rev_...)."},
+                "item_index": {"type": "integer", "description": "0-based recommendation index inside the review."},
+                "status": {"type": "string", "enum": ["open", "applied", "rejected"], "description": "New status."},
+                "decided_by": {"type": "string", "description": "Who decided (e.g. muse, user, gemini)."},
+            },
+            "required": ["reel_id", "review_id", "item_index", "status"],
             "additionalProperties": False,
         },
     },
@@ -1677,12 +1725,53 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
         return {"status": "ok", "deleted": str(args["template_id"])}
     if name == "save_motion_plan":
         _mcp_require(args, "reel_id", "plan")
+        raw_aa = args.get("auto_align")
+        aa_opt = None if raw_aa is None else bool(raw_aa)
         return await asyncio.to_thread(
             _rr._save_motion_plan_sync,
             str(args["reel_id"]),
             dict(args["plan"]),
-            bool(args.get("auto_align", True)),
+            aa_opt,
         )
+    if name == "save_tester_review":
+        _mcp_require(args, "reel_id", "entry")
+        import tester_reviews as _tr
+        slug = _rr._sanitize_reel_id(str(args["reel_id"]))
+        rec = await asyncio.to_thread(
+            _tr.save_tester_review,
+            slug,
+            dict(args["entry"]),
+            reels_dir=_rr.REELS_DIR,
+            viedit_dir=_rr.VIEDIT_PROJECTS_DIR,
+        )
+        return {"status": "ok", "review": rec}
+    if name == "list_tester_reviews":
+        _mcp_require(args, "reel_id")
+        import tester_reviews as _tr
+        slug = _rr._sanitize_reel_id(str(args["reel_id"]))
+        return await asyncio.to_thread(
+            _tr.list_tester_reviews,
+            slug,
+            version=args.get("version"),
+            verdict=args.get("verdict"),
+            tester=args.get("tester"),
+            has_open_recommendations=args.get("has_open_recommendations"),
+            reels_dir=_rr.REELS_DIR,
+        )
+    if name == "update_recommendation_status":
+        _mcp_require(args, "reel_id", "review_id", "item_index", "status")
+        import tester_reviews as _tr
+        slug = _rr._sanitize_reel_id(str(args["reel_id"]))
+        item = await asyncio.to_thread(
+            _tr.update_recommendation_status,
+            slug,
+            str(args["review_id"]),
+            int(args["item_index"]),
+            str(args["status"]),
+            decided_by=str(args.get("decided_by") or ""),
+            reels_dir=_rr.REELS_DIR,
+        )
+        return {"status": "ok", "recommendation": item}
     if name == "preview_motion_stills":
         _mcp_require(args, "reel_id")
         times = [float(x) for x in args["times"]] if isinstance(args.get("times"), list) else None

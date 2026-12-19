@@ -202,6 +202,9 @@ def transcribe_local_whisper(
         stdout_txt = stdout_txt[start_idx:]
     data = json.loads(stdout_txt)
 
+    if isinstance(raw_words := _extract_words_from_asr_dict(data, max_time=None), list):
+        data["words"] = raw_words
+
     if out_json_path:
         os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)
         tmp_path = f"{out_json_path}.tmp"
@@ -210,6 +213,125 @@ def transcribe_local_whisper(
         os.replace(tmp_path, out_json_path)
 
     return data
+
+
+def _extract_words_from_asr_dict(data: dict[str, Any], max_time: float | None = None) -> list[dict[str, Any]]:
+    """Build monotonic non-overlapping word-level timings [{text, start, end, confidence}]."""
+    words: list[dict[str, Any]] = []
+
+    if isinstance(data.get("words"), list) and data["words"]:
+        for item in data["words"]:
+            if not isinstance(item, dict):
+                continue
+            txt = str(item.get("text") or item.get("word") or "").strip()
+            if not txt:
+                continue
+            try:
+                s = max(0.0, float(item.get("start", 0.0)))
+                e = max(s, float(item.get("end", s)))
+                conf = float(item.get("confidence", item.get("prob", 1.0)))
+            except (TypeError, ValueError):
+                continue
+            words.append({"text": txt, "start": round(s, 3), "end": round(e, 3), "confidence": round(max(0.0, min(1.0, conf)), 3)})
+    elif isinstance(data.get("segments"), list) and data["segments"]:
+        for seg in data["segments"]:
+            if not isinstance(seg, dict):
+                continue
+            if isinstance(seg.get("words"), list) and seg["words"]:
+                for item in seg["words"]:
+                    if not isinstance(item, dict):
+                        continue
+                    txt = str(item.get("text") or item.get("word") or "").strip()
+                    if not txt:
+                        continue
+                    try:
+                        s = max(0.0, float(item.get("start", 0.0)))
+                        e = max(s, float(item.get("end", s)))
+                        conf = float(item.get("confidence", item.get("prob", 1.0)))
+                    except (TypeError, ValueError):
+                        continue
+                    words.append({"text": txt, "start": round(s, 3), "end": round(e, 3), "confidence": round(max(0.0, min(1.0, conf)), 3)})
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            seg_words = seg_text.split()
+            if not seg_words:
+                continue
+            if "start" in seg and "end" in seg:
+                s0 = float(seg["start"])
+                s1 = float(seg["end"])
+            else:
+                s0 = float(seg.get("t0_ms", 0)) / 1000.0
+                s1 = float(seg.get("t1_ms", 0)) / 1000.0
+            span = max(0.05, s1 - s0)
+            weights = [max(1, len(normalize(w))) for w in seg_words]
+            total_w = float(sum(weights))
+            seg_conf = float(seg.get("confidence", seg.get("avg_logprob_conf", 0.85)))
+            cursor = s0
+            for w, weight in zip(seg_words, weights):
+                dur = span * (weight / total_w)
+                words.append({
+                    "text": w,
+                    "start": round(cursor, 3),
+                    "end": round(cursor + dur, 3),
+                    "confidence": round(max(0.0, min(1.0, seg_conf)), 3),
+                })
+                cursor += dur
+    elif isinstance(data.get("transcription"), list):
+        tokens = [token for seg in data.get("transcription", []) for token in (seg.get("tokens") or [])]
+        current: dict[str, Any] | None = None
+        for token in tokens:
+            raw = token.get("text", "")
+            offsets = token.get("offsets") or {}
+            start = float(offsets.get("from", 0)) / 1000.0
+            end = float(offsets.get("to", 0)) / 1000.0
+            prob = float(token.get("p", token.get("confidence", 0.9)) or 0.9)
+            if raw.startswith(" ") or current is None:
+                if current:
+                    words.append({
+                        "text": current["text"],
+                        "start": round(current["start"], 3),
+                        "end": round(current["end"], 3),
+                        "confidence": round(max(0.0, min(1.0, sum(current["probs"]) / len(current["probs"]))), 3),
+                    })
+                current = {"text": raw.strip(), "start": start, "end": end, "probs": [prob]}
+            else:
+                current["text"] += raw.strip()
+                current["end"] = end
+                current["probs"].append(prob)
+        if current:
+            words.append({
+                "text": current["text"],
+                "start": round(current["start"], 3),
+                "end": round(current["end"], 3),
+                "confidence": round(max(0.0, min(1.0, sum(current["probs"]) / len(current["probs"]))), 3),
+            })
+
+    # Enforce monotonic non-overlapping times
+    cleaned: list[dict[str, Any]] = []
+    prev_end = 0.0
+    for w in words:
+        s = max(prev_end, float(w["start"]))
+        e = max(s, float(w["end"]))
+        if max_time is not None:
+            if s >= max_time:
+                break
+            e = min(e, max_time)
+        cleaned.append({
+            "text": w["text"],
+            "start": round(s, 3),
+            "end": round(e, 3),
+            "confidence": round(float(w.get("confidence", 1.0)), 3),
+        })
+        prev_end = cleaned[-1]["end"]
+    return cleaned
+
+
+def load_asr_word_timings(path: str, max_time: float | None = None) -> list[dict[str, Any]]:
+    """Public helper returning [{text, start, end, confidence}] from an asr.json file."""
+    data = json.load(open(path, encoding="utf-8"))
+    return _extract_words_from_asr_dict(data, max_time=max_time)
 
 DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 PUNCT = re.compile(r"[«»\.,،!?؟…:؛\"'\(\)\[\]—\-]")
@@ -375,6 +497,8 @@ def align_script_with_asr(
         asr_data = json.load(open(asr_json_path, encoding="utf-8"))
 
     audio_end = probed_vo_dur or (float(asr_data.get("duration_sec") or 0.0) or None)
+    words_out = _extract_words_from_asr_dict(asr_data, max_time=audio_end)
+    asr_data["words"] = words_out
     asr_end = _asr_max_end(asr_data)
     asr_warnings: list[str] = []
     if cache_invalidated_reason:
@@ -393,6 +517,7 @@ def align_script_with_asr(
 
     return {
         "asr": asr_data,
+        "words": words_out,
         "asr_warnings": asr_warnings,
         "asr_path": asr_json_path,
         "asr_words_count": len(asr_words),

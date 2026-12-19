@@ -645,6 +645,19 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "scenes": list(meta.get("scenes") or []) if isinstance(meta.get("scenes"), list) else [],
         "assets": assets,
     }
+    try:
+        import tester_reviews as _tr
+        rev_sum = _tr.get_review_summary(reel_id, reels_dir=REELS_DIR)
+        out_meta["open_recommendations_count"] = rev_sum["open_recommendations_count"]
+        out_meta["latest_verdict"] = rev_sum["latest_verdict"]
+        out_meta["latest_score"] = rev_sum["latest_score"]
+        out_meta["review_count"] = rev_sum["review_count"]
+    except Exception:
+        out_meta["open_recommendations_count"] = 0
+        out_meta["latest_verdict"] = ""
+        out_meta["latest_score"] = None
+        out_meta["review_count"] = 0
+    return out_meta
 
 
 def _save_meta(reel_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
@@ -2891,7 +2904,7 @@ def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
             kept_files.append(vo_name)
         if cover_name:
             kept_files.append(cover_name)
-        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json", "final.publish.mp4"):
+        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json", "final.publish.mp4", "tester_reviews.json"):
             if os.path.isfile(os.path.join(rdir, small_keep)):
                 kept_files.append(small_keep)
     kept_files.append("cleanup.json")
@@ -3922,9 +3935,12 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
             on_progress=_on_prog,
         )
         size_note = ""
+        final_bytes = int(res.get("size_bytes") or 0)
         try:
             _on_prog(96, "compress", "Compressing final.mp4 for fast upload…")
             cinfo = await asyncio.to_thread(_compress_rendered_final_sync, rdir)
+            if cinfo and cinfo.get("final_bytes"):
+                final_bytes = int(cinfo["final_bytes"])
             if cinfo and cinfo.get("replaced"):
                 size_note = f" ({cinfo['source_bytes'] / (1024 * 1024):.1f}MB → {cinfo['final_bytes'] / (1024 * 1024):.1f}MB)"
         except Exception as c_err:
@@ -3932,12 +3948,14 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
         cur = _load_meta(slug)
         cur["status"] = "rendered"
         cur["motion_qa"] = res.get("qa")
-        msg = f"Rendered motion_lane ({norm_plan['style']}){size_note} at {_now_iso()}"
+        msg = f"Rendered motion_lane ({norm_plan['style']}, {norm_plan['fps']}fps){size_note} at {_now_iso()}"
         cur["render_job"] = {
             "status": "done",
             "job_id": jid,
             "progress": 100,
             "stage": "done",
+            "fps": int(norm_plan["fps"]),
+            "final_bytes": final_bytes,
             "message": msg,
         }
         _save_meta(slug, cur)
@@ -6480,17 +6498,21 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
     return await _publish_reel_impl(reel_id, [plat], force=force, privacy=privacy, async_mode=async_mode)
 
 
-def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: bool = True) -> dict:
+def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: Optional[bool] = None) -> dict:
     slug = _assert_reel_unlocked(slug)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel '{slug}' not found.")
     norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj, reel_dir=rdir)
-    if auto_align:
+    should_align = norm["auto_align"] if auto_align is None else bool(auto_align)
+    norm["auto_align"] = should_align
+    align_warnings: list = []
+    if should_align:
         proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
         asr_words = motion_lane_renderer.load_asr_words(rdir, proj_dir)
         if asr_words:
             norm = motion_lane_renderer.align_plan_to_asr(norm, asr_words)
+            align_warnings = list((norm.get("meta") or {}).get("align_warnings") or [])
     plan_path = os.path.join(rdir, "motion_plan.json")
     with open(plan_path, "w", encoding="utf-8") as f:
         json.dump(norm, f, indent=2, ensure_ascii=False)
@@ -6505,6 +6527,8 @@ def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: bool = True) -
         "reel_id": slug,
         "render_lane": "motion",
         "motion_style": norm["style"],
+        "auto_align": should_align,
+        "align_warnings": align_warnings,
         "plan": norm,
         "sfx_events_count": len(sfx_events),
         "qa": qa,
@@ -6571,7 +6595,8 @@ async def api_save_motion_plan(reel_id: str, request: Request):
     if not isinstance(body, dict):
         return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
     plan_obj = body.get("plan") if isinstance(body.get("plan"), dict) else body
-    auto_align = bool(body.get("auto_align", True))
+    raw_align = body.get("auto_align")
+    auto_align: Optional[bool] = None if raw_align is None else bool(raw_align)
     try:
         return await asyncio.to_thread(_save_motion_plan_sync, reel_id, plan_obj, auto_align)
     except ReelLockedError as exc:
@@ -6607,6 +6632,90 @@ async def api_preview_motion_stills(reel_id: str, request: Request):
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except Exception as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+# ---------- P2.13 Tester Reviews & Recommendations ----------
+
+
+@router.get("/reels/api/{reel_id}/tester-reviews")
+async def api_list_tester_reviews(
+    reel_id: str,
+    version: Optional[str] = None,
+    verdict: Optional[str] = None,
+    tester: Optional[str] = None,
+    has_open_recommendations: Optional[bool] = None,
+):
+    """List append-only tester review entries for a reel (newest first)."""
+    import tester_reviews as _tr
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content=json.dumps({"error": f"Reel '{slug}' not found"}), status_code=404, media_type="application/json")
+    return await asyncio.to_thread(
+        _tr.list_tester_reviews,
+        slug,
+        version=version,
+        verdict=verdict,
+        tester=tester,
+        has_open_recommendations=has_open_recommendations,
+        reels_dir=REELS_DIR,
+    )
+
+
+@router.post("/reels/api/{reel_id}/tester-reviews")
+async def api_save_tester_review(reel_id: str, request: Request):
+    """Append a tester review entry bound to the reel's current or specified version."""
+    import tester_reviews as _tr
+    slug = _sanitize_reel_id(reel_id)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(content=json.dumps({"error": f"Reel '{slug}' not found"}), status_code=404, media_type="application/json")
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    entry = body.get("entry") if isinstance(body, dict) and isinstance(body.get("entry"), dict) else body
+    try:
+        rec = await asyncio.to_thread(
+            _tr.save_tester_review,
+            slug,
+            entry,
+            reels_dir=REELS_DIR,
+            viedit_dir=VIEDIT_PROJECTS_DIR,
+        )
+        return {"status": "ok", "review": rec}
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.patch("/reels/api/{reel_id}/tester-reviews/{review_id}/recommendations/{item_index}")
+async def api_update_recommendation_status(reel_id: str, review_id: str, item_index: int, request: Request):
+    """Update a recommendation's status (open|applied|rejected) without changing its text."""
+    import tester_reviews as _tr
+    slug = _sanitize_reel_id(reel_id)
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    status_val = str((body or {}).get("status") or "").strip()
+    decided_by = str((body or {}).get("decided_by") or "").strip()
+    try:
+        item = await asyncio.to_thread(
+            _tr.update_recommendation_status,
+            slug,
+            review_id,
+            item_index,
+            status_val,
+            decided_by=decided_by,
+            reels_dir=REELS_DIR,
+        )
+        return {"status": "ok", "recommendation": item}
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except IndexError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
 
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------

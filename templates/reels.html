@@ -626,6 +626,12 @@
       edBadge.title = "Editor: " + reel.editor;
       meta.appendChild(edBadge);
     }
+    if (Number(reel.open_recommendations_count || 0) > 0) {
+      meta.appendChild(make("span", "dot", "·"));
+      var recBadge = make("span", "badge badge--warning", String(reel.open_recommendations_count) + " open rec" + (reel.open_recommendations_count === 1 ? "" : "s"));
+      recBadge.title = "Open tester recommendations" + (reel.latest_verdict ? " (latest: " + reel.latest_verdict + ")" : "");
+      meta.appendChild(recBadge);
+    }
     body.appendChild(meta);
 
     var subBits = [];

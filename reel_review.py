@@ -2400,6 +2400,67 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         elif overlap is not None:
             _check(checks, "copy_overlap", "pass", f"Rewritten-script overlap is {overlap}.")
 
+    # P2.9: Audio tail guard — warn when video/audio closes < 1.0s after the last spoken word
+    try:
+        rdir_for_tail = ctx.get("dir") or ""
+        final_dur = 0.0
+        final_mp4_path = os.path.join(rdir_for_tail, "final.mp4") if rdir_for_tail else ""
+        if final_mp4_path and os.path.isfile(final_mp4_path):
+            pr = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", final_mp4_path],
+                capture_output=True, text=True, timeout=10,
+            )
+            if pr.returncode == 0 and pr.stdout.strip():
+                final_dur = float(pr.stdout.strip())
+        if final_dur <= 0.0:
+            plan_obj_tail = ctx.get("plan") or {}
+            if isinstance(plan_obj_tail, dict) and plan_obj_tail.get("duration_sec"):
+                final_dur = float(plan_obj_tail["duration_sec"])
+        last_word_end = 0.0
+        asr_path_tail = ""
+        for cand_asr in (
+            os.path.join(ctx.get("project_dir") or "", "work", "asr.json") if ctx.get("project_dir") else "",
+            os.path.join(rdir_for_tail, "asr.json") if rdir_for_tail else "",
+        ):
+            if cand_asr and os.path.isfile(cand_asr):
+                asr_path_tail = cand_asr
+                break
+        if asr_path_tail:
+            asr_obj = _read_json(asr_path_tail) or {}
+            for w in (asr_obj.get("words") or []):
+                if isinstance(w, dict):
+                    try:
+                        last_word_end = max(last_word_end, float(w.get("end") or 0.0))
+                    except (TypeError, ValueError):
+                        pass
+            if last_word_end <= 0.0:
+                for seg in (asr_obj.get("segments") or []):
+                    if isinstance(seg, dict):
+                        try:
+                            e = float(seg.get("end") if "end" in seg else (seg.get("t1_ms", 0) / 1000.0))
+                            last_word_end = max(last_word_end, e)
+                        except (TypeError, ValueError):
+                            pass
+        if final_dur > 0.0 and last_word_end > 0.0:
+            tail_sec = final_dur - last_word_end
+            if tail_sec < 1.0:
+                _check(
+                    checks, "audio_tail", "warn",
+                    f"AUDIO_TAIL_TOO_SHORT: tail is {tail_sec:.2f}s (< 1.0s); "
+                    f"last_word_end={last_word_end:.2f}s, file_end={final_dur:.2f}s. "
+                    "Add opt-in tail: {seconds: 1.5, fade: 2.2} to avoid audible cut-off.",
+                    reason_code="AUDIO_TAIL_TOO_SHORT",
+                )
+            else:
+                _check(
+                    checks, "audio_tail", "pass",
+                    f"Audio tail OK: {tail_sec:.2f}s (last_word_end={last_word_end:.2f}s, file_end={final_dur:.2f}s).",
+                    reason_code="AUDIO_TAIL_OK",
+                )
+    except Exception:
+        pass
+
     return checks
 
 
@@ -2461,6 +2522,32 @@ def deterministic_review(
                 except Exception:
                     pass
             _write_json(path, result, mode=0o600)
+        # P2.13: Persist every review_reel outcome into append-only tester_reviews.json
+        try:
+            import tester_reviews as _tr
+            auto_recs = [
+                {
+                    "severity": "high" if c["status"] == "fail" else "medium",
+                    "recommendation": c["detail"],
+                    "status": "open",
+                }
+                for c in checks
+                if c["status"] in ("fail", "warn")
+            ]
+            _tr.save_tester_review(
+                slug,
+                {
+                    "tester": "review_reel",
+                    "verdict": verdict,
+                    "score": score,
+                    "notes": summary,
+                    "recommendations": auto_recs,
+                    "warnings": [c.get("reason_code") or c["id"] for c in warns],
+                    "source": "review_reel",
+                },
+            )
+        except Exception:
+            pass
     return result
 
 

@@ -228,16 +228,46 @@ def is_ig_compliant_mp4(path: str) -> bool:
         return False
 
 
+def _probe_video_fps(video_path: str) -> float:
+    import subprocess
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=r_frame_rate",
+                "-of", "default=noprint_wrappers=1:nokey=1", video_path,
+            ],
+            capture_output=True, text=True, timeout=10,
+        )
+        raw = (out.stdout or "").strip()
+        if "/" in raw:
+            num, den = raw.split("/", 1)
+            d = float(den)
+            return round(float(num) / d, 3) if d > 0 else 0.0
+        return round(float(raw), 3) if raw else 0.0
+    except Exception:
+        return 0.0
+
+
 def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) -> dict:
     """Create or reuse a compressed, Instagram-ready publish copy (final.publish.mp4)."""
     import subprocess
 
+    src_fps = _probe_video_fps(src_path)
+    is_high_fps = src_fps >= 50.0
+    env_maxrate = (os.environ.get("REELS_PUBLISH_MAXRATE") or "").strip()
     encoder = (os.environ.get("REELS_PUBLISH_ENCODER") or "libx264").strip()
     preset = (os.environ.get("REELS_PUBLISH_PRESET") or "veryfast").strip()
     crf = (os.environ.get("REELS_PUBLISH_CRF") or "23").strip()
-    maxrate = (os.environ.get("REELS_PUBLISH_MAXRATE") or "6M").strip()
+    # 60fps carries ~2x temporal detail; bump default maxrate to 10M unless explicitly overridden.
+    maxrate = env_maxrate or ("10M" if is_high_fps else "6M")
     audio_br = (os.environ.get("REELS_PUBLISH_AUDIO_BITRATE") or "128k").strip()
-    bufsize = "12M" if maxrate.upper() == "6M" else maxrate
+    if maxrate.upper() == "6M":
+        bufsize = "12M"
+    elif maxrate.upper() == "10M":
+        bufsize = "20M"
+    else:
+        bufsize = maxrate
 
     src_bytes = os.path.getsize(src_path)
     if (
@@ -251,6 +281,7 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
             "path": dst_path,
             "source_bytes": src_bytes,
             "publish_bytes": os.path.getsize(dst_path),
+            "fps": src_fps,
             "encode_sec": 0.0,
             "reused": True,
             "encoder": encoder,
@@ -264,6 +295,7 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
             "path": src_path,
             "source_bytes": src_bytes,
             "publish_bytes": src_bytes,
+            "fps": src_fps,
             "encode_sec": 0.0,
             "reused": True,
             "skipped_already_compact": True,
@@ -278,10 +310,12 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
         vargs = ["-c:v", "h264_nvenc", "-preset", preset if preset.startswith("p") else "p5", "-rc", "vbr", "-cq", crf]
     else:
         vargs = ["-c:v", "libx264", "-preset", preset, "-crf", crf]
+    fps_args = ["-r", str(int(round(src_fps)))] if is_high_fps else []
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", src_path,
         *vargs,
+        *fps_args,
         "-maxrate", maxrate, "-bufsize", bufsize, "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", audio_br,
         "-movflags", "+faststart",
@@ -304,6 +338,7 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
         "path": dst_path,
         "source_bytes": src_bytes,
         "publish_bytes": os.path.getsize(dst_path),
+        "fps": _probe_video_fps(dst_path) or src_fps,
         "encode_sec": dt,
         "reused": False,
         "encoder": encoder,

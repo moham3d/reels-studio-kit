@@ -141,11 +141,43 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.6"
+STUDIO_VERSION = "4.7"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
+    "motion": {
+        "fps_options": [30, 60],
+        "fps_default": 30,
+        "caption_modes": ["phrase", "word"],
+        "caption_mode_default": "phrase",
+        "auto_align_default": True,
+        "draw_easings": ["easeOutCubic", "easeOutExpo", "easeInOutCubic", "linear"],
+        "parallax_directions": ["left", "right", "up", "down", "dolly-in", "dolly-out", "dolly-pan"],
+        "custom_template_limits": {
+            "render_js_max_bytes": 40000,
+            "css_max_bytes": 20000,
+            "assets_total_max_bytes": 200000,
+            "allowed_asset_exts": [".svg", ".css", ".js"],
+        },
+        "schema_fields": [
+            "fps", "caption_mode", "auto_align", "tail",
+            "beats[].kind", "beats[].parallax", "beats[].blur",
+            "beats[].props.image", "beats[].props.svg",
+            "overlays[].transform",
+        ],
+    },
+    "tester_reviews": {
+        "mcp_tools": ["save_tester_review", "list_tester_reviews", "update_recommendation_status"],
+        "rest_endpoints": [
+            "GET /reels/api/{reel_id}/tester-reviews",
+            "POST /reels/api/{reel_id}/tester-reviews",
+            "PATCH /reels/api/{reel_id}/tester-reviews/{review_id}/recommendations/{item_index}",
+        ],
+        "survives_cleanup": True,
+        "unknown_version_flag": "REVIEW_VERSION_UNKNOWN",
+        "verdicts": ["ok", "needs_changes", "fix_first", "publishable", "do_not_publish"],
+    },
     "editor_attribution": {
         "field": "editor",
         "required_on_create": True,
@@ -156,6 +188,18 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.7",
+            "date": "2026-12-20",
+            "items": [
+                "P0.1 fps: added plan-level fps 30|60 (default 30, invalid values fail with MOTION_FPS_UNSUPPORTED), threaded through preview stills, overlay compositing, encode, and publish-copy transcode (auto-bumps 60fps default maxrate to 10M).",
+                "P0.2 ASR word timings: caption_asr returns monotonic non-overlapping words[] ({text, start, end, confidence}) cached with asr.json; motion beats support caption_mode='word'|'phrase' keeping Arabic connected.",
+                "P0.3 auto_align: documented plan-level auto_align (default true), honored verbatim when false, and emits MOTION_ALIGN_BEAT_MOVED warnings whenever alignment moves any beat > 0.5s.",
+                "P1.4 b-rolls mount: motion beats can reference props.image='brolls/plate.jpg' directly (served from work/brolls/) with MOTION_ASSET_PATH_FORBIDDEN traversal guard; data URIs stay supported.",
+                "P1.5-P1.8 motion primitives: added first-class kind='draw' SVG draw-on beat (MOTION_SVG_INVALID guard), per-beat parallax controls with content-hash depth caching, plate-only per-beat blur (keeps captions/logo sharp), and per-overlay transform {scale, anchor, opacity, fade_in, fade_out} checked against OVERLAY_BUDGET_ENVELOPE_EXCEEDED.",
+                "P2.9-P2.13 guards & reviews: added AUDIO_TAIL_TOO_SHORT review warning + opt-in tail {seconds, fade}; PUBLISH_UNVERIFIED duplicate-ID guard in publish_all.py; multi-file custom template assets & MOTION_TEMPLATE_NOT_FOUND; append-only tester_reviews.json with REVIEW_VERSION_UNKNOWN flagging, review_reel auto-save, cleanup preservation, MCP tools, REST API, and Studio UI panel + library open-rec badge.",
+            ],
+        },
         {
             "version": "4.6",
             "date": "2026-12-16",

@@ -34,7 +34,166 @@ TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
 _CUSTOM_TPL_LOCK = threading.Lock()
 _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 AUTO_SFX_DEFAULT = False
+AUTO_ALIGN_DEFAULT = True
+VALID_MOTION_FPS = (30, 60)
+VALID_CAPTION_MODES = ("phrase", "word")
 VALID_OVERLAY_BLENDS = ("normal", "screen")
+VALID_PARALLAX_DIRECTIONS = ("left", "right", "up", "down", "dolly-in", "dolly-out", "dolly-pan")
+VALID_DRAW_EASINGS = ("easeOutCubic", "easeOutExpo", "easeInOutCubic", "linear")
+MAX_CUSTOM_TEMPLATE_JS_BYTES = 40000
+MAX_CUSTOM_TEMPLATE_CSS_BYTES = 20000
+MAX_CUSTOM_TEMPLATE_ASSETS_BYTES = 200000
+MAX_DRAW_SVG_BYTES = 65536
+CUSTOM_TEMPLATE_LIMITS = {
+    "render_js_max_bytes": MAX_CUSTOM_TEMPLATE_JS_BYTES,
+    "css_max_bytes": MAX_CUSTOM_TEMPLATE_CSS_BYTES,
+    "assets_total_max_bytes": MAX_CUSTOM_TEMPLATE_ASSETS_BYTES,
+    "allowed_asset_exts": [".svg", ".css", ".js"],
+}
+
+
+def _validate_motion_fps(raw_fps: Any) -> int:
+    if raw_fps is None:
+        return 30
+    if isinstance(raw_fps, bool) or not isinstance(raw_fps, int) or raw_fps not in VALID_MOTION_FPS:
+        raise ValueError(
+            f"MOTION_FPS_UNSUPPORTED: fps must be one of {list(VALID_MOTION_FPS)} (got {raw_fps!r})."
+        )
+    return int(raw_fps)
+
+
+def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None) -> str:
+    """Validate and resolve a brolls/... reference to /reel-assets/... while blocking traversal."""
+    val = str(raw_ref or "").strip()
+    if not val:
+        return val
+    # Allow data URIs, http(s) URLs, and server-owned static mounts unchanged.
+    if val.startswith(("data:", "http://", "https://", "/vectors/", "/viedit-fonts/")):
+        return val
+    # Reject file:// URIs and absolute filesystem paths.
+    if val.lower().startswith("file:") or val.startswith("/"):
+        if val.startswith("/reel-assets/"):
+            rel_part = val[len("/reel-assets/"):]
+            if ".." in rel_part.split("/") or "\\" in rel_part:
+                raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: path traversal blocked in {val!r}.")
+            return val
+        raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: absolute or file:// asset path not allowed ({val!r}).")
+    # Reject backslashes or traversal segments.
+    normalized_sep = val.replace("\\", "/")
+    parts = [p for p in normalized_sep.split("/") if p]
+    if any(p == ".." for p in parts):
+        raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: path traversal blocked in {val!r}.")
+    if parts and parts[0] == "brolls":
+        rel = "/".join(parts)
+        if reel_dir:
+            rdir_abs = os.path.abspath(reel_dir)
+            slug = os.path.basename(rdir_abs)
+            viedit_cand = os.path.join(BASE_DIR, "data", "viedit_projects", slug, "work", *parts)
+            reel_cand = os.path.join(rdir_abs, *parts)
+            if os.path.isfile(viedit_cand):
+                return f"/reel-assets/work/{rel}"
+            if os.path.isfile(reel_cand):
+                return f"/reel-assets/{rel}"
+        return f"/reel-assets/work/{rel}"
+    return val
+
+
+def _validate_draw_props(props: Dict[str, Any], beat_idx: int, *, reel_dir: Optional[str] = None) -> Dict[str, Any]:
+    """Validate props for a first-class kind='draw' SVG draw-on beat."""
+    svg_raw = props.get("svg")
+    if not svg_raw or not isinstance(svg_raw, str):
+        raise ValueError(f"MOTION_SVG_INVALID: beats[{beat_idx}].props.svg is required for kind='draw'.")
+    svg_str = svg_raw.strip()
+    if len(svg_str.encode("utf-8")) > MAX_DRAW_SVG_BYTES:
+        raise ValueError(
+            f"MOTION_SVG_INVALID: beats[{beat_idx}].props.svg exceeds {MAX_DRAW_SVG_BYTES} byte limit."
+        )
+    if svg_str.startswith("brolls/") or svg_str.startswith("/reel-assets/") or svg_str.lower().startswith("file:") or svg_str.startswith("/"):
+        _normalize_broll_asset_ref(svg_str, reel_dir=reel_dir)
+    else:
+        # Must be either an <svg ...> markup snippet or valid path d="" command starting with M/m.
+        looks_like_svg = "<svg" in svg_str.lower() or "<path" in svg_str.lower()
+        looks_like_path_d = bool(re.match(r"^[Mm][\d\s,.\-+EeAaCcHhLlQqSsTtVvZz]+$", svg_str))
+        if not (looks_like_svg or looks_like_path_d):
+            raise ValueError(
+                f"MOTION_SVG_INVALID: beats[{beat_idx}].props.svg must be inline <svg>/<path> markup, "
+                "a valid SVG path 'd' string, or a 'brolls/*.svg' asset reference."
+            )
+    easing = str(props.get("easing") or "easeOutCubic").strip()
+    if easing not in VALID_DRAW_EASINGS:
+        raise ValueError(
+            f"MOTION_SVG_INVALID: beats[{beat_idx}].props.easing {easing!r} must be one of {list(VALID_DRAW_EASINGS)}."
+        )
+    draw_dur = float(props.get("draw_duration") if props.get("draw_duration") is not None else 1.5)
+    if draw_dur <= 0.0:
+        raise ValueError(f"MOTION_SVG_INVALID: beats[{beat_idx}].props.draw_duration must be > 0.")
+    out = dict(props)
+    out["draw_duration"] = round(draw_dur, 3)
+    out["easing"] = easing
+    if out.get("fill_opacity") is not None:
+        out["fill_opacity"] = max(0.0, min(1.0, float(out["fill_opacity"])))
+    if out.get("stroke_width") is not None:
+        out["stroke_width"] = max(0.5, float(out["stroke_width"]))
+    if svg_str.startswith("brolls/"):
+        out["svg"] = _normalize_broll_asset_ref(svg_str, reel_dir=reel_dir)
+    return out
+
+
+def _validate_parallax_cfg(raw: Any, beat_idx: int) -> Optional[Dict[str, Any]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"beats[{beat_idx}].parallax must be an object.")
+    direction = str(raw.get("direction") or "dolly-pan").strip().lower()
+    if direction not in VALID_PARALLAX_DIRECTIONS:
+        raise ValueError(
+            f"beats[{beat_idx}].parallax.direction {direction!r} must be one of {list(VALID_PARALLAX_DIRECTIONS)}."
+        )
+    strength = float(raw.get("strength") if raw.get("strength") is not None else 1.0)
+    if strength < 0.0 or strength > 3.0:
+        raise ValueError(f"beats[{beat_idx}].parallax.strength must be in [0, 3] (got {strength}).")
+    focus_raw = raw.get("focus")
+    focus = [0.5, 0.5]
+    if isinstance(focus_raw, (list, tuple)) and len(focus_raw) == 2:
+        focus = [
+            round(max(0.0, min(1.0, float(focus_raw[0]))), 4),
+            round(max(0.0, min(1.0, float(focus_raw[1]))), 4),
+        ]
+    zoom = float(raw.get("zoom") if raw.get("zoom") is not None else 1.08)
+    zoom = max(1.0, min(2.0, zoom))
+    return {"direction": direction, "strength": round(strength, 3), "focus": focus, "zoom": round(zoom, 3)}
+
+
+def _validate_blur_cfg(raw: Any, beat_idx: int) -> Optional[Dict[str, Any]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"beats[{beat_idx}].blur must be an object.")
+    radius = float(raw.get("radius") if raw.get("radius") is not None else 0.0)
+    if radius < 0.0 or radius > 60.0:
+        raise ValueError(f"beats[{beat_idx}].blur.radius must be in [0, 60] (got {radius}).")
+    animate_in = max(0.0, float(raw.get("animate_in") if raw.get("animate_in") is not None else 0.0))
+    region = raw.get("region")
+    if isinstance(region, dict):
+        region_norm: Any = {
+            "x": max(0.0, min(1.0, float(region.get("x", 0.0)))),
+            "y": max(0.0, min(1.0, float(region.get("y", 0.0)))),
+            "w": max(0.0, min(1.0, float(region.get("w", 1.0)))),
+            "h": max(0.0, min(1.0, float(region.get("h", 1.0)))),
+        }
+    else:
+        region_norm = str(region or "full").strip().lower()
+    return {"radius": round(radius, 3), "region": region_norm, "animate_in": round(animate_in, 3)}
+
+
+def _validate_tail_cfg(raw: Any) -> Optional[Dict[str, Any]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("motion_plan.tail must be an object with {seconds, fade}.")
+    seconds = max(0.0, float(raw.get("seconds") if raw.get("seconds") is not None else 1.5))
+    fade = max(0.0, float(raw.get("fade") if raw.get("fade") is not None else 2.2))
+    return {"seconds": round(seconds, 3), "fade": round(fade, 3)}
 
 
 def _resolve_motion_overlay_asset(asset: str, reel_dir: Optional[str]) -> Optional[str]:
@@ -171,11 +330,30 @@ def register_custom_motion_template(payload: Dict[str, Any], render_preview: boo
     render_js = str(payload.get("render_js") or "").strip()
     if not render_js:
         raise ValueError("render_js is required (JS body receiving: stage, beat, localT, bDur, ctx, ML).")
-    if len(render_js) > 40000:
-        raise ValueError("render_js exceeds 40 KB limit.")
+    if len(render_js) > MAX_CUSTOM_TEMPLATE_JS_BYTES:
+        raise ValueError(f"render_js exceeds {MAX_CUSTOM_TEMPLATE_JS_BYTES // 1000} KB limit.")
     css = str(payload.get("css") or "")
-    if len(css) > 20000:
-        raise ValueError("css exceeds 20 KB limit.")
+    if len(css) > MAX_CUSTOM_TEMPLATE_CSS_BYTES:
+        raise ValueError(f"css exceeds {MAX_CUSTOM_TEMPLATE_CSS_BYTES // 1000} KB limit.")
+
+    # Optional multi-file assets (e.g. {"map.svg": "<svg>...</svg>"})
+    raw_assets = payload.get("assets") or {}
+    if not isinstance(raw_assets, dict):
+        raise ValueError("assets must be an object mapping filename -> string content.")
+    norm_assets: Dict[str, str] = {}
+    total_assets_bytes = 0
+    for ak, av in raw_assets.items():
+        fname = str(ak or "").strip()
+        if not fname or "/" in fname or "\\" in fname or ".." in fname:
+            raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: invalid template asset filename {fname!r}.")
+        ext = os.path.splitext(fname)[1].lower()
+        if ext not in CUSTOM_TEMPLATE_LIMITS["allowed_asset_exts"]:
+            raise ValueError(f"Unsupported template asset extension {ext!r} for {fname!r}.")
+        content = str(av or "")
+        total_assets_bytes += len(content.encode("utf-8"))
+        if total_assets_bytes > MAX_CUSTOM_TEMPLATE_ASSETS_BYTES:
+            raise ValueError(f"Template assets exceed {MAX_CUSTOM_TEMPLATE_ASSETS_BYTES // 1000} KB total limit.")
+        norm_assets[fname] = content
 
     name = str(payload.get("name") or raw_id.replace("-", " ").title()).strip()
     description = str(payload.get("description") or "").strip()
@@ -202,6 +380,7 @@ def register_custom_motion_template(payload: Dict[str, Any], render_preview: boo
         "lang": lang,
         "css": css,
         "render_js": render_js,
+        "assets": norm_assets,
         "sample_beat": sample_beat,
         "preview_url": preview_url,
         "updated_at": now,
@@ -271,30 +450,57 @@ def list_motion_styles() -> Dict[str, Any]:
         "styles": list(MOTION_STYLES.values()),
         "custom_templates": custom["templates"],
         "custom_templates_count": custom["count"],
+        "custom_template_limits": CUSTOM_TEMPLATE_LIMITS,
+        "fps_options": list(VALID_MOTION_FPS),
         "schema": {
             "style": "One of: " + ", ".join(list(MOTION_STYLES.keys()) + ["custom"]),
             "lang": "'ar' (RTL) or 'en' (LTR)",
             "width": 1080,
             "height": 1920,
-            "fps": 30,
+            "fps": "30 (default) or 60. Any other value fails with MOTION_FPS_UNSUPPORTED.",
+            "caption_mode": "'phrase' (default) or 'word' (word-by-word ASR highlight keeping Arabic connected).",
+            "auto_align": "bool (default true). When true, shifts beats to ASR words and emits MOTION_ALIGN_BEAT_MOVED warnings for moves > 0.5s.",
+            "tail": {"seconds": 1.5, "fade": 2.2},
             "auto_sfx": AUTO_SFX_DEFAULT,
             "auto_sfx_note": (
                 "Default false (silent cuts). Set auto_sfx: true to auto-map bundled SFX per beat "
                 "(whoosh-in/pop/paper-turn/shimmer by style, aligned via measured t_hit); "
                 "explicit sfx[] events always play regardless."
             ),
+            "overlays": [
+                {
+                    "asset": "overlays/<file>.webm or .mov",
+                    "start_sec": 0.0,
+                    "end_sec": 3.0,
+                    "blend": "normal|screen",
+                    "transform": {"scale": 1.0, "anchor": [0.5, 0.5], "opacity": 1.0, "fade_in": 0.25, "fade_out": 0.25},
+                }
+            ],
             "beats": [
                 {
                     "id": "b1",
+                    "kind": "optional 'draw' for first-class SVG draw-on beat",
                     "start_sec": 0.0,
                     "end_sec": 3.0,
                     "anchor": "optional word/phrase in VO for Whisper auto-alignment",
                     "template": "style-specific template name (or custom template id when style='custom')",
+                    "caption_mode": "optional 'phrase'|'word' override",
                     "text": "Short headline (1-6 words)",
                     "accent_word": "Single highlighted keyword",
                     "subtitle": "Optional secondary line",
                     "tone": "green|red|dark|light|blue|warning|success",
-                    "props": {"kind": "portrait|map|keyboard|bills|lantern|document", "image_url": "/reel-assets/... or /vectors/..."},
+                    "parallax": {"direction": "dolly-pan", "strength": 1.0, "focus": [0.5, 0.5], "zoom": 1.08},
+                    "blur": {"radius": 8, "region": "full", "animate_in": 0.6},
+                    "props": {
+                        "kind": "portrait|map|keyboard|bills|lantern|document",
+                        "image": "brolls/plate.jpg (or data: URI)",
+                        "svg": "inline <svg>/<path>, path 'd' string, or brolls/*.svg (for kind='draw')",
+                        "draw_duration": 1.5,
+                        "easing": "easeOutCubic|easeOutExpo|easeInOutCubic|linear",
+                        "fill_color": "#c9a24b",
+                        "fill_opacity": 0.25,
+                        "label": "Optional RTL-safe pin label at path end",
+                    },
                 }
             ],
         },
@@ -397,7 +603,12 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
 
     width = int(plan.get("width") or 1080)
     height = int(plan.get("height") or 1920)
-    fps = max(15, min(60, int(plan.get("fps") or 30)))
+    fps = _validate_motion_fps(plan.get("fps"))
+    plan_caption_mode = str(plan.get("caption_mode") or "phrase").strip().lower()
+    if plan_caption_mode not in VALID_CAPTION_MODES:
+        raise ValueError(f"Invalid caption_mode {plan_caption_mode!r}. Allowed: {', '.join(VALID_CAPTION_MODES)}.")
+    auto_align_val = AUTO_ALIGN_DEFAULT if plan.get("auto_align") is None else bool(plan.get("auto_align"))
+    tail_cfg = _validate_tail_cfg(plan.get("tail"))
 
     raw_beats = plan.get("beats")
     if not isinstance(raw_beats, list) or not raw_beats:
@@ -409,15 +620,26 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
     for idx, b in enumerate(raw_beats):
         if not isinstance(b, dict):
             raise ValueError(f"beats[{idx}] must be an object.")
+        beat_kind = str(b.get("kind") or "").strip().lower() or None
         text = str(b.get("text") or b.get("headline") or "").strip()
-        if not text:
+        if not text and beat_kind != "draw":
             raise ValueError(f"beats[{idx}].text is required.")
+        if not text and beat_kind == "draw":
+            text = str((b.get("props") or {}).get("label") or "draw")
         tpl = str(b.get("template") or spec["default_template"]).strip().lower()
-        if tpl not in spec["templates"]:
+        if style == "custom" and tpl not in spec["templates"]:
+            raise ValueError(
+                f"MOTION_TEMPLATE_NOT_FOUND: beats[{idx}].template {tpl!r} does not exist "
+                f"(it may have been deleted). Available custom templates: {', '.join(spec['templates']) or 'none'}."
+            )
+        if beat_kind != "draw" and tpl not in spec["templates"]:
             raise ValueError(
                 f"beats[{idx}].template {tpl!r} not valid for style '{style}'. "
                 f"Allowed: {', '.join(spec['templates'])}"
             )
+        beat_cap_mode = str(b.get("caption_mode") or plan_caption_mode).strip().lower()
+        if beat_cap_mode not in VALID_CAPTION_MODES:
+            raise ValueError(f"beats[{idx}].caption_mode {beat_cap_mode!r} invalid. Allowed: {', '.join(VALID_CAPTION_MODES)}.")
         has_start = b.get("start_sec") is not None
         has_end = b.get("end_sec") is not None
         if has_start:
@@ -438,7 +660,21 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
             est = max(1.6, round(word_count / wps + 0.55, 2))
             end_sec = round(start_sec + est, 3)
         cursor = end_sec
-        norm_beats.append({
+
+        norm_props = dict(b.get("props") or {})
+        for img_key in ("image", "image_url", "url", "vector_url"):
+            if isinstance(norm_props.get(img_key), str) and norm_props[img_key].strip():
+                resolved_ref = _normalize_broll_asset_ref(norm_props[img_key], reel_dir=reel_dir)
+                norm_props[img_key] = resolved_ref
+        if norm_props.get("image") and not norm_props.get("image_url"):
+            norm_props["image_url"] = norm_props["image"]
+        if beat_kind == "draw":
+            norm_props = _validate_draw_props(norm_props, idx, reel_dir=reel_dir)
+
+        parallax_cfg = _validate_parallax_cfg(b.get("parallax"), idx)
+        blur_cfg = _validate_blur_cfg(b.get("blur"), idx)
+
+        norm_beat: Dict[str, Any] = {
             "id": str(b.get("id") or f"b{idx + 1}"),
             "start_sec": round(start_sec, 3),
             "end_sec": round(end_sec, 3),
@@ -449,8 +685,16 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
             "accent_word": str(b.get("accent_word") or "").strip() or None,
             "subtitle": str(b.get("subtitle") or "").strip() or None,
             "tone": str(b.get("tone") or "").strip().lower() or None,
-            "props": dict(b.get("props") or {}),
-        })
+            "caption_mode": beat_cap_mode,
+            "props": norm_props,
+        }
+        if beat_kind:
+            norm_beat["kind"] = beat_kind
+        if parallax_cfg is not None:
+            norm_beat["parallax"] = parallax_cfg
+        if blur_cfg is not None:
+            norm_beat["blur"] = blur_cfg
+        norm_beats.append(norm_beat)
 
     # Reject overlapping beats (F-03)
     ordered_beats = sorted(norm_beats, key=lambda x: (x["start_sec"], x["end_sec"]))
@@ -501,23 +745,69 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
                 f"UNKNOWN_OVERLAY_BLEND: overlays[{oidx}] ({asset}) blend {blend!r} is not supported. "
                 f"Allowed: {', '.join(VALID_OVERLAY_BLENDS)}."
             )
-        opacity = float(ov.get("opacity") if ov.get("opacity") is not None else 1.0)
+        ov_tr = ov.get("transform") if isinstance(ov.get("transform"), dict) else {}
+        opacity = float(
+            ov_tr.get("opacity") if ov_tr.get("opacity") is not None
+            else (ov.get("opacity") if ov.get("opacity") is not None else 1.0)
+        )
         if opacity <= 0.0 or opacity > 1.0:
             raise ValueError(f"INVALID_OVERLAY_OPACITY: overlays[{oidx}] ({asset}) opacity must be in (0, 1] (got {opacity}).")
-        fade_in_sec = max(0.0, float(ov.get("fade_in_sec") if ov.get("fade_in_sec") is not None else (ov.get("fadeInSec") or 0.0)))
-        fade_out_sec = max(0.0, float(ov.get("fade_out_sec") if ov.get("fade_out_sec") is not None else (ov.get("fadeOutSec") or 0.0)))
+        fade_in_sec = max(
+            0.0,
+            float(
+                ov_tr.get("fade_in") if ov_tr.get("fade_in") is not None
+                else (ov.get("fade_in_sec") if ov.get("fade_in_sec") is not None else (ov.get("fadeInSec") or 0.0))
+            ),
+        )
+        fade_out_sec = max(
+            0.0,
+            float(
+                ov_tr.get("fade_out") if ov_tr.get("fade_out") is not None
+                else (ov.get("fade_out_sec") if ov.get("fade_out_sec") is not None else (ov.get("fadeOutSec") or 0.0))
+            ),
+        )
         win_dur = end_sec - start_sec
         if fade_in_sec + fade_out_sec > win_dur + 1e-6:
             raise ValueError(
                 f"OVERLAY_FADE_EXCEEDS_DURATION: overlays[{oidx}] ({asset}) fade_in ({fade_in_sec:.2f}s) + "
                 f"fade_out ({fade_out_sec:.2f}s) exceeds window duration ({win_dur:.2f}s)."
             )
-        ov_scale = float(ov.get("scale") if ov.get("scale") is not None else 1.0)
+        ov_scale = float(
+            ov_tr.get("scale") if ov_tr.get("scale") is not None
+            else (ov.get("scale") if ov.get("scale") is not None else 1.0)
+        )
         if ov_scale <= 0.0 or ov_scale > 4.0:
             raise ValueError(f"INVALID_OVERLAY_SCALE: overlays[{oidx}] ({asset}) scale must be in (0, 4] (got {ov_scale}).")
-        offset_x = int(ov.get("offset_x") if ov.get("offset_x") is not None else (ov.get("x") or 0))
-        offset_y = int(ov.get("offset_y") if ov.get("offset_y") is not None else (ov.get("y") or 0))
+
+        anchor_raw = ov_tr.get("anchor") if ov_tr.get("anchor") is not None else ov.get("anchor")
+        anchor: Optional[List[float]] = None
+        if isinstance(anchor_raw, (list, tuple)) and len(anchor_raw) == 2:
+            ax = max(0.0, min(1.0, float(anchor_raw[0])))
+            ay = max(0.0, min(1.0, float(anchor_raw[1])))
+            anchor = [round(ax, 4), round(ay, 4)]
+        has_explicit_xy = (ov.get("offset_x") is not None or ov.get("x") is not None or ov.get("offset_y") is not None or ov.get("y") is not None)
+        if anchor is not None and not has_explicit_xy:
+            tw_est = int(round(width * ov_scale))
+            th_est = int(round(height * ov_scale))
+            offset_x = int(round((width - tw_est) * anchor[0]))
+            offset_y = int(round((height - th_est) * anchor[1]))
+        else:
+            offset_x = int(ov.get("offset_x") if ov.get("offset_x") is not None else (ov.get("x") or 0))
+            offset_y = int(ov.get("offset_y") if ov.get("offset_y") is not None else (ov.get("y") or 0))
         crop = ov.get("crop") if isinstance(ov.get("crop"), dict) else None
+
+        # P1.8: enforce proven overlay budget envelope on heavy templates (e.g. gold-seal)
+        ov_template = str(ov.get("template") or "").strip().lower()
+        if not ov_template and "gold-seal" in asset.lower():
+            ov_template = "gold-seal"
+        if ov_template:
+            import overlay_renderer as _ov_ren
+            ov_vals = dict(ov.get("values") or {})
+            ov_vals.setdefault("size", ov_scale)
+            try:
+                _ov_ren.check_render_budget_envelope(ov_template, ov_vals, win_dur, fps=fps)
+            except _ov_ren.OverlayRenderBudgetError as budget_exc:
+                raise ValueError(str(budget_exc)) from budget_exc
 
         if reel_dir:
             resolved = _resolve_motion_overlay_asset(asset, reel_dir)
@@ -541,7 +831,18 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
             "scale": round(ov_scale, 4),
             "offset_x": offset_x,
             "offset_y": offset_y,
+            "transform": {
+                "scale": round(ov_scale, 4),
+                "anchor": anchor if anchor is not None else [0.0, 0.0],
+                "opacity": round(opacity, 4),
+                "fade_in": round(fade_in_sec, 3),
+                "fade_out": round(fade_out_sec, 3),
+            },
         }
+        if anchor is not None:
+            norm_ov["anchor"] = anchor
+        if ov_template:
+            norm_ov["template"] = ov_template
         if crop:
             norm_ov["crop"] = crop
         norm_overlays.append(norm_ov)
@@ -554,6 +855,8 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
         "width": width,
         "height": height,
         "fps": fps,
+        "caption_mode": plan_caption_mode,
+        "auto_align": auto_align_val,
         "duration_sec": round(duration_sec, 3),
         "title": str(plan.get("title") or "").strip() or None,
         "auto_sfx": bool(plan.get("auto_sfx", AUTO_SFX_DEFAULT)),
@@ -562,6 +865,8 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
         "meta": dict(plan.get("meta") or {}),
         "beats": norm_beats,
     }
+    if tail_cfg is not None:
+        out_plan["tail"] = tail_cfg
     if plan.get("captions"):
         out_plan["captions"] = str(plan.get("captions")).strip().lower()
     if style == "custom":
@@ -571,12 +876,18 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
 
 
 def align_plan_to_asr(plan: Dict[str, Any], asr_words: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Align beat start_sec to Whisper ASR words with visual-leads-voice anticipation."""
+    """Align beat start_sec to Whisper ASR words with visual-leads-voice anticipation.
+
+    When alignment moves any beat by more than 0.5s, appends a structured warning
+    (code='MOTION_ALIGN_BEAT_MOVED') to norm['meta']['align_warnings'] instead of moving silently.
+    """
     norm = validate_and_normalize_plan(plan)
     if not asr_words:
         return norm
     lead = float((MOTION_STYLES.get(norm["style"]) or {}).get("lead_sec", 0.08))
     beats = [dict(b) for b in norm["beats"]]
+    orig_starts = [float(b["start_sec"]) for b in beats]
+    orig_ends = [float(b["end_sec"]) for b in beats]
 
     search_idx = 0
     matched_starts: List[Optional[float]] = []
@@ -603,12 +914,44 @@ def align_plan_to_asr(plan: Dict[str, Any], asr_words: List[Dict[str, Any]]) -> 
             beats[i - 1]["end_sec"] = beats[i]["start_sec"]
 
     vo_end = max(float(w.get("end") or 0.0) for w in asr_words)
+    tail_cfg = norm.get("tail")
+    tail_sec = float(tail_cfg["seconds"]) if isinstance(tail_cfg, dict) and tail_cfg.get("seconds") is not None else 0.65
     if beats and vo_end > 0:
-        beats[-1]["end_sec"] = round(max(beats[-1]["end_sec"], vo_end + 0.65), 3)
+        beats[-1]["end_sec"] = round(max(beats[-1]["end_sec"], vo_end + tail_sec), 3)
+
+    align_warnings: List[Dict[str, Any]] = []
+    for i, b in enumerate(beats):
+        delta_s = float(b["start_sec"]) - orig_starts[i]
+        delta_e = float(b["end_sec"]) - orig_ends[i]
+        if abs(delta_s) > 0.5:
+            align_warnings.append({
+                "code": "MOTION_ALIGN_BEAT_MOVED",
+                "beat_index": i,
+                "beat_id": b["id"],
+                "field": "start_sec",
+                "old_time": round(orig_starts[i], 3),
+                "new_time": round(float(b["start_sec"]), 3),
+                "delta_sec": round(delta_s, 3),
+            })
+        elif abs(delta_e) > 0.5 and i == len(beats) - 1:
+            align_warnings.append({
+                "code": "MOTION_ALIGN_BEAT_MOVED",
+                "beat_index": i,
+                "beat_id": b["id"],
+                "field": "end_sec",
+                "old_time": round(orig_ends[i], 3),
+                "new_time": round(float(b["end_sec"]), 3),
+                "delta_sec": round(delta_e, 3),
+            })
 
     norm["beats"] = beats
     norm["duration_sec"] = round(max(b["end_sec"] for b in beats), 3)
-    norm["meta"] = {**norm.get("meta", {}), "asr_aligned": True, "lead_sec": lead}
+    norm["meta"] = {
+        **norm.get("meta", {}),
+        "asr_aligned": True,
+        "lead_sec": lead,
+        "align_warnings": align_warnings,
+    }
     return norm
 
 
@@ -772,7 +1115,9 @@ def mix_motion_audio(
         if os.path.isfile(tpath):
             vol = float(meta.get("bgm_volume") or (0.14 if vo_path else 0.28))
             inputs.extend(["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", tpath])
-            fo = min(1.0, dur * 0.2)
+            tail_cfg = norm.get("tail")
+            req_fade = float(tail_cfg["fade"]) if isinstance(tail_cfg, dict) and tail_cfg.get("fade") is not None else min(1.0, dur * 0.2)
+            fo = min(max(0.0, req_fade), dur * 0.9)
             filter_parts.append(
                 f"[{in_idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={vol:.4f},"
                 f"afade=t=out:st={max(0.0, dur - fo):.3f}:d={fo:.3f}[bgm0]"
@@ -1090,6 +1435,22 @@ def render_motion_stills(
             for b in beats[:9]
         ]
 
+    if reel_dir and any(b.get("caption_mode") == "word" for b in norm["beats"]):
+        rdir_abs = os.path.abspath(reel_dir)
+        slug = os.path.basename(rdir_abs)
+        proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
+        raw_words = load_asr_words(rdir_abs, proj_dir)
+        if raw_words:
+            norm["_asr_words"] = [
+                {
+                    "text": w["word"],
+                    "start": round(float(w["start"]), 3),
+                    "end": round(float(w["end"]), 3),
+                    "confidence": float(w.get("confidence", 1.0)),
+                }
+                for w in raw_words
+            ]
+
     vw = max(180, int(round(norm["width"] * scale)))
     vh = max(320, int(round(norm["height"] * scale)))
     server, port = _start_motion_server(reel_dir=reel_dir)
@@ -1140,6 +1501,7 @@ def render_motion_stills(
 
     return {
         "style": norm["style"],
+        "fps": int(norm["fps"]),
         "stills": stills,
         "contact_sheet": sheet_path,
         "width": vw,
@@ -1158,6 +1520,32 @@ def render_motion_video(
 ) -> Dict[str, Any]:
     """Render full deterministic MP4 (H.264 High yuv420p + AAC faststart) via Playwright -> FFmpeg."""
     norm = validate_and_normalize_plan(plan, reel_dir=reel_dir)
+    if reel_dir and any(b.get("caption_mode") == "word" for b in norm["beats"]):
+        rdir_abs = os.path.abspath(reel_dir)
+        slug = os.path.basename(rdir_abs)
+        proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
+        raw_words = load_asr_words(rdir_abs, proj_dir)
+        if raw_words:
+            norm["_asr_words"] = [
+                {
+                    "text": w["word"],
+                    "start": round(float(w["start"]), 3),
+                    "end": round(float(w["end"]), 3),
+                    "confidence": float(w.get("confidence", 1.0)),
+                }
+                for w in raw_words
+            ]
+    if isinstance(norm.get("tail"), dict) and norm["tail"].get("seconds") is not None and reel_dir:
+        rdir_abs = os.path.abspath(reel_dir)
+        slug = os.path.basename(rdir_abs)
+        proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
+        raw_words = norm.get("_asr_words") or load_asr_words(rdir_abs, proj_dir)
+        if raw_words:
+            last_end = max(float(w.get("end") or 0.0) for w in raw_words)
+            target_end = round(last_end + float(norm["tail"]["seconds"]), 3)
+            if target_end > float(norm["duration_sec"]):
+                norm["beats"][-1]["end_sec"] = target_end
+                norm["duration_sec"] = target_end
     spec = MOTION_STYLES.get(norm["style"]) or {"dither": False}
     fps = int(norm["fps"])
     dur = float(norm["duration_sec"])

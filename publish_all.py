@@ -579,6 +579,52 @@ def _publish_instagram_cdp(mp4_path: str, caption: str, fmt: str = "reel") -> di
         return asyncio.run(_run())
 
 
+def verify_publish_receipt(
+    reel_id: str,
+    platform: str,
+    res: Dict[str, Any],
+    *,
+    reels_dir: Optional[str] = None,
+    job_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Ensure a returned platform URL/ID is not already assigned to another reel."""
+    if not isinstance(res, dict) or not res.get("url"):
+        return res
+    url_field = PLATFORM_URL_FIELD.get(platform)
+    if not url_field:
+        return res
+    candidate_url = str(res["url"]).strip().rstrip("/")
+    candidate_id = str(res.get("video_id") or res.get("id") or "").strip()
+    root = reels_dir or REELS_DIR
+    if os.path.isdir(root):
+        for other in os.listdir(root):
+            if other == reel_id:
+                continue
+            ompath = os.path.join(root, other, "metadata.json")
+            if not os.path.isfile(ompath):
+                continue
+            try:
+                om = json.load(open(ompath, "r", encoding="utf-8"))
+            except Exception:
+                continue
+            other_url = str(om.get(url_field) or "").strip().rstrip("/")
+            if other_url and (other_url == candidate_url or (candidate_id and candidate_id in other_url)):
+                return {
+                    "verified": False,
+                    "error_code": "PUBLISH_UNVERIFIED",
+                    "error": (
+                        f"PUBLISH_UNVERIFIED: {platform} returned URL/ID already assigned to reel '{other}' "
+                        f"({candidate_url}). Refusing to record stale link."
+                    ),
+                    "duplicate_of": other,
+                    "job_id": job_id or "",
+                    "platform": platform,
+                }
+    out = dict(res)
+    out.setdefault("verified", True)
+    return out
+
+
 def publish_unified(
     reel_id: str,
     platforms: Optional[List[str]] = None,
@@ -686,7 +732,8 @@ def publish_unified(
                     }
                     res = youtube_upload.upload_video(upload_mp4, yt_meta, thumbnail=yt_thumb)
                     res["via"] = "api"
-                    if res.get("url"):
+                    res = verify_publish_receipt(reel_id, "youtube", res)
+                    if res.get("url") and res.get("verified", True):
                         _persist_platform_url("youtube_url", res["url"])
                     results["youtube"] = res
                 except Exception as e:
@@ -711,14 +758,16 @@ def publish_unified(
                 else:
                     res = meta_upload.upload_facebook_reel(upload_mp4, full_caption)
                 res["via"] = "api"
-                if res.get("url"):
+                res = verify_publish_receipt(reel_id, "facebook", res)
+                if res.get("url") and res.get("verified", True):
                     _persist_platform_url("facebook_url", res["url"])
                 results["facebook"] = res
             except Exception as e:
                 if fmt != "long" and _should_meta_cdp_fallback(e):
                     try:
                         res = _publish_facebook_cdp(upload_mp4, full_caption)
-                        if res.get("url"):
+                        res = verify_publish_receipt(reel_id, "facebook", res)
+                        if res.get("url") and res.get("verified", True):
                             _persist_platform_url("facebook_url", res["url"])
                         results["facebook"] = res
                     except Exception as cdp_e:
@@ -730,14 +779,16 @@ def publish_unified(
             try:
                 res = meta_upload.upload_instagram_reel(upload_mp4, full_caption)
                 res["via"] = "api"
-                if res.get("url"):
+                res = verify_publish_receipt(reel_id, "instagram", res)
+                if res.get("url") and res.get("verified", True):
                     _persist_platform_url("instagram_url", res["url"])
                 results["instagram"] = res
             except Exception as e:
                 if _should_meta_cdp_fallback(e):
                     try:
                         res = _publish_instagram_cdp(upload_mp4, full_caption, fmt=fmt)
-                        if res.get("url"):
+                        res = verify_publish_receipt(reel_id, "instagram", res)
+                        if res.get("url") and res.get("verified", True):
                             _persist_platform_url("instagram_url", res["url"])
                         results["instagram"] = res
                     except Exception as cdp_e:
@@ -748,6 +799,7 @@ def publish_unified(
         elif plat == "tiktok":
             try:
                 res = _publish_tiktok(upload_mp4, full_caption)
+                res = verify_publish_receipt(reel_id, "tiktok", res)
                 if res.get("url") and res.get("verified", True):
                     _persist_platform_url("tiktok_url", res["url"])
                 results["tiktok"] = res
