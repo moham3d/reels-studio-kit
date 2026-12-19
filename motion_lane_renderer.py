@@ -467,8 +467,8 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
         float(plan.get("duration_sec") or 0.0),
         max(b["end_sec"] for b in norm_beats),
     )
-    if duration_sec > 92.0:
-        raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 90s reel limit.")
+    if duration_sec > 182.0:
+        raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 180s reel limit.")
 
     raw_overlays = plan.get("overlays") or []
     if not isinstance(raw_overlays, list):
@@ -1309,8 +1309,8 @@ def qa_motion_plan_and_video(plan: Dict[str, Any], video_path: Optional[str] = N
 
     checks.append({
         "check": "duration_limit",
-        "ok": norm["duration_sec"] <= 90.0,
-        "detail": f"{norm['duration_sec']:.2f}s (max 90s)",
+        "ok": norm["duration_sec"] <= 180.0,
+        "detail": f"{norm['duration_sec']:.2f}s (max 180s)",
     })
     checks.append({
         "check": "beat_count",
