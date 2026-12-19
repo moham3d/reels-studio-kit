@@ -783,6 +783,56 @@ a.dash-gate:hover {
       margin-top: 4px; font-size: var(--fs-lg); font-weight: 700;
       color: var(--paper); font-variant-numeric: tabular-nums;
     }
+    .q-group { margin-top: var(--space-4); }
+    .q-group:first-child { margin-top: 0; }
+    .q-group-head {
+      padding: 6px 2px 8px;
+      font: 700 var(--fs-2xs)/1.3 var(--font-mono); letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--brand-gold);
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 12px;
+    }
+    .q-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+      gap: 12px;
+    }
+    .q-card {
+      background: var(--ink-850);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+      box-shadow: var(--shadow-card, 0 4px 20px rgba(3, 8, 18, 0.28));
+    }
+    .q-card--running { border-color: rgba(245, 179, 1, 0.45); }
+    .q-card--error, .q-card--failed { border-color: rgba(248, 113, 113, 0.45); }
+    .q-card--done { border-color: rgba(46, 196, 182, 0.35); }
+    .q-card__head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    }
+    .q-card__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .q-card__meta {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;
+    }
+    .q-card__meta-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .q-card__meta-item--editor { margin-inline-start: auto; }
+    .q-card__label {
+      font: 600 10px/1.2 var(--font-mono); letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .q-card__progress { width: 100%; }
+    .q-card__progress .q-progress { min-width: 0; }
+    .q-card__body { min-width: 0; }
+    .q-card__body .q-error { max-width: 100%; }
+    .q-card__foot {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line);
+    }
+    .q-card__foot .q-times { margin-top: 0; }
     .q-table { min-width: 880px; }
     .q-table td { vertical-align: middle; }
     .q-group-row td {
@@ -878,6 +928,56 @@ a.dash-gate:hover {
     .lib-badge--sting { border-color: var(--lib-gold); color: var(--lib-gold); background: var(--lib-gold-soft); }
     .lib-badge--warn { border-color: var(--lib-gold); color: #0b1e3a; background: var(--lib-gold); font-weight: 700; }
     .lib-badge--navy { border-color: #274a7c; color: #bcd3f2; background: var(--lib-navy-soft); }
+    .lib-media-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+      gap: 14px;
+    }
+    .lib-empty--full { grid-column: 1 / -1; }
+    .lib-audio-card {
+      gap: 10px;
+    }
+    .lib-audio-card--licence-null {
+      background: linear-gradient(180deg, var(--lib-gold-soft), var(--ink-850) 58%);
+      border-color: rgba(245, 179, 1, 0.45);
+    }
+    .lib-audio-card.is-editing {
+      grid-column: 1 / -1;
+      border-color: var(--lib-teal);
+    }
+    .lib-audio-card__head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    }
+    .lib-audio-card__titles { min-width: 0; flex: 1 1 auto; }
+    .lib-audio-card__badges {
+      display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex-shrink: 0;
+    }
+    .lib-kv {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 12px; margin: 0;
+      padding: 10px 12px;
+      background: var(--ink-900);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+    }
+    .lib-kv > div { min-width: 0; }
+    .lib-kv__full { grid-column: 1 / -1; }
+    .lib-kv dt {
+      font: 600 10px/1.2 var(--font-mono); letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 3px;
+    }
+    .lib-kv dd {
+      margin: 0; font-size: var(--fs-xs); color: var(--paper-dim);
+      overflow-wrap: anywhere;
+    }
+    .lib-audio--card { width: 100%; height: 38px; }
+    .lib-card-editor {
+      margin-top: 4px; padding: 12px;
+      background: var(--lib-navy-soft);
+      border: 1px solid #1d3a63;
+      border-radius: var(--radius-sm);
+      display: flex; flex-direction: column; gap: 8px;
+    }
     .lib-table { min-width: 1080px; }
     .lib-table td { vertical-align: top; }
     .lib-track-name { font-weight: 600; color: var(--paper); }

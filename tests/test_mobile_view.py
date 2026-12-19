@@ -55,6 +55,19 @@ class MobileViewTests(unittest.TestCase):
         self.assertIn(".cr-tab { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }", css)
         self.assertIn(".cr-bar .cr-btn { flex: 1 1 auto; min-height: 40px;", css)
 
+    def test_queue_and_libraries_use_cards_instead_of_tables(self):
+        queue_html = read("templates", "queue.html")
+        self.assertIn("class=\"q-cards\"", queue_html)
+        self.assertIn("class=\"q-card ", queue_html)
+        self.assertNotIn("class=\"q-table\"", queue_html)
+
+        lib_html = read("templates", "libraries.html")
+        self.assertIn('class="lib-media-grid" id="bgmBody"', lib_html)
+        self.assertIn('class="lib-media-grid" id="sfxBody"', lib_html)
+        self.assertIn("lib-audio-card", lib_html)
+        self.assertIn("bgmEditorCard", lib_html)
+        self.assertNotIn('class="lib-table"', lib_html)
+
 
 if __name__ == "__main__":
     unittest.main()

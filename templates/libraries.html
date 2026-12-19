@@ -52,17 +52,7 @@
       </button>
     </div>
     <div class="lib-stats" id="bgmStats">Connect with your Studio API key to load the BGM library.</div>
-    <div class="table-wrap">
-      <table class="lib-table">
-        <thead>
-          <tr>
-            <th>Track</th><th>Kind</th><th>Duration</th><th>Mood / tags</th>
-            <th>Licence / attribution</th><th>Timing</th><th>Preview</th><th></th>
-          </tr>
-        </thead>
-        <tbody id="bgmBody"></tbody>
-      </table>
-    </div>
+    <div class="lib-media-grid" id="bgmBody"></div>
   </section>
 
   <section class="lib-panel" id="panel-sfx" role="tabpanel" aria-labelledby="tab-sfx" hidden>
@@ -75,17 +65,7 @@
       </button>
     </div>
     <div class="lib-stats" id="sfxStats"></div>
-    <div class="table-wrap">
-      <table class="lib-table" style="min-width:860px;">
-        <thead>
-          <tr>
-            <th>SFX</th><th>Duration</th><th>t_hit</th><th>Audible window</th>
-            <th>Level / peak</th><th>Brightness</th><th>Preview</th><th></th>
-          </tr>
-        </thead>
-        <tbody id="sfxBody"></tbody>
-      </table>
-    </div>
+    <div class="lib-media-grid" id="sfxBody"></div>
   </section>
 
   <section class="lib-panel" id="panel-fonts" role="tabpanel" aria-labelledby="tab-fonts" hidden>
@@ -336,46 +316,57 @@
       (missing ? ' · <span class="lib-warn">' + missing + " with licence = null — verify before commercial publishing</span>" : " · all licences recorded");
     const body = qs("#bgmBody");
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="8" class="lib-empty">No BGM tracks match this filter.</td></tr>';
+      body.innerHTML = '<div class="lib-empty lib-empty--full">No BGM tracks match this filter.</div>';
       return;
     }
     body.innerHTML = rows.map((t) => {
       const licenceMissing = t.licence == null || t.licence === "";
       const tags = asList(t.tags);
       const editing = state.bgmEditing === t.filename;
-      return '<tr class="' + (licenceMissing ? "lib-row--licence-null" : "") + '">' +
-        "<td><div class=\"lib-track-name\" dir=\"auto\">" + esc(t.name || t.filename) + "</div>" +
-          '<div class="lib-mono">' + esc(t.filename) + "</div>" +
-          (t.character ? '<div class="lib-sub" dir="auto">' + esc(t.character) + "</div>" : "") + "</td>" +
-        '<td><span class="lib-badge lib-badge--' + esc(t.kind || "") + '">' + esc(t.kind || "—") + "</span></td>" +
-        '<td class="lib-num">' + esc(fmtDuration(t.duration_s)) + "</td>" +
-        "<td>" + (t.mood ? '<span dir="auto">' + esc(t.mood) + "</span>" : '<span class="muted">—</span>') +
-          (tags.length ? '<div class="lib-tags">' + tags.map((tag) => '<span class="lib-badge" dir="auto">' + esc(tag) + "</span>").join("") + "</div>" : "") + "</td>" +
-        "<td>" + (licenceMissing
-            ? '<span class="lib-badge lib-badge--warn">licence: null</span>'
-            : '<span dir="auto">' + esc(t.licence) + "</span>") +
-          (t.attribution ? '<div class="lib-sub" dir="auto">' + esc(t.attribution) + "</div>"
-            : (licenceMissing ? '<div class="lib-sub">attribution: null</div>' : "")) + "</td>" +
-        '<td class="lib-num">' + esc(bgmTiming(t)) + "</td>" +
-        '<td><audio class="lib-audio" controls preload="none" src="' +
+      return '<article class="lib-card lib-audio-card' + (licenceMissing ? " lib-audio-card--licence-null" : "") + (editing ? " is-editing" : "") + '">' +
+        '<div class="lib-audio-card__head">' +
+          '<div class="lib-audio-card__titles">' +
+            '<div class="lib-track-name" dir="auto">' + esc(t.name || t.filename) + "</div>" +
+            '<div class="lib-mono">' + esc(t.filename) + "</div>" +
+          "</div>" +
+          '<div class="lib-audio-card__badges">' +
+            '<span class="lib-badge lib-badge--' + esc(t.kind || "") + '">' + esc(t.kind || "—") + "</span>" +
+            '<span class="lib-badge lib-num">' + esc(fmtDuration(t.duration_s)) + "</span>" +
+          "</div>" +
+        "</div>" +
+        (t.character ? '<div class="lib-sub" dir="auto">' + esc(t.character) + "</div>" : "") +
+        '<dl class="lib-kv">' +
+          '<div><dt>Mood</dt><dd>' + (t.mood ? '<span dir="auto">' + esc(t.mood) + "</span>" : '<span class="muted">—</span>') + "</dd></div>" +
+          '<div><dt>Timing</dt><dd class="lib-num">' + esc(bgmTiming(t)) + "</dd></div>" +
+          '<div class="lib-kv__full"><dt>Licence</dt><dd>' +
+            (licenceMissing
+              ? '<span class="lib-badge lib-badge--warn">licence: null</span>'
+              : '<span dir="auto">' + esc(t.licence) + "</span>") +
+            (t.attribution ? '<div class="lib-sub" dir="auto">' + esc(t.attribution) + "</div>"
+              : (licenceMissing ? '<div class="lib-sub">attribution: null</div>' : "")) +
+          "</dd></div>" +
+        "</dl>" +
+        (tags.length ? '<div class="lib-tags">' + tags.map((tag) => '<span class="lib-badge" dir="auto">' + esc(tag) + "</span>").join("") + "</div>" : "") +
+        '<audio class="lib-audio lib-audio--card" controls preload="none" src="' +
           esc(mediaUrl("/reels/bgm/" + t.filename)) +
-          '" aria-label="Preview ' + esc(t.name || t.filename) + '"></audio></td>' +
-        '<td><div style="display:flex;gap:6px;flex-wrap:nowrap;">' +
+          '" aria-label="Preview ' + esc(t.name || t.filename) + '"></audio>' +
+        '<div class="lib-card-foot">' +
           '<button type="button" class="btn btn--sm" data-bgm-edit="' + esc(t.filename) + '">' +
-          (editing ? "Close" : "Edit info") + "</button>" +
+            (editing ? "Close" : "Edit info") + "</button>" +
           '<button type="button" class="btn btn--danger btn--sm" data-bgm-delete="' + esc(t.filename) + '">Delete</button>' +
-        "</div></td>" +
-      "</tr>" + (editing ? bgmEditorRow(t) : "");
+        "</div>" +
+        (editing ? bgmEditorCard(t) : "") +
+      "</article>";
     }).join("");
     wireBgmEditor();
   }
 
-  function bgmEditorRow(t) {
+  function bgmEditorCard(t) {
     const field = (id, label, value, placeholder) =>
       '<div class="field"><label for="' + id + '">' + label + "</label>" +
       '<input class="input" id="' + id + '" dir="auto" autocomplete="off" value="' +
       esc(value == null ? "" : value) + '" placeholder="' + esc(placeholder) + '"></div>';
-    return '<tr class="lib-editor-row"><td colspan="8">' +
+    return '<div class="lib-card-editor">' +
       '<div class="lib-editor" data-bgm-editor="' + esc(t.filename) + '">' +
         field("bgmEditMood", "Mood", t.mood, "e.g. solemn-mystery") +
         field("bgmEditTags", "Tags (comma-separated)", asList(t.tags).join(", "), "egypt, mystery, غموض") +
@@ -389,7 +380,7 @@
         "</div>" +
       "</div>" +
       '<div class="lib-sub">Explicit save only — clearing a field stores <code>null</code>. Nothing is sent until you press Save metadata.</div>' +
-    "</td></tr>";
+    "</div>";
   }
 
   function wireBgmEditor() {
@@ -521,25 +512,36 @@
       (state.sfxMeta && state.sfxMeta.placement_rule ? " · " + state.sfxMeta.placement_rule : "");
     const body = qs("#sfxBody");
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="8" class="lib-empty">No SFX match this filter.</td></tr>';
+      body.innerHTML = '<div class="lib-empty lib-empty--full">No SFX match this filter.</div>';
       return;
     }
     body.innerHTML = rows.map((x) =>
-      "<tr>" +
-        '<td><div class="lib-track-name">' + esc(x.id || x.filename) + "</div>" +
-          '<div class="lib-mono">' + esc(x.filename) + "</div></td>" +
-        '<td class="lib-num">' + esc(fmtDuration(x.duration_s)) + "</td>" +
-        '<td class="lib-num">' + (x.t_hit != null ? num(x.t_hit, 3) + "s" : "—") + "</td>" +
-        '<td class="lib-num">' + (x.audible_start != null && x.audible_end != null
-          ? num(x.audible_start, 3) + "–" + num(x.audible_end, 3) + "s" : "—") + "</td>" +
-        '<td class="lib-num">' + (x.level_dbfs != null ? num(x.level_dbfs, 1) + " dBFS" : "—") +
-          (x.peak_dbfs != null ? '<div class="lib-sub">peak ' + num(x.peak_dbfs, 1) + " dBFS</div>" : "") + "</td>" +
-        '<td class="lib-num">' + (x.brightness != null ? esc(x.brightness) : "—") + "</td>" +
-        '<td><audio class="lib-audio" controls preload="none" src="' +
+      '<article class="lib-card lib-audio-card">' +
+        '<div class="lib-audio-card__head">' +
+          '<div class="lib-audio-card__titles">' +
+            '<div class="lib-track-name">' + esc(x.id || x.filename) + "</div>" +
+            '<div class="lib-mono">' + esc(x.filename) + "</div>" +
+          "</div>" +
+          '<div class="lib-audio-card__badges">' +
+            '<span class="lib-badge lib-badge--navy lib-num">' + esc(fmtDuration(x.duration_s)) + "</span>" +
+          "</div>" +
+        "</div>" +
+        '<dl class="lib-kv">' +
+          '<div><dt>t_hit</dt><dd class="lib-num">' + (x.t_hit != null ? num(x.t_hit, 3) + "s" : "—") + "</dd></div>" +
+          '<div><dt>Window</dt><dd class="lib-num">' + (x.audible_start != null && x.audible_end != null
+            ? num(x.audible_start, 3) + "–" + num(x.audible_end, 3) + "s" : "—") + "</dd></div>" +
+          '<div><dt>Level</dt><dd class="lib-num">' + (x.level_dbfs != null ? num(x.level_dbfs, 1) + " dBFS" : "—") +
+            (x.peak_dbfs != null ? '<div class="lib-sub">peak ' + num(x.peak_dbfs, 1) + " dBFS</div>" : "") + "</dd></div>" +
+          '<div><dt>Brightness</dt><dd class="lib-num">' + (x.brightness != null ? esc(x.brightness) : "—") + "</dd></div>" +
+        "</dl>" +
+        '<audio class="lib-audio lib-audio--card" controls preload="none" src="' +
           esc(mediaUrl("/reels/sfx/" + x.filename)) +
-          '" aria-label="Preview ' + esc(x.id || x.filename) + '"></audio></td>' +
-        '<td><button type="button" class="btn btn--danger btn--sm" data-sfx-delete="' + esc(x.filename) + '">Delete</button></td>' +
-      "</tr>"
+          '" aria-label="Preview ' + esc(x.id || x.filename) + '"></audio>' +
+        '<div class="lib-card-foot">' +
+          '<span class="lib-sub">SFX</span>' +
+          '<button type="button" class="btn btn--danger btn--sm" data-sfx-delete="' + esc(x.filename) + '">Delete</button>' +
+        "</div>" +
+      "</article>"
     ).join("");
   }
 

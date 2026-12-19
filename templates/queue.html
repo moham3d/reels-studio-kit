@@ -126,7 +126,14 @@
   function messageCell(job) {
     const error = job.error != null && String(job.error) !== "" ? String(job.error) : "";
     const message = String(job.message || job.stage || "");
-    const times = [
+    // Failed jobs show the server error verbatim, never paraphrased.
+    return error
+      ? `<pre class="q-error" dir="auto">${App.esc(error)}</pre>`
+      : message ? `<div class="q-message" dir="auto">${App.esc(message)}</div>` : "";
+  }
+
+  function timesText(job) {
+    return [
       ["queued", job.created_at || job.queued_at],
       ["started", job.started_at],
       ["finished", job.finished_at || job.completed_at],
@@ -134,16 +141,11 @@
     ].filter(([, value]) => value)
      .map(([label, value]) => `${label} ${App.relTime(value)}`)
      .join(" · ");
-    // Failed jobs show the server error verbatim, never paraphrased.
-    return (error
-        ? `<pre class="q-error" dir="auto">${App.esc(error)}</pre>`
-        : message ? `<span class="q-message" dir="auto">${App.esc(message)}</span>` : `<span class="muted">—</span>`) +
-      (times ? `<span class="q-times">${App.esc(times)}</span>` : "");
   }
 
   function actionsCell(job) {
     const id = jobId(job);
-    if (!id) return `<span class="muted">—</span>`;
+    if (!id) return "";
     const disabled = busy.has(id) ? " disabled" : "";
     const buttons = [];
     if (isActive(job)) {
@@ -154,24 +156,41 @@
     return `<div class="q-actions">${buttons.join("")}</div>`;
   }
 
-  function jobRow(job) {
-    const reelCell = job.reel_id
-      ? `<a class="q-reel" dir="auto" href="/reels/${App.esc(encodeURIComponent(job.reel_id))}">${App.esc(job.title || job.reel_id)}</a>
-         <span class="q-reel-id">${App.esc(job.reel_id)}</span>`
-      : `<span class="muted">—</span>`;
-    const editorCell = job.editor
+  function jobCard(job) {
+    const reelBlock = job.reel_id
+      ? `<div class="q-card__meta-item">
+           <span class="q-card__label">Reel</span>
+           <a class="q-reel" dir="auto" href="/reels/${App.esc(encodeURIComponent(job.reel_id))}">${App.esc(job.title || job.reel_id)}</a>
+           <span class="q-reel-id">${App.esc(job.reel_id)}</span>
+         </div>`
+      : "";
+    const editorChip = job.editor
       ? `<span class="q-chip">@${App.esc(job.editor)}</span>`
       : `<span class="q-chip q-chip--none">no editor</span>`;
-    return `<tr>
-      <td><span class="q-kind">${App.esc(jobKind(job))}</span>
-          <span class="q-job-id">${App.esc(jobId(job) || "—")}</span></td>
-      <td>${reelCell}</td>
-      <td>${editorCell}</td>
-      <td><span class="queue-badge${statusClass(job)}">${App.esc(jobStatus(job))}</span></td>
-      <td>${progressCell(job)}</td>
-      <td>${messageCell(job)}</td>
-      <td>${actionsCell(job)}</td>
-    </tr>`;
+    const msg = messageCell(job);
+    const times = timesText(job);
+    const progress = (jobProgress(job) !== null || jobStatus(job) === "running")
+      ? `<div class="q-card__progress">${progressCell(job)}</div>`
+      : "";
+    return `<article class="q-card q-card--${App.esc(jobStatus(job).replace(/[^a-z0-9-]/g, ""))}">
+      <div class="q-card__head">
+        <div class="q-card__title">
+          <span class="q-kind">${App.esc(jobKind(job))}</span>
+          <span class="q-job-id">${App.esc(jobId(job) || "—")}</span>
+        </div>
+        <span class="queue-badge${statusClass(job)}">${App.esc(jobStatus(job))}</span>
+      </div>
+      <div class="q-card__meta">
+        ${reelBlock}
+        <div class="q-card__meta-item q-card__meta-item--editor">${editorChip}</div>
+      </div>
+      ${progress}
+      ${msg ? `<div class="q-card__body">${msg}</div>` : ""}
+      <div class="q-card__foot">
+        <span class="q-times">${times ? App.esc(times) : "—"}</span>
+        ${actionsCell(job)}
+      </div>
+    </article>`;
   }
 
   function render(queue) {
@@ -185,17 +204,12 @@
         <a class="btn btn--primary" href="/reels/list">Go to the library</a></div>`;
       return;
     }
-    host.innerHTML = `<div class="table-wrap"><table class="q-table">
-      <thead><tr>
-        <th scope="col">Job</th><th scope="col">Reel</th><th scope="col">Editor</th>
-        <th scope="col">Status</th><th scope="col">Progress</th>
-        <th scope="col">Message / error</th><th scope="col">Actions</th>
-      </tr></thead>
-      <tbody>${groups.map(([label, jobs]) => jobs.length
-        ? `<tr class="q-group-row"><td colspan="7">${App.esc(label)} · ${App.fmtInt(jobs.length)}</td></tr>` +
-          jobs.map(jobRow).join("")
-        : "").join("")}
-      </tbody></table></div>`;
+    host.innerHTML = groups.map(([label, jobs]) => jobs.length
+      ? `<section class="q-group" aria-label="${App.esc(label)} jobs">
+          <div class="q-group-head">${App.esc(label)} · ${App.fmtInt(jobs.length)}</div>
+          <div class="q-cards">${jobs.map(jobCard).join("")}</div>
+        </section>`
+      : "").join("");
     host.querySelectorAll("[data-cancel]").forEach((btn) =>
       btn.addEventListener("click", () => cancelJob(btn.dataset.cancel)));
     host.querySelectorAll("[data-delete]").forEach((btn) =>
