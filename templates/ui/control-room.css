@@ -526,9 +526,33 @@
 /* ------------------------------------------------------------- responsive */
 
 @media (max-width: 860px) {
+  .cr-gates {
+    padding: 10px 12px 10px;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .cr-gates::-webkit-scrollbar { display: none; }
+  .cr-gate { flex: 0 0 auto; min-width: 112px; scroll-snap-align: start; }
+  .cr-bar {
+    position: relative;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .cr-bar .cr-btn { flex: 1 1 auto; min-height: 40px; padding: 7px 10px; }
+  .cr-bar-spacer { display: none; }
+  .cr-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .cr-tabs::-webkit-scrollbar { display: none; }
+  .cr-tab { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
   .cr-panel { padding: 12px; }
+  .cr-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .cr-check-row { grid-template-columns: 52px minmax(0, 1fr); }
   .cr-check-target { display: none; }
-  .cr-bar .cr-btn { flex: 1 1 auto; }
-  .cr-gate { min-width: 104px; }
+  .cr-still img,
+  .cr-still--sheet img { max-width: 100%; }
 }

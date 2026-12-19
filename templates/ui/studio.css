@@ -600,11 +600,35 @@ a.dash-gate:hover {
 /* ------------------------------------------------------------- responsive */
 
 @media (max-width: 860px) {
+  .cr-gates {
+    padding: 10px 12px 10px;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .cr-gates::-webkit-scrollbar { display: none; }
+  .cr-gate { flex: 0 0 auto; min-width: 112px; scroll-snap-align: start; }
+  .cr-bar {
+    position: relative;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .cr-bar .cr-btn { flex: 1 1 auto; min-height: 40px; padding: 7px 10px; }
+  .cr-bar-spacer { display: none; }
+  .cr-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .cr-tabs::-webkit-scrollbar { display: none; }
+  .cr-tab { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
   .cr-panel { padding: 12px; }
+  .cr-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .cr-check-row { grid-template-columns: 52px minmax(0, 1fr); }
   .cr-check-target { display: none; }
-  .cr-bar .cr-btn { flex: 1 1 auto; }
-  .cr-gate { min-width: 104px; }
+  .cr-still img,
+  .cr-still--sheet img { max-width: 100%; }
 }
 
 /* ==================== dashboard.html ==================== */
@@ -1138,9 +1162,32 @@ a.dash-gate:hover {
     }
     @media (max-width: 720px) {
       .detail-head .page-actions { width: 100%; }
-      .detail-head .page-actions > .btn, .detail-head .page-actions > .menu { flex: 1; }
+      .detail-head .page-actions > .btn, .detail-head .page-actions > .menu { flex: 1 1 auto; }
       .detail-head .page-actions > .menu > summary { width: 100%; }
-      .save-bar { justify-content: space-between; }
+      .menu-list {
+        min-width: min(260px, calc(100vw - 24px));
+        max-width: calc(100vw - 24px);
+      }
+      .dash-editor { grid-template-columns: 1fr; gap: 6px; }
+      .dash-strip__cell { flex: 1 1 45%; min-width: 0; }
+      .q-log { max-width: 100%; }
+      .upload-bar .input[type="file"] { max-width: 100%; width: 100%; }
+      .tpl-actions .btn { min-width: 0; flex: 1 1 auto; }
+      .cr-input, .cr-select, .cr-textarea, .cr-daw-select {
+        font-size: 16px;
+        min-height: 40px;
+      }
+      .save-bar {
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+      }
+      .save-bar .btn { flex: 1 1 auto; min-height: 40px; }
+    }
+    @media (max-width: 560px) {
+      .font-grid { grid-template-columns: 1fr; }
+      .plan-summary { grid-template-columns: 1fr; }
     }
 
 /* ------------------------------------------------ interactive audio studio */
@@ -1754,4 +1801,82 @@ a.dash-gate:hover {
   border: 1px solid var(--cr-line);
   background: rgba(5, 13, 26, 0.8);
   color: var(--cr-dim);
+}
+
+/* ------------------------------------------- mobile & touch DAW editing */
+
+@media (max-width: 860px) {
+  .cr-daw-toolbar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .cr-daw-group {
+    flex-wrap: wrap;
+  }
+  .cr-daw-sep {
+    display: none;
+  }
+  .cr-daw-time {
+    min-width: 104px;
+    padding: 5px 8px;
+  }
+  .cr-daw-body {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .cr-daw-hdr-ruler {
+    padding: 0 6px;
+  }
+  .cr-daw-hdr-lane {
+    padding: 4px 5px;
+  }
+  .cr-daw-hdr-btn {
+    min-width: 28px;
+    min-height: 26px;
+    padding: 3px 6px;
+  }
+  .cr-daw-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+  .cr-daw-hint {
+    gap: 6px 10px;
+  }
+  .cr-inspector {
+    padding: 10px;
+  }
+  .cr-inspector-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .cr-insp-range {
+    height: 28px;
+  }
+  .cr-chip-btn {
+    padding: 5px 10px;
+    min-height: 32px;
+    font-size: 0.72rem;
+  }
+}
+
+@media (max-width: 860px), (hover: none) {
+  .cr-clip__trim {
+    width: 18px;
+  }
+  .cr-clip__trim::after {
+    opacity: 0.7;
+    left: 7px;
+  }
+  .cr-clip__fade {
+    width: 20px;
+    height: 20px;
+    top: -6px;
+    opacity: 0.95;
+  }
+  .cr-clip__vol {
+    height: 18px;
+    margin-top: -9px;
+  }
+  .cr-clip__vol::after {
+    top: 8px;
+    opacity: 0.75;
+  }
 }
