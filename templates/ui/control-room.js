@@ -282,24 +282,68 @@
     ovGrid.setAttribute("data-cr-hosted", "1");
     var form = $("reelForm");
     var previewPanel = $("previewPanel");
-    if (previewPanel) ovGrid.appendChild(previewPanel);
 
+    // 1. Cover card (top)
+    var coverWrap = el("div", "cr-ro-card cr-ov-media");
+    coverWrap.id = "crCoverCard";
+    coverWrap.appendChild(el("div", "cr-ro-kicker", "Cover"));
+    var thumbBox = $("thumbBox");
+    if (thumbBox) coverWrap.appendChild(thumbBox);
+    // Title + desc + hashtags sit directly under the cover image inside this same flow
+    var heroSlot = el("div", "cr-ov-hero-slot");
+    heroSlot.id = "crHeroSlot";
+    coverWrap.appendChild(heroSlot);
+    ovGrid.appendChild(coverWrap);
+
+    // 2. Video + VO card
+    var videoWrap = el("div", "cr-ro-card cr-ov-media");
+    videoWrap.id = "crVideoCard";
+    videoWrap.appendChild(el("div", "cr-ro-kicker", "Video"));
+    var videoBox = $("videoBox");
+    var voBox = $("voBox");
+    if (videoBox) videoWrap.appendChild(videoBox);
+    if (voBox) videoWrap.appendChild(voBox);
+    ovGrid.appendChild(videoWrap);
+
+    // 3. Editable thumb/cover prompt field + Generate cover button (moved directly, no duplicate IDs)
+    var thumbPromptInput = $("f_thumb_prompt");
+    var genCoverBtnOrig = document.querySelector('[data-action="generate-cover"]');
+    var copyPromptBtnOrig = document.querySelector('[data-copy-field="f_thumb_prompt"]');
+    var coverGenMsg = $("coverGenMsg");
+    if (thumbPromptInput || genCoverBtnOrig) {
+      var promptWrap = el("div", "cr-ro-card");
+      promptWrap.id = "crThumbPromptCard";
+      var promptHead = el("div", "cr-ro-card-head");
+      promptHead.appendChild(el("span", "cr-ro-kicker", "Cover / Thumb Prompt"));
+      var promptActions = el("div", "cr-ro-pills");
+      if (genCoverBtnOrig) {
+        genCoverBtnOrig.className = "btn cr-btn cr-btn--gold cr-btn--sm";
+        promptActions.appendChild(genCoverBtnOrig);
+      }
+      if (copyPromptBtnOrig) {
+        copyPromptBtnOrig.className = "btn cr-btn cr-btn--ghost cr-btn--sm";
+        promptActions.appendChild(copyPromptBtnOrig);
+      }
+      promptHead.appendChild(promptActions);
+      promptWrap.appendChild(promptHead);
+      if (thumbPromptInput) {
+        thumbPromptInput.setAttribute("rows", "4");
+        promptWrap.appendChild(thumbPromptInput);
+      }
+      if (coverGenMsg) promptWrap.appendChild(coverGenMsg);
+      ovGrid.appendChild(promptWrap);
+    }
+
+    // 4. Other read-only info cards (Platforms, Specs, Script)
     overviewCardsEl = el("div", "cr-ov-cards");
     overviewCardsEl.id = "crOverviewCards";
     ovGrid.appendChild(overviewCardsEl);
 
+    // Hide the legacy preview container & remaining editable form fields (kept in DOM for JS/save hooks)
+    if (previewPanel) previewPanel.hidden = true;
     if (form) {
-      editDrawerEl = document.createElement("details");
-      editDrawerEl.className = "cr-edit-drawer";
-      editDrawerEl.id = "crEditDrawer";
-      var summary = document.createElement("summary");
-      summary.textContent = "Edit raw fields (optional)";
-      editDrawerEl.appendChild(summary);
-      editDrawerEl.appendChild(form);
-      editDrawerEl.addEventListener("toggle", function () {
-        if (metaSaveBtn) metaSaveBtn.hidden = !editDrawerEl.open;
-      });
-      ovGrid.appendChild(editDrawerEl);
+      form.hidden = true;
+      ovGrid.appendChild(form);
     }
     ov.appendChild(ovGrid);
     renderOverviewCards();
@@ -428,43 +472,41 @@
     var scheduledAt = meta.scheduled_at || fieldVal("f_scheduled_at") || "";
     var hashtags = meta.hashtags || fieldVal("f_hashtags") || "";
 
-    // 1. Hero identity card
-    var hero = el("div", "cr-ro-card");
-    var pills = el("div", "cr-ro-pills");
-    var stPill = el("span", "cr-ro-pill " + (status === "published" ? "cr-ro-pill--teal" : "cr-ro-pill--gold"));
-    stPill.textContent = status.toUpperCase();
-    pills.appendChild(stPill);
-    if (editor) {
-      var edPill = el("span", "cr-ro-pill");
-      edPill.appendChild(document.createTextNode("Editor "));
-      edPill.appendChild(el("strong", "", editor));
-      pills.appendChild(edPill);
-    }
-    if (category) pills.appendChild(el("span", "cr-ro-pill", category));
-    pills.appendChild(el("span", "cr-ro-pill", fmt === "long" ? "16:9 Long" : "9:16 Reel"));
-    if (scheduledAt) pills.appendChild(el("span", "cr-ro-pill", "Sched: " + scheduledAt));
-    var heroHead = el("div", "cr-ro-card-head");
-    heroHead.appendChild(el("span", "cr-ro-kicker", "Reel Summary"));
-    heroHead.appendChild(pills);
-    hero.appendChild(heroHead);
+    var heroSlotEl = $("crHeroSlot");
+    if (heroSlotEl) {
+      heroSlotEl.innerHTML = "";
+      var pills = el("div", "cr-ro-pills");
+      var stPill = el("span", "cr-ro-pill " + (status === "published" ? "cr-ro-pill--teal" : "cr-ro-pill--gold"));
+      stPill.textContent = status.toUpperCase();
+      pills.appendChild(stPill);
+      if (editor) {
+        var edPill = el("span", "cr-ro-pill");
+        edPill.appendChild(document.createTextNode("Editor "));
+        edPill.appendChild(el("strong", "", editor));
+        pills.appendChild(edPill);
+      }
+      if (category) pills.appendChild(el("span", "cr-ro-pill", category));
+      pills.appendChild(el("span", "cr-ro-pill", fmt === "long" ? "16:9 Long" : "9:16 Reel"));
+      if (scheduledAt) pills.appendChild(el("span", "cr-ro-pill", "Sched: " + scheduledAt));
+      heroSlotEl.appendChild(pills);
 
-    var hTitle = el("h3", "cr-ro-title", title);
-    hTitle.setAttribute("dir", "auto");
-    hero.appendChild(hTitle);
+      var hTitle = el("h3", "cr-ro-title", title);
+      hTitle.setAttribute("dir", "auto");
+      heroSlotEl.appendChild(hTitle);
 
-    if (desc) {
-      var hDesc = el("p", "cr-ro-desc", desc);
-      hDesc.setAttribute("dir", "auto");
-      hero.appendChild(hDesc);
+      if (desc) {
+        var hDesc = el("p", "cr-ro-desc", desc);
+        hDesc.setAttribute("dir", "auto");
+        heroSlotEl.appendChild(hDesc);
+      }
+      if (hashtags) {
+        var tagWrap = el("div", "cr-ro-pills");
+        hashtags.split(/\s+/).filter(Boolean).slice(0, 14).forEach(function (t) {
+          tagWrap.appendChild(el("span", "cr-ro-pill cr-ro-pill--tag", t));
+        });
+        heroSlotEl.appendChild(tagWrap);
+      }
     }
-    if (hashtags) {
-      var tagWrap = el("div", "cr-ro-pills");
-      hashtags.split(/\s+/).filter(Boolean).slice(0, 14).forEach(function (t) {
-        tagWrap.appendChild(el("span", "cr-ro-pill cr-ro-pill--tag", t));
-      });
-      hero.appendChild(tagWrap);
-    }
-    overviewCardsEl.appendChild(hero);
 
     // 2. Platform status cards
     var platCard = el("div", "cr-ro-card");
@@ -540,31 +582,7 @@
       overviewCardsEl.appendChild(scCard);
     }
 
-    // 5. Read-only cover prompt card (compact) + direct Generate cover button
-    var coverPrompt = fieldVal("f_thumb_prompt") || "";
-    var cpCard = el("div", "cr-ro-card");
-    var cpHead = el("div", "cr-ro-card-head");
-    cpHead.appendChild(el("span", "cr-ro-kicker", coverPrompt ? "Cover Prompt (read-only)" : "Cover"));
-    var cpActions = el("div", "cr-ro-pills");
-    var genCoverBtn = barButton("Generate cover", "cr-btn--gold cr-btn--sm", function () {
-      var target = document.querySelector('[data-action="generate-cover"]');
-      if (target) target.click();
-    });
-    cpActions.appendChild(genCoverBtn);
-    if (coverPrompt) {
-      var cpCopy = barButton("Copy", "cr-btn--ghost cr-btn--sm", function () { copyText(coverPrompt, cpCopy); });
-      cpActions.appendChild(cpCopy);
-    }
-    cpHead.appendChild(cpActions);
-    cpCard.appendChild(cpHead);
-    if (coverPrompt) {
-      var cpBody = el("pre", "cr-ro-text cr-ro-text--mono", coverPrompt);
-      cpBody.setAttribute("dir", "auto");
-      cpCard.appendChild(cpBody);
-    } else {
-      cpCard.appendChild(el("p", "cr-ro-desc", "No cover prompt saved yet."));
-    }
-    overviewCardsEl.appendChild(cpCard);
+    // (Cover/Thumb prompt field + Generate cover button live above in #crThumbPromptCard)
   }
 
   function renderGates() {
