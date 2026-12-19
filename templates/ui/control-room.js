@@ -178,7 +178,6 @@
   var activeTab = "overview";
   var scenesDynamicEl = null;
   var overviewCardsEl = null;
-  var editDrawerEl = null;
 
   function buildShell() {
     root = el("section", "cr-root");
@@ -462,8 +461,8 @@
   function renderOverviewCards() {
     if (!overviewCardsEl) return;
     overviewCardsEl.innerHTML = "";
-    var meta = (state && state.meta) || {};
-    var title = meta.title || fieldVal("f_title") || state.reelId || "Untitled reel";
+    var meta = (S && S.meta) || {};
+    var title = meta.title || fieldVal("f_title") || reelId || "Untitled reel";
     var desc = meta.description || fieldVal("f_desc") || "";
     var category = meta.category || fieldVal("f_category") || "";
     var editor = meta.editor || fieldVal("f_editor") || "";
