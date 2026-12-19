@@ -140,6 +140,27 @@ class TestCleanupRetentionGuard(unittest.TestCase):
         self.assertFalse(reels_routes._is_all_platforms_published(partial))
         self.assertTrue(reels_routes._is_all_platforms_published(full))
 
+    def test_compress_rendered_final_replaces_when_smaller(self):
+        with tempfile.TemporaryDirectory() as td:
+            final_mp4 = os.path.join(td, "final.mp4")
+            with open(final_mp4, "wb") as f:
+                f.write(b"x" * 200)
+
+            def fake_ensure(src, dst, force=False):
+                with open(dst, "wb") as f:
+                    f.write(b"y" * 60)
+                return {"path": dst, "source_bytes": 200, "publish_bytes": 60, "encode_sec": 1.2}
+
+            with mock.patch.object(meta_upload, "is_ig_compliant_mp4", return_value=False), \
+                 mock.patch.object(meta_upload, "ensure_publish_copy", side_effect=fake_ensure):
+                res = reels_routes._compress_rendered_final_sync(td)
+
+            self.assertTrue(res["replaced"])
+            self.assertEqual(res["source_bytes"], 200)
+            self.assertEqual(res["final_bytes"], 60)
+            self.assertEqual(os.path.getsize(final_mp4), 60)
+            self.assertFalse(os.path.exists(os.path.join(td, "final.publish.mp4")))
+
 
 if __name__ == "__main__":
     unittest.main()

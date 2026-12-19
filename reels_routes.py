@@ -2831,6 +2831,45 @@ def _dir_size_bytes(path: str) -> int:
     return total
 
 
+def _compress_rendered_final_sync(rdir: str) -> Optional[Dict[str, Any]]:
+    """Compress final.mp4 in-place after rendering to an IG-ready <=6Mbps copy (controlled by REELS_AUTO_COMPRESS_FINAL)."""
+    enabled = (os.environ.get("REELS_AUTO_COMPRESS_FINAL") or "1").strip().lower() not in ("0", "false", "no", "off")
+    if not enabled:
+        return None
+    final_mp4 = os.path.join(rdir, "final.mp4")
+    if not os.path.isfile(final_mp4):
+        return None
+    import meta_upload
+    src_bytes = os.path.getsize(final_mp4)
+    if meta_upload.is_ig_compliant_mp4(final_mp4) and src_bytes <= 30 * 1024 * 1024:
+        return {"source_bytes": src_bytes, "final_bytes": src_bytes, "reused": True, "encode_sec": 0.0}
+    tmp_out = os.path.join(rdir, "final.publish.mp4")
+    info = meta_upload.ensure_publish_copy(final_mp4, tmp_out, force=True)
+    new_path = info.get("path") or tmp_out
+    new_bytes = os.path.getsize(new_path) if os.path.isfile(new_path) else 0
+    if new_path != final_mp4 and 0 < new_bytes < src_bytes:
+        os.replace(new_path, final_mp4)
+        return {
+            "source_bytes": src_bytes,
+            "final_bytes": new_bytes,
+            "reused": False,
+            "encode_sec": info.get("encode_sec", 0.0),
+            "replaced": True,
+        }
+    if new_path != final_mp4 and os.path.isfile(new_path):
+        try:
+            os.remove(new_path)
+        except OSError:
+            pass
+    return {
+        "source_bytes": src_bytes,
+        "final_bytes": src_bytes,
+        "reused": True,
+        "encode_sec": info.get("encode_sec", 0.0),
+        "replaced": False,
+    }
+
+
 def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
     """After a reel is published, delete heavy intermediate/work data from disk while keeping
     metadata.json, final.mp4, vo.wav, script.txt, cover image/prompt (for platform retries),
@@ -3882,10 +3921,18 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
             reel_dir=rdir,
             on_progress=_on_prog,
         )
+        size_note = ""
+        try:
+            _on_prog(96, "compress", "Compressing final.mp4 for fast upload…")
+            cinfo = await asyncio.to_thread(_compress_rendered_final_sync, rdir)
+            if cinfo and cinfo.get("replaced"):
+                size_note = f" ({cinfo['source_bytes'] / (1024 * 1024):.1f}MB → {cinfo['final_bytes'] / (1024 * 1024):.1f}MB)"
+        except Exception as c_err:
+            print(f"[render:{slug}] auto-compress skipped: {c_err}", file=sys.stderr, flush=True)
         cur = _load_meta(slug)
         cur["status"] = "rendered"
         cur["motion_qa"] = res.get("qa")
-        msg = f"Rendered motion_lane ({norm_plan['style']}) at {_now_iso()}"
+        msg = f"Rendered motion_lane ({norm_plan['style']}){size_note} at {_now_iso()}"
         cur["render_job"] = {
             "status": "done",
             "job_id": jid,
@@ -4201,8 +4248,16 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
                         pass
 
             await asyncio.to_thread(shutil.copy2, out_mp4, os.path.join(rdir, "final.mp4"))
+            size_note = ""
+            try:
+                job_queue.queue.update_progress(jid, 96, message="Compressing final.mp4 for fast upload…", stage="compress")
+                cinfo = await asyncio.to_thread(_compress_rendered_final_sync, rdir)
+                if cinfo and cinfo.get("replaced"):
+                    size_note = f" ({cinfo['source_bytes'] / (1024 * 1024):.1f}MB → {cinfo['final_bytes'] / (1024 * 1024):.1f}MB)"
+            except Exception as c_err:
+                print(f"[render:{slug}] auto-compress skipped: {c_err}", file=sys.stderr, flush=True)
             cur["status"] = "rendered"
-            msg = f"Rendered at {_now_iso()}"
+            msg = f"Rendered{size_note} at {_now_iso()}"
             cur["render_job"] = {
                 "status": "done",
                 "job_id": jid,
