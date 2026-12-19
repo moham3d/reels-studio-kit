@@ -518,6 +518,7 @@ MCP_TOOLS_SPEC = [
                 "lang": {"type": "string", "default": "ar", "description": "Default preview language ('ar' or 'en')."},
                 "css": {"type": "string", "description": "Scoped CSS string for the template."},
                 "render_js": {"type": "string", "description": "JS function body with params (stage, beat, localT, bDur, ctx, ML) that renders the beat deterministically."},
+                "assets": {"type": "object", "description": "Optional multi-file assets map (filename -> string content, .svg/.css/.js, max 200KB total)."},
                 "sample_beat": {"type": "object", "description": "Optional sample beat ({text, accent_word, subtitle, tone, props}) used to render the preview PNG."},
                 "render_preview": {"type": "boolean", "default": True, "description": "Auto-render PNG preview via Playwright (default true)."},
             },
@@ -1741,7 +1742,7 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             _tr.save_tester_review,
             slug,
             dict(args["entry"]),
-            reels_dir=_rr.REELS_DIR,
+            reels_dir=_rr.REELS_BASE,
             viedit_dir=_rr.VIEDIT_PROJECTS_DIR,
         )
         return {"status": "ok", "review": rec}
@@ -1756,7 +1757,7 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             verdict=args.get("verdict"),
             tester=args.get("tester"),
             has_open_recommendations=args.get("has_open_recommendations"),
-            reels_dir=_rr.REELS_DIR,
+            reels_dir=_rr.REELS_BASE,
         )
     if name == "update_recommendation_status":
         _mcp_require(args, "reel_id", "review_id", "item_index", "status")
@@ -1769,7 +1770,7 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             int(args["item_index"]),
             str(args["status"]),
             decided_by=str(args.get("decided_by") or ""),
-            reels_dir=_rr.REELS_DIR,
+            reels_dir=_rr.REELS_BASE,
         )
         return {"status": "ok", "recommendation": item}
     if name == "preview_motion_stills":

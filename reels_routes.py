@@ -647,7 +647,7 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
     }
     try:
         import tester_reviews as _tr
-        rev_sum = _tr.get_review_summary(reel_id, reels_dir=REELS_DIR)
+        rev_sum = _tr.get_review_summary(reel_id, reels_dir=REELS_BASE)
         out_meta["open_recommendations_count"] = rev_sum["open_recommendations_count"]
         out_meta["latest_verdict"] = rev_sum["latest_verdict"]
         out_meta["latest_score"] = rev_sum["latest_score"]
@@ -4956,6 +4956,7 @@ def _transcribe_reel_audio_sync(
         "duration_sec": asr.get("duration_sec", 0.0),
         "text": asr.get("text", ""),
         "segments": asr.get("segments", []),
+        "words": aligned.get("words") or asr.get("words") or [],
         "asr_path": asr_path,
         "asr_words_count": aligned["asr_words_count"],
         "script_words_count": aligned["script_words_count"],
@@ -6658,7 +6659,7 @@ async def api_list_tester_reviews(
         verdict=verdict,
         tester=tester,
         has_open_recommendations=has_open_recommendations,
-        reels_dir=REELS_DIR,
+        reels_dir=REELS_BASE,
     )
 
 
@@ -6680,7 +6681,7 @@ async def api_save_tester_review(reel_id: str, request: Request):
             _tr.save_tester_review,
             slug,
             entry,
-            reels_dir=REELS_DIR,
+            reels_dir=REELS_BASE,
             viedit_dir=VIEDIT_PROJECTS_DIR,
         )
         return {"status": "ok", "review": rec}
@@ -6707,7 +6708,7 @@ async def api_update_recommendation_status(reel_id: str, review_id: str, item_in
             item_index,
             status_val,
             decided_by=decided_by,
-            reels_dir=REELS_DIR,
+            reels_dir=REELS_BASE,
         )
         return {"status": "ok", "recommendation": item}
     except ValueError as exc:

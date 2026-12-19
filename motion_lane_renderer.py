@@ -1040,6 +1040,23 @@ def build_motion_sfx_events(plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     return events
 
 
+def _apply_tail_extension(norm: Dict[str, Any], reel_dir: Optional[str]) -> Dict[str, Any]:
+    """Extend the final beat/duration when opt-in tail {seconds, fade} exceeds current plan end."""
+    if not (isinstance(norm.get("tail"), dict) and norm["tail"].get("seconds") is not None and reel_dir):
+        return norm
+    rdir_abs = os.path.abspath(reel_dir)
+    slug = os.path.basename(rdir_abs)
+    proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
+    raw_words = norm.get("_asr_words") or load_asr_words(rdir_abs, proj_dir)
+    if raw_words:
+        last_end = max(float(w.get("end") or 0.0) for w in raw_words)
+        target_end = round(last_end + float(norm["tail"]["seconds"]), 3)
+        if target_end > float(norm["duration_sec"]):
+            norm["beats"][-1]["end_sec"] = target_end
+            norm["duration_sec"] = target_end
+    return norm
+
+
 def mix_motion_audio(
     reel_dir: str,
     plan: Dict[str, Any],
@@ -1048,6 +1065,7 @@ def mix_motion_audio(
 ) -> Optional[str]:
     """Mix VO + BGM (bgm_segments or bgm_track) + auto/explicit SFX into a 48kHz stereo WAV."""
     norm = validate_and_normalize_plan(plan)
+    norm = _apply_tail_extension(norm, reel_dir)
     dur = float(norm["duration_sec"])
     meta = meta or {}
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
@@ -1535,17 +1553,7 @@ def render_motion_video(
                 }
                 for w in raw_words
             ]
-    if isinstance(norm.get("tail"), dict) and norm["tail"].get("seconds") is not None and reel_dir:
-        rdir_abs = os.path.abspath(reel_dir)
-        slug = os.path.basename(rdir_abs)
-        proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
-        raw_words = norm.get("_asr_words") or load_asr_words(rdir_abs, proj_dir)
-        if raw_words:
-            last_end = max(float(w.get("end") or 0.0) for w in raw_words)
-            target_end = round(last_end + float(norm["tail"]["seconds"]), 3)
-            if target_end > float(norm["duration_sec"]):
-                norm["beats"][-1]["end_sec"] = target_end
-                norm["duration_sec"] = target_end
+    norm = _apply_tail_extension(norm, reel_dir)
     spec = MOTION_STYLES.get(norm["style"]) or {"dither": False}
     fps = int(norm["fps"])
     dur = float(norm["duration_sec"])
