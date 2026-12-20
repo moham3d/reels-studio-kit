@@ -142,3 +142,49 @@ The manual steps below are only needed when you want Flow scene art or custom ov
   - MCP: `upload_reel_broll` (supports `data_base64`, or `file_path` / `url` with `api_key`), `list_reel_brolls`, `delete_reel_broll`.
 - **`snippet-only` profile**: renders from `snippets[]` / `motionOverlays[]` + optional background without requiring `brolls[]`.
 - **Universal Snippet Sizing** (top-level or in `props{}`): `fontScale`, `fontSize`, `titleFontSize`, `bodyFontSize`, `boxScale`, `boxWidth` (px or `0..1`), `boxHeight` (px or `0..1`), `boxPadding`.
+
+---
+
+## 7. Motion Lane v4.7 (Creative Freedom Features)
+
+- **`fps: 30 | 60`** (default `30`): Invalid values (`24`, `120`, `"60"`, floats, booleans) fail fast with `MOTION_FPS_UNSUPPORTED`. Threaded through preview stills, overlay compositing, encode, and `ensure_publish_copy` (auto-bumps default `maxrate` to `10M` / `bufsize` `20M` at ≥50fps when `REELS_PUBLISH_MAXRATE` is unset; reports `fps` + `final_bytes`).
+- **ASR word timings & `caption_mode`**: `transcribe_reel_audio` returns monotonic non-overlapping `words: [{text, start, end, confidence}]` cached in `asr.json` and invalidated with it. Motion plans/beats accept `caption_mode: "phrase" | "word"` (default `"phrase"`); `"word"` highlights whole RTL-connected Arabic words on a dedicated sharp layer.
+- **`auto_align`** (default `true`): Documented plan field. Set `auto_align: false` to preserve hand-timed beats verbatim; when align moves any beat by >0.5s, `save_motion_plan` returns `align_warnings` with `code: "MOTION_ALIGN_BEAT_MOVED"`, `beat_index`, `field`, `old_time`, `new_time`, `delta_sec`.
+- **b-rolls mount**: Reference `props.image: "brolls/plate.jpg"` directly (served from `work/brolls/` at `/reel-assets/work/brolls/...`). Data URIs remain supported. Traversal (`../`), absolute paths, and `file://` fail with `MOTION_ASSET_PATH_FORBIDDEN`.
+- **SVG draw-on beat (`kind: "draw"`)**: Shared renderer with `props.svg` (inline `<svg>`/`<path>`, path `d` string, or `brolls/*.svg`), `props.draw_duration` (default `1.5`), `props.easing` (`easeOutCubic`, `easeOutExpo`, `easeInOutCubic`, `linear`), `props.fill_color`, `props.fill_opacity`, `props.stroke_color`, `props.stroke_width`, and optional RTL-safe `props.label` pinned at path end. Invalid/oversized (>64KB) SVG fails with `MOTION_SVG_INVALID`.
+- **Per-beat `parallax` & depth cache**: `parallax: {direction, strength, focus: [x, y], zoom}` applied at render time; `gpu_preprocess` caches depth maps globally by image SHA-256 hash.
+- **Per-beat plate-only `blur`**: `blur: {radius, region, animate_in}` applied strictly to `#ml-content-layer` so captions and draw/overlay layers stay sharp.
+- **Overlay `transform` & budget envelope**: Per-overlay `transform: {scale, anchor: [x, y], opacity, fade_in, fade_out}` computes placement from normalized `[x, y]` anchors; heavy templates (e.g. `gold-seal`) fail fast with `OVERLAY_BUDGET_ENVELOPE_EXCEEDED`.
+- **Audio tail guard & opt-in `tail`**: `review_reel` warns `AUDIO_TAIL_TOO_SHORT` when `file_end - last_word_end < 1.0s` (reports both timestamps). Plan-level `tail: {seconds, fade}` extends both `mix_motion_audio` and `render_motion_video` identically so audio/video stay in sync.
+- **Publish receipt honesty**: `publish_all.verify_publish_receipt` rejects returned URLs/IDs already assigned to another reel with `PUBLISH_UNVERIFIED` instead of persisting stale links.
+- **Custom template `assets`**: `register_custom_motion_template` accepts optional `assets: {filename: content}` (`.svg`, `.css`, `.js`, 200KB total limit; `render_js` 40KB, `css` 20KB). Plans referencing deleted/missing custom templates fail with `MOTION_TEMPLATE_NOT_FOUND`.
+
+---
+
+## 8. Tester Reviews & Recommendations (v4.7)
+
+Append-only per-reel, per-version review history in `data/reels/<slug>/tester_reviews.json` (survives post-publish cleanup).
+
+- **Version binding**: `{render_job_id, plan_hash, file_hash, timestamp}`. Unknown version bindings are still saved and flagged `REVIEW_VERSION_UNKNOWN`.
+- **Auto-save**: Every `review_reel` run persists its verdict, score, warnings, and open recommendations automatically (including `needs_changes`).
+- **MCP tools**: `save_tester_review(reel_id, entry)`, `list_tester_reviews(reel_id, version?, verdict?, tester?, has_open_recommendations?)`, `update_recommendation_status(reel_id, review_id, item_index, status, decided_by?)`.
+- **REST**: `GET/POST /reels/api/{reel_id}/tester-reviews`, `PATCH /reels/api/{reel_id}/tester-reviews/{review_id}/recommendations/{item_index}`.
+- **UI**: "Tester reviews" panel on `/reels/{reel_id}` and open-recommendation count badge on `/reels`.
+
+---
+
+## 9. Agent Meeting Place (v4.8)
+
+Durable coordination hub for `muse`, `voice`, `gemini`, and `mohamed` (`data/agent_tasks.json`, outside reel cleanup).
+
+- **Minimal tracking UI**: `/reels/agents` (rail link next to Queue) — shows per-agent counters (`open / active / deliv / ret / done`), role/status filters, compact task table, and read-only drawer for claim, signature, thread, and audit trail.
+- **Role enforcement (server-side)**: Scoped Bearer API keys (`muse`, `voice`, `gemini`; master key = `mohamed`) managed via owner-only `GET/POST/DELETE /reels/api/agent-tasks/keys`. Scoped keys calling disallowed routes receive `403 ROLE_FORBIDDEN`.
+- **Lifecycle**: `open → claimed → in_progress → delivered → signed_done`, with `returned` (rework loop with thread note), `signed_failed`, and `cancelled`. Signed tasks are immutable (`409 TASK_IMMUTABLE`).
+- **Polling & concurrency**:
+  - `GET /reels/api/agent-tasks?assignee_role=&status=&reel_id=&since=&cursor=&limit=&wait=25`
+  - Supports `ETag` / `If-None-Match` (`304 Not Modified`), cursor pagination, optional long-poll (`wait <= 25s`), and `Idempotency-Key` replay protection on all mutations.
+  - Atomic `claim` with 2h renewable lease and automatic expiry release (`409 TASK_ALREADY_CLAIMED`).
+  - Version-bound `sign` (`409 VERSION_CONFLICT` on stale `version_signed`).
+- **REST endpoints**: `GET/POST /reels/api/agent-tasks`, `GET/PATCH /{id}`, `POST /{id}/{claim,deliver,sign,return,thread,cancel}`.
+- **MCP mirrors (74 tools total)**: `create_agent_task`, `list_agent_tasks`, `get_agent_task`, `claim_agent_task`, `deliver_agent_task`, `sign_agent_task`, `return_agent_task`, `append_task_thread`.
+
