@@ -188,3 +188,32 @@ Durable coordination hub for `muse`, `voice`, `gemini`, and `mohamed` (`data/age
 - **REST endpoints**: `GET/POST /reels/api/agent-tasks`, `GET/PATCH /{id}`, `POST /{id}/{claim,deliver,sign,return,thread,cancel}`.
 - **MCP mirrors (74 tools total)**: `create_agent_task`, `list_agent_tasks`, `get_agent_task`, `claim_agent_task`, `deliver_agent_task`, `sign_agent_task`, `return_agent_task`, `append_task_thread`.
 
+---
+
+## 10. Multi-Channel Isolation, Auth Files & Platform Toggles (v4.9)
+
+Start each agent session by calling `get_capabilities` (check `version` and `changes[0]`) and `list_channels` so you always pick up new tools, language rules, and platform switches.
+
+- **Channel registry & credential isolation (`channels.py`):**
+  - Registry: `data/channels.json` (`0600`). Legacy reels without `channel_id` default to `"taaraf"`.
+  - Per-channel auth directory: `credentials/channels/<channel_id>/` (`0700`) with `yt_token.json`, `yt_channel_info.json`, `meta_token.json`, and optional `google_client_secret.json` override.
+- **Required `channel_id` on new reels:**
+  - `POST /reels/api/create` and MCP `create_reel` require `channel_id` (or `X-Reel-Channel` header / channel-scoped key), returning `400 CHANNEL_REQUIRED` if omitted.
+  - Filter with `GET /reels/api/list?channel_id=<slug>` or MCP `list_reels(channel_id=...)`.
+  - `GET /reels/api/{reel_id}/brief` (MCP `get_reel_brief`) injects the reel's isolated `channel` profile (`language`, `rtl`, `topic_summary`, `target_audience`, `bgm_style_rule`, `brand_handle`, `enabled_platforms`, `prompts`).
+- **Platform On/Off hold switches:**
+  - Managed per channel in `/reels/settings` (default: `youtube=ON`, `facebook=OFF`, `instagram=OFF`, `tiktok=OFF`).
+  - Uploads to `OFF` platforms are hard-blocked (`403 PLATFORM_DISABLED` / `ALL_PLATFORMS_DISABLED`). Reels count as complete/locked once all `ON` platforms succeed (disk cleanup keeps `final.mp4` and `cover.jpg`).
+- **YouTube OAuth lock & stats:**
+  - Each channel locks to one unique `UC...` YouTube Brand Account ID (`409 DUPLICATE_YOUTUBE_CHANNEL` across channels; `YOUTUBE_CHANNEL_MISMATCH` before upload).
+  - New/re-authorized tokens request `youtube.upload`, `youtube.readonly`, and `yt-analytics.readonly`. No shared Chrome CDP YouTube fallback is used during API publishing.
+  - CLI: `.venv/bin/python youtube_upload.py --channel <id> --auth [--rebind] | --verify | --sync-stats`.
+- **Language-aware cover & brand-leak gate:**
+  - Non-Arabic channels validate 2-element Flow JSON covers in their own language and reject accidental Arabic cover text (`COVER_LANGUAGE_MISMATCH`).
+  - `CROSS_CHANNEL_BRAND_LEAK` blocks reels referencing another channel's `@handle`, brand handle, or domain.
+- **Channel-scoped API keys (`chk_<channel>_...`):**
+  - Issued/revoked in `/reels/settings`, REST `/reels/api/channels/<id>/keys`, or CLI (`.venv/bin/python channels.py issue-key --channel <id> --label <name>`).
+  - Restricts callers strictly to that channel (`403 CHANNEL_FORBIDDEN` across channels).
+- **MCP tools added in v4.9:** `list_channels`, `get_channel`, `sync_youtube_stats` (plus `expected_channel_id` safety assertion on `publish_reel`).
+
+

@@ -2394,7 +2394,7 @@ async def _mcp_handle_message(
             "result": {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
+                "serverInfo": {"name": "reels-studio-mcp", "version": _rr_version()},
                 "instructions": (
                     "Always identify your agent/client in the 'editor' field when calling create_reel "
                     "(or send the X-Reel-Editor HTTP header). Always specify the target 'channel_id' on create_reel "
@@ -2467,6 +2467,14 @@ async def _mcp_handle_message(
     return _mcp_rpc_error(req_id, -32601, f"Method not found: {method}")
 
 
+def _rr_version() -> str:
+    try:
+        from reels_capabilities import STUDIO_VERSION
+        return str(STUDIO_VERSION)
+    except Exception:
+        return "0.0"
+
+
 def _mcp_server_info_payload(request: Request):
     for guard in (_mcp_origin_forbidden(request), _mcp_version_error(request)):
         if guard is not None:
@@ -2480,7 +2488,7 @@ def _mcp_server_info_payload(request: Request):
         return Response(status_code=405, headers={"Allow": "POST"})
     return {
         "name": "reels-studio-mcp",
-        "version": "2.2.0",
+        "version": _rr_version(),
         "transport": "streamable-http (POST-only)",
         "protocol_versions": list(MCP_SUPPORTED_PROTOCOL_VERSIONS),
         "endpoint": "/reels/mcp",
