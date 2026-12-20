@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08101d">
+  <title>Agents — Taaraf Studio</title>
+  <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-19-1">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-19-1">
+  <script src="/reels/ui/app.js?v=2026-12-16-4"></script>
+  <style>
+    .ag-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; flex-wrap:wrap; }
+    .ag-head h1 { margin:0; font-size:20px; font-weight:700; }
+    .ag-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:14px; }
+    .ag-card { border:1px solid var(--border, rgba(255,255,255,.1)); border-radius:10px; padding:10px 12px; background:rgba(255,255,255,.025); }
+    .ag-card__name { font-weight:700; font-size:13px; text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
+    .ag-card__stats { font-family:"JetBrains Mono", monospace; font-size:12px; opacity:.82; display:flex; gap:10px; flex-wrap:wrap; }
+    .ag-filters { display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+    .ag-pill { border:1px solid var(--border, rgba(255,255,255,.14)); background:transparent; color:inherit; border-radius:999px; padding:4px 12px; font-size:12px; cursor:pointer; }
+    .ag-pill.active { background:#d4af37; color:#0b101b; border-color:#d4af37; font-weight:700; }
+    .ag-table { width:100%; border-collapse:collapse; font-size:13px; }
+    .ag-table th, .ag-table td { text-align:left; padding:8px 10px; border-bottom:1px solid rgba(255,255,255,.07); white-space:nowrap; }
+    .ag-table td.ag-title { white-space:normal; max-width:340px; }
+    .ag-row { cursor:pointer; }
+    .ag-row:hover { background:rgba(255,255,255,.04); }
+    .ag-dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:#7c8aa0; }
+    .ag-dot--open { background:#60a5fa; }
+    .ag-dot--claimed, .ag-dot--in_progress { background:#f59e0b; }
+    .ag-dot--delivered { background:#a78bfa; }
+    .ag-dot--returned { background:#f87171; }
+    .ag-dot--signed_done { background:#34d399; }
+    .ag-dot--signed_failed, .ag-dot--cancelled { background:#ef4444; }
+    .ag-drawer { position:fixed; top:0; right:0; width:min(400px, 96vw); height:100vh; background:#0d1526; border-left:1px solid rgba(255,255,255,.12); padding:16px; overflow:auto; z-index:90; box-shadow:-12px 0 40px rgba(0,0,0,.45); }
+    .ag-drawer[hidden] { display:none; }
+    .ag-note { border:1px solid rgba(255,255,255,.08); border-radius:8px; padding:8px 10px; margin-top:6px; font-size:12px; }
+  </style>
+</head>
+<body class="shell" data-page="agents">
+<!-- @shell -->
+<main class="main" id="main">
+  <header class="ag-head">
+    <h1>Agents</h1>
+    <div class="page-actions">
+      <span class="muted mono" id="agUpdated" style="font-size:12px;"></span>
+      <button class="btn btn--ghost btn--sm" type="button" id="agRefreshBtn">Refresh</button>
+    </div>
+  </header>
+
+  <div id="agAuth" class="empty" hidden>
+    <h2>Connect to track agents</h2>
+    <button class="btn btn--primary" type="button" data-action="open-login">Connect with API key</button>
+  </div>
+
+  <div id="agBody" hidden>
+    <section class="ag-cards" id="agCards" aria-label="Agent summary"></section>
+
+    <div class="ag-filters">
+      <button class="ag-pill active" data-role="" type="button">all</button>
+      <button class="ag-pill" data-role="muse" type="button">muse</button>
+      <button class="ag-pill" data-role="voice" type="button">voice</button>
+      <button class="ag-pill" data-role="gemini" type="button">gemini</button>
+      <select id="agStatus" class="input" style="max-width:170px;padding:4px 8px;font-size:12px;">
+        <option value="">all statuses</option>
+        <option value="open">open</option>
+        <option value="claimed">claimed</option>
+        <option value="delivered">delivered</option>
+        <option value="returned">returned</option>
+        <option value="signed_done">signed_done</option>
+        <option value="signed_failed">signed_failed</option>
+        <option value="cancelled">cancelled</option>
+      </select>
+    </div>
+
+    <div style="overflow-x:auto;">
+      <table class="ag-table">
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Role</th>
+            <th>Title</th>
+            <th>Reel</th>
+            <th>Ver</th>
+            <th>Updated</th>
+            <th>Sig</th>
+          </tr>
+        </thead>
+        <tbody id="agRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <aside class="ag-drawer" id="agDrawer" hidden aria-label="Task detail">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong id="agDTitle" style="font-size:15px;"></strong>
+      <button class="btn btn--ghost btn--sm" type="button" id="agDClose">Close</button>
+    </div>
+    <div id="agDMeta" class="muted mono" style="font-size:12px;margin-bottom:10px;"></div>
+    <div id="agDContent"></div>
+  </aside>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var state = { role: "", status: "", tasks: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return (window.App && App.esc) ? App.esc(s) : String(s || ""); };
+
+  function renderCards(agents) {
+    var host = $("agCards");
+    if (!host) return;
+    host.innerHTML = ["muse", "voice", "gemini"].map(function (r) {
+      var a = (agents && agents[r]) || {};
+      return '<div class="ag-card">' +
+        '<div class="ag-card__name">' + esc(r) + '</div>' +
+        '<div class="ag-card__stats">' +
+          '<span>open:' + (a.open || 0) + '</span>' +
+          '<span>active:' + (a.claimed || 0) + '</span>' +
+          '<span>deliv:' + (a.delivered || 0) + '</span>' +
+          '<span>ret:' + (a.returned || 0) + '</span>' +
+          '<span>done:' + (a.signed_done || 0) + '</span>' +
+        '</div></div>';
+    }).join("");
+  }
+
+  function renderRows(tasks) {
+    var body = $("agRows");
+    if (!body) return;
+    if (!tasks.length) {
+      body.innerHTML = '<tr><td colspan="7" class="muted">No tasks.</td></tr>';
+      return;
+    }
+    body.innerHTML = tasks.slice().reverse().map(function (t) {
+      var sig = t.signature ? (t.signature.verdict + " @" + t.signature.version_signed) : "—";
+      var rel = (window.App && App.relTime && t.updated_at) ? App.relTime(t.updated_at) : (t.updated_at || "");
+      return '<tr class="ag-row" data-id="' + esc(t.id) + '">' +
+        '<td><span class="ag-dot ag-dot--' + esc(t.status) + '"></span>' + esc(t.status) + '</td>' +
+        '<td class="mono">' + esc(t.assignee_role) + '</td>' +
+        '<td class="ag-title">' + esc(t.title) + '</td>' +
+        '<td class="mono muted">' + esc(t.reel_id || "—") + '</td>' +
+        '<td class="mono">v' + (t.version || 1) + '</td>' +
+        '<td class="mono muted">' + esc(rel) + '</td>' +
+        '<td class="mono muted">' + esc(sig) + '</td>' +
+      '</tr>';
+    }).join("");
+    body.querySelectorAll(".ag-row").forEach(function (tr) {
+      tr.addEventListener("click", function () {
+        var found = tasks.find(function (x) { return x.id === tr.getAttribute("data-id"); });
+        if (found) openDrawer(found);
+      });
+    });
+  }
+
+  function openDrawer(t) {
+    $("agDrawer").hidden = false;
+    $("agDTitle").textContent = t.title || t.id;
+    $("agDMeta").textContent = t.id + " · " + t.assignee_role + " · " + t.status + " · v" + (t.version || 1);
+    var parts = [];
+    if (t.claim && t.claim.by) {
+      parts.push('<div class="ag-note"><strong>Claim:</strong> ' + esc(t.claim.by) + ' until ' + esc(t.claim.lease_expires_at || "") + '</div>');
+    }
+    if (t.signature) {
+      parts.push('<div class="ag-note"><strong>Signed:</strong> ' + esc(t.signature.by) + ' — ' + esc(t.signature.verdict) + ' (v' + esc(t.signature.version_signed) + ') ' + esc(t.signature.note || "") + '</div>');
+    }
+    if ((t.thread || []).length) {
+      parts.push('<div style="margin-top:10px;font-size:12px;font-weight:700;">Thread</div>');
+      t.thread.forEach(function (m) {
+        parts.push('<div class="ag-note"><strong>' + esc(m.by) + '</strong> <span class="muted">(' + esc(m.kind) + ')</span><br>' + esc(m.text) + '</div>');
+      });
+    }
+    if ((t.audit || []).length) {
+      parts.push('<div style="margin-top:10px;font-size:12px;font-weight:700;">Audit</div>');
+      t.audit.slice().reverse().forEach(function (a) {
+        parts.push('<div class="muted mono" style="font-size:11px;margin-top:4px;">v' + (a.version || 1) + ' ' + esc(a.by) + ': ' + esc(a.from_status || "new") + ' → ' + esc(a.to_status) + (a.note ? " · " + esc(a.note) : "") + '</div>');
+      });
+    }
+    $("agDContent").innerHTML = parts.join("") || '<p class="muted" style="font-size:12px;">No thread or audit entries.</p>';
+  }
+
+  async function load() {
+    var qs = new URLSearchParams();
+    if (state.role) qs.set("assignee_role", state.role);
+    if (state.status) qs.set("status", state.status);
+    try {
+      var data = await App.apiFetch("/reels/api/agent-tasks" + (qs.toString() ? "?" + qs.toString() : ""));
+      $("agAuth").hidden = true;
+      $("agBody").hidden = false;
+      state.tasks = data.tasks || [];
+      renderCards(data.agents || {});
+      renderRows(state.tasks);
+      $("agUpdated").textContent = new Date().toLocaleTimeString();
+    } catch (e) {
+      if (e && e.status === 401) {
+        $("agAuth").hidden = false;
+        $("agBody").hidden = true;
+      }
+    }
+  }
+
+  document.querySelectorAll(".ag-pill").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll(".ag-pill").forEach(function (b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      state.role = btn.getAttribute("data-role") || "";
+      load();
+    });
+  });
+  $("agStatus").addEventListener("change", function (ev) { state.status = ev.target.value || ""; load(); });
+  $("agRefreshBtn").addEventListener("click", load);
+  $("agDClose").addEventListener("click", function () { $("agDrawer").hidden = true; });
+
+  load();
+  setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>

@@ -585,6 +585,132 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "create_agent_task",
+        "description": "Create an Agent Meeting Place task (muse/mohamed) for voice, gemini, or muse.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "kind": {"type": "string", "enum": ["voice", "review", "research", "cover", "visual"], "default": "voice"},
+                "assignee_role": {"type": "string", "enum": ["voice", "gemini", "muse"]},
+                "reel_id": {"type": "string"},
+                "parent_task_id": {"type": "string"},
+                "topic": {"type": "string"},
+                "hook": {"type": "string"},
+                "cover_text": {"type": "string"},
+                "cover_prompt": {"type": "string"},
+                "honesty_limits": {"type": "array", "items": {"type": "string"}},
+                "target_duration_sec": {"type": "array", "items": {"type": "number"}},
+                "actor_role": {"type": "string", "enum": ["muse", "mohamed"], "default": "muse"},
+            },
+            "required": ["title"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_agent_tasks",
+        "description": "List Agent Meeting Place tasks with optional role/status/reel/since/cursor filters and per-agent summary.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "assignee_role": {"type": "string"},
+                "status": {"type": "string"},
+                "reel_id": {"type": "string"},
+                "since": {"type": "string"},
+                "cursor": {"type": "string"},
+                "limit": {"type": "integer", "default": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_agent_task",
+        "description": "Fetch a single Agent Meeting Place task with deliverables, signature, thread, and audit trail.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}},
+            "required": ["task_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "claim_agent_task",
+        "description": "Atomically claim a task (2h renewable lease; returns TASK_ALREADY_CLAIMED on conflict).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "lease_seconds": {"type": "integer"},
+            },
+            "required": ["task_id", "actor_role"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "deliver_agent_task",
+        "description": "Deliver script/deliverables (and optional note) for a task, moving it to 'delivered'.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "script_text": {"type": "string"},
+                "deliverables": {"type": "array", "items": {"type": "object"}},
+                "note": {"type": "string"},
+            },
+            "required": ["task_id", "actor_role"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "sign_agent_task",
+        "description": "Sign a task done/failed bound to version_signed (VERSION_CONFLICT on stale version; immutable afterwards).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "verdict": {"type": "string", "enum": ["done", "failed"]},
+                "version_signed": {"type": "integer"},
+                "note": {"type": "string"},
+            },
+            "required": ["task_id", "actor_role", "verdict"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "return_agent_task",
+        "description": "Return delivered work with a thread note explaining what is missing (muse/gemini/mohamed).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "actor_role": {"type": "string", "enum": ["muse", "gemini", "mohamed"]},
+                "note": {"type": "string"},
+                "release_claim": {"type": "boolean", "default": False},
+            },
+            "required": ["task_id", "actor_role", "note"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "append_task_thread",
+        "description": "Append a note/question/answer to a task thread (any role; optional attach_to_tester_reviews).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "text": {"type": "string"},
+                "kind": {"type": "string", "enum": ["note", "return", "question", "answer"], "default": "note"},
+                "attach_to_tester_reviews": {"type": "boolean", "default": False},
+            },
+            "required": ["task_id", "actor_role", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "update_recommendation_status",
         "description": "Update a recommendation item's status (open|applied|rejected) and decider without altering the original recommendation text.",
         "inputSchema": {
@@ -1757,6 +1883,78 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             verdict=args.get("verdict"),
             tester=args.get("tester"),
             has_open_recommendations=args.get("has_open_recommendations"),
+            reels_dir=_rr.REELS_BASE,
+        )
+    if name == "create_agent_task":
+        _mcp_require(args, "title")
+        import agent_tasks as _at
+        return await asyncio.to_thread(_at.create_task, dict(args), actor_role=str(args.get("actor_role") or "muse"))
+    if name == "list_agent_tasks":
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.list_tasks,
+            assignee_role=args.get("assignee_role"),
+            status=args.get("status"),
+            reel_id=args.get("reel_id"),
+            since=args.get("since"),
+            cursor=args.get("cursor"),
+            limit=int(args.get("limit", 50)),
+        )
+    if name == "get_agent_task":
+        _mcp_require(args, "task_id")
+        import agent_tasks as _at
+        return await asyncio.to_thread(_at.get_task, str(args["task_id"]))
+    if name == "claim_agent_task":
+        _mcp_require(args, "task_id", "actor_role")
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.claim_task,
+            str(args["task_id"]),
+            actor_role=str(args["actor_role"]),
+            lease_seconds=int(args.get("lease_seconds") or _at.DEFAULT_LEASE_SECONDS),
+        )
+    if name == "deliver_agent_task":
+        _mcp_require(args, "task_id", "actor_role")
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.deliver_task,
+            str(args["task_id"]),
+            actor_role=str(args["actor_role"]),
+            script_text=args.get("script_text"),
+            deliverables=args.get("deliverables"),
+            note=str(args.get("note") or ""),
+        )
+    if name == "sign_agent_task":
+        _mcp_require(args, "task_id", "actor_role", "verdict")
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.sign_task,
+            str(args["task_id"]),
+            actor_role=str(args["actor_role"]),
+            verdict=str(args["verdict"]),
+            version_signed=args.get("version_signed"),
+            note=str(args.get("note") or ""),
+        )
+    if name == "return_agent_task":
+        _mcp_require(args, "task_id", "actor_role", "note")
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.return_task,
+            str(args["task_id"]),
+            actor_role=str(args["actor_role"]),
+            note=str(args["note"]),
+            release_claim=bool(args.get("release_claim", False)),
+        )
+    if name == "append_task_thread":
+        _mcp_require(args, "task_id", "actor_role", "text")
+        import agent_tasks as _at
+        return await asyncio.to_thread(
+            _at.append_thread,
+            str(args["task_id"]),
+            actor_role=str(args["actor_role"]),
+            text=str(args["text"]),
+            kind=str(args.get("kind") or "note"),
+            attach_to_tester_reviews=bool(args.get("attach_to_tester_reviews", False)),
             reels_dir=_rr.REELS_BASE,
         )
     if name == "update_recommendation_status":

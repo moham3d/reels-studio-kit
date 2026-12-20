@@ -303,6 +303,7 @@
     else if (path === "/reels" || path === "/reels/dashboard") active = "dashboard";
     else if (path === "/reels/list") active = fmt === "long" ? "videos" : "reels";
     else if (path === "/reels/queue") active = "queue";
+    else if (path === "/reels/agents") active = "agents";
     else if (path === "/reels/libraries") active = "libraries";
     else if (path === "/reels/catalog") active = "catalog";
     else if (path === "/reels/docs") active = "docs";

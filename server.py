@@ -121,7 +121,28 @@ async def auth_middleware(request: Request, call_next):
         and secrets.compare_digest(candidate.encode("utf-8"), API_KEY.encode("utf-8"))
         for candidate in api_key_candidates
     ):
+        request.state.agent_role = "mohamed"
         return await call_next(request)
+
+    # Scoped per-agent API keys (muse | voice | gemini) issued by Mohamed.
+    for candidate in (bearer, x_api_key, raw_auth):
+        if not candidate:
+            continue
+        import agent_tasks as _at
+        scoped_role = _at.resolve_role_from_key(candidate, master_key=API_KEY)
+        if scoped_role:
+            request.state.agent_role = scoped_role
+            if path.startswith("/reels/api/agent-tasks"):
+                return await call_next(request)
+            if scoped_role == "gemini" and "/tester-reviews" in path:
+                return await call_next(request)
+            return JSONResponse(
+                {
+                    "error": f"ROLE_FORBIDDEN: scoped '{scoped_role}' key may not access '{path}'.",
+                    "error_code": "ROLE_FORBIDDEN",
+                },
+                status_code=403,
+            )
 
     # Browser media tags use an HttpOnly signed session cookie instead of an
     # API key in the URL. The cookie is accepted only for reading protected

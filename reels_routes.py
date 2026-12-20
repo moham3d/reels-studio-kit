@@ -657,6 +657,11 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         out_meta["latest_verdict"] = ""
         out_meta["latest_score"] = None
         out_meta["review_count"] = 0
+    try:
+        import agent_tasks as _at
+        out_meta["open_tasks_count"] = _at.count_open_tasks_for_reel(reel_id)
+    except Exception:
+        out_meta["open_tasks_count"] = 0
     return out_meta
 
 
@@ -881,6 +886,11 @@ async def videos_redirect_page():
 @router.get("/reels/queue", response_class=HTMLResponse)
 async def reels_queue_page():
     return _render_page("queue.html")
+
+
+@router.get("/reels/agents", response_class=HTMLResponse)
+async def reels_agents_page():
+    return _render_page("agents.html")
 
 
 @router.get("/reels/libraries", response_class=HTMLResponse)
@@ -6717,6 +6727,300 @@ async def api_update_recommendation_status(reel_id: str, review_id: str, item_in
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except IndexError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+# ---------- Agent Meeting Place (Muse / Voice / Gemini / Mohamed) ----------
+
+
+def _agent_role(request: Request) -> str:
+    return str(getattr(request.state, "agent_role", "") or "mohamed").strip().lower()
+
+
+def _agent_idem(request: Request) -> Optional[str]:
+    val = (request.headers.get("Idempotency-Key") or request.headers.get("idempotency-key") or "").strip()
+    return val or None
+
+
+def _agent_err_response(exc: Exception) -> Response:
+    import agent_tasks as _at
+    if isinstance(exc, _at.AgentTaskError):
+        body = {"error": str(exc), "error_code": exc.code, **exc.extra}
+        return Response(content=json.dumps(body, ensure_ascii=False), status_code=exc.status_code, media_type="application/json")
+    return Response(content=json.dumps({"error": str(exc)}, ensure_ascii=False), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/agent-tasks/keys")
+async def api_list_agent_keys(request: Request):
+    import agent_tasks as _at
+    try:
+        _at.assert_role(_agent_role(request), ("mohamed",), "list_agent_keys")
+        return {"keys": await asyncio.to_thread(_at.list_agent_keys)}
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/keys")
+async def api_issue_agent_key(request: Request):
+    import agent_tasks as _at
+    try:
+        _at.assert_role(_agent_role(request), ("mohamed",), "issue_agent_key")
+        body = await request.json()
+        return await asyncio.to_thread(_at.issue_agent_key, str(body.get("role") or ""), str(body.get("label") or ""))
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.delete("/reels/api/agent-tasks/keys/{key_id}")
+async def api_revoke_agent_key(key_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        _at.assert_role(_agent_role(request), ("mohamed",), "revoke_agent_key")
+        ok = await asyncio.to_thread(_at.revoke_agent_key, key_id)
+        if not ok:
+            return Response(content='{"error":"Key not found"}', status_code=404, media_type="application/json")
+        return {"status": "ok", "revoked": key_id}
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.get("/reels/api/agent-tasks")
+async def api_list_agent_tasks(
+    request: Request,
+    assignee_role: Optional[str] = None,
+    status: Optional[str] = None,
+    reel_id: Optional[str] = None,
+    since: Optional[str] = None,
+    cursor: Optional[str] = None,
+    limit: int = 50,
+    wait: float = 0.0,
+):
+    import agent_tasks as _at
+    try:
+        data = await asyncio.to_thread(
+            _at.list_tasks,
+            assignee_role=assignee_role,
+            status=status,
+            reel_id=reel_id,
+            since=since,
+            cursor=cursor,
+            limit=limit,
+            wait_sec=wait,
+        )
+        etag = _at.compute_etag(data)
+        inm = (request.headers.get("If-None-Match") or "").strip()
+        if inm and inm == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(
+            content=json.dumps(data, ensure_ascii=False),
+            status_code=200,
+            media_type="application/json",
+            headers={"ETag": etag},
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks")
+async def api_create_agent_task(request: Request):
+    import agent_tasks as _at
+    try:
+        body = await request.json()
+        task = await asyncio.to_thread(
+            _at.create_task,
+            body if isinstance(body, dict) else {},
+            actor_role=_agent_role(request),
+            idem_key=_agent_idem(request),
+        )
+        return Response(content=json.dumps(task, ensure_ascii=False), status_code=201, media_type="application/json")
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.get("/reels/api/agent-tasks/{task_id}")
+async def api_get_agent_task(task_id: str):
+    import agent_tasks as _at
+    try:
+        task = await asyncio.to_thread(_at.get_task, task_id)
+        etag = _at.compute_etag(task)
+        return Response(
+            content=json.dumps(task, ensure_ascii=False),
+            status_code=200,
+            media_type="application/json",
+            headers={"ETag": etag},
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.patch("/reels/api/agent-tasks/{task_id}")
+async def api_update_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        body = await request.json()
+        task = await asyncio.to_thread(
+            _at.update_task,
+            task_id,
+            body if isinstance(body, dict) else {},
+            actor_role=_agent_role(request),
+            idem_key=_agent_idem(request),
+        )
+        return task
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/claim")
+async def api_claim_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        lease_sec = _at.DEFAULT_LEASE_SECONDS
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("lease_seconds") is not None:
+                lease_sec = int(body["lease_seconds"])
+        except Exception:
+            pass
+        return await asyncio.to_thread(
+            _at.claim_task,
+            task_id,
+            actor_role=_agent_role(request),
+            lease_seconds=lease_sec,
+            idem_key=_agent_idem(request),
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/deliver")
+async def api_deliver_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        ct = (request.headers.get("content-type") or "").lower()
+        script_text = None
+        deliverables = None
+        binary_content = None
+        binary_ext = ".wav"
+        binary_type = "vo_audio"
+        duration_sec = None
+        note = ""
+        if "multipart/form-data" in ct:
+            form = await request.form()
+            if form.get("script_text") is not None:
+                script_text = str(form.get("script_text"))
+            if form.get("note"):
+                note = str(form.get("note"))
+            if form.get("binary_type"):
+                binary_type = str(form.get("binary_type"))
+            if form.get("duration_sec"):
+                duration_sec = float(form.get("duration_sec"))
+            upload = form.get("file")
+            if upload is not None and hasattr(upload, "read"):
+                binary_content = await upload.read()
+                fname = getattr(upload, "filename", "") or ""
+                binary_ext = os.path.splitext(fname)[1] or ".wav"
+        else:
+            body = await request.json()
+            if isinstance(body, dict):
+                script_text = body.get("script_text")
+                deliverables = body.get("deliverables")
+                note = str(body.get("note") or "")
+                duration_sec = body.get("duration_sec")
+                if body.get("binary_base64"):
+                    import base64
+                    binary_content = base64.b64decode(body["binary_base64"])
+                    binary_ext = str(body.get("binary_ext") or ".wav")
+                    binary_type = str(body.get("binary_type") or "vo_audio")
+        return await asyncio.to_thread(
+            _at.deliver_task,
+            task_id,
+            actor_role=_agent_role(request),
+            script_text=script_text,
+            deliverables=deliverables,
+            binary_content=binary_content,
+            binary_ext=binary_ext,
+            binary_type=binary_type,
+            duration_sec=duration_sec,
+            note=note,
+            idem_key=_agent_idem(request),
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/sign")
+async def api_sign_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        body = await request.json()
+        return await asyncio.to_thread(
+            _at.sign_task,
+            task_id,
+            actor_role=_agent_role(request),
+            verdict=str(body.get("verdict") or ""),
+            version_signed=body.get("version_signed"),
+            note=str(body.get("note") or ""),
+            idem_key=_agent_idem(request),
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/return")
+async def api_return_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        body = await request.json()
+        return await asyncio.to_thread(
+            _at.return_task,
+            task_id,
+            actor_role=_agent_role(request),
+            note=str(body.get("note") or ""),
+            release_claim=bool(body.get("release_claim", False)),
+            idem_key=_agent_idem(request),
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/thread")
+async def api_append_agent_task_thread(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        body = await request.json()
+        return await asyncio.to_thread(
+            _at.append_thread,
+            task_id,
+            actor_role=_agent_role(request),
+            text=str(body.get("text") or ""),
+            kind=str(body.get("kind") or "note"),
+            idem_key=_agent_idem(request),
+            attach_to_tester_reviews=bool(body.get("attach_to_tester_reviews", False)),
+            reels_dir=REELS_BASE,
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
+
+
+@router.post("/reels/api/agent-tasks/{task_id}/cancel")
+async def api_cancel_agent_task(task_id: str, request: Request):
+    import agent_tasks as _at
+    try:
+        reason = ""
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                reason = str(body.get("reason") or "")
+        except Exception:
+            pass
+        return await asyncio.to_thread(
+            _at.cancel_task,
+            task_id,
+            actor_role=_agent_role(request),
+            reason=reason,
+            idem_key=_agent_idem(request),
+        )
+    except Exception as exc:
+        return _agent_err_response(exc)
 
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------

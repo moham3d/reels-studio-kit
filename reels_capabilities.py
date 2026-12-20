@@ -141,11 +141,26 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.7"
+STUDIO_VERSION = "4.8"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
     "version": STUDIO_VERSION,
+    "agent_tasks": {
+        "rest_base": "/reels/api/agent-tasks",
+        "ui_page": "/reels/agents",
+        "scopes": ["muse", "voice", "gemini", "mohamed"],
+        "statuses": ["open", "claimed", "in_progress", "delivered", "returned", "signed_done", "signed_failed", "cancelled"],
+        "polling": {"etag_304": True, "since": True, "cursor": True, "max_long_poll_sec": 25, "idempotency_key_header": "Idempotency-Key"},
+        "lease_seconds": 7200,
+        "errors": ["TASK_ALREADY_CLAIMED", "VERSION_CONFLICT", "ROLE_FORBIDDEN", "TASK_IMMUTABLE", "TASK_NOT_FOUND"],
+        "mcp_tools": [
+            "create_agent_task", "list_agent_tasks", "get_agent_task",
+            "claim_agent_task", "deliver_agent_task", "sign_agent_task",
+            "return_agent_task", "append_task_thread",
+        ],
+        "survives_cleanup": True,
+    },
     "motion": {
         "fps_options": [30, 60],
         "fps_default": 30,
@@ -188,6 +203,16 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.8",
+            "date": "2026-12-20",
+            "items": [
+                "Agent Meeting Place: added durable agent_tasks.py store (data/agent_tasks.json, survives post-publish cleanup) with ULID IDs, monotonic version, audit trail, 2h lease auto-expiry, Idempotency-Key replay protection, ETag/If-None-Match 304 polling, since/cursor pagination, and ?wait=<=25s long-poll.",
+                "Role enforcement: scoped API keys (muse, voice, gemini; master key = mohamed) enforced server-side in server.py middleware and agent_tasks.py (403 ROLE_FORBIDDEN, 409 TASK_ALREADY_CLAIMED, 409 VERSION_CONFLICT).",
+                "REST & MCP mirrors: added /reels/api/agent-tasks (+ keys/claim/deliver/sign/return/thread/cancel) and 8 MCP tools (create_agent_task, list_agent_tasks, get_agent_task, claim_agent_task, deliver_agent_task, sign_agent_task, return_agent_task, append_task_thread).",
+                "Minimal Agent Tracking UI: added /reels/agents page and rail link focused strictly on tracking agent counts, task status rows, and read-only thread/signature/audit drawer.",
+            ],
+        },
         {
             "version": "4.7",
             "date": "2026-12-20",
