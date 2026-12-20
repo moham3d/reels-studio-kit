@@ -1,6 +1,7 @@
 """Skia-only snippet catalog for Reels Studio API, MCP & /reels/catalog UI."""
 
 from collections import Counter
+from datetime import datetime, timezone
 import glob
 import json
 import os
@@ -180,7 +181,30 @@ def _normalize_entry(raw: Dict[str, Any]) -> Dict[str, Any]:
     return s
 
 
-def _load_custom_snippets() -> Dict[str, Dict[str, Any]]:
+def _is_archived(entry: Any) -> bool:
+    return isinstance(entry, dict) and bool(entry.get("archived") is True)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read_raw_custom_snippets() -> Any:
+    if not os.path.isfile(_CUSTOM_SNIPPETS_PATH):
+        return []
+    with open(_CUSTOM_SNIPPETS_PATH, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _write_raw_custom_snippets(data: Any) -> None:
+    os.makedirs(os.path.dirname(_CUSTOM_SNIPPETS_PATH), exist_ok=True)
+    tmp = f"{_CUSTOM_SNIPPETS_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, _CUSTOM_SNIPPETS_PATH)
+
+
+def _load_custom_snippets(include_archived: bool = True) -> Dict[str, Dict[str, Any]]:
     if not os.path.isfile(_CUSTOM_SNIPPETS_PATH):
         return {}
     try:
@@ -195,6 +219,8 @@ def _load_custom_snippets() -> Dict[str, Dict[str, Any]]:
         out: Dict[str, Dict[str, Any]] = {}
         for item in items:
             if isinstance(item, dict) and item.get("id") and item["id"] not in _BUILTIN_IDS:
+                if not include_archived and _is_archived(item):
+                    continue
                 norm = _normalize_entry(item)
                 out[norm["id"]] = norm
         return out
@@ -203,9 +229,7 @@ def _load_custom_snippets() -> Dict[str, Dict[str, Any]]:
 
 
 def _save_custom_snippets(custom: Dict[str, Dict[str, Any]]) -> None:
-    os.makedirs(os.path.dirname(_CUSTOM_SNIPPETS_PATH), exist_ok=True)
-    with open(_CUSTOM_SNIPPETS_PATH, "w", encoding="utf-8") as fh:
-        json.dump(list(custom.values()), fh, ensure_ascii=False, indent=2)
+    _write_raw_custom_snippets(list(custom.values()))
 
 
 def _find_node_bin() -> Optional[str]:
@@ -216,31 +240,54 @@ def _find_node_bin() -> Optional[str]:
     return candidates[-1] if candidates else None
 
 
-def all_snippets() -> List[Dict[str, Any]]:
-    custom = _load_custom_snippets()
+def all_snippets(include_archived: bool = False) -> List[Dict[str, Any]]:
+    custom = _load_custom_snippets(include_archived=include_archived)
     return list(SKIA_SNIPPETS) + [custom[k] for k in sorted(custom.keys())]
 
 
-def _by_id_map() -> Dict[str, Dict[str, Any]]:
+def _by_id_map(include_archived: bool = True) -> Dict[str, Dict[str, Any]]:
     merged = dict(_BY_ID)
-    merged.update(_load_custom_snippets())
+    merged.update(_load_custom_snippets(include_archived=include_archived))
     return merged
 
 
-def supported_snippet_ids() -> Set[str]:
-    return set(_by_id_map().keys())
+def supported_snippet_ids(include_archived: bool = False) -> Set[str]:
+    return set(_by_id_map(include_archived=include_archived).keys())
 
 
-def has_snippet(snippet_id: str) -> bool:
-    return str(snippet_id or "").strip() in _by_id_map()
+def has_snippet(snippet_id: str, include_archived: bool = True) -> bool:
+    return str(snippet_id or "").strip() in _by_id_map(include_archived=include_archived)
 
 
-def get_snippet(snippet_id: str) -> Optional[Dict[str, Any]]:
-    return _by_id_map().get(str(snippet_id or "").strip())
+def get_snippet(snippet_id: str, include_archived: bool = True) -> Optional[Dict[str, Any]]:
+    return _by_id_map(include_archived=include_archived).get(str(snippet_id or "").strip())
+
+
+def find_archived_snippets(snippets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return any archived custom snippet references found in a candidate edit_plan snippets[] list."""
+    custom = _load_custom_snippets(include_archived=True)
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    for item in snippets or []:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("snippetId") or item.get("id") or "").strip()
+        if not sid or sid in seen:
+            continue
+        entry = custom.get(sid)
+        if entry and _is_archived(entry):
+            seen.add(sid)
+            out.append({
+                "id": sid,
+                "kind": "custom_snippet",
+                "archived_at": entry.get("archived_at"),
+                "archive_reason": entry.get("archive_reason") or "",
+            })
+    return out
 
 
 def find_unsupported_snippets(snippets: List[Dict[str, Any]]) -> List[str]:
-    by_id = _by_id_map()
+    by_id = _by_id_map(include_archived=True)
     out: List[str] = []
     for item in snippets or []:
         sid = str(item.get("snippetId") or item.get("id") or "").strip()
@@ -303,7 +350,7 @@ def delete_custom_snippet(snippet_id: str) -> bool:
     sid = str(snippet_id or "").strip()
     if sid in _BUILTIN_IDS:
         raise ValueError(f"Cannot delete built-in snippet '{sid}'")
-    custom = _load_custom_snippets()
+    custom = _load_custom_snippets(include_archived=True)
     if sid not in custom:
         return False
     del custom[sid]
@@ -317,8 +364,63 @@ def delete_custom_snippet(snippet_id: str) -> bool:
     return True
 
 
-def list_custom_snippets() -> Dict[str, Any]:
-    custom = _load_custom_snippets()
+def archive_custom_snippet(snippet_id: str, reason: str = "") -> Dict[str, Any]:
+    sid = str(snippet_id or "").strip()
+    if sid in _BUILTIN_IDS:
+        raise ValueError(f"Built-in snippet '{sid}' is not a custom_snippet")
+    raw = _read_raw_custom_snippets()
+    items = raw if isinstance(raw, list) else list(raw.values()) if isinstance(raw, dict) else []
+    target = None
+    for item in items:
+        if isinstance(item, dict) and str(item.get("id") or "").strip() == sid:
+            target = item
+            break
+    if target is None:
+        raise KeyError(f"Custom snippet '{sid}' not found")
+    now = _utc_now_iso()
+    clean_reason = str(reason or "").strip()
+    target["archived"] = True
+    target["archived_at"] = now
+    target["archive_reason"] = clean_reason
+    _write_raw_custom_snippets(raw)
+    return {
+        "kind": "custom_snippet",
+        "id": sid,
+        "archived": True,
+        "archived_at": now,
+        "archive_reason": clean_reason,
+    }
+
+
+def restore_custom_snippet(snippet_id: str) -> Dict[str, Any]:
+    sid = str(snippet_id or "").strip()
+    if sid in _BUILTIN_IDS:
+        raise ValueError(f"Built-in snippet '{sid}' is not a custom_snippet")
+    raw = _read_raw_custom_snippets()
+    items = raw if isinstance(raw, list) else list(raw.values()) if isinstance(raw, dict) else []
+    target = None
+    for item in items:
+        if isinstance(item, dict) and str(item.get("id") or "").strip() == sid:
+            target = item
+            break
+    if target is None:
+        raise KeyError(f"Custom snippet '{sid}' not found")
+    was_archived = _is_archived(target)
+    target.pop("archived", None)
+    target.pop("archived_at", None)
+    target.pop("archive_reason", None)
+    _write_raw_custom_snippets(raw)
+    return {
+        "kind": "custom_snippet",
+        "id": sid,
+        "archived": False,
+        "was_archived": was_archived,
+        "snippet": _normalize_entry(target),
+    }
+
+
+def list_custom_snippets(include_archived: bool = False) -> Dict[str, Any]:
+    custom = _load_custom_snippets(include_archived=include_archived)
     items = sorted(custom.values(), key=lambda x: str(x.get("id") or ""))
     return {"snippets": items, "count": len(items)}
 
@@ -400,8 +502,8 @@ def aspect_guidance(target: str) -> str:
     return f"All {len(all_snippets())} Skia snippets adapt cleanly to {target}."
 
 
-def get_categories_summary(library: Optional[str] = None) -> Dict[str, Any]:
-    all_items = all_snippets()
+def get_categories_summary(library: Optional[str] = None, include_archived: bool = False) -> Dict[str, Any]:
+    all_items = all_snippets(include_archived=include_archived)
     items = all_items
     if library:
         lib = library.strip().lower()
@@ -424,9 +526,10 @@ def search_snippets(
     narrative_role: str = "",
     limit: int = 100,
     offset: int = 0,
+    include_archived: bool = False,
     **_: Any,
 ) -> Dict[str, Any]:
-    items = all_snippets()
+    items = all_snippets(include_archived=include_archived)
     if library:
         lib = library.strip().lower()
         items = [s for s in items if s["library"].lower() == lib]

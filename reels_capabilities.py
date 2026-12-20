@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.9"
+STUDIO_VERSION = "4.11"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -260,6 +260,15 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.11",
+            "date": "2026-12-21",
+            "items": [
+                "Reversible visual library archive: added archive_library_item / restore_library_item MCP tools (82 total) and REST mirrors POST /reels/api/library/archive and POST /reels/api/library/restore for custom_snippet, custom_motion_template, and built-in motion_style.",
+                "Non-destructive flags: custom items store archived/archived_at/archive_reason inside data/custom_snippets.json and data/custom_motion_templates.json (restoring removes those keys byte-identically); built-in motion style hides live in data/motion_style_overrides.json without mutating MOTION_STYLES.",
+                "Catalog filtering & plan guard: default list/search/catalog responses exclude archived items (opt-in include_archived=true shows them flagged). Candidate edit_plan/motion_plan saves and motion previews reject archived references with LIBRARY_ITEM_ARCHIVED (registered in _REASON_CODE_HINTS), while existing saved plans keep rendering unchanged.",
+            ],
+        },
         {
             "version": "4.10",
             "date": "2026-12-20",
@@ -1051,9 +1060,11 @@ async def api_system_manifest(channel_id: Optional[str] = None):
             "catalog_categories": "GET /reels/api/catalog/categories",
             "catalog_search": "GET /reels/api/catalog/search?q=&category=&library=&aspect=9:16|16:9 (default 9:16)",
             "catalog_recipes": "GET /reels/api/catalog/snippets/{snippet_ids}?theme=flow-images|flow-videos&aspect=9:16|16:9",
-            "list_custom_snippets": "GET /reels/api/catalog/custom",
+            "list_custom_snippets": "GET /reels/api/catalog/custom?include_archived=false",
             "register_custom_snippet": "POST /reels/api/catalog/custom",
             "delete_custom_snippet": "DELETE /reels/api/catalog/custom/{snippet_id}",
+            "archive_library_item": "POST /reels/api/library/archive ({kind, id, reason?})",
+            "restore_library_item": "POST /reels/api/library/restore ({kind, id})",
             "audio_timing": "GET /reels/api/{reel_id}/audio-timing",
             "capabilities": "GET /reels/api/capabilities",
             "list_bgm": "GET /reels/api/bgm",

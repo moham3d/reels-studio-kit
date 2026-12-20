@@ -93,15 +93,15 @@ async def api_list_sfx():
 
 
 @router.get("/reels/api/motion/styles")
-async def api_list_motion_styles():
+async def api_list_motion_styles(include_archived: bool = False):
     """List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout, custom) and schema."""
-    return motion_lane_renderer.list_motion_styles()
+    return motion_lane_renderer.list_motion_styles(include_archived=include_archived)
 
 
 @router.get("/reels/api/motion/templates")
-async def api_list_custom_motion_templates():
+async def api_list_custom_motion_templates(include_archived: bool = False):
     """List all agent-submitted custom motion_lane HTML/CSS/JS templates with PNG preview URLs."""
-    return await asyncio.to_thread(motion_lane_renderer.list_custom_motion_templates)
+    return await asyncio.to_thread(motion_lane_renderer.list_custom_motion_templates, include_archived)
 
 
 @router.post("/reels/api/motion/templates")
@@ -355,8 +355,8 @@ async def api_delete_custom_vector(file_name: str):
 
 
 @router.get("/reels/api/catalog/categories")
-async def api_catalog_categories(library: Optional[str] = None):
-    return snippet_catalog.get_categories_summary(library=library)
+async def api_catalog_categories(library: Optional[str] = None, include_archived: bool = False):
+    return snippet_catalog.get_categories_summary(library=library, include_archived=include_archived)
 
 
 @router.get("/reels/api/catalog/search")
@@ -369,13 +369,14 @@ async def api_catalog_search(
     aspect: str = "9:16",
     include_incompatible: bool = False,
     narrative_role: str = "",
+    include_archived: bool = False,
 ):
     """Search snippets. Defaults to aspect=9:16 (reels); pass 16:9 only for long videos."""
     tag_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
     return snippet_catalog.search_snippets(
         q=q, category=category, library=library, tags=tag_list, limit=limit,
         aspect=aspect, include_incompatible=include_incompatible,
-        narrative_role=narrative_role,
+        narrative_role=narrative_role, include_archived=include_archived,
     )
 
 
@@ -394,9 +395,68 @@ async def api_catalog_snippet_recipes(snippet_ids: str, theme: str = "flow-image
 
 
 @router.get("/reels/api/catalog/custom")
-async def api_list_custom_snippets():
+async def api_list_custom_snippets(include_archived: bool = False):
     """List all custom agent-registered snippets from data/custom_snippets.json."""
-    return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
+    return await asyncio.to_thread(snippet_catalog.list_custom_snippets, include_archived)
+
+
+@router.post("/reels/api/library/archive")
+async def api_archive_library_item(request: Request):
+    """Temporarily archive (hide/disable) a custom_snippet, custom_motion_template, or motion_style."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(content='{"error":"Invalid JSON body"}', status_code=400, media_type="application/json")
+    if not isinstance(payload, dict) or not payload.get("kind") or not payload.get("id"):
+        return Response(content='{"error":"kind and id are required"}', status_code=400, media_type="application/json")
+    kind = str(payload["kind"]).strip().lower()
+    item_id = str(payload["id"]).strip()
+    reason = str(payload.get("reason") or "")
+    try:
+        if kind == "custom_snippet":
+            return await asyncio.to_thread(snippet_catalog.archive_custom_snippet, item_id, reason)
+        if kind == "custom_motion_template":
+            return await asyncio.to_thread(motion_lane_renderer.archive_custom_motion_template, item_id, reason)
+        if kind == "motion_style":
+            return await asyncio.to_thread(motion_lane_renderer.archive_motion_style, item_id, reason)
+        return Response(
+            content=json.dumps({"error": f"Invalid kind '{kind}'. Must be custom_snippet, custom_motion_template, or motion_style."}),
+            status_code=400,
+            media_type="application/json",
+        )
+    except KeyError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/library/restore")
+async def api_restore_library_item(request: Request):
+    """Restore a previously archived custom_snippet, custom_motion_template, or motion_style."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return Response(content='{"error":"Invalid JSON body"}', status_code=400, media_type="application/json")
+    if not isinstance(payload, dict) or not payload.get("kind") or not payload.get("id"):
+        return Response(content='{"error":"kind and id are required"}', status_code=400, media_type="application/json")
+    kind = str(payload["kind"]).strip().lower()
+    item_id = str(payload["id"]).strip()
+    try:
+        if kind == "custom_snippet":
+            return await asyncio.to_thread(snippet_catalog.restore_custom_snippet, item_id)
+        if kind == "custom_motion_template":
+            return await asyncio.to_thread(motion_lane_renderer.restore_custom_motion_template, item_id)
+        if kind == "motion_style":
+            return await asyncio.to_thread(motion_lane_renderer.restore_motion_style, item_id)
+        return Response(
+            content=json.dumps({"error": f"Invalid kind '{kind}'. Must be custom_snippet, custom_motion_template, or motion_style."}),
+            status_code=400,
+            media_type="application/json",
+        )
+    except KeyError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
 
 
 @router.post("/reels/api/catalog/custom")

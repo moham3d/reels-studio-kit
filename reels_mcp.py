@@ -84,7 +84,8 @@ MCP_TOOLS_SPEC = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "library": {"type": "string", "description": "Optional library filter: core, rve, skia, dataviz, stories"}
+                "library": {"type": "string", "description": "Optional library filter: core, rve, skia, dataviz, stories"},
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived custom snippets."},
             },
         },
     },
@@ -101,6 +102,7 @@ MCP_TOOLS_SPEC = [
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "aspect": {"type": "string", "description": "Target aspect. Defaults to 9:16 (reels); pass 16:9/long only for long videos."},
                 "limit": {"type": "integer", "description": "Max results (default 20, max 100)"},
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived custom snippets."},
             },
         },
     },
@@ -120,7 +122,13 @@ MCP_TOOLS_SPEC = [
     {
         "name": "list_custom_snippets",
         "description": "List all custom agent-registered skia-canvas-draw presets saved in data/custom_snippets.json.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived custom snippets."},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "register_custom_snippet",
@@ -498,12 +506,51 @@ MCP_TOOLS_SPEC = [
     {
         "name": "list_motion_styles",
         "description": "List full-reel motion_lane styles (evidence-board, glass-ui, neon-glow, editorial-cutout, custom), custom agent-submitted motion templates with previews, and the motion_plan.json schema.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived built-in motion styles and custom motion templates."},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "list_custom_motion_templates",
         "description": "List all custom agent-submitted motion_lane HTML/CSS/JS templates saved in data/custom_motion_templates.json with their rendered PNG preview URLs.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived custom motion templates."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "archive_library_item",
+        "description": "Temporarily archive (reversible hide/disable) a visual library item: custom_snippet, custom_motion_template, or built-in motion_style. Archived items are excluded from default lists/catalogs and rejected in new plans with LIBRARY_ITEM_ARCHIVED, while existing saved plans keep rendering.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["custom_snippet", "custom_motion_template", "motion_style"], "description": "Library item kind."},
+                "id": {"type": "string", "description": "Item ID to archive."},
+                "reason": {"type": "string", "description": "Optional reason for archiving."},
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "restore_library_item",
+        "description": "Restore a previously archived visual library item (custom_snippet, custom_motion_template, or motion_style), removing its archive flags so it reappears identical.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["custom_snippet", "custom_motion_template", "motion_style"], "description": "Library item kind."},
+                "id": {"type": "string", "description": "Item ID to restore."},
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "register_custom_motion_template",
@@ -1215,9 +1262,40 @@ MCP_TOOLS_SPEC = [
 ]
 
 
+def _archive_library_item_sync(kind: str, item_id: str, reason: str = "") -> dict:
+    k = str(kind or "").strip().lower()
+    iid = str(item_id or "").strip()
+    if k == "custom_snippet":
+        return snippet_catalog.archive_custom_snippet(iid, reason=reason)
+    if k == "custom_motion_template":
+        return motion_lane_renderer.archive_custom_motion_template(iid, reason=reason)
+    if k == "motion_style":
+        return motion_lane_renderer.archive_motion_style(iid, reason=reason)
+    raise ValueError(
+        f"Invalid kind {kind!r}. Must be one of: custom_snippet, custom_motion_template, motion_style."
+    )
+
+
+def _restore_library_item_sync(kind: str, item_id: str) -> dict:
+    k = str(kind or "").strip().lower()
+    iid = str(item_id or "").strip()
+    if k == "custom_snippet":
+        return snippet_catalog.restore_custom_snippet(iid)
+    if k == "custom_motion_template":
+        return motion_lane_renderer.restore_custom_motion_template(iid)
+    if k == "motion_style":
+        return motion_lane_renderer.restore_motion_style(iid)
+    raise ValueError(
+        f"Invalid kind {kind!r}. Must be one of: custom_snippet, custom_motion_template, motion_style."
+    )
+
+
 def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     import reels_routes as _rr
     _rr._assert_reel_unlocked(slug)
+    archived_err = _rr._plan_archived_snippets_error(plan_obj)
+    if archived_err:
+        raise ValueError(archived_err["error"])
     VIEDIT_PROJECTS_DIR = _rr.VIEDIT_PROJECTS_DIR
     _ensure_brolls_symlink = _rr._ensure_brolls_symlink
     proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
@@ -1758,7 +1836,10 @@ async def _dispatch_mcp_tool(
             days=int(args.get("days") or 28),
         )
     if name == "browse_snippet_catalog":
-        return snippet_catalog.get_categories_summary(library=args.get("library"))
+        return snippet_catalog.get_categories_summary(
+            library=args.get("library"),
+            include_archived=bool(args.get("include_archived", False)),
+        )
     if name == "search_snippets":
         return snippet_catalog.search_snippets(
             q=str(args.get("query") or ""),
@@ -1768,6 +1849,7 @@ async def _dispatch_mcp_tool(
             tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
             aspect=str(args.get("aspect") or "9:16"),
             limit=int(args.get("limit") or 20),
+            include_archived=bool(args.get("include_archived", False)),
         )
     if name == "get_snippet_recipe":
         sids = args.get("snippet_ids")
@@ -1781,7 +1863,10 @@ async def _dispatch_mcp_tool(
             aspect=str(args.get("aspect") or "9:16"),
         )
     if name == "list_custom_snippets":
-        return await asyncio.to_thread(snippet_catalog.list_custom_snippets)
+        return await asyncio.to_thread(
+            snippet_catalog.list_custom_snippets,
+            bool(args.get("include_archived", False)),
+        )
     if name == "register_custom_snippet":
         _mcp_require(args, "id", "title", "commands")
         return await asyncio.to_thread(snippet_catalog.register_custom_snippet, args, True)
@@ -2006,9 +2091,29 @@ async def _dispatch_mcp_tool(
     if name == "list_sfx":
         return await asyncio.to_thread(bgm_catalog.sfx_catalog)
     if name == "list_motion_styles":
-        return motion_lane_renderer.list_motion_styles()
+        return motion_lane_renderer.list_motion_styles(
+            include_archived=bool(args.get("include_archived", False)),
+        )
     if name == "list_custom_motion_templates":
-        return await asyncio.to_thread(motion_lane_renderer.list_custom_motion_templates)
+        return await asyncio.to_thread(
+            motion_lane_renderer.list_custom_motion_templates,
+            bool(args.get("include_archived", False)),
+        )
+    if name == "archive_library_item":
+        _mcp_require(args, "kind", "id")
+        return await asyncio.to_thread(
+            _archive_library_item_sync,
+            str(args["kind"]),
+            str(args["id"]),
+            str(args.get("reason") or ""),
+        )
+    if name == "restore_library_item":
+        _mcp_require(args, "kind", "id")
+        return await asyncio.to_thread(
+            _restore_library_item_sync,
+            str(args["kind"]),
+            str(args["id"]),
+        )
     if name == "register_custom_motion_template":
         _mcp_require(args, "id", "render_js")
         render_preview = bool(args.get("render_preview", True))

@@ -392,6 +392,24 @@ def _plan_aspect_target(plan_obj: Dict[str, Any], fmt: str) -> str:
     return "wide" if _normalize_format(fmt) == "long" else "vertical"
 
 
+def _plan_archived_snippets_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return a structured rejection when a candidate edit_plan references an archived custom snippet."""
+    if not isinstance(plan_obj, dict):
+        return None
+    archived = snippet_catalog.find_archived_snippets(plan_obj.get("snippets") or [])
+    if not archived:
+        return None
+    ids = [a["id"] for a in archived]
+    return {
+        "error": (
+            f"LIBRARY_ITEM_ARCHIVED: edit_plan.json uses {len(archived)} archived snippet(s): "
+            f"{', '.join(ids)}. Restore them via restore_library_item or replace them before saving."
+        ),
+        "reason_code": "LIBRARY_ITEM_ARCHIVED",
+        "archived": archived,
+    }
+
+
 def _plan_unsupported_snippets_error(plan_obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Return a structured rejection when snippets[] cannot be drawn by the engine.
 
@@ -1574,6 +1592,7 @@ _REASON_CODE_HINTS: Dict[str, str] = {
     "UNKNOWN_CAPTION_STYLE": "Use caption_style lalezar_pop or none.",
     "INVALID_TEMPLATE_PROFILE": "template_id must be flow-images, flow-videos, or snippet-only.",
     "UNKNOWN_SNIPPET_ID": "Snippet id is not in the engine registry: search the catalog first and copy the id exactly.",
+    "LIBRARY_ITEM_ARCHIVED": "This custom_snippet, custom_motion_template, or motion_style is temporarily archived. Replace it with an active item or call restore_library_item before saving a new plan.",
     "WIDE_SNIPPET_IN_VERTICAL": "This snippet is 16:9-native and cannot render in a 9:16 reel: pick a 1080x1920-native or responsive snippet.",
     "NON_TRANSPARENT_SNIPPET": "Overlay snippets must have a transparent background.",
     "BROKEN_BROLL_REF": "brolls[].asset does not exist: generate or upload the asset, or fix the path.",
@@ -1759,6 +1778,7 @@ def _validate_plan_payload(slug: str, plan_obj: Any) -> Dict[str, Any]:
     fmt = _load_meta(slug).get("format") or "reel"
     precheck = (
         _plan_aspect_error(plan_obj, fmt)
+        or _plan_archived_snippets_error(plan_obj)
         or _plan_unsupported_snippets_error(plan_obj)
         or _plan_card_over_asset_error(plan_obj)
     )
@@ -1778,6 +1798,18 @@ def _validate_plan_payload(slug: str, plan_obj: Any) -> Dict[str, Any]:
     asset_pending = [_entry(c) for c in review["checks"] if c["status"] == "fail" and _entry(c)["phase"] == "asset"]
     warnings = [_entry(c) for c in review["checks"] if c["status"] == "warn"]
     blocking = bool(precheck) or bool(plan_failures)
+    all_reason_codes = {f["code"] for f in plan_failures}
+    if isinstance(precheck, dict) and precheck.get("reason_code"):
+        pcode = str(precheck["reason_code"])
+        all_reason_codes.add(pcode)
+        if not any(f.get("code") == pcode for f in plan_failures):
+            plan_failures.insert(0, {
+                "check": "schema_precheck",
+                "code": pcode,
+                "detail": precheck.get("error") or pcode,
+                "phase": "plan",
+                "hint": _REASON_CODE_HINTS.get(pcode) or f"No documented hint for {pcode}: read the check detail, fix the offending field, and validate again.",
+            })
     return {
         "reel_id": slug,
         "ok": not blocking,
@@ -1789,7 +1821,7 @@ def _validate_plan_payload(slug: str, plan_obj: Any) -> Dict[str, Any]:
         "failures": plan_failures,
         "pending_assets": asset_pending,
         "warnings": warnings,
-        "reason_codes": sorted({f["code"] for f in plan_failures}),
+        "reason_codes": sorted(all_reason_codes),
         "next": (
             "Fix the failures[].code entries and validate again."
             if blocking else
@@ -4710,6 +4742,13 @@ async def api_upload_edit_plan(reel_id: str, request: Request):
             status_code=409,
             media_type="application/json",
         )
+    archived_error = _plan_archived_snippets_error(plan_obj)
+    if archived_error:
+        return Response(
+            content=json.dumps(archived_error, ensure_ascii=False),
+            status_code=409,
+            media_type="application/json",
+        )
     unsupported_error = _plan_unsupported_snippets_error(plan_obj)
     if unsupported_error:
         return Response(
@@ -7425,7 +7464,7 @@ def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: Optional[bool]
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         raise FileNotFoundError(f"Reel '{slug}' not found.")
-    norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj, reel_dir=rdir)
+    norm = motion_lane_renderer.validate_and_normalize_plan(plan_obj, reel_dir=rdir, reject_archived=True)
     should_align = norm["auto_align"] if auto_align is None else bool(auto_align)
     norm["auto_align"] = should_align
     align_warnings: list = []
@@ -7466,7 +7505,7 @@ def _preview_motion_stills_sync(
     slug = _sanitize_reel_id(slug)
     rdir = _reel_dir(slug)
     if isinstance(candidate_plan, dict) and candidate_plan:
-        plan_obj = motion_lane_renderer.validate_and_normalize_plan(candidate_plan, reel_dir=rdir)
+        plan_obj = motion_lane_renderer.validate_and_normalize_plan(candidate_plan, reel_dir=rdir, reject_archived=True)
     else:
         plan_path = os.path.join(rdir, "motion_plan.json")
         if not os.path.isfile(plan_path):

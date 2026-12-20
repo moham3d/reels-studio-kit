@@ -30,8 +30,10 @@ MOTION_LANE_DIR = os.path.join(BASE_DIR, "motion_lane")
 VIEDIT_FONTS_DIR = os.path.join(BASE_DIR, "viedit", "assets", "fonts")
 VECTORS_DIR = os.path.join(BASE_DIR, "libraries", "vectors")
 CUSTOM_TEMPLATES_PATH = os.path.join(BASE_DIR, "data", "custom_motion_templates.json")
+MOTION_STYLE_OVERRIDES_PATH = os.path.join(BASE_DIR, "data", "motion_style_overrides.json")
 TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
 _CUSTOM_TPL_LOCK = threading.Lock()
+_STYLE_OVERRIDES_LOCK = threading.Lock()
 _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 AUTO_SFX_DEFAULT = False
 AUTO_ALIGN_DEFAULT = True
@@ -281,7 +283,43 @@ class MotionLaneError(RuntimeError):
     """Raised when motion_lane validation or rendering fails."""
 
 
-def _load_custom_motion_templates() -> Dict[str, Dict[str, Any]]:
+def _is_archived(entry: Any) -> bool:
+    return isinstance(entry, dict) and bool(entry.get("archived") is True)
+
+
+def _utc_now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _load_motion_style_overrides() -> Dict[str, Dict[str, Any]]:
+    if not os.path.isfile(MOTION_STYLE_OVERRIDES_PATH):
+        return {}
+    try:
+        with open(MOTION_STYLE_OVERRIDES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_motion_style_overrides(data: Dict[str, Dict[str, Any]]) -> None:
+    os.makedirs(os.path.dirname(MOTION_STYLE_OVERRIDES_PATH), exist_ok=True)
+    tmp = f"{MOTION_STYLE_OVERRIDES_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, MOTION_STYLE_OVERRIDES_PATH)
+
+
+def _read_raw_custom_motion_templates() -> Dict[str, Dict[str, Any]]:
+    if not os.path.isfile(CUSTOM_TEMPLATES_PATH):
+        return {}
+    with open(CUSTOM_TEMPLATES_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def _load_custom_motion_templates(include_archived: bool = True) -> Dict[str, Dict[str, Any]]:
     if not os.path.isfile(CUSTOM_TEMPLATES_PATH):
         return {}
     try:
@@ -291,6 +329,8 @@ def _load_custom_motion_templates() -> Dict[str, Dict[str, Any]]:
             out: Dict[str, Dict[str, Any]] = {}
             for k, v in data.items():
                 if isinstance(v, dict):
+                    if not include_archived and _is_archived(v):
+                        continue
                     item = dict(v)
                     purl = str(item.get("preview_url") or "")
                     if purl.startswith("/static/templates/"):
@@ -310,13 +350,100 @@ def _save_custom_motion_templates(data: Dict[str, Dict[str, Any]]) -> None:
     os.replace(tmp, CUSTOM_TEMPLATES_PATH)
 
 
-def list_custom_motion_templates() -> Dict[str, Any]:
-    """List all agent-submitted custom motion_lane HTML/CSS/JS templates with preview URLs."""
+def list_custom_motion_templates(include_archived: bool = False) -> Dict[str, Any]:
+    """List agent-submitted custom motion_lane HTML/CSS/JS templates with preview URLs."""
     with _CUSTOM_TPL_LOCK:
-        items = list(_load_custom_motion_templates().values())
+        items = list(_load_custom_motion_templates(include_archived=include_archived).values())
     return {
         "count": len(items),
         "templates": sorted(items, key=lambda x: str(x.get("id") or "")),
+    }
+
+
+def archive_custom_motion_template(template_id: str, reason: str = "") -> Dict[str, Any]:
+    raw_id = str(template_id or "").strip().lower()
+    if not raw_id:
+        raise ValueError("template_id is required")
+    now = _utc_now_iso()
+    clean_reason = str(reason or "").strip()
+    with _CUSTOM_TPL_LOCK:
+        raw_tpls = _read_raw_custom_motion_templates()
+        if raw_id not in raw_tpls or not isinstance(raw_tpls[raw_id], dict):
+            raise KeyError(f"Custom motion template '{raw_id}' not found")
+        raw_tpls[raw_id]["archived"] = True
+        raw_tpls[raw_id]["archived_at"] = now
+        raw_tpls[raw_id]["archive_reason"] = clean_reason
+        _save_custom_motion_templates(raw_tpls)
+    return {
+        "kind": "custom_motion_template",
+        "id": raw_id,
+        "archived": True,
+        "archived_at": now,
+        "archive_reason": clean_reason,
+    }
+
+
+def restore_custom_motion_template(template_id: str) -> Dict[str, Any]:
+    raw_id = str(template_id or "").strip().lower()
+    if not raw_id:
+        raise ValueError("template_id is required")
+    with _CUSTOM_TPL_LOCK:
+        raw_tpls = _read_raw_custom_motion_templates()
+        if raw_id not in raw_tpls or not isinstance(raw_tpls[raw_id], dict):
+            raise KeyError(f"Custom motion template '{raw_id}' not found")
+        was_archived = _is_archived(raw_tpls[raw_id])
+        raw_tpls[raw_id].pop("archived", None)
+        raw_tpls[raw_id].pop("archived_at", None)
+        raw_tpls[raw_id].pop("archive_reason", None)
+        _save_custom_motion_templates(raw_tpls)
+        restored = dict(raw_tpls[raw_id])
+    return {
+        "kind": "custom_motion_template",
+        "id": raw_id,
+        "archived": False,
+        "was_archived": was_archived,
+        "template": restored,
+    }
+
+
+def archive_motion_style(style_id: str, reason: str = "") -> Dict[str, Any]:
+    sid = str(style_id or "").strip().lower()
+    if sid not in MOTION_STYLES:
+        raise KeyError(f"Built-in motion style '{sid}' not found")
+    now = _utc_now_iso()
+    clean_reason = str(reason or "").strip()
+    with _STYLE_OVERRIDES_LOCK:
+        overrides = _load_motion_style_overrides()
+        overrides[sid] = {
+            "archived": True,
+            "archived_at": now,
+            "archive_reason": clean_reason,
+        }
+        _save_motion_style_overrides(overrides)
+    return {
+        "kind": "motion_style",
+        "id": sid,
+        "archived": True,
+        "archived_at": now,
+        "archive_reason": clean_reason,
+    }
+
+
+def restore_motion_style(style_id: str) -> Dict[str, Any]:
+    sid = str(style_id or "").strip().lower()
+    if sid not in MOTION_STYLES:
+        raise KeyError(f"Built-in motion style '{sid}' not found")
+    with _STYLE_OVERRIDES_LOCK:
+        overrides = _load_motion_style_overrides()
+        was_archived = sid in overrides and _is_archived(overrides[sid])
+        overrides.pop(sid, None)
+        _save_motion_style_overrides(overrides)
+    return {
+        "kind": "motion_style",
+        "id": sid,
+        "archived": False,
+        "was_archived": was_archived,
+        "style": dict(MOTION_STYLES[sid]),
     }
 
 
@@ -443,17 +570,32 @@ def delete_custom_motion_template(template_id: str) -> bool:
     return True
 
 
-def list_motion_styles() -> Dict[str, Any]:
-    custom = list_custom_motion_templates()
+def list_motion_styles(include_archived: bool = False) -> Dict[str, Any]:
+    custom = list_custom_motion_templates(include_archived=include_archived)
+    with _STYLE_OVERRIDES_LOCK:
+        overrides = _load_motion_style_overrides()
+    styles_out: List[Dict[str, Any]] = []
+    for sid, spec in MOTION_STYLES.items():
+        ov = overrides.get(sid)
+        if _is_archived(ov):
+            if not include_archived:
+                continue
+            item = dict(spec)
+            item["archived"] = True
+            item["archived_at"] = ov.get("archived_at")
+            item["archive_reason"] = ov.get("archive_reason") or ""
+            styles_out.append(item)
+        else:
+            styles_out.append(dict(spec))
     return {
         "version": 1,
-        "styles": list(MOTION_STYLES.values()),
+        "styles": styles_out,
         "custom_templates": custom["templates"],
         "custom_templates_count": custom["count"],
         "custom_template_limits": CUSTOM_TEMPLATE_LIMITS,
         "fps_options": list(VALID_MOTION_FPS),
         "schema": {
-            "style": "One of: " + ", ".join(list(MOTION_STYLES.keys()) + ["custom"]),
+            "style": "One of: " + ", ".join([s["id"] for s in styles_out] + ["custom"]),
             "lang": "'ar' (RTL) or 'en' (LTR)",
             "width": 1080,
             "height": 1920,
@@ -575,12 +717,17 @@ def load_asr_words(reel_dir: str, viedit_proj_dir: Optional[str] = None) -> List
     return words
 
 
-def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str] = None) -> Dict[str, Any]:
+def validate_and_normalize_plan(
+    plan: Dict[str, Any],
+    *,
+    reel_dir: Optional[str] = None,
+    reject_archived: bool = False,
+) -> Dict[str, Any]:
     """Validate and normalize a motion_plan.json dictionary."""
     if not isinstance(plan, dict):
         raise ValueError("motion_plan must be a JSON object.")
     style = str(plan.get("style") or "").strip().lower()
-    custom_all = _load_custom_motion_templates()
+    custom_all = _load_custom_motion_templates(include_archived=True)
     inline_custom = plan.get("_custom_templates") if isinstance(plan.get("_custom_templates"), dict) else {}
     merged_custom = {**{k: {"css": v.get("css", ""), "render_js": v.get("render_js", "")} for k, v in custom_all.items()}, **inline_custom}
 
@@ -592,6 +739,15 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
             "dither": False,
         }
     elif style in MOTION_STYLES:
+        if reject_archived:
+            with _STYLE_OVERRIDES_LOCK:
+                ov = _load_motion_style_overrides().get(style)
+            if _is_archived(ov):
+                raise ValueError(
+                    f"LIBRARY_ITEM_ARCHIVED: motion_style '{style}' is archived "
+                    f"(archived_at={ov.get('archived_at')}, reason={ov.get('archive_reason')!r}). "
+                    "Restore it via restore_library_item before creating a new plan with it."
+                )
         spec = MOTION_STYLES[style]
     else:
         raise ValueError(f"Unknown motion style {style!r}. Choose one of: {', '.join(list(MOTION_STYLES.keys()) + ['custom'])}")
@@ -632,6 +788,14 @@ def validate_and_normalize_plan(plan: Dict[str, Any], *, reel_dir: Optional[str]
                 f"MOTION_TEMPLATE_NOT_FOUND: beats[{idx}].template {tpl!r} does not exist "
                 f"(it may have been deleted). Available custom templates: {', '.join(spec['templates']) or 'none'}."
             )
+        if reject_archived and style == "custom" and tpl not in inline_custom:
+            tpl_rec = custom_all.get(tpl)
+            if _is_archived(tpl_rec):
+                raise ValueError(
+                    f"LIBRARY_ITEM_ARCHIVED: custom_motion_template '{tpl}' is archived "
+                    f"(archived_at={tpl_rec.get('archived_at')}, reason={tpl_rec.get('archive_reason')!r}). "
+                    "Restore it via restore_library_item before creating a new plan with it."
+                )
         if beat_kind != "draw" and tpl not in spec["templates"]:
             raise ValueError(
                 f"beats[{idx}].template {tpl!r} not valid for style '{style}'. "
