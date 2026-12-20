@@ -193,15 +193,28 @@ async def auth_middleware(request: Request, call_next):
                         )
             return await call_next(request)
 
-    # Scoped per-agent API keys (muse | voice | gemini) issued by Mohamed.
+    # Scoped per-agent API keys (muse | instinct | gemini) issued by Mohamed, optionally channel-scoped.
     for candidate in (bearer, x_api_key, raw_auth):
         if not candidate:
             continue
         import agent_tasks as _at
-        scoped_role = _at.resolve_role_from_key(candidate, master_key=API_KEY)
-        if scoped_role:
+        key_info = _at.resolve_key_info(candidate, master_key=API_KEY)
+        if key_info:
+            scoped_role = key_info["role"]
             request.state.agent_role = scoped_role
-            if path.startswith("/reels/api/agent-tasks"):
+            request.state.scoped_channel_id = key_info.get("channel_id")
+            if path.startswith("/reels/api/agent-tasks/keys"):
+                return JSONResponse(
+                    {
+                        "error": f"ROLE_FORBIDDEN: scoped '{scoped_role}' key may not access '{path}'.",
+                        "error_code": "ROLE_FORBIDDEN",
+                    },
+                    status_code=403,
+                )
+            if (
+                path.startswith(("/reels/api/agent-tasks", "/reels/api/agent-chat"))
+                or path.rstrip("/") == "/reels/mcp"
+            ):
                 return await call_next(request)
             if scoped_role == "gemini" and "/tester-reviews" in path:
                 return await call_next(request)

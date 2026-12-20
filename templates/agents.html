@@ -20,9 +20,13 @@
   <header class="ag-head">
     <div>
       <h1>Agents</h1>
-      <p>Coordinate handoffs between Muse, Voice, and Gemini. Click any role card to filter, or open a task to inspect its full brief, deliverables, thread, and actions.</p>
+      <p>Coordinate handoffs and chat between Muse, Instinct, and Gemini. Use Tasks for claimed work and Chat for style, audio, and idea feedback.</p>
     </div>
     <div class="page-actions">
+      <div class="ag-seg" role="tablist" aria-label="Agents view">
+        <button class="ag-seg__btn is-active" type="button" role="tab" aria-selected="true" id="agTabTasks">Tasks</button>
+        <button class="ag-seg__btn" type="button" role="tab" aria-selected="false" id="agTabChat">Chat <span id="agChatCount"></span></button>
+      </div>
       <span class="muted mono" id="agUpdated" style="font-size:12px;" role="status"></span>
       <button class="btn btn--ghost btn--sm" type="button" id="agRefreshBtn">Refresh</button>
       <button class="btn btn--primary btn--sm" type="button" id="agNewBtn">New task</button>
@@ -61,7 +65,7 @@
         <div class="ag-pills" aria-label="Filter by role">
           <button class="ag-pill active" data-role="" type="button">All roles</button>
           <button class="ag-pill" data-role="muse" type="button">Muse</button>
-          <button class="ag-pill" data-role="voice" type="button">Voice</button>
+          <button class="ag-pill" data-role="instinct" type="button">Instinct</button>
           <button class="ag-pill" data-role="gemini" type="button">Gemini</button>
         </div>
       </div>
@@ -110,6 +114,45 @@
     </div>
   </div>
 
+  <section id="agChatPanel" hidden aria-label="Agent chat" style="margin-top:16px;display:flex;flex-direction:column;gap:14px;">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <select id="agChatFilterTo" class="input" style="max-width:170px;" aria-label="Filter by recipient">
+        <option value="">All recipients</option>
+        <option value="all">Broadcast (all)</option>
+        <option value="muse">To Muse</option>
+        <option value="instinct">To Instinct</option>
+        <option value="gemini">To Gemini</option>
+        <option value="mohamed">To Mohamed</option>
+      </select>
+      <input class="input" id="agChatSearch" type="search" dir="auto" placeholder="Filter by message, task id, reel id…" style="max-width:300px;">
+      <span class="muted mono" id="agChatMeta" style="font-size:12px;"></span>
+    </div>
+    <div id="agChatMessages" style="display:flex;flex-direction:column;gap:10px;max-height:58vh;overflow-y:auto;padding:4px 2px;"></div>
+    <form id="agChatForm" style="display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border,rgba(255,255,255,.1));border-radius:12px;background:rgba(255,255,255,.03);">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select id="agChatTo" class="input" style="max-width:160px;" aria-label="Recipient">
+          <option value="all">To: all</option>
+          <option value="muse">To: muse</option>
+          <option value="instinct">To: instinct</option>
+          <option value="gemini">To: gemini</option>
+        </select>
+        <input class="input" id="agChatChannel" placeholder="channel_id (optional)" style="max-width:160px;">
+        <input class="input" id="agChatReel" placeholder="reel_id (optional)" style="max-width:180px;">
+        <input class="input" id="agChatTask" placeholder="task_id (optional)" style="max-width:200px;">
+        <input class="input" id="agChatReplyTo" placeholder="reply_to_id (optional)" style="max-width:220px;">
+      </div>
+      <div id="agChatReplyBanner" hidden style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;background:rgba(99,102,241,.14);font-size:12px;">
+        <span id="agChatReplyBannerText" class="mono"></span>
+        <button type="button" class="btn btn--ghost btn--sm" id="agChatReplyCancel">Cancel reply</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:flex-end;">
+        <textarea class="input" id="agChatBody" dir="auto" rows="2" maxlength="4000" placeholder="Send a message as mohamed…" style="flex:1;resize:vertical;"></textarea>
+        <button class="btn btn--primary btn--sm" type="submit" id="agChatSendBtn">Send</button>
+      </div>
+      <span class="muted mono" id="agChatNote" style="font-size:11px;" role="status"></span>
+    </form>
+  </section>
+
   <div class="ag-drawer-backdrop" id="agDrawerBackdrop" hidden></div>
   <aside class="ag-drawer" id="agDrawer" hidden aria-label="Task detail">
     <div class="ag-drawer__head">
@@ -157,7 +200,7 @@
       <div class="field">
         <label for="agNewAssignee">Assignee role *</label>
         <select class="input" id="agNewAssignee">
-          <option value="voice">voice</option>
+          <option value="instinct">instinct</option>
           <option value="muse">muse</option>
           <option value="gemini">gemini</option>
         </select>
@@ -210,7 +253,7 @@
 
   const ROLE_INFO = {
     muse: { label: "Muse", desc: "Plans reels, creates tasks, builds visuals & final renders." },
-    voice: { label: "Voice", desc: "Writes or records Arabic narration scripts & voiceover audio." },
+    instinct: { label: "Instinct", desc: "Writes or records Arabic narration scripts & voiceover audio." },
     gemini: { label: "Gemini", desc: "Reviews drafts, verifies facts, and runs research tasks." },
   };
   const STATUS_LABEL = {
@@ -224,7 +267,11 @@
     cancelled: "Cancelled",
   };
   const IMMUTABLE = new Set(["signed_done", "signed_failed", "cancelled"]);
-  const DEFAULT_ASSIGNEE = { voice: "voice", visual: "muse", cover: "muse", review: "gemini", research: "gemini" };
+  const DEFAULT_ASSIGNEE = { voice: "instinct", visual: "muse", cover: "muse", review: "gemini", research: "gemini" };
+  function normRole(r) {
+    const v = String(r || "").trim().toLowerCase();
+    return v === "voice" ? "instinct" : v;
+  }
 
   const state = {
     scope: "active",
@@ -272,9 +319,9 @@
   }
 
   function summaryFromTasks(tasks) {
-    const out = { muse: {}, voice: {}, gemini: {} };
+    const out = { muse: {}, instinct: {}, gemini: {} };
     tasks.forEach((t) => {
-      const r = String(t.assignee_role || "").toLowerCase();
+      const r = normRole(t.assignee_role);
       if (!out[r]) out[r] = {};
       const st = String(t.status || "open");
       out[r][st] = (out[r][st] || 0) + 1;
@@ -284,7 +331,7 @@
 
   function renderCards() {
     const stats = summaryFromTasks(state.tasks);
-    qs("#agCards").innerHTML = ["muse", "voice", "gemini"].map((r) => {
+    qs("#agCards").innerHTML = ["muse", "instinct", "gemini"].map((r) => {
       const a = stats[r] || {};
       const open = a.open || 0;
       const working = (a.claimed || 0) + (a.in_progress || 0);
@@ -319,7 +366,7 @@
         const isDone = IMMUTABLE.has(t.status);
         if (state.scope === "active" && isDone) return false;
         if (state.scope === "completed" && !isDone) return false;
-        if (state.role && String(t.assignee_role || "").toLowerCase() !== state.role) return false;
+        if (state.role && normRole(t.assignee_role) !== state.role) return false;
         if (state.kind && String(t.kind || "").toLowerCase() !== state.kind) return false;
         if (state.status && String(t.status || "").toLowerCase() !== state.status) return false;
         if (q) {
@@ -789,8 +836,136 @@
     }
   }
 
+  const chatState = { tab: "tasks", messages: [] };
+
+  function switchTab(tab) {
+    chatState.tab = tab === "chat" ? "chat" : "tasks";
+    const isChat = chatState.tab === "chat";
+    qs("#agTabTasks").classList.toggle("is-active", !isChat);
+    qs("#agTabTasks").setAttribute("aria-selected", String(!isChat));
+    qs("#agTabChat").classList.toggle("is-active", isChat);
+    qs("#agTabChat").setAttribute("aria-selected", String(isChat));
+    qs("#agBody").hidden = isChat || !App.getKey();
+    qs("#agChatPanel").hidden = !isChat || !App.getKey();
+    if (isChat && App.getKey()) loadChat();
+  }
+
+  function renderChat() {
+    const toFilter = (qs("#agChatFilterTo").value || "").toLowerCase();
+    const q = (qs("#agChatSearch").value || "").trim().toLowerCase();
+    const rows = chatState.messages.filter((m) => {
+      if (toFilter && String(m.to || "").toLowerCase() !== toFilter) return false;
+      if (q) {
+        const hay = [m.from, m.to, m.body, m.channel_id, m.reel_id, m.task_id].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    qs("#agChatCount").textContent = chatState.messages.length ? "(" + chatState.messages.length + ")" : "";
+    qs("#agChatMeta").textContent = rows.length + " of " + chatState.messages.length + " messages";
+    const box = qs("#agChatMessages");
+    if (!rows.length) {
+      box.innerHTML = '<div class="muted" style="padding:18px;text-align:center;">No chat messages yet.</div>';
+      return;
+    }
+    box.innerHTML = rows.map((m) => {
+      const readBy = (m.read_by || []).map((r) => esc(r.role)).join(", ");
+      const rs = String(m.read_status || "unread");
+      const rsColor = rs === "read" ? "#34d399" : (rs === "partial" ? "#fbbf24" : "#94a3b8");
+      const tags = [
+        '<span class="ag-tag" style="color:' + rsColor + ';border-color:' + rsColor + '44;">' + esc(rs) + '</span>',
+        m.reply_to_id ? '<span class="ag-tag mono">reply to: ' + esc(String(m.reply_to_id).slice(0, 12)) + '</span>' : "",
+        m.channel_id ? '<span class="ag-tag">' + esc(m.channel_id) + '</span>' : "",
+        m.reel_id ? '<span class="ag-tag">reel: ' + esc(m.reel_id) + '</span>' : "",
+        m.task_id ? '<span class="ag-tag">task: ' + esc(String(m.task_id).slice(0, 10)) + '</span>' : "",
+      ].filter(Boolean).join(" ");
+      return '<article style="padding:10px 12px;border:1px solid var(--border,rgba(255,255,255,.1));border-radius:10px;background:rgba(255,255,255,.025);">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:6px;">' +
+          '<span><strong>' + esc(m.from) + '</strong> → <strong>' + esc(m.to) + '</strong> ' + tags + '</span>' +
+          '<span style="display:flex;gap:8px;align-items:center;">' +
+            '<span class="muted mono">' + esc(m.created_at || "") + (readBy ? ' · read: ' + readBy : '') + '</span>' +
+            '<button type="button" class="btn btn--ghost btn--sm" data-reply-id="' + esc(m.id) + '" data-reply-from="' + esc(m.from) + '" data-reply-channel="' + esc(m.channel_id || "") + '">Reply</button>' +
+          '</span>' +
+        '</div>' +
+        '<div dir="auto" style="white-space:pre-wrap;line-height:1.45;">' + esc(m.body || "") + '</div>' +
+      '</article>';
+    }).join("");
+  }
+
+  async function loadChat() {
+    if (!App.getKey()) return;
+    try {
+      const activeCid = (App.getActiveChannel && App.getActiveChannel()) || "";
+      const url = (activeCid && activeCid !== "all")
+        ? "/reels/api/agent-chat?limit=200&channel_id=" + encodeURIComponent(activeCid)
+        : "/reels/api/agent-chat?limit=200";
+      const res = await App.apiFetch(url);
+      if (res.status === 401 || res.status === 403) return;
+      const data = await res.json();
+      chatState.messages = Array.isArray(data.messages) ? data.messages : [];
+      renderChat();
+    } catch (err) {
+      qs("#agChatNote").textContent = "Failed to load chat: " + err.message;
+    }
+  }
+
+  async function submitChat(e) {
+    e.preventDefault();
+    const body = (qs("#agChatBody").value || "").trim();
+    if (!body) { qs("#agChatNote").textContent = "Message body is required."; return; }
+    qs("#agChatSendBtn").disabled = true;
+    qs("#agChatNote").textContent = "Sending…";
+    try {
+      const res = await App.apiFetch("/reels/api/agent-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: qs("#agChatTo").value || "all",
+          body,
+          channel_id: (qs("#agChatChannel").value || "").trim() || null,
+          reel_id: (qs("#agChatReel").value || "").trim() || null,
+          task_id: (qs("#agChatTask").value || "").trim() || null,
+          reply_to_id: (qs("#agChatReplyTo").value || "").trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { qs("#agChatNote").textContent = data.error || ("HTTP " + res.status); return; }
+      qs("#agChatBody").value = "";
+      qs("#agChatReplyTo").value = "";
+      qs("#agChatReplyBanner").hidden = true;
+      qs("#agChatNote").textContent = "Sent as " + (data.from || "mohamed") + ".";
+      await loadChat();
+    } catch (err) {
+      qs("#agChatNote").textContent = err.message;
+    } finally {
+      qs("#agChatSendBtn").disabled = false;
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
-    document.querySelectorAll(".ag-seg__btn").forEach((btn) => {
+    qs("#agTabTasks").addEventListener("click", () => switchTab("tasks"));
+    qs("#agTabChat").addEventListener("click", () => switchTab("chat"));
+    qs("#agChatFilterTo").addEventListener("change", renderChat);
+    qs("#agChatSearch").addEventListener("input", renderChat);
+    qs("#agChatForm").addEventListener("submit", submitChat);
+    qs("#agChatReplyCancel").addEventListener("click", () => {
+      qs("#agChatReplyTo").value = "";
+      qs("#agChatReplyBanner").hidden = true;
+    });
+    qs("#agChatMessages").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-reply-id]");
+      if (!btn) return;
+      const rid = btn.dataset.replyId || "";
+      const rfrom = btn.dataset.replyFrom || "";
+      const rch = btn.dataset.replyChannel || "";
+      qs("#agChatReplyTo").value = rid;
+      if (rfrom && ["muse", "instinct", "gemini"].includes(rfrom)) qs("#agChatTo").value = rfrom;
+      if (rch) qs("#agChatChannel").value = rch;
+      qs("#agChatReplyBannerText").textContent = "Replying to " + rfrom + " (" + rid.slice(0, 12) + ")";
+      qs("#agChatReplyBanner").hidden = false;
+      qs("#agChatBody").focus();
+    });
+    document.querySelectorAll(".ag-seg__btn[data-scope]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.scope = btn.dataset.scope || "active";
         renderRows();
@@ -827,7 +1002,7 @@
     qs("#agKind").addEventListener("change", (e) => { state.kind = e.target.value || ""; renderRows(); });
     qs("#agStatus").addEventListener("change", (e) => { state.status = e.target.value || ""; renderRows(); });
     qs("#agSearch").addEventListener("input", (e) => { state.q = e.target.value || ""; renderRows(); });
-    qs("#agRefreshBtn").addEventListener("click", load);
+    qs("#agRefreshBtn").addEventListener("click", () => { load(); if (chatState.tab === "chat") loadChat(); });
     qs("#agDClose").addEventListener("click", closeDrawer);
     qs("#agDrawerBackdrop").addEventListener("click", closeDrawer);
     document.addEventListener("keydown", (e) => {
@@ -864,12 +1039,12 @@
     qs("#agCreateForm").addEventListener("submit", submitCreate);
 
     App.onAuthChange((key) => {
-      if (key) { showBody(); load(); }
-      else showAuth();
+      if (key) { showBody(); load(); loadChat(); if (chatState.tab === "chat") switchTab("chat"); }
+      else { showAuth(); qs("#agChatPanel").hidden = true; }
     });
-    if (App.getKey()) { showBody(); load(); } else { showAuth(); }
-    window.addEventListener("studio:channel-change", () => { if (App.getKey()) load(); });
-    setInterval(() => { if (!document.hidden) load(); }, 30000);
+    if (App.getKey()) { showBody(); load(); loadChat(); } else { showAuth(); }
+    window.addEventListener("studio:channel-change", () => { if (App.getKey()) { load(); loadChat(); } });
+    setInterval(() => { if (!document.hidden) { load(); if (chatState.tab === "chat") loadChat(); } }, 30000);
   });
 })();
 </script>

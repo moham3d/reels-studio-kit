@@ -592,7 +592,7 @@ MCP_TOOLS_SPEC = [
             "properties": {
                 "title": {"type": "string"},
                 "kind": {"type": "string", "enum": ["voice", "review", "research", "cover", "visual"], "default": "voice"},
-                "assignee_role": {"type": "string", "enum": ["voice", "gemini", "muse"]},
+                "assignee_role": {"type": "string", "enum": ["instinct", "gemini", "muse"]},
                 "reel_id": {"type": "string"},
                 "channel_id": {"type": "string", "description": "Target Studio channel_id (defaults to 'taaraf' or caller's scoped channel key)."},
                 "parent_task_id": {"type": "string"},
@@ -642,7 +642,7 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "actor_role": {"type": "string", "enum": ["instinct", "gemini", "muse", "mohamed"]},
                 "lease_seconds": {"type": "integer"},
             },
             "required": ["task_id", "actor_role"],
@@ -656,7 +656,7 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "actor_role": {"type": "string", "enum": ["instinct", "gemini", "muse", "mohamed"]},
                 "script_text": {"type": "string"},
                 "deliverables": {"type": "array", "items": {"type": "object"}},
                 "note": {"type": "string"},
@@ -672,7 +672,7 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "actor_role": {"type": "string", "enum": ["instinct", "gemini", "muse", "mohamed"]},
                 "verdict": {"type": "string", "enum": ["done", "failed"]},
                 "version_signed": {"type": "integer"},
                 "note": {"type": "string"},
@@ -703,12 +703,59 @@ MCP_TOOLS_SPEC = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "actor_role": {"type": "string", "enum": ["voice", "gemini", "muse", "mohamed"]},
+                "actor_role": {"type": "string", "enum": ["instinct", "gemini", "muse", "mohamed"]},
                 "text": {"type": "string"},
                 "kind": {"type": "string", "enum": ["note", "return", "question", "answer"], "default": "note"},
                 "attach_to_tester_reviews": {"type": "boolean", "default": False},
             },
             "required": ["task_id", "actor_role", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_agent_messages",
+        "description": "List Agent Chat coordination messages (supports to='me', unread=true, channel_id, since cursor/id/iso, task_id, reel_id).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "description": "Filter by recipient ('me', 'muse', 'instinct', 'gemini', 'mohamed', 'all')."},
+                "unread": {"type": "boolean", "default": False, "description": "If true, return only messages unread by the authenticated agent."},
+                "channel_id": {"type": "string", "description": "Optional channel scope filter."},
+                "task_id": {"type": "string", "description": "Optional linked task_id filter."},
+                "reel_id": {"type": "string", "description": "Optional linked reel_id filter."},
+                "since": {"type": "string", "description": "ISO timestamp, message ID, or base64 cursor to fetch newer messages."},
+                "cursor": {"type": "string", "description": "Base64 pagination cursor."},
+                "limit": {"type": "integer", "default": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "send_agent_message",
+        "description": "Send an append-only Agent Chat coordination message. `from` is always derived server-side from the authenticated API key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "enum": ["muse", "instinct", "gemini", "mohamed", "all"]},
+                "body": {"type": "string", "description": "Message text (max 4000 chars, no secrets)."},
+                "channel_id": {"type": "string", "description": "Optional channel_id scope."},
+                "task_id": {"type": "string", "description": "Optional linked task_id."},
+                "reel_id": {"type": "string", "description": "Optional linked reel_id."},
+                "reply_to_id": {"type": "string", "description": "Optional parent message id being replied to."},
+            },
+            "required": ["to", "body"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "mark_agent_messages_read",
+        "description": "Mark one or more Agent Chat messages as read by the authenticated agent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message_ids": {"type": "array", "items": {"type": "string"}, "description": "List of message IDs to mark read."},
+            },
+            "required": ["message_ids"],
             "additionalProperties": False,
         },
     },
@@ -1570,7 +1617,28 @@ async def _dispatch_mcp_tool(
     header_editor: Optional[str] = None,
     header_channel: Optional[str] = None,
     scoped_channel_id: Optional[str] = None,
+    agent_role: Optional[str] = None,
 ):
+    if agent_role in ("muse", "instinct", "gemini"):
+        _allowed_scoped_tools = {
+            "create_agent_task",
+            "list_agent_tasks",
+            "get_agent_task",
+            "claim_agent_task",
+            "deliver_agent_task",
+            "sign_agent_task",
+            "return_agent_task",
+            "append_task_thread",
+            "list_agent_messages",
+            "send_agent_message",
+            "mark_agent_messages_read",
+            "list_channels",
+            "get_channel",
+        }
+        if agent_role == "gemini":
+            _allowed_scoped_tools.update({"list_tester_reviews", "save_tester_review"})
+        if name not in _allowed_scoped_tools:
+            raise ValueError(f"ROLE_FORBIDDEN: Scoped '{agent_role}' key may not invoke MCP tool '{name}'.")
     import reels_routes as _rr
     IMAGE_EXTS = _rr.IMAGE_EXTS
     MAX_IMAGE_UPLOAD_BYTES = _rr.MAX_IMAGE_UPLOAD_BYTES
@@ -1999,7 +2067,69 @@ async def _dispatch_mcp_tool(
             payload["channel_id"] = scoped_channel_id
         elif header_channel and not req_cid:
             payload["channel_id"] = header_channel
-        return await asyncio.to_thread(_at.create_task, payload, actor_role=str(args.get("actor_role") or "muse"))
+        # Derive actor_role from authenticated API key when present (never trust body spoofing).
+        eff_role = (
+            _at.normalize_role(agent_role)
+            if (agent_role and not str(agent_role).startswith("channel:"))
+            else _at.normalize_role(str(args.get("actor_role") or "mohamed"))
+        )
+        return await asyncio.to_thread(_at.create_task, payload, actor_role=eff_role)
+    if name == "list_agent_messages":
+        import agent_chat as _ac
+        import agent_tasks as _at
+        eff_role = (
+            _at.normalize_role(agent_role)
+            if (agent_role and not str(agent_role).startswith("channel:"))
+            else "mohamed"
+        )
+        return await asyncio.to_thread(
+            _ac.list_messages,
+            reader_role=eff_role,
+            to=args.get("to"),
+            unread=bool(args.get("unread", False)),
+            channel_id=args.get("channel_id"),
+            scoped_channel_id=scoped_channel_id,
+            task_id=args.get("task_id"),
+            reel_id=args.get("reel_id"),
+            since=args.get("since"),
+            cursor=args.get("cursor"),
+            limit=int(args.get("limit", 50)),
+        )
+    if name == "send_agent_message":
+        _mcp_require(args, "to", "body")
+        import agent_chat as _ac
+        import agent_tasks as _at
+        eff_role = (
+            _at.normalize_role(agent_role)
+            if (agent_role and not str(agent_role).startswith("channel:"))
+            else "mohamed"
+        )
+        return await asyncio.to_thread(
+            _ac.send_message,
+            sender_role=eff_role,
+            to=str(args["to"]),
+            body=str(args["body"]),
+            channel_id=args.get("channel_id") or header_channel,
+            scoped_channel_id=scoped_channel_id,
+            task_id=args.get("task_id"),
+            reel_id=args.get("reel_id"),
+            reply_to_id=args.get("reply_to_id"),
+        )
+    if name == "mark_agent_messages_read":
+        _mcp_require(args, "message_ids")
+        import agent_chat as _ac
+        import agent_tasks as _at
+        eff_role = (
+            _at.normalize_role(agent_role)
+            if (agent_role and not str(agent_role).startswith("channel:"))
+            else "mohamed"
+        )
+        return await asyncio.to_thread(
+            _ac.mark_messages_read,
+            list(args.get("message_ids") or []),
+            reader_role=eff_role,
+            scoped_channel_id=scoped_channel_id,
+        )
     if name == "list_agent_tasks":
         import agent_tasks as _at
         req_cid = str(args.get("channel_id") or "").strip().lower() or None
@@ -2379,6 +2509,7 @@ async def _mcp_handle_message(
     header_editor: Optional[str] = None,
     header_channel: Optional[str] = None,
     scoped_channel_id: Optional[str] = None,
+    agent_role: Optional[str] = None,
 ) -> Optional[dict]:
     """Handle one JSON-RPC message. Returns None for notifications/client responses."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -2443,6 +2574,7 @@ async def _mcp_handle_message(
                 header_editor=header_editor,
                 header_channel=header_channel,
                 scoped_channel_id=scoped_channel_id,
+                agent_role=agent_role,
             )
         except KeyError as exc:
             return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
@@ -2537,6 +2669,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
     header_channel = (request.headers.get("X-Reel-Channel") or request.headers.get("X-Channel-Id") or "").strip().lower() or None
     req_state = getattr(request, "state", None)
     scoped_channel_id = str(getattr(req_state, "scoped_channel_id", "") or "").strip().lower() or None
+    agent_role = str(getattr(req_state, "agent_role", "") or "").strip().lower() or None
 
     if isinstance(payload, list):
         if not payload:
@@ -2553,6 +2686,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
                     header_editor=header_editor,
                     header_channel=header_channel,
                     scoped_channel_id=scoped_channel_id,
+                    agent_role=agent_role,
                 )
                 for m in payload
             ]
@@ -2567,6 +2701,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
         header_editor=header_editor,
         header_channel=header_channel,
         scoped_channel_id=scoped_channel_id,
+        agent_role=agent_role,
     )
     if out is None:
         return Response(status_code=202)

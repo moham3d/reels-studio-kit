@@ -28,9 +28,16 @@ DEFAULT_TASKS_PATH = os.path.join(BASE_DIR, "data", "agent_tasks.json")
 DEFAULT_KEYS_PATH = os.path.join(BASE_DIR, "data", "agent_keys.json")
 DEFAULT_ASSETS_DIR = os.path.join(BASE_DIR, "data", "agent_task_assets")
 
-VALID_ROLES = ("muse", "voice", "gemini", "mohamed")
-VALID_ASSIGNEE_ROLES = ("voice", "gemini", "muse")
+VALID_ROLES = ("muse", "instinct", "gemini", "mohamed")
+VALID_ASSIGNEE_ROLES = ("instinct", "gemini", "muse")
 VALID_KINDS = ("voice", "review", "research", "cover", "visual")
+
+
+def normalize_role(role: Optional[str]) -> str:
+    r = str(role or "").strip().lower()
+    if r == "voice":
+        return "instinct"
+    return r
 VALID_STATUSES = (
     "open",
     "claimed",
@@ -151,16 +158,26 @@ def _write_keys(keys: List[Dict[str, Any]], path: str = DEFAULT_KEYS_PATH) -> No
     os.replace(tmp, path)
 
 
-def issue_agent_key(role: str, label: str = "", *, keys_path: str = DEFAULT_KEYS_PATH) -> Dict[str, Any]:
-    r = str(role or "").strip().lower()
+def issue_agent_key(
+    role: str,
+    label: str = "",
+    *,
+    channel_id: Optional[str] = None,
+    keys_path: str = DEFAULT_KEYS_PATH,
+) -> Dict[str, Any]:
+    r = normalize_role(role)
     if r not in VALID_ROLES:
         raise AgentTaskError("INVALID_ROLE", f"role must be one of {list(VALID_ROLES)}")
+    cid = str(channel_id or "").strip().lower() or None
+    if cid in ("all", "*"):
+        cid = None
     raw_key = f"agt_{r}_{secrets.token_urlsafe(24)}"
     key_id = f"k_{secrets.token_hex(6)}"
     rec = {
         "key_id": key_id,
         "role": r,
         "label": str(label or r).strip()[:64],
+        "channel_id": cid,
         "key_hash": _sha256_text(raw_key),
         "created_at": _now_iso(),
         "revoked": False,
@@ -173,6 +190,7 @@ def issue_agent_key(role: str, label: str = "", *, keys_path: str = DEFAULT_KEYS
         "key_id": key_id,
         "role": r,
         "label": rec["label"],
+        "channel_id": cid,
         "api_key": raw_key,  # shown only once
         "created_at": rec["created_at"],
     }
@@ -199,29 +217,41 @@ def revoke_agent_key(key_id: str, *, keys_path: str = DEFAULT_KEYS_PATH) -> bool
     return False
 
 
-def resolve_role_from_key(bearer_token: str, *, master_key: str = "", keys_path: str = DEFAULT_KEYS_PATH) -> Optional[str]:
+def resolve_key_info(
+    bearer_token: str,
+    *,
+    master_key: str = "",
+    keys_path: str = DEFAULT_KEYS_PATH,
+) -> Optional[Dict[str, Any]]:
     tok = str(bearer_token or "").strip()
     if not tok:
         return None
     if master_key and secrets.compare_digest(tok, master_key):
-        return "mohamed"
+        return {"role": "mohamed", "channel_id": None}
     tok_hash = _sha256_text(tok)
     with _LOCK:
         keys = _read_keys(keys_path)
     for item in keys:
         if not item.get("revoked") and secrets.compare_digest(str(item.get("key_hash") or ""), tok_hash):
-            return str(item.get("role") or "")
+            cid = str(item.get("channel_id") or "").strip().lower() or None
+            return {"role": normalize_role(item.get("role") or ""), "channel_id": cid}
     return None
 
 
+def resolve_role_from_key(bearer_token: str, *, master_key: str = "", keys_path: str = DEFAULT_KEYS_PATH) -> Optional[str]:
+    info = resolve_key_info(bearer_token, master_key=master_key, keys_path=keys_path)
+    return info["role"] if info else None
+
+
 def assert_role(role: Optional[str], allowed: Tuple[str, ...], action: str = "this action") -> str:
-    r = str(role or "").strip().lower()
+    r = normalize_role(role)
+    allowed_norm = tuple(normalize_role(x) for x in allowed)
     if r == "mohamed":
         return r
-    if not r or r not in allowed:
+    if not r or r not in allowed_norm:
         raise AgentTaskError(
             "ROLE_FORBIDDEN",
-            f"Role '{r or 'anonymous'}' is not allowed to perform {action}. Allowed: {list(allowed)}.",
+            f"Role '{r or 'anonymous'}' is not allowed to perform {action}. Allowed: {list(allowed_norm)}.",
             status_code=403,
         )
     return r
@@ -326,7 +356,7 @@ def create_task(
     idem_key: Optional[str] = None,
     tasks_path: str = DEFAULT_TASKS_PATH,
 ) -> Dict[str, Any]:
-    assert_role(actor_role, ("muse", "mohamed"), "create_task")
+    actor_role = assert_role(actor_role, ("muse", "gemini", "instinct", "mohamed"), "create_task")
     if not isinstance(payload, dict):
         raise AgentTaskError("INVALID_PAYLOAD", "Task payload must be a JSON object.")
     title = str(payload.get("title") or "").strip()
@@ -335,7 +365,7 @@ def create_task(
     kind = str(payload.get("kind") or "voice").strip().lower()
     if kind not in VALID_KINDS:
         raise AgentTaskError("INVALID_KIND", f"kind must be one of {list(VALID_KINDS)}")
-    assignee_role = str(payload.get("assignee_role") or ("voice" if kind == "voice" else ("gemini" if kind in ("review", "research") else "muse"))).strip().lower()
+    assignee_role = normalize_role(payload.get("assignee_role") or ("instinct" if kind == "voice" else ("gemini" if kind in ("review", "research") else "muse")))
     if assignee_role not in VALID_ASSIGNEE_ROLES:
         raise AgentTaskError("INVALID_ASSIGNEE", f"assignee_role must be one of {list(VALID_ASSIGNEE_ROLES)}")
 
@@ -415,8 +445,8 @@ def list_tasks(
             fcid = str(channel_id).strip().lower()
             items = [t for t in items if (str(t.get("channel_id") or "taaraf").strip().lower() or "taaraf") == fcid]
         if assignee_role:
-            ar = str(assignee_role).strip().lower()
-            items = [t for t in items if str(t.get("assignee_role") or "").lower() == ar]
+            ar = normalize_role(assignee_role)
+            items = [t for t in items if normalize_role(t.get("assignee_role") or "") == ar]
         if status:
             st = str(status).strip().lower()
             items = [t for t in items if str(t.get("status") or "").lower() == st]
@@ -463,7 +493,7 @@ def list_tasks(
         for r in VALID_ASSIGNEE_ROLES
     }
     for t in all_tasks:
-        ar = str(t.get("assignee_role") or "")
+        ar = normalize_role(t.get("assignee_role") or "")
         st = str(t.get("status") or "")
         if ar in agents_summary and st in agents_summary[ar]:
             agents_summary[ar][st] += 1
@@ -493,7 +523,8 @@ def update_task(
         task = _find_task(store, task_id)
         if task["status"] in IMMUTABLE_STATUSES:
             raise AgentTaskError("TASK_IMMUTABLE", f"Task is '{task['status']}' and immutable.", status_code=409)
-        if actor_role != "mohamed" and actor_role != task.get("created_by"):
+        actor_role = normalize_role(actor_role)
+        if actor_role != "mohamed" and actor_role != normalize_role(task.get("created_by")):
             raise AgentTaskError("ROLE_FORBIDDEN", "Only task creator or Mohamed can PATCH this task.", status_code=403)
         old_status = task["status"]
         for field in ("title", "topic", "hook", "cover_text", "cover_prompt", "cover_asset_id", "honesty_limits", "target_duration_sec", "reel_id"):
@@ -515,7 +546,7 @@ def claim_task(
     idem_key: Optional[str] = None,
     tasks_path: str = DEFAULT_TASKS_PATH,
 ) -> Dict[str, Any]:
-    assert_role(actor_role, ("voice", "gemini", "muse", "mohamed"), "claim_task")
+    actor_role = assert_role(actor_role, ("instinct", "gemini", "muse", "mohamed"), "claim_task")
     lease_sec = max(60, min(6 * 3600, int(lease_seconds or DEFAULT_LEASE_SECONDS)))
     with _LOCK:
         store = _read_store(tasks_path)
@@ -526,11 +557,11 @@ def claim_task(
         task = _find_task(store, task_id)
         if task["status"] in IMMUTABLE_STATUSES:
             raise AgentTaskError("TASK_IMMUTABLE", f"Task is '{task['status']}' and immutable.", status_code=409)
-        if actor_role != "mohamed" and task.get("assignee_role") and task["assignee_role"] != actor_role:
-            raise AgentTaskError("ROLE_FORBIDDEN", f"Task is assigned to '{task['assignee_role']}', not '{actor_role}'.", status_code=403)
+        if actor_role != "mohamed" and task.get("assignee_role") and normalize_role(task["assignee_role"]) != actor_role:
+            raise AgentTaskError("ROLE_FORBIDDEN", f"Task is assigned to '{normalize_role(task['assignee_role'])}', not '{actor_role}'.", status_code=403)
         existing = task.get("claim")
         if isinstance(existing, dict) and existing.get("by"):
-            if existing.get("by") != actor_role and actor_role != "mohamed":
+            if normalize_role(existing.get("by")) != actor_role and actor_role != "mohamed":
                 raise AgentTaskError(
                     "TASK_ALREADY_CLAIMED",
                     f"Task already claimed by '{existing['by']}' until {existing.get('lease_expires_at')}.",
@@ -574,9 +605,10 @@ def deliver_task(
         if task["status"] in IMMUTABLE_STATUSES:
             raise AgentTaskError("TASK_IMMUTABLE", f"Task is '{task['status']}' and immutable.", status_code=409)
         kind = str(task.get("kind") or "")
+        actor_role = normalize_role(actor_role)
         # Strict role boundaries by task kind
         if kind == "voice":
-            assert_role(actor_role, ("voice", "mohamed"), "deliver voice task")
+            assert_role(actor_role, ("instinct", "mohamed"), "deliver voice task")
         elif kind in ("cover", "visual"):
             assert_role(actor_role, ("muse", "mohamed"), f"deliver {kind} task")
         elif kind in ("review", "research"):
@@ -643,8 +675,9 @@ def sign_task(
         task = _find_task(store, task_id)
         if task["status"] in IMMUTABLE_STATUSES:
             raise AgentTaskError("TASK_IMMUTABLE", f"Task is '{task['status']}' and immutable.", status_code=409)
-        if actor_role != "mohamed" and task.get("assignee_role") and task["assignee_role"] != actor_role:
-            raise AgentTaskError("ROLE_FORBIDDEN", f"Only '{task['assignee_role']}' or Mohamed may sign this task.", status_code=403)
+        actor_role = normalize_role(actor_role)
+        if actor_role != "mohamed" and task.get("assignee_role") and normalize_role(task["assignee_role"]) != actor_role:
+            raise AgentTaskError("ROLE_FORBIDDEN", f"Only '{normalize_role(task['assignee_role'])}' or Mohamed may sign this task.", status_code=403)
         cur_ver = int(task.get("version") or 1)
         if version_signed is not None and int(version_signed) != cur_ver:
             raise AgentTaskError(
@@ -782,7 +815,8 @@ def cancel_task(
         if replayed is not None:
             return replayed
         task = _find_task(store, task_id)
-        if actor_role != "mohamed" and actor_role != task.get("created_by"):
+        actor_role = normalize_role(actor_role)
+        if actor_role != "mohamed" and actor_role != normalize_role(task.get("created_by")):
             raise AgentTaskError("ROLE_FORBIDDEN", "Only creator or Mohamed can cancel this task.", status_code=403)
         if task["status"] in IMMUTABLE_STATUSES:
             raise AgentTaskError("TASK_IMMUTABLE", f"Task is '{task['status']}' and immutable.", status_code=409)

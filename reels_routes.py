@@ -2285,7 +2285,12 @@ async def api_issue_agent_key(request: Request):
     try:
         _at.assert_role(_agent_role(request), ("mohamed",), "issue_agent_key")
         body = await request.json()
-        return await asyncio.to_thread(_at.issue_agent_key, str(body.get("role") or ""), str(body.get("label") or ""))
+        return await asyncio.to_thread(
+            _at.issue_agent_key,
+            str(body.get("role") or ""),
+            str(body.get("label") or ""),
+            channel_id=body.get("channel_id"),
+        )
     except Exception as exc:
         return _agent_err_response(exc)
 
@@ -2301,6 +2306,104 @@ async def api_revoke_agent_key(key_id: str, request: Request):
         return {"status": "ok", "revoked": key_id}
     except Exception as exc:
         return _agent_err_response(exc)
+
+
+def _chat_err_response(exc: Exception) -> Response:
+    import agent_chat as _ac
+    if isinstance(exc, _ac.AgentChatError):
+        body = {"error": str(exc), "error_code": exc.code, "code": exc.code, **exc.extra}
+        return Response(content=json.dumps(body, ensure_ascii=False), status_code=exc.status_code, media_type="application/json")
+    return Response(content=json.dumps({"error": str(exc)}, ensure_ascii=False), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/agent-chat")
+async def api_list_agent_chat(
+    request: Request,
+    to: Optional[str] = None,
+    unread: Optional[str] = None,
+    channel_id: Optional[str] = None,
+    task_id: Optional[str] = None,
+    reel_id: Optional[str] = None,
+    since: Optional[str] = None,
+    cursor: Optional[str] = None,
+    limit: int = 50,
+    wait: float = 0.0,
+):
+    import agent_chat as _ac
+    scoped_cid = _resolve_request_scoped_channel(request)
+    is_unread = str(unread or "").strip().lower() in ("1", "true", "yes")
+    try:
+        data = await asyncio.to_thread(
+            _ac.list_messages,
+            reader_role=_agent_role(request),
+            to=to,
+            unread=is_unread,
+            channel_id=channel_id,
+            scoped_channel_id=scoped_cid,
+            task_id=task_id,
+            reel_id=reel_id,
+            since=since,
+            cursor=cursor,
+            limit=limit,
+            wait_sec=wait,
+        )
+        etag = _ac.compute_etag(data)
+        inm = (request.headers.get("If-None-Match") or "").strip()
+        if inm and inm == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(
+            content=json.dumps(data, ensure_ascii=False),
+            status_code=200,
+            media_type="application/json",
+            headers={"ETag": etag},
+        )
+    except Exception as exc:
+        return _chat_err_response(exc)
+
+
+@router.post("/reels/api/agent-chat")
+async def api_send_agent_chat(request: Request):
+    import agent_chat as _ac
+    try:
+        body = await request.json()
+        payload = body if isinstance(body, dict) else {}
+        scoped_cid = _resolve_request_scoped_channel(request)
+        # Sender `from` is ALWAYS derived from the authenticated key, never from payload.
+        msg = await asyncio.to_thread(
+            _ac.send_message,
+            sender_role=_agent_role(request),
+            to=str(payload.get("to") or ""),
+            body=str(payload.get("body") or ""),
+            channel_id=payload.get("channel_id"),
+            scoped_channel_id=scoped_cid,
+            task_id=payload.get("task_id"),
+            reel_id=payload.get("reel_id"),
+            reply_to_id=payload.get("reply_to_id"),
+        )
+        return Response(content=json.dumps(msg, ensure_ascii=False), status_code=201, media_type="application/json")
+    except Exception as exc:
+        return _chat_err_response(exc)
+
+
+@router.post("/reels/api/agent-chat/read")
+async def api_mark_agent_chat_read(request: Request):
+    import agent_chat as _ac
+    try:
+        body = await request.json()
+        payload = body if isinstance(body, dict) else {}
+        mids = payload.get("message_ids")
+        if mids is None and payload.get("id"):
+            mids = [payload.get("id")]
+        scoped_cid = _resolve_request_scoped_channel(request)
+        result = await asyncio.to_thread(
+            _ac.mark_messages_read,
+            list(mids) if isinstance(mids, list) else [],
+            reader_role=_agent_role(request),
+            scoped_channel_id=scoped_cid,
+        )
+        return Response(content=json.dumps(result, ensure_ascii=False), status_code=200, media_type="application/json")
+    except Exception as exc:
+        return _chat_err_response(exc)
 
 
 @router.get("/reels/api/agent-tasks")

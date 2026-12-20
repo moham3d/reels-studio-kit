@@ -27,13 +27,13 @@ def test_lifecycle_claim_deliver_return_sign():
             "honesty_limits": ["الأرقام تقريبية"],
             "target_duration_sec": [45, 55],
         }, actor_role="muse", tasks_path=tp)
-        assert t["status"] == "open" and t["assignee_role"] == "voice" and t["version"] == 1
+        assert t["status"] == "open" and t["assignee_role"] == "instinct" and t["version"] == 1
 
-        polled = at.list_tasks(assignee_role="voice", tasks_path=tp)
+        polled = at.list_tasks(assignee_role="instinct", tasks_path=tp)
         assert len(polled["tasks"]) == 1 and polled["tasks"][0]["id"] == t["id"]
 
-        claimed = at.claim_task(t["id"], actor_role="voice", tasks_path=tp)
-        assert claimed["status"] == "claimed" and claimed["claim"]["by"] == "voice"
+        claimed = at.claim_task(t["id"], actor_role="instinct", tasks_path=tp)
+        assert claimed["status"] == "claimed" and claimed["claim"]["by"] == "instinct"
 
         # Second claim by another role gets 403/409
         try:
@@ -110,18 +110,19 @@ def test_role_enforcement_and_keys():
         tp = os.path.join(td, "tasks.json")
         kp = os.path.join(td, "keys.json")
 
-        v_key = at.issue_agent_key("voice", label="instinct", keys_path=kp)
+        v_key = at.issue_agent_key("instinct", label="instinct", channel_id="taaraf", keys_path=kp)
         g_key = at.issue_agent_key("gemini", label="reviewer", keys_path=kp)
-        assert at.resolve_role_from_key(v_key["api_key"], keys_path=kp) == "voice"
+        assert at.resolve_role_from_key(v_key["api_key"], keys_path=kp) == "instinct"
+        assert at.resolve_key_info(v_key["api_key"], keys_path=kp) == {"role": "instinct", "channel_id": "taaraf"}
         assert at.resolve_role_from_key(g_key["api_key"], keys_path=kp) == "gemini"
         assert at.resolve_role_from_key("bad-key", keys_path=kp) is None
 
-        # Voice cannot create task (403 ROLE_FORBIDDEN)
-        try:
-            at.create_task({"title": "nope"}, actor_role="voice", tasks_path=tp)
-            raise AssertionError("Expected ROLE_FORBIDDEN")
-        except at.AgentTaskError as exc:
-            assert exc.code == "ROLE_FORBIDDEN" and exc.status_code == 403
+        # Gemini can create a task and created_by is recorded as gemini
+        g_task = at.create_task({"title": "Kola research idea", "kind": "research"}, actor_role="gemini", tasks_path=tp)
+        assert g_task["created_by"] == "gemini"
+
+        # Legacy 'voice' role input normalizes to 'instinct'
+        assert at.normalize_role("voice") == "instinct"
 
         # Gemini cannot deliver a voice task
         t = at.create_task({"title": "voice job", "kind": "voice"}, actor_role="muse", tasks_path=tp)
