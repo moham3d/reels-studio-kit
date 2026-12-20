@@ -594,6 +594,7 @@ MCP_TOOLS_SPEC = [
                 "kind": {"type": "string", "enum": ["voice", "review", "research", "cover", "visual"], "default": "voice"},
                 "assignee_role": {"type": "string", "enum": ["voice", "gemini", "muse"]},
                 "reel_id": {"type": "string"},
+                "channel_id": {"type": "string", "description": "Target Studio channel_id (defaults to 'taaraf' or caller's scoped channel key)."},
                 "parent_task_id": {"type": "string"},
                 "topic": {"type": "string"},
                 "hook": {"type": "string"},
@@ -616,6 +617,7 @@ MCP_TOOLS_SPEC = [
                 "assignee_role": {"type": "string"},
                 "status": {"type": "string"},
                 "reel_id": {"type": "string"},
+                "channel_id": {"type": "string", "description": "Optional channel_id filter (e.g. 'taaraf')."},
                 "since": {"type": "string"},
                 "cursor": {"type": "string"},
                 "limit": {"type": "integer", "default": 50},
@@ -1987,14 +1989,30 @@ async def _dispatch_mcp_tool(
     if name == "create_agent_task":
         _mcp_require(args, "title")
         import agent_tasks as _at
-        return await asyncio.to_thread(_at.create_task, dict(args), actor_role=str(args.get("actor_role") or "muse"))
+        payload = dict(args)
+        req_cid = str(payload.get("channel_id") or "").strip().lower()
+        if scoped_channel_id:
+            if req_cid and req_cid != scoped_channel_id:
+                raise ValueError(
+                    f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot create tasks for channel '{req_cid}'."
+                )
+            payload["channel_id"] = scoped_channel_id
+        elif header_channel and not req_cid:
+            payload["channel_id"] = header_channel
+        return await asyncio.to_thread(_at.create_task, payload, actor_role=str(args.get("actor_role") or "muse"))
     if name == "list_agent_tasks":
         import agent_tasks as _at
+        req_cid = str(args.get("channel_id") or "").strip().lower() or None
+        if scoped_channel_id and req_cid and req_cid not in ("all", scoped_channel_id):
+            raise ValueError(
+                f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot list tasks for channel '{req_cid}'."
+            )
         return await asyncio.to_thread(
             _at.list_tasks,
             assignee_role=args.get("assignee_role"),
             status=args.get("status"),
             reel_id=args.get("reel_id"),
+            channel_id=scoped_channel_id or req_cid,
             since=args.get("since"),
             cursor=args.get("cursor"),
             limit=int(args.get("limit", 50)),
