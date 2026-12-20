@@ -903,10 +903,9 @@ async def reels_docs_page():
     return _render_page("docs.html")
 
 
-# Filtering buttons removed from catalog page
-@router.get("/reels/catalog", response_class=HTMLResponse)
+@router.get("/reels/catalog")
 async def reels_catalog_page():
-    return _render_page("catalog.html")
+    return RedirectResponse("/reels/libraries#snippets", status_code=302)
 
 
 @router.get("/reels/settings", response_class=HTMLResponse)

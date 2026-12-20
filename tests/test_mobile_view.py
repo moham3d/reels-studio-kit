@@ -33,7 +33,8 @@ class MobileViewTests(unittest.TestCase):
         self.assertIn("env(safe-area-inset-bottom)", css)
         self.assertIn("font-size: 16px;", css)
         self.assertIn("min-height: 44px;", css)
-        self.assertIn("min-width: 42px; min-height: 42px;", css)
+        self.assertIn("min-width: 38px; min-height: 36px;", css)
+        self.assertIn("width: 42px; height: 42px;", css)
         self.assertIn("max-height: calc(100dvh - 24px);", css)
 
     def test_studio_css_enforces_mobile_control_room_and_daw_editing(self):

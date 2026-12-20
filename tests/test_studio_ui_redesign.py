@@ -20,11 +20,11 @@ def read(*parts):
 
 class StudioUiRedesignTests(unittest.TestCase):
     def test_pages_exist_with_shell_and_unified_css(self):
-        for name in ("dashboard.html", "queue.html", "libraries.html", "reels.html", "reel_detail.html", "not_found.html"):
+        for name in ("dashboard.html", "queue.html", "libraries.html", "agents.html", "reels.html", "reel_detail.html", "not_found.html"):
             page = read("templates", name)
             self.assertIn("<!-- @shell -->", page, name)
-            self.assertIn("/reels/ui/app.js?v=2026-12-16-4", page, name)
-            self.assertIn("/reels/ui/studio.css?v=2026-12-19-1", page, name)
+            self.assertIn("/reels/ui/app.js?v=2026-12-20-1", page, name)
+            self.assertIn("/reels/ui/studio.css?v=2026-12-20-1", page, name)
             self.assertNotIn("<style>", page, f"inline <style> should be moved to studio.css: {name}")
 
     def test_routes_registered_before_reel_detail(self):
@@ -40,6 +40,7 @@ class StudioUiRedesignTests(unittest.TestCase):
         self.assertIn('async def reels_list_page():\n    return _render_page("reels.html")', routes)
         self.assertIn('return RedirectResponse("/reels/list?format=long", status_code=302)', routes)
         self.assertIn('return RedirectResponse("/reels/libraries#bgm", status_code=302)', routes)
+        self.assertIn('return RedirectResponse("/reels/libraries#snippets", status_code=302)', routes)
         self.assertIn('status_code=404', routes)
 
     def test_reserved_reel_ids_rejected(self):
@@ -59,15 +60,37 @@ class StudioUiRedesignTests(unittest.TestCase):
 
     def test_rail_links_new_routes(self):
         shell = read("templates", "ui", "shell.html")
-        for href in ('href="/reels"', 'href="/reels/list"', 'href="/reels/list?format=long"', 'href="/reels/queue"', 'href="/reels/libraries"'):
+        for href in ('href="/reels"', 'href="/reels/list"', 'href="/reels/list?format=long"', 'href="/reels/queue"', 'href="/reels/libraries"', 'href="/reels/agents"'):
             self.assertIn(href, shell)
-        for old_href in ('href="/reels?view=templates"', 'href="/reels?view=bgm"', 'href="/reels?view=fonts"'):
+        for old_href in ('href="/reels?view=templates"', 'href="/reels?view=bgm"', 'href="/reels?view=fonts"', 'href="/reels/catalog"'):
             self.assertNotIn(old_href, shell)
+        for removed in ('data-action="open-queue"', 'id="queueDialog"', 'id="queueLivePill"', 'rail-queue'):
+            self.assertNotIn(removed, shell)
+
+    def test_catalog_merged_into_libraries_and_agents_enhanced(self):
+        libs = read("templates", "libraries.html")
+        for token in ('id="tab-snippets"', 'id="panel-snippets"', "/reels/api/catalog/categories", "/reels/api/catalog/search", 'id="recipeDialog"'):
+            self.assertIn(token, libs, token)
+        self.assertNotIn('href="/reels/catalog"', libs)
+
+        agents = read("templates", "agents.html")
+        for token in (
+            'class="ag-workflow"',
+            'data-scope="active"',
+            'id="agKind"',
+            'value="in_progress"',
+            'id="agCreateDialog"',
+            "/return",
+            "/sign",
+            "/thread",
+            "/cancel",
+        ):
+            self.assertIn(token, agents, token)
 
     def test_control_room_replaces_detail_layout_by_default(self):
         detail = read("templates", "reel_detail.html")
-        self.assertIn("/reels/ui/studio.css?v=2026-12-19-1", detail)
-        self.assertIn("/reels/ui/control-room.js?v=2026-12-16-4", detail)
+        self.assertIn("/reels/ui/studio.css?v=2026-12-20-1", detail)
+        self.assertIn("/reels/ui/control-room.js?v=2026-12-19-6", detail)
         self.assertNotIn("toggleLegacyBtn", detail)
         self.assertNotIn("?legacy=1", detail)
         js = read("templates", "ui", "control-room.js")

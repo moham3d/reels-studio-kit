@@ -217,11 +217,11 @@ class EditorAttributionTests(unittest.TestCase):
 
     def test_capabilities_and_system_manifest_include_editor_attribution(self):
         cap = asyncio.run(reels_capabilities.api_server_capabilities())
-        self.assertEqual(cap["version"], "4.6")
+        self.assertEqual(cap["version"], "4.8")
         self.assertTrue(cap["editor_attribution"]["required_on_create"])
 
         sys_data = asyncio.run(reels_capabilities.api_system_manifest())
-        self.assertEqual(sys_data["version"], "4.6")
+        self.assertEqual(sys_data["version"], "4.8")
         self.assertEqual(sys_data["editor_attribution"]["header_fallback"], "X-Reel-Editor")
 
 

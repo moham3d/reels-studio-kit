@@ -10,83 +10,99 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-19-1">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-19-1">
-  <script src="/reels/ui/app.js?v=2026-12-16-4"></script>
-  <style>
-    .ag-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; flex-wrap:wrap; }
-    .ag-head h1 { margin:0; font-size:20px; font-weight:700; }
-    .ag-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:14px; }
-    .ag-card { border:1px solid var(--border, rgba(255,255,255,.1)); border-radius:10px; padding:10px 12px; background:rgba(255,255,255,.025); }
-    .ag-card__name { font-weight:700; font-size:13px; text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
-    .ag-card__stats { font-family:"JetBrains Mono", monospace; font-size:12px; opacity:.82; display:flex; gap:10px; flex-wrap:wrap; }
-    .ag-filters { display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-    .ag-pill { border:1px solid var(--border, rgba(255,255,255,.14)); background:transparent; color:inherit; border-radius:999px; padding:4px 12px; font-size:12px; cursor:pointer; }
-    .ag-pill.active { background:#d4af37; color:#0b101b; border-color:#d4af37; font-weight:700; }
-    .ag-table { width:100%; border-collapse:collapse; font-size:13px; }
-    .ag-table th, .ag-table td { text-align:left; padding:8px 10px; border-bottom:1px solid rgba(255,255,255,.07); white-space:nowrap; }
-    .ag-table td.ag-title { white-space:normal; max-width:340px; }
-    .ag-row { cursor:pointer; }
-    .ag-row:hover { background:rgba(255,255,255,.04); }
-    .ag-dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:#7c8aa0; }
-    .ag-dot--open { background:#60a5fa; }
-    .ag-dot--claimed, .ag-dot--in_progress { background:#f59e0b; }
-    .ag-dot--delivered { background:#a78bfa; }
-    .ag-dot--returned { background:#f87171; }
-    .ag-dot--signed_done { background:#34d399; }
-    .ag-dot--signed_failed, .ag-dot--cancelled { background:#ef4444; }
-    .ag-drawer { position:fixed; top:0; right:0; width:min(400px, 96vw); height:100vh; background:#0d1526; border-left:1px solid rgba(255,255,255,.12); padding:16px; overflow:auto; z-index:90; box-shadow:-12px 0 40px rgba(0,0,0,.45); }
-    .ag-drawer[hidden] { display:none; }
-    .ag-note { border:1px solid rgba(255,255,255,.08); border-radius:8px; padding:8px 10px; margin-top:6px; font-size:12px; }
-  </style>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-20-1">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-20-1">
+  <script src="/reels/ui/app.js?v=2026-12-20-1"></script>
 </head>
 <body class="shell" data-page="agents">
 <!-- @shell -->
 <main class="main" id="main">
   <header class="ag-head">
-    <h1>Agents</h1>
+    <div>
+      <h1>Agents</h1>
+      <p>Coordinate handoffs between Muse, Voice, and Gemini. Click any role card to filter, or open a task to inspect its full brief, deliverables, thread, and actions.</p>
+    </div>
     <div class="page-actions">
-      <span class="muted mono" id="agUpdated" style="font-size:12px;"></span>
+      <span class="muted mono" id="agUpdated" style="font-size:12px;" role="status"></span>
       <button class="btn btn--ghost btn--sm" type="button" id="agRefreshBtn">Refresh</button>
+      <button class="btn btn--primary btn--sm" type="button" id="agNewBtn">New task</button>
     </div>
   </header>
 
   <div id="agAuth" class="empty" hidden>
-    <h2>Connect to track agents</h2>
+    <h2>Connect to manage agent tasks</h2>
+    <p>Agent tasks are loaded from the studio API using your API key. Signing in with the master key lets you create, return, sign, comment on, and cancel tasks.</p>
     <button class="btn btn--primary" type="button" data-action="open-login">Connect with API key</button>
   </div>
 
   <div id="agBody" hidden>
-    <section class="ag-cards" id="agCards" aria-label="Agent summary"></section>
-
-    <div class="ag-filters">
-      <button class="ag-pill active" data-role="" type="button">all</button>
-      <button class="ag-pill" data-role="muse" type="button">muse</button>
-      <button class="ag-pill" data-role="voice" type="button">voice</button>
-      <button class="ag-pill" data-role="gemini" type="button">gemini</button>
-      <select id="agStatus" class="input" style="max-width:170px;padding:4px 8px;font-size:12px;">
-        <option value="">all statuses</option>
-        <option value="open">open</option>
-        <option value="claimed">claimed</option>
-        <option value="delivered">delivered</option>
-        <option value="returned">returned</option>
-        <option value="signed_done">signed_done</option>
-        <option value="signed_failed">signed_failed</option>
-        <option value="cancelled">cancelled</option>
-      </select>
+    <div class="ag-workflow" aria-label="Task lifecycle">
+      <span class="ag-workflow__label">Workflow</span>
+      <span class="ag-wf-step"><span class="ag-dot ag-dot--open"></span>Open</span>
+      <span class="ag-wf-arrow">→</span>
+      <span class="ag-wf-step"><span class="ag-dot ag-dot--claimed"></span>Working</span>
+      <span class="ag-wf-arrow">→</span>
+      <span class="ag-wf-step"><span class="ag-dot ag-dot--delivered"></span>Needs Review</span>
+      <span class="ag-wf-arrow">→</span>
+      <span class="ag-wf-step"><span class="ag-dot ag-dot--returned"></span>Returned ↺</span>
+      <span class="ag-wf-arrow">/</span>
+      <span class="ag-wf-step"><span class="ag-dot ag-dot--signed_done"></span>Signed Done</span>
     </div>
 
-    <div style="overflow-x:auto;">
+    <section class="ag-cards" id="agCards" aria-label="Agent roles summary"></section>
+
+    <div class="ag-toolbar">
+      <div class="ag-scope-row">
+        <div class="ag-seg" role="group" aria-label="Task scope">
+          <button class="ag-seg__btn is-active" type="button" data-scope="active">Active <span id="agCountActive"></span></button>
+          <button class="ag-seg__btn" type="button" data-scope="all">All <span id="agCountAll"></span></button>
+          <button class="ag-seg__btn" type="button" data-scope="completed">Completed <span id="agCountCompleted"></span></button>
+        </div>
+        <div class="ag-pills" aria-label="Filter by role">
+          <button class="ag-pill active" data-role="" type="button">All roles</button>
+          <button class="ag-pill" data-role="muse" type="button">Muse</button>
+          <button class="ag-pill" data-role="voice" type="button">Voice</button>
+          <button class="ag-pill" data-role="gemini" type="button">Gemini</button>
+        </div>
+      </div>
+
+      <div class="ag-filters">
+        <input class="input" id="agSearch" type="search" dir="auto" placeholder="Search title, topic, hook, reel id, or task id…">
+        <select id="agKind" class="input" aria-label="Filter by kind">
+          <option value="">All kinds</option>
+          <option value="voice">voice</option>
+          <option value="visual">visual</option>
+          <option value="cover">cover</option>
+          <option value="review">review</option>
+          <option value="research">research</option>
+        </select>
+        <select id="agStatus" class="input" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="claimed">Working (claimed)</option>
+          <option value="in_progress">In Progress</option>
+          <option value="delivered">Needs Review (delivered)</option>
+          <option value="returned">Returned</option>
+          <option value="signed_done">Signed Done</option>
+          <option value="signed_failed">Signed Failed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <span class="muted mono" id="agMatchCount" style="font-size:12px;white-space:nowrap;"></span>
+      </div>
+    </div>
+
+    <div class="ag-table-wrap">
       <table class="ag-table">
         <thead>
           <tr>
             <th>Status</th>
+            <th>Kind</th>
             <th>Role</th>
-            <th>Title</th>
+            <th>Task</th>
             <th>Reel</th>
-            <th>Ver</th>
+            <th>Deliverables</th>
+            <th>Signature</th>
             <th>Updated</th>
-            <th>Sig</th>
           </tr>
         </thead>
         <tbody id="agRows"></tbody>
@@ -94,137 +110,744 @@
     </div>
   </div>
 
+  <div class="ag-drawer-backdrop" id="agDrawerBackdrop" hidden></div>
   <aside class="ag-drawer" id="agDrawer" hidden aria-label="Task detail">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-      <strong id="agDTitle" style="font-size:15px;"></strong>
+    <div class="ag-drawer__head">
+      <div style="min-width:0;">
+        <h2 class="ag-drawer__title" id="agDTitle" dir="auto"></h2>
+        <div class="ag-drawer__badges" id="agDBadges"></div>
+        <div class="muted mono" id="agDMeta" style="font-size:11px;margin-top:6px;"></div>
+      </div>
       <button class="btn btn--ghost btn--sm" type="button" id="agDClose">Close</button>
     </div>
-    <div id="agDMeta" class="muted mono" style="font-size:12px;margin-bottom:10px;"></div>
-    <div id="agDContent"></div>
+    <div id="agDContent" style="display:flex;flex-direction:column;gap:12px;"></div>
   </aside>
 </main>
 
-<script>
-(function () {
-  "use strict";
-  var state = { role: "", status: "", tasks: [] };
-  var $ = function (id) { return document.getElementById(id); };
-  var esc = function (s) { return (window.App && App.esc) ? App.esc(s) : String(s || ""); };
+<dialog class="dialog" id="agCreateDialog" aria-labelledby="agCreateTitle">
+  <form class="dialog-card" id="agCreateForm" style="width:min(680px, calc(100vw - 24px))" novalidate>
+    <div class="dialog-head">
+      <div>
+        <h2 id="agCreateTitle">New agent task</h2>
+        <p class="dialog-sub">Dispatches directly to <code>POST /reels/api/agent-tasks</code>.</p>
+      </div>
+      <button type="button" class="icon-btn" id="agCreateClose" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <div class="ag-form-grid">
+      <div class="field field--wide">
+        <label for="agNewTitle">Title *</label>
+        <input class="input" id="agNewTitle" dir="auto" required placeholder="e.g. Record Arabic VO for Naica Crystal Cave">
+      </div>
+      <div class="field">
+        <label for="agNewKind">Kind *</label>
+        <select class="input" id="agNewKind">
+          <option value="voice">voice</option>
+          <option value="visual">visual</option>
+          <option value="cover">cover</option>
+          <option value="review">review</option>
+          <option value="research">research</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="agNewAssignee">Assignee role *</label>
+        <select class="input" id="agNewAssignee">
+          <option value="voice">voice</option>
+          <option value="muse">muse</option>
+          <option value="gemini">gemini</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="agNewReelId">Reel ID (optional)</label>
+        <input class="input" id="agNewReelId" dir="ltr" placeholder="e.g. naica-crystal-cave">
+      </div>
+      <div class="field">
+        <label for="agNewDuration">Target duration sec (optional)</label>
+        <input class="input" id="agNewDuration" type="number" min="1" step="1" placeholder="55">
+      </div>
+      <div class="field field--wide">
+        <label for="agNewTopic">Topic</label>
+        <input class="input" id="agNewTopic" dir="auto" placeholder="Short summary of what this reel or task covers">
+      </div>
+      <div class="field field--wide">
+        <label for="agNewHook">Hook</label>
+        <input class="input" id="agNewHook" dir="auto" placeholder="Opening hook line">
+      </div>
+      <div class="field">
+        <label for="agNewCoverText">Cover text</label>
+        <input class="input" id="agNewCoverText" dir="auto" placeholder="Short thumbnail headline">
+      </div>
+      <div class="field">
+        <label for="agNewCoverPrompt">Cover prompt</label>
+        <input class="input" id="agNewCoverPrompt" dir="auto" placeholder="Image prompt for cover">
+      </div>
+      <div class="field field--wide">
+        <label for="agNewScript">Script text</label>
+        <textarea class="input" id="agNewScript" dir="auto" rows="4" placeholder="Arabic narration script (optional)"></textarea>
+      </div>
+      <div class="field field--wide">
+        <label for="agNewHonesty">Honesty limits (one per line)</label>
+        <textarea class="input" id="agNewHonesty" dir="auto" rows="2" placeholder="Facts or claims that must not be exaggerated"></textarea>
+      </div>
+    </div>
+    <p class="form-note" id="agCreateNote" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="agCreateCancel">Cancel</button>
+      <span class="spacer"></span>
+      <button type="submit" class="btn btn--primary" id="agCreateSubmit">Create task</button>
+    </div>
+  </form>
+</dialog>
 
-  function renderCards(agents) {
-    var host = $("agCards");
-    if (!host) return;
-    host.innerHTML = ["muse", "voice", "gemini"].map(function (r) {
-      var a = (agents && agents[r]) || {};
-      return '<div class="ag-card">' +
-        '<div class="ag-card__name">' + esc(r) + '</div>' +
+<script>
+(() => {
+  "use strict";
+
+  const ROLE_INFO = {
+    muse: { label: "Muse", desc: "Plans reels, creates tasks, builds visuals & final renders." },
+    voice: { label: "Voice", desc: "Writes or records Arabic narration scripts & voiceover audio." },
+    gemini: { label: "Gemini", desc: "Reviews drafts, verifies facts, and runs research tasks." },
+  };
+  const STATUS_LABEL = {
+    open: "Open",
+    claimed: "Working",
+    in_progress: "In Progress",
+    delivered: "Needs Review",
+    returned: "Returned",
+    signed_done: "Signed Done",
+    signed_failed: "Signed Failed",
+    cancelled: "Cancelled",
+  };
+  const IMMUTABLE = new Set(["signed_done", "signed_failed", "cancelled"]);
+  const DEFAULT_ASSIGNEE = { voice: "voice", visual: "muse", cover: "muse", review: "gemini", research: "gemini" };
+
+  const state = {
+    scope: "active",
+    role: "",
+    kind: "",
+    status: "",
+    q: "",
+    tasks: [],
+    agents: {},
+    selectedId: "",
+    assigneeTouched: false,
+    authBlocked: false,
+  };
+
+  const qs = (s) => document.querySelector(s);
+  const esc = (v) => App.esc(v);
+
+  function newIdemKey(prefix) {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return prefix + "-" + window.crypto.randomUUID();
+    }
+    return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
+  function statusLabel(st) {
+    return STATUS_LABEL[st] || (st ? String(st).replace(/_/g, " ") : "Unknown");
+  }
+
+  function statusBadge(st) {
+    const safe = String(st || "unknown").replace(/[^a-z0-9_-]/gi, "");
+    return '<span class="ag-status-badge ag-status-badge--' + esc(safe) + '" title="Status code: ' + esc(st || "") + '">' +
+      '<span class="ag-dot ag-dot--' + esc(safe) + '" aria-hidden="true"></span>' +
+      esc(statusLabel(st)) + "</span>";
+  }
+
+  function fmtLease(iso) {
+    if (!iso) return "";
+    const ms = new Date(iso).getTime() - Date.now();
+    if (Number.isNaN(ms)) return iso;
+    if (ms <= 0) return "expired";
+    const mins = Math.round(ms / 60000);
+    if (mins < 60) return mins + "m left";
+    const hrs = Math.floor(mins / 60);
+    return hrs + "h " + (mins % 60) + "m left";
+  }
+
+  function summaryFromTasks(tasks) {
+    const out = { muse: {}, voice: {}, gemini: {} };
+    tasks.forEach((t) => {
+      const r = String(t.assignee_role || "").toLowerCase();
+      if (!out[r]) out[r] = {};
+      const st = String(t.status || "open");
+      out[r][st] = (out[r][st] || 0) + 1;
+    });
+    return out;
+  }
+
+  function renderCards() {
+    const stats = summaryFromTasks(state.tasks);
+    qs("#agCards").innerHTML = ["muse", "voice", "gemini"].map((r) => {
+      const a = stats[r] || {};
+      const open = a.open || 0;
+      const working = (a.claimed || 0) + (a.in_progress || 0);
+      const review = a.delivered || 0;
+      const returned = a.returned || 0;
+      const done = a.signed_done || 0;
+      const failed = (a.signed_failed || 0) + (a.cancelled || 0);
+      const activeTotal = open + working + review + returned;
+      const info = ROLE_INFO[r];
+      return '<button type="button" class="ag-card' + (state.role === r ? " is-selected" : "") + '" data-card-role="' + esc(r) + '">' +
+        '<div class="ag-card__top">' +
+          '<span class="ag-card__name">' + esc(info.label) + "</span>" +
+          '<span class="ag-card__active">' + activeTotal + " active</span>" +
+        "</div>" +
+        '<div class="ag-card__desc">' + esc(info.desc) + "</div>" +
         '<div class="ag-card__stats">' +
-          '<span>open:' + (a.open || 0) + '</span>' +
-          '<span>active:' + (a.claimed || 0) + '</span>' +
-          '<span>deliv:' + (a.delivered || 0) + '</span>' +
-          '<span>ret:' + (a.returned || 0) + '</span>' +
-          '<span>done:' + (a.signed_done || 0) + '</span>' +
-        '</div></div>';
+          '<div class="ag-stat"><span class="ag-stat__v">' + open + '</span><span class="ag-stat__k">Open</span></div>' +
+          '<div class="ag-stat"><span class="ag-stat__v">' + working + '</span><span class="ag-stat__k">Working</span></div>' +
+          '<div class="ag-stat"><span class="ag-stat__v">' + review + '</span><span class="ag-stat__k">Review</span></div>' +
+          '<div class="ag-stat"><span class="ag-stat__v">' + returned + '</span><span class="ag-stat__k">Returned</span></div>' +
+          '<div class="ag-stat"><span class="ag-stat__v">' + done + '</span><span class="ag-stat__k">Done</span></div>' +
+          '<div class="ag-stat"><span class="ag-stat__v">' + failed + '</span><span class="ag-stat__k">Closed/Fail</span></div>' +
+        "</div>" +
+      "</button>";
     }).join("");
   }
 
-  function renderRows(tasks) {
-    var body = $("agRows");
-    if (!body) return;
-    if (!tasks.length) {
-      body.innerHTML = '<tr><td colspan="7" class="muted">No tasks.</td></tr>';
-      return;
-    }
-    body.innerHTML = tasks.slice().reverse().map(function (t) {
-      var sig = t.signature ? (t.signature.verdict + " @" + t.signature.version_signed) : "—";
-      var rel = (window.App && App.relTime && t.updated_at) ? App.relTime(t.updated_at) : (t.updated_at || "");
-      return '<tr class="ag-row" data-id="' + esc(t.id) + '">' +
-        '<td><span class="ag-dot ag-dot--' + esc(t.status) + '"></span>' + esc(t.status) + '</td>' +
-        '<td class="mono">' + esc(t.assignee_role) + '</td>' +
-        '<td class="ag-title">' + esc(t.title) + '</td>' +
-        '<td class="mono muted">' + esc(t.reel_id || "—") + '</td>' +
-        '<td class="mono">v' + (t.version || 1) + '</td>' +
-        '<td class="mono muted">' + esc(rel) + '</td>' +
-        '<td class="mono muted">' + esc(sig) + '</td>' +
-      '</tr>';
-    }).join("");
-    body.querySelectorAll(".ag-row").forEach(function (tr) {
-      tr.addEventListener("click", function () {
-        var found = tasks.find(function (x) { return x.id === tr.getAttribute("data-id"); });
-        if (found) openDrawer(found);
-      });
+  function filteredTasks() {
+    const q = state.q.trim().toLowerCase();
+    return state.tasks
+      .filter((t) => {
+        const isDone = IMMUTABLE.has(t.status);
+        if (state.scope === "active" && isDone) return false;
+        if (state.scope === "completed" && !isDone) return false;
+        if (state.role && String(t.assignee_role || "").toLowerCase() !== state.role) return false;
+        if (state.kind && String(t.kind || "").toLowerCase() !== state.kind) return false;
+        if (state.status && String(t.status || "").toLowerCase() !== state.status) return false;
+        if (q) {
+          const hay = [t.id, t.title, t.topic, t.hook, t.reel_id, t.kind, t.assignee_role, t.created_by]
+            .filter(Boolean).join(" ").toLowerCase();
+          if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")));
+  }
+
+  function renderScopeCounts() {
+    const all = state.tasks.length;
+    const completed = state.tasks.filter((t) => IMMUTABLE.has(t.status)).length;
+    const active = all - completed;
+    qs("#agCountActive").textContent = "(" + active + ")";
+    qs("#agCountAll").textContent = "(" + all + ")";
+    qs("#agCountCompleted").textContent = "(" + completed + ")";
+    document.querySelectorAll(".ag-seg__btn").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.scope === state.scope);
+    });
+    document.querySelectorAll(".ag-pill").forEach((btn) => {
+      btn.classList.toggle("active", (btn.dataset.role || "") === state.role);
     });
   }
 
-  function openDrawer(t) {
-    $("agDrawer").hidden = false;
-    $("agDTitle").textContent = t.title || t.id;
-    $("agDMeta").textContent = t.id + " · " + t.assignee_role + " · " + t.status + " · v" + (t.version || 1);
-    var parts = [];
-    if (t.claim && t.claim.by) {
-      parts.push('<div class="ag-note"><strong>Claim:</strong> ' + esc(t.claim.by) + ' until ' + esc(t.claim.lease_expires_at || "") + '</div>');
+  function renderRows() {
+    renderScopeCounts();
+    renderCards();
+    const rows = filteredTasks();
+    qs("#agMatchCount").textContent = rows.length + " of " + state.tasks.length + " shown";
+    const body = qs("#agRows");
+    if (!rows.length) {
+      const hint = state.scope === "active" && state.tasks.length > 0
+        ? 'No active tasks match. <button type="button" class="btn btn--ghost btn--sm" id="agShowAllBtn" style="margin-inline-start:8px;">Show all tasks</button>'
+        : "No tasks match these filters.";
+      body.innerHTML = '<tr><td colspan="8" class="muted" style="padding:20px;text-align:center;">' + hint + "</td></tr>";
+      const showAllBtn = qs("#agShowAllBtn");
+      if (showAllBtn) {
+        showAllBtn.addEventListener("click", () => {
+          state.scope = "all";
+          state.role = "";
+          state.kind = "";
+          state.status = "";
+          state.q = "";
+          qs("#agKind").value = "";
+          qs("#agStatus").value = "";
+          qs("#agSearch").value = "";
+          renderRows();
+        });
+      }
+      return;
     }
-    if (t.signature) {
-      parts.push('<div class="ag-note"><strong>Signed:</strong> ' + esc(t.signature.by) + ' — ' + esc(t.signature.verdict) + ' (v' + esc(t.signature.version_signed) + ') ' + esc(t.signature.note || "") + '</div>');
+    body.innerHTML = rows.map((t) => {
+      const delivCount = Array.isArray(t.deliverables) ? t.deliverables.length : 0;
+      const sig = t.signature
+        ? esc(t.signature.verdict === "done" ? "Done" : "Failed") + ' <span class="muted">v' + esc(t.signature.version_signed) + "</span>"
+        : '<span class="muted">—</span>';
+      const reelHtml = t.reel_id
+        ? '<a class="ag-reel-link" href="/reels/' + esc(encodeURIComponent(t.reel_id)) + '" data-reel-link>' + esc(t.reel_id) + "</a>"
+        : '<span class="muted">—</span>';
+      const rel = t.updated_at ? App.relTime(t.updated_at) : "—";
+      const topicShort = t.topic ? String(t.topic).slice(0, 90) + (String(t.topic).length > 90 ? "…" : "") : "";
+      return '<tr class="ag-row' + (state.selectedId === t.id ? " is-selected" : "") + '" data-task-id="' + esc(t.id) + '">' +
+        "<td>" + statusBadge(t.status) + "</td>" +
+        '<td><span class="ag-kind-chip">' + esc(t.kind || "—") + "</span></td>" +
+        '<td class="mono">' + esc(t.assignee_role || "—") + "</td>" +
+        '<td class="ag-title-cell">' +
+          '<div class="ag-task-title" dir="auto">' + esc(t.title || t.id) + "</div>" +
+          (topicShort ? '<div class="ag-task-topic" dir="auto">' + esc(topicShort) + "</div>" : "") +
+        "</td>" +
+        "<td>" + reelHtml + "</td>" +
+        '<td class="mono">' + (delivCount ? delivCount + " item" + (delivCount === 1 ? "" : "s") : '<span class="muted">0</span>') + "</td>" +
+        '<td class="mono">' + sig + "</td>" +
+        '<td class="mono muted" title="' + esc(App.fmtDate(t.updated_at || "")) + '">' + esc(rel) + "</td>" +
+      "</tr>";
+    }).join("");
+  }
+
+  function formatDeliverable(d) {
+    if (!d || typeof d !== "object") return '<div class="ag-deliv-card mono">' + esc(String(d)) + "</div>";
+    const kind = d.kind || d.type || "asset";
+    const bits = [];
+    if (d.asset_id) bits.push("id: " + d.asset_id);
+    if (d.reel_id) bits.push("reel: " + d.reel_id);
+    if (d.duration_sec != null) bits.push(Number(d.duration_sec).toFixed(2) + "s");
+    if (d.fps != null) bits.push(d.fps + " fps");
+    if (d.size_bytes != null) bits.push(App.fmtBytes(d.size_bytes));
+    if (d.verdict) bits.push("verdict: " + d.verdict);
+    if (d.score != null) bits.push("score: " + d.score);
+    if (d.cover_text) bits.push("cover: " + d.cover_text);
+    if (d.render_job_id) bits.push("job: " + d.render_job_id);
+    if (d.local_path) bits.push("path: " + d.local_path);
+    if (d.sha256) bits.push("sha256: " + String(d.sha256).slice(0, 12) + "…");
+    return '<div class="ag-deliv-card">' +
+      '<div><span class="ag-kind-chip">' + esc(kind) + "</span></div>" +
+      '<div class="muted mono" style="margin-top:5px;word-break:break-word;" dir="auto">' +
+        (bits.length ? bits.map(esc).join(" · ") : esc(JSON.stringify(d))) +
+      "</div>" +
+    "</div>";
+  }
+
+  function openDrawer(task) {
+    state.selectedId = task.id;
+    renderRows();
+    qs("#agDrawerBackdrop").hidden = false;
+    qs("#agDrawer").hidden = false;
+    qs("#agDTitle").textContent = task.title || task.id;
+    qs("#agDBadges").innerHTML =
+      statusBadge(task.status) +
+      '<span class="ag-kind-chip">' + esc(task.kind || "—") + "</span>" +
+      '<span class="ag-kind-chip">role: ' + esc(task.assignee_role || "—") + "</span>" +
+      '<span class="ag-kind-chip">v' + esc(task.version || 1) + "</span>";
+    qs("#agDMeta").textContent =
+      "ID " + task.id +
+      " · created by " + (task.created_by || "—") +
+      " · updated " + App.relTime(task.updated_at || task.created_at);
+
+    const isImmutable = IMMUTABLE.has(task.status);
+    const briefRows = [];
+    if (task.reel_id) {
+      briefRows.push('<div><dt>Reel</dt><dd><a class="ag-reel-link" href="/reels/' + esc(encodeURIComponent(task.reel_id)) + '">' + esc(task.reel_id) + "</a></dd></div>");
     }
-    if ((t.thread || []).length) {
-      parts.push('<div style="margin-top:10px;font-size:12px;font-weight:700;">Thread</div>');
-      t.thread.forEach(function (m) {
-        parts.push('<div class="ag-note"><strong>' + esc(m.by) + '</strong> <span class="muted">(' + esc(m.kind) + ')</span><br>' + esc(m.text) + '</div>');
+    if (task.target_duration_sec) {
+      briefRows.push("<div><dt>Target duration</dt><dd class=\"mono\">" + esc(task.target_duration_sec) + "s</dd></div>");
+    }
+    if (task.parent_task_id) {
+      briefRows.push('<div class="ag-kv__full"><dt>Parent task</dt><dd><button type="button" class="btn btn--ghost btn--sm" data-open-task="' + esc(task.parent_task_id) + '">' + esc(task.parent_task_id) + "</button></dd></div>");
+    }
+    if (task.topic) {
+      briefRows.push('<div class="ag-kv__full"><dt>Topic</dt><dd dir="auto">' + esc(task.topic) + "</dd></div>");
+    }
+    if (task.hook) {
+      briefRows.push('<div class="ag-kv__full"><dt>Hook</dt><dd dir="auto">' + esc(task.hook) + "</dd></div>");
+    }
+    if (task.cover_text) {
+      briefRows.push('<div class="ag-kv__full"><dt>Cover text</dt><dd dir="auto">' + esc(task.cover_text) + "</dd></div>");
+    }
+    if (task.cover_prompt) {
+      briefRows.push('<div class="ag-kv__full"><dt>Cover prompt</dt><dd><pre class="ag-pre" dir="auto">' + esc(task.cover_prompt) + "</pre></dd></div>");
+    }
+    if (task.script_text) {
+      briefRows.push('<div class="ag-kv__full"><dt>Script</dt><dd><pre class="ag-pre" dir="auto">' + esc(task.script_text) + "</pre></dd></div>");
+    }
+    if (Array.isArray(task.honesty_limits) && task.honesty_limits.length) {
+      briefRows.push('<div class="ag-kv__full"><dt>Honesty limits</dt><dd><ul class="ag-list" dir="auto">' +
+        task.honesty_limits.map((h) => "<li>" + esc(h) + "</li>").join("") + "</ul></dd></div>");
+    }
+
+    const parts = [];
+    if (briefRows.length) {
+      parts.push('<section class="ag-section"><h3 class="ag-section__title">Brief</h3><dl class="ag-kv">' + briefRows.join("") + "</dl></section>");
+    }
+
+    if (task.claim && task.claim.by) {
+      parts.push('<section class="ag-section"><h3 class="ag-section__title">Claim / Lease</h3>' +
+        '<div style="font-size:var(--fs-xs);"><strong>' + esc(task.claim.by) + "</strong>" +
+        (task.claim.lease_expires_at ? ' · <span class="mono muted">' + esc(fmtLease(task.claim.lease_expires_at)) + " (" + esc(App.fmtDate(task.claim.lease_expires_at)) + ")</span>" : "") +
+        "</div></section>");
+    }
+
+    if (task.signature) {
+      parts.push('<section class="ag-section"><h3 class="ag-section__title">Signature</h3>' +
+        '<div style="font-size:var(--fs-xs);"><strong>' + esc(task.signature.by) + "</strong> signed <strong>" +
+        esc(task.signature.verdict) + "</strong> at version <span class=\"mono\">v" + esc(task.signature.version_signed) + "</span>" +
+        (task.signature.at ? ' · <span class="muted">' + esc(App.relTime(task.signature.at)) + "</span>" : "") +
+        (task.signature.note ? '<div class="muted" style="margin-top:4px;" dir="auto">' + esc(task.signature.note) + "</div>" : "") +
+        "</div></section>");
+    }
+
+    const delivs = Array.isArray(task.deliverables) ? task.deliverables : [];
+    parts.push('<section class="ag-section"><h3 class="ag-section__title">Deliverables (' + delivs.length + ")</h3>" +
+      (delivs.length ? delivs.map(formatDeliverable).join("") : '<p class="muted" style="font-size:var(--fs-xs);margin:0;">No deliverables attached yet.</p>') +
+      "</section>");
+
+    if (!isImmutable) {
+      parts.push(
+        '<section class="ag-section"><h3 class="ag-section__title">Actions</h3>' +
+        '<div class="ag-actions-grid">' +
+          '<div class="ag-action-box">' +
+            '<label for="agReturnNote" style="font-size:var(--fs-xs);font-weight:600;">Return for rework</label>' +
+            '<textarea class="input" id="agReturnNote" rows="2" dir="auto" placeholder="Explain what is missing or needs fixing (required)"></textarea>' +
+            '<div class="ag-action-row">' +
+              '<label class="lib-check"><input type="checkbox" id="agReturnRelease"> Release claim</label>' +
+              '<span class="spacer"></span>' +
+              '<button type="button" class="btn btn--sm" id="agReturnBtn">Return task</button>' +
+            "</div>" +
+          "</div>" +
+          '<div class="ag-action-box">' +
+            '<label for="agSignNote" style="font-size:var(--fs-xs);font-weight:600;">Sign verdict (locks task at v' + esc(task.version || 1) + ")</label>" +
+            '<input class="input" id="agSignNote" dir="auto" placeholder="Optional sign-off note">' +
+            '<div class="ag-action-row">' +
+              '<button type="button" class="btn btn--primary btn--sm" id="agSignDoneBtn">Sign done</button>' +
+              '<button type="button" class="btn btn--danger btn--sm" id="agSignFailBtn">Sign failed</button>' +
+              '<span class="spacer"></span>' +
+              '<button type="button" class="btn btn--ghost btn--sm" id="agCancelTaskBtn">Cancel task</button>' +
+            "</div>" +
+          "</div>" +
+        "</div></section>"
+      );
+    } else {
+      parts.push('<section class="ag-section"><div class="muted" style="font-size:var(--fs-xs);">This task is <strong>' +
+        esc(statusLabel(task.status)) + "</strong> and immutable. You can still append notes in the thread below.</div></section>");
+    }
+
+    const thread = Array.isArray(task.thread) ? task.thread : [];
+    parts.push(
+      '<section class="ag-section"><h3 class="ag-section__title">Thread (' + thread.length + ")</h3>" +
+      (thread.length
+        ? thread.map((m) =>
+            '<div class="ag-note ag-note--' + esc(m.kind || "note") + '">' +
+              '<div class="ag-note__head">' +
+                '<span><strong>' + esc(m.by || "unknown") + '</strong> <span class="ag-kind-chip">' + esc(m.kind || "note") + "</span></span>" +
+                '<span class="muted mono" style="font-size:10px;">' + esc(App.relTime(m.at || "")) + "</span>" +
+              "</div>" +
+              '<div dir="auto" style="white-space:pre-wrap;">' + esc(m.text || "") + "</div>" +
+            "</div>"
+          ).join("")
+        : '<p class="muted" style="font-size:var(--fs-xs);margin:0 0 8px;">No messages yet.</p>') +
+      '<form id="agThreadForm" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">' +
+        '<textarea class="input" id="agThreadText" rows="2" dir="auto" placeholder="Add a note, question, or answer…"></textarea>' +
+        '<div class="ag-action-row">' +
+          '<select class="input" id="agThreadKind" style="width:auto;" aria-label="Message kind">' +
+            '<option value="note">note</option>' +
+            '<option value="question">question</option>' +
+            '<option value="answer">answer</option>' +
+            '<option value="return">return</option>' +
+          "</select>" +
+          (task.reel_id ? '<label class="lib-check"><input type="checkbox" id="agThreadAttach"> Attach to tester reviews</label>' : "") +
+          '<span class="spacer"></span>' +
+          '<button type="submit" class="btn btn--sm" id="agThreadBtn">Post message</button>' +
+        "</div>" +
+      "</form></section>"
+    );
+
+    const audit = Array.isArray(task.audit) ? task.audit.slice().reverse() : [];
+    if (audit.length) {
+      parts.push('<section class="ag-section"><h3 class="ag-section__title">Audit history (' + audit.length + ")</h3>" +
+        audit.map((a) =>
+          '<div class="ag-audit-row">' +
+            "v" + esc(a.version || 1) + " · <strong>" + esc(a.by || "system") + "</strong>: " +
+            esc(a.from_status || "new") + " → " + esc(a.to_status || "—") +
+            (a.note ? " · " + esc(a.note) : "") +
+            (a.at ? ' <span class="muted">(' + esc(App.relTime(a.at)) + ")</span>" : "") +
+          "</div>"
+        ).join("") + "</section>");
+    }
+
+    qs("#agDContent").innerHTML = parts.join("");
+    wireDrawerActions(task);
+  }
+
+  function closeDrawer() {
+    state.selectedId = "";
+    qs("#agDrawer").hidden = true;
+    qs("#agDrawerBackdrop").hidden = true;
+    renderRows();
+  }
+
+  async function mutateTask(url, payload, successMsg, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await App.apiFetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": newIdemKey("ui"),
+        },
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        App.toast((data && (data.message || data.error)) || ("Request failed (" + res.status + ")"), "error");
+        return null;
+      }
+      App.toast(successMsg, "ok");
+      await load();
+      const updated = state.tasks.find((x) => x.id === (data.id || state.selectedId));
+      if (updated) openDrawer(updated);
+      return data;
+    } catch (err) {
+      if (err.status === 401) showAuth();
+      else App.toast(err.message || "Request failed", "error");
+      return null;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function wireDrawerActions(task) {
+    const returnBtn = qs("#agReturnBtn");
+    if (returnBtn) {
+      returnBtn.addEventListener("click", () => {
+        const note = qs("#agReturnNote").value.trim();
+        if (!note) {
+          App.toast("Enter a return note explaining what is missing.", "error");
+          qs("#agReturnNote").focus();
+          return;
+        }
+        mutateTask(
+          "/reels/api/agent-tasks/" + encodeURIComponent(task.id) + "/return",
+          { note, release_claim: qs("#agReturnRelease").checked },
+          "Task returned for rework",
+          returnBtn
+        );
       });
     }
-    if ((t.audit || []).length) {
-      parts.push('<div style="margin-top:10px;font-size:12px;font-weight:700;">Audit</div>');
-      t.audit.slice().reverse().forEach(function (a) {
-        parts.push('<div class="muted mono" style="font-size:11px;margin-top:4px;">v' + (a.version || 1) + ' ' + esc(a.by) + ': ' + esc(a.from_status || "new") + ' → ' + esc(a.to_status) + (a.note ? " · " + esc(a.note) : "") + '</div>');
+    const signDoneBtn = qs("#agSignDoneBtn");
+    const signFailBtn = qs("#agSignFailBtn");
+    if (signDoneBtn) {
+      signDoneBtn.addEventListener("click", async () => {
+        const ok = await App.confirm("Sign this task as DONE (v" + (task.version || 1) + ")? Signed tasks become immutable.", "Sign done");
+        if (!ok) return;
+        mutateTask(
+          "/reels/api/agent-tasks/" + encodeURIComponent(task.id) + "/sign",
+          { verdict: "done", version_signed: task.version || 1, note: qs("#agSignNote").value.trim() },
+          "Task signed done",
+          signDoneBtn
+        );
       });
     }
-    $("agDContent").innerHTML = parts.join("") || '<p class="muted" style="font-size:12px;">No thread or audit entries.</p>';
+    if (signFailBtn) {
+      signFailBtn.addEventListener("click", async () => {
+        const ok = await App.confirm("Sign this task as FAILED (v" + (task.version || 1) + ")? Signed tasks become immutable.", "Sign failed");
+        if (!ok) return;
+        mutateTask(
+          "/reels/api/agent-tasks/" + encodeURIComponent(task.id) + "/sign",
+          { verdict: "failed", version_signed: task.version || 1, note: qs("#agSignNote").value.trim() },
+          "Task signed failed",
+          signFailBtn
+        );
+      });
+    }
+    const cancelBtn = qs("#agCancelTaskBtn");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", async () => {
+        const ok = await App.confirm("Cancel this task? Cancelled tasks cannot be reopened.", "Cancel task");
+        if (!ok) return;
+        mutateTask(
+          "/reels/api/agent-tasks/" + encodeURIComponent(task.id) + "/cancel",
+          { reason: qs("#agSignNote").value.trim() || "Cancelled from Studio UI" },
+          "Task cancelled",
+          cancelBtn
+        );
+      });
+    }
+    const threadForm = qs("#agThreadForm");
+    if (threadForm) {
+      threadForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = qs("#agThreadText").value.trim();
+        if (!text) {
+          App.toast("Write a message before posting.", "error");
+          qs("#agThreadText").focus();
+          return;
+        }
+        const attachEl = qs("#agThreadAttach");
+        mutateTask(
+          "/reels/api/agent-tasks/" + encodeURIComponent(task.id) + "/thread",
+          {
+            text,
+            kind: qs("#agThreadKind").value,
+            attach_to_tester_reviews: !!(attachEl && attachEl.checked),
+          },
+          "Message posted",
+          qs("#agThreadBtn")
+        );
+      });
+    }
+  }
+
+  function showAuth() {
+    state.authBlocked = true;
+    qs("#agAuth").hidden = false;
+    qs("#agBody").hidden = true;
+    qs("#agNewBtn").disabled = true;
+  }
+
+  function showBody() {
+    state.authBlocked = false;
+    qs("#agAuth").hidden = true;
+    qs("#agBody").hidden = false;
+    qs("#agNewBtn").disabled = false;
   }
 
   async function load() {
-    var qs = new URLSearchParams();
-    if (state.role) qs.set("assignee_role", state.role);
-    if (state.status) qs.set("status", state.status);
+    if (!App.getKey() || state.authBlocked) return;
     try {
-      var res = await App.apiFetch("/reels/api/agent-tasks" + (qs.toString() ? "?" + qs.toString() : ""));
-      if (res.status === 401) {
-        $("agAuth").hidden = false;
-        $("agBody").hidden = true;
-        return;
+      const res = await App.apiFetch("/reels/api/agent-tasks?limit=200");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json().catch(() => ({}));
+      showBody();
+      state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      state.agents = data.agents || {};
+      renderRows();
+      if (state.selectedId) {
+        const stillThere = state.tasks.find((t) => t.id === state.selectedId);
+        if (!stillThere) closeDrawer();
       }
-      if (!res.ok) {
-        throw new Error("HTTP " + res.status);
-      }
-      var data = await res.json().catch(function () { return {}; });
-      $("agAuth").hidden = true;
-      $("agBody").hidden = false;
-      state.tasks = data.tasks || [];
-      renderCards(data.agents || {});
-      renderRows(state.tasks);
-      $("agUpdated").textContent = new Date().toLocaleTimeString();
-    } catch (e) {
-      if (e && e.status === 401) {
-        $("agAuth").hidden = false;
-        $("agBody").hidden = true;
-      }
+      qs("#agUpdated").textContent = "Updated " + new Date().toLocaleTimeString("en-GB", { hour12: false });
+    } catch (err) {
+      if (err && err.status === 401) showAuth();
+      else App.toast((err && err.message) || "Failed to load agent tasks", "error");
     }
   }
 
-  document.querySelectorAll(".ag-pill").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      document.querySelectorAll(".ag-pill").forEach(function (b) { b.classList.remove("active"); });
-      btn.classList.add("active");
-      state.role = btn.getAttribute("data-role") || "";
-      load();
-    });
-  });
-  $("agStatus").addEventListener("change", function (ev) { state.status = ev.target.value || ""; load(); });
-  $("agRefreshBtn").addEventListener("click", load);
-  $("agDClose").addEventListener("click", function () { $("agDrawer").hidden = true; });
+  async function submitCreate(e) {
+    e.preventDefault();
+    const title = qs("#agNewTitle").value.trim();
+    if (!title) {
+      qs("#agCreateNote").textContent = "Title is required.";
+      qs("#agNewTitle").focus();
+      return;
+    }
+    const kind = qs("#agNewKind").value;
+    const durRaw = qs("#agNewDuration").value.trim();
+    const honesty = qs("#agNewHonesty").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const payload = {
+      title,
+      kind,
+      assignee_role: qs("#agNewAssignee").value,
+      reel_id: qs("#agNewReelId").value.trim() || undefined,
+      topic: qs("#agNewTopic").value.trim(),
+      hook: qs("#agNewHook").value.trim(),
+      cover_text: qs("#agNewCoverText").value.trim(),
+      cover_prompt: qs("#agNewCoverPrompt").value.trim() || undefined,
+      script_text: qs("#agNewScript").value.trim() || undefined,
+      honesty_limits: honesty,
+      target_duration_sec: durRaw ? Number(durRaw) : undefined,
+    };
+    const btn = qs("#agCreateSubmit");
+    btn.disabled = true;
+    qs("#agCreateNote").textContent = "Creating task…";
+    try {
+      const res = await App.apiFetch("/reels/api/agent-tasks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": newIdemKey("create"),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        qs("#agCreateNote").textContent = (data && (data.message || data.error)) || ("Failed (" + res.status + ")");
+        return;
+      }
+      qs("#agCreateDialog").close();
+      qs("#agCreateForm").reset();
+      state.assigneeTouched = false;
+      App.toast("Created task “" + title + "”", "ok");
+      state.scope = "active";
+      await load();
+      const created = state.tasks.find((t) => t.id === data.id);
+      if (created) openDrawer(created);
+    } catch (err) {
+      if (err && err.status === 401) { qs("#agCreateDialog").close(); showAuth(); }
+      else qs("#agCreateNote").textContent = (err && err.message) || "Failed to create task";
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
-  load();
-  setInterval(load, 30000);
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".ag-seg__btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.scope = btn.dataset.scope || "active";
+        renderRows();
+      });
+    });
+    document.querySelectorAll(".ag-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.role = btn.dataset.role || "";
+        renderRows();
+      });
+    });
+    qs("#agCards").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-card-role]");
+      if (!card) return;
+      const role = card.dataset.cardRole;
+      state.role = state.role === role ? "" : role;
+      renderRows();
+    });
+    qs("#agRows").addEventListener("click", (e) => {
+      if (e.target.closest("[data-reel-link]")) return;
+      const row = e.target.closest("[data-task-id]");
+      if (!row) return;
+      const found = state.tasks.find((t) => t.id === row.dataset.taskId);
+      if (found) openDrawer(found);
+    });
+    qs("#agDContent").addEventListener("click", (e) => {
+      const jump = e.target.closest("[data-open-task]");
+      if (!jump) return;
+      const found = state.tasks.find((t) => t.id === jump.dataset.openTask);
+      if (found) openDrawer(found);
+      else App.toast("Parent task is not in the loaded list.", "info");
+    });
+
+    qs("#agKind").addEventListener("change", (e) => { state.kind = e.target.value || ""; renderRows(); });
+    qs("#agStatus").addEventListener("change", (e) => { state.status = e.target.value || ""; renderRows(); });
+    qs("#agSearch").addEventListener("input", (e) => { state.q = e.target.value || ""; renderRows(); });
+    qs("#agRefreshBtn").addEventListener("click", load);
+    qs("#agDClose").addEventListener("click", closeDrawer);
+    qs("#agDrawerBackdrop").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !qs("#agDrawer").hidden) closeDrawer();
+    });
+
+    qs("#agNewBtn").addEventListener("click", () => {
+      if (!App.getKey()) { App.openLogin(""); return; }
+      qs("#agCreateNote").textContent = "";
+      qs("#agCreateDialog").showModal();
+      qs("#agNewTitle").focus();
+    });
+    qs("#agCreateClose").addEventListener("click", () => qs("#agCreateDialog").close());
+    qs("#agCreateCancel").addEventListener("click", () => qs("#agCreateDialog").close());
+    qs("#agNewKind").addEventListener("change", (e) => {
+      if (!state.assigneeTouched && DEFAULT_ASSIGNEE[e.target.value]) {
+        qs("#agNewAssignee").value = DEFAULT_ASSIGNEE[e.target.value];
+      }
+    });
+    qs("#agNewAssignee").addEventListener("change", () => { state.assigneeTouched = true; });
+    qs("#agCreateForm").addEventListener("submit", submitCreate);
+
+    App.onAuthChange((key) => {
+      if (key) { showBody(); load(); }
+      else showAuth();
+    });
+    if (App.getKey()) { showBody(); load(); } else { showAuth(); }
+    setInterval(() => { if (!document.hidden) load(); }, 30000);
+  });
 })();
 </script>
 </body>

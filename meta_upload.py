@@ -253,21 +253,11 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
     """Create or reuse a compressed, Instagram-ready publish copy (final.publish.mp4)."""
     import subprocess
 
-    src_fps = _probe_video_fps(src_path)
-    is_high_fps = src_fps >= 50.0
     env_maxrate = (os.environ.get("REELS_PUBLISH_MAXRATE") or "").strip()
     encoder = (os.environ.get("REELS_PUBLISH_ENCODER") or "libx264").strip()
     preset = (os.environ.get("REELS_PUBLISH_PRESET") or "veryfast").strip()
     crf = (os.environ.get("REELS_PUBLISH_CRF") or "23").strip()
-    # 60fps carries ~2x temporal detail; bump default maxrate to 10M unless explicitly overridden.
-    maxrate = env_maxrate or ("10M" if is_high_fps else "6M")
     audio_br = (os.environ.get("REELS_PUBLISH_AUDIO_BITRATE") or "128k").strip()
-    if maxrate.upper() == "6M":
-        bufsize = "12M"
-    elif maxrate.upper() == "10M":
-        bufsize = "20M"
-    else:
-        bufsize = maxrate
 
     src_bytes = os.path.getsize(src_path)
     if (
@@ -281,13 +271,23 @@ def ensure_publish_copy(src_path: str, dst_path: str, *, force: bool = False) ->
             "path": dst_path,
             "source_bytes": src_bytes,
             "publish_bytes": os.path.getsize(dst_path),
-            "fps": src_fps,
             "encode_sec": 0.0,
             "reused": True,
             "encoder": encoder,
             "crf": crf,
-            "maxrate": maxrate,
+            "maxrate": env_maxrate or "6M",
         }
+
+    src_fps = _probe_video_fps(src_path)
+    is_high_fps = src_fps >= 50.0
+    # 60fps carries ~2x temporal detail; bump default maxrate to 10M unless explicitly overridden.
+    maxrate = env_maxrate or ("10M" if is_high_fps else "6M")
+    if maxrate.upper() == "6M":
+        bufsize = "12M"
+    elif maxrate.upper() == "10M":
+        bufsize = "20M"
+    else:
+        bufsize = maxrate
 
     # If the source master is already IG-compliant and small, reuse without lossy re-encode.
     if not force and is_ig_compliant_mp4(src_path) and src_bytes <= 30 * 1024 * 1024:

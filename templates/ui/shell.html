@@ -21,7 +21,8 @@
     </a>
     <a class="rail-link" data-nav="queue" href="/reels/queue" title="Queue" aria-label="Queue">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-clock"></use></svg>
-      <span class="rail-label">Queue</span>
+      <span class="rail-label" data-queue-label>Queue</span>
+      <i class="queue-dot" data-queue-dot aria-hidden="true"></i>
     </a>
     <a class="rail-link" data-nav="agents" href="/reels/agents" title="Agents" aria-label="Agents">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-agents"></use></svg>
@@ -30,10 +31,6 @@
     <a class="rail-link" data-nav="libraries" href="/reels/libraries" title="Libraries" aria-label="Libraries">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-bgm"></use></svg>
       <span class="rail-label">Libraries</span>
-    </a>
-    <a class="rail-link" data-nav="catalog" href="/reels/catalog" title="Snippet Catalog" aria-label="Snippet Catalog">
-      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-search"></use></svg>
-      <span class="rail-label">Catalog</span>
     </a>
     <a class="rail-link" data-nav="docs" href="/reels/docs" title="Docs" aria-label="Docs">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-docs"></use></svg>
@@ -50,11 +47,6 @@
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-bell"></use></svg>
       <span class="rail-label" data-push-label>Alerts</span>
       <i class="push-dot" data-push-dot aria-hidden="true"></i>
-    </button>
-    <button type="button" class="rail-auth rail-queue" data-action="open-queue" data-queue-button aria-haspopup="dialog" title="Render & Flow queue">
-      <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-clock"></use></svg>
-      <span class="rail-label" data-queue-label>Queue</span>
-      <i class="queue-dot" data-queue-dot aria-hidden="true"></i>
     </button>
     <button type="button" class="rail-auth" data-action="open-login" data-auth-button aria-haspopup="dialog" title="API key">
       <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-key"></use></svg>
@@ -102,33 +94,5 @@
     </div>
   </div>
 </dialog>
-
-<dialog class="dialog" id="queueDialog" aria-labelledby="queueTitle">
-  <div class="dialog-card" style="width:min(680px, calc(100vw - 24px))">
-    <div class="dialog-head">
-      <div>
-        <h2 id="queueTitle">Job queue</h2>
-        <p class="dialog-sub" id="queueSummary">Render &amp; Google Flow image tasks.</p>
-      <p class="dialog-sub"><a href="/reels/queue">Open full queue page</a></p>
-      </div>
-      <button type="button" class="icon-btn" data-action="close-queue" aria-label="Close">
-        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
-      </button>
-    </div>
-    <div class="queue-list" id="queueList">
-      <div class="muted">No active or recent jobs.</div>
-    </div>
-    <div class="dialog-actions">
-      <button type="button" class="btn btn--ghost btn--sm" data-action="clear-queue" id="clearQueueBtn">Clear history</button>
-      <span class="spacer"></span>
-      <button type="button" class="btn" data-action="close-queue">Close</button>
-    </div>
-  </div>
-</dialog>
-
-<button type="button" class="queue-pill" id="queueLivePill" data-action="open-queue" hidden>
-  <span class="queue-dot is-active" aria-hidden="true"></span>
-  <span id="queueLiveText">Working…</span>
-</button>
 
 <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>

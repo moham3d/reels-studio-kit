@@ -865,10 +865,8 @@ td code { white-space: nowrap; }
     gap: 4px;
     flex-shrink: 0;
   }
-  /* Avoid duplicate Queue timer icon on mobile (single Queue link lives in .rail-nav). */
-  .rail-foot .rail-queue { display: none; }
   .rail-auth { width: auto; min-height: 36px; flex-direction: row; gap: 5px; padding: 6px 9px; font-size: var(--fs-xs); flex-shrink: 0; }
-  .auth-dot, .push-dot { position: static; }
+  .auth-dot, .push-dot, .rail-link .queue-dot { position: static; }
   .rail-nav {
     grid-area: nav;
     flex-direction: row;
@@ -967,7 +965,7 @@ td code { white-space: nowrap; }
   width: 7px;
   height: 7px;
   border-radius: var(--radius-full);
-  background: var(--ink-600);
+  background: transparent;
 }
 .queue-dot.is-active {
   background: var(--saffron);

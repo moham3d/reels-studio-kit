@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-19-1">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-19-1">
-  <script src="/reels/ui/app.js?v=2026-12-16-4"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-20-1">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-20-1">
+  <script src="/reels/ui/app.js?v=2026-12-20-1"></script>
 </head>
 <body class="shell" data-page="libraries">
 <!-- @shell -->
@@ -23,7 +23,6 @@
       <p>One place for every reusable asset: background music and stings with measured timing and licence state, bundled SFX, fonts, SVG vectors, and motion-lane styles &amp; custom templates. Nothing here saves implicitly — edits, registrations and deletes only happen when you press their button (deletes ask first).</p>
     </div>
     <div class="lib-head-links">
-      <a class="btn btn--ghost btn--sm" href="/reels/catalog">Snippet catalog</a>
       <button class="btn btn--sm" id="libRefresh" type="button">Refresh tab</button>
     </div>
   </header>
@@ -34,6 +33,7 @@
     <button class="lib-tab" role="tab" id="tab-fonts" aria-controls="panel-fonts" aria-selected="false" data-tab="fonts" type="button">Fonts<span class="lib-tab-count" data-count="fonts"></span></button>
     <button class="lib-tab" role="tab" id="tab-vectors" aria-controls="panel-vectors" aria-selected="false" data-tab="vectors" type="button">Vectors<span class="lib-tab-count" data-count="vectors"></span></button>
     <button class="lib-tab" role="tab" id="tab-motion" aria-controls="panel-motion" aria-selected="false" data-tab="motion" type="button">Motion templates<span class="lib-tab-count" data-count="motion"></span></button>
+    <button class="lib-tab" role="tab" id="tab-snippets" aria-controls="panel-snippets" aria-selected="false" data-tab="snippets" type="button">Snippets<span class="lib-tab-count" data-count="snippets"></span></button>
   </div>
 
   <section class="lib-panel" id="panel-bgm" role="tabpanel" aria-labelledby="tab-bgm">
@@ -156,14 +156,66 @@
       </div>
     </form>
   </section>
+
+  <section class="lib-panel" id="panel-snippets" role="tabpanel" aria-labelledby="tab-snippets" hidden>
+    <div class="lib-pills" id="snipLibPills"></div>
+    <div class="cat-controls">
+      <input class="input" id="snipSearchInput" type="search" dir="auto" placeholder="Search snippets in Arabic or English (e.g. تثاؤب مخ, network, chart, procedural)...">
+      <select class="input" id="snipCategorySelect" aria-label="Snippet category"><option value="">All categories</option></select>
+      <select class="input" id="snipRoleSelect" aria-label="Narrative role">
+        <option value="">All narrative roles</option>
+        <option value="hook">hook</option>
+        <option value="time-jump">time-jump</option>
+        <option value="location">location</option>
+        <option value="proof">proof</option>
+        <option value="compare">compare</option>
+        <option value="reveal">reveal</option>
+        <option value="data">data</option>
+        <option value="atmosphere">atmosphere</option>
+        <option value="cta">cta</option>
+      </select>
+      <select class="input" id="snipAspectSelect" aria-label="Target aspect">
+        <option value="">Any aspect</option>
+        <option value="9:16">9:16 (reels)</option>
+        <option value="16:9">16:9 (videos)</option>
+      </select>
+      <select class="input" id="snipThemeSelect" aria-label="Brand theme">
+        <option value="taaraf-octopus" selected>taaraf-octopus</option>
+        <option value="paper-3d-motion">paper-3d-motion</option>
+        <option value="flow-cinematic">flow-cinematic</option>
+      </select>
+    </div>
+    <div class="lib-stats" id="snipStats">Connect with your Studio API key to browse Skia snippets.</div>
+    <div class="cat-grid" id="snipResultsGrid"></div>
+  </section>
 </main>
+
+<dialog class="dialog" id="recipeDialog" aria-labelledby="recipeTitle">
+  <div class="dialog-card" style="width:min(760px, calc(100vw - 24px))">
+    <div class="dialog-head">
+      <div>
+        <h2 id="recipeTitle">Snippet Recipe</h2>
+        <p class="dialog-sub" id="recipeSub"></p>
+      </div>
+      <button type="button" class="icon-btn" id="closeRecipeBtn" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <pre class="recipe-box" id="recipeJson"></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn--primary" id="copyRecipeBtn">Copy JSON</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="closeRecipeBtn2">Close</button>
+    </div>
+  </div>
+</dialog>
 
 <script>
 (() => {
   "use strict";
   const qs = (s) => document.querySelector(s);
   const esc = (v) => App.esc(v);
-  const TABS = ["bgm", "sfx", "fonts", "vectors", "motion"];
+  const TABS = ["bgm", "sfx", "fonts", "vectors", "motion", "snippets"];
   const state = {
     active: "bgm",
     loaded: {},
@@ -172,6 +224,14 @@
     fonts: [],
     vectors: [], vectorsTotal: 0,
     motionStyles: [], motionTemplates: [],
+    snipLib: "", snipLibs: {}, snipCategories: [], snipTimer: null,
+  };
+  const SNIP_LIB_NAMES = {
+    core: "Core",
+    dataviz: "DataViz",
+    rve: "RVE",
+    skia: "Skia Studio",
+    stories: "Stories",
   };
   const VECTOR_RENDER_CAP = 300;
 
@@ -238,8 +298,14 @@
 
   /* ------------------------------------------------------------ tabs */
 
+  function normalizeTab(raw) {
+    const t = String(raw || "").replace("#", "").toLowerCase();
+    if (t === "catalog") return "snippets";
+    return TABS.includes(t) ? t : "bgm";
+  }
+
   function activateTab(tab, focus) {
-    if (!TABS.includes(tab)) tab = "bgm";
+    tab = normalizeTab(tab);
     state.active = tab;
     TABS.forEach((t) => {
       qs("#tab-" + t).setAttribute("aria-selected", t === tab ? "true" : "false");
@@ -258,6 +324,7 @@
     else if (tab === "fonts") loadFonts();
     else if (tab === "vectors") loadVectors();
     else if (tab === "motion") loadMotion();
+    else if (tab === "snippets") loadSnippets();
   }
 
   /* ------------------------------------------------------------ BGM */
@@ -823,12 +890,133 @@
     }
   }
 
+  /* ------------------------------------------------------------ Snippets */
+  // GET /reels/api/catalog/categories
+  // GET /reels/api/catalog/search
+  // GET /reels/api/catalog/snippets/{id}
+
+  async function loadSnippets() {
+    qs("#snipStats").textContent = "Loading snippet catalog…";
+    try {
+      const data = await fetchJson("/reels/api/catalog/categories");
+      state.snipCategories = Array.isArray(data.categories) ? data.categories : [];
+      state.snipLibs = data.libraries || {};
+      state.loaded.snippets = true;
+      setCount("snippets", data.total_snippets != null ? data.total_snippets : null);
+      renderSnipLibPills();
+      populateSnipCategories();
+      await runSnipSearch();
+    } catch (err) {
+      if (err.status !== 401) statsError("#snipStats", err);
+    }
+  }
+
+  function renderSnipLibPills() {
+    const host = qs("#snipLibPills");
+    host.innerHTML = "";
+    const entries = [["", "All"], ...Object.entries(state.snipLibs).map(([k, count]) => [k, (SNIP_LIB_NAMES[k] || k) + " (" + count + ")"])];
+    entries.forEach(([k, label]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lib-pill" + (state.snipLib === k ? " is-active" : "");
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        state.snipLib = k;
+        renderSnipLibPills();
+        populateSnipCategories();
+        runSnipSearch();
+      });
+      host.appendChild(btn);
+    });
+  }
+
+  function populateSnipCategories() {
+    const sel = qs("#snipCategorySelect");
+    const prev = sel.value;
+    const filtered = state.snipLib
+      ? state.snipCategories.filter((c) => c.library === state.snipLib)
+      : state.snipCategories;
+    sel.innerHTML = '<option value="">All categories (' + filtered.length + ")</option>" +
+      filtered.map((c) => '<option value="' + esc(c.category) + '">' + esc(c.category) + " (" + c.count + ")</option>").join("");
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  async function runSnipSearch() {
+    if (!App.getKey()) return;
+    const q = qs("#snipSearchInput").value.trim();
+    const cat = qs("#snipCategorySelect").value;
+    const role = qs("#snipRoleSelect").value;
+    const aspect = qs("#snipAspectSelect").value;
+    const url = "/reels/api/catalog/search?q=" + encodeURIComponent(q) +
+      "&category=" + encodeURIComponent(cat) +
+      "&narrative_role=" + encodeURIComponent(role) +
+      "&library=" + encodeURIComponent(state.snipLib) +
+      "&aspect=" + encodeURIComponent(aspect) + "&limit=100";
+    try {
+      const res = await fetchJson(url);
+      const items = Array.isArray(res.results) ? res.results : [];
+      qs("#snipStats").textContent =
+        "Showing " + (res.returned != null ? res.returned : items.length) +
+        " of " + (res.total_matches != null ? res.total_matches : items.length) + " matching snippets" +
+        (res.aspect && res.aspect !== "any" ? " · aspect: " + res.aspect : "") +
+        (res.excluded_incompatible ? " · " + res.excluded_incompatible + " incompatible excluded" : "") +
+        (res.expanded_terms && res.expanded_terms.length ? " · terms: " + res.expanded_terms.slice(0, 8).join(", ") : "");
+      const grid = qs("#snipResultsGrid");
+      if (!items.length) {
+        grid.innerHTML = '<div class="lib-empty">No snippets matched this query.</div>';
+        return;
+      }
+      grid.innerHTML = items.map((item) =>
+        '<article class="snip-card">' +
+          (item.preview_url
+            ? '<img class="snip-preview" src="' + esc(mediaUrl(item.preview_url)) + '" alt="' + esc(item.title) + '" loading="lazy">'
+            : "") +
+          '<div class="snip-top"><div>' +
+            '<div class="snip-title">' + esc(item.title) + "</div>" +
+            '<div class="snip-id">' + esc(item.id) + "</div>" +
+          "</div></div>" +
+          '<div class="snip-meta">' +
+            '<span class="snip-badge">' + esc(item.library) + "</span>" +
+            '<span class="snip-badge">' + esc(item.category) + "</span>" +
+            (item.narrative_role || []).map((r) => '<span class="snip-badge">' + esc(r) + "</span>").join("") +
+            '<span class="snip-badge">' + esc(item.render_mode) + "</span>" +
+            (item.aspect_class ? '<span class="snip-badge">' + esc(item.aspect_class) + (item.native_resolution ? " · " + esc(item.native_resolution) : "") + "</span>" : "") +
+          "</div>" +
+          '<p class="snip-desc">' + esc(item.description || item.visual_role || "") + "</p>" +
+          '<div class="snip-meta">Props: ' + esc((item.modifiable_props || []).slice(0, 5).join(", ") || "defaults") + "</div>" +
+          '<div class="snip-foot">' +
+            '<button type="button" class="btn btn--sm" data-recipe="' + esc(item.id) + '">View JSON Recipe</button>' +
+            '<button type="button" class="btn btn--ghost btn--sm" data-copy-text="' + esc(item.id) + '">Copy id</button>' +
+          "</div>" +
+        "</article>"
+      ).join("");
+    } catch (err) {
+      if (err.status !== 401) statsError("#snipStats", err);
+    }
+  }
+
+  async function openSnipRecipe(id) {
+    const theme = qs("#snipThemeSelect").value;
+    const aspect = qs("#snipAspectSelect").value;
+    try {
+      const res = await fetchJson("/reels/api/catalog/snippets/" + encodeURIComponent(id) +
+        "?theme=" + encodeURIComponent(theme) + "&aspect=" + encodeURIComponent(aspect));
+      const rec = res.recipes && res.recipes[0];
+      if (!rec) return;
+      qs("#recipeTitle").textContent = rec.title || rec.id;
+      qs("#recipeSub").textContent = (rec.id || "") + " · " + (rec.library || "") + " · " + (rec.render_mode || "");
+      qs("#recipeJson").textContent = JSON.stringify((rec.plan_usage && (rec.plan_usage.example || rec.plan_usage.render_call)) || rec, null, 2);
+      qs("#recipeDialog").showModal();
+    } catch (err) {
+      if (err.status !== 401) App.toast(err.message, "error");
+    }
+  }
+
   /* ------------------------------------------------------------ wiring */
 
   function init() {
     if (App.setActiveNav) App.setActiveNav("libraries");
-    const fromHash = (location.hash || "").replace("#", "");
-    activateTab(TABS.includes(fromHash) ? fromHash : "bgm", false);
+    activateTab(normalizeTab(location.hash), false);
     if (!App.getKey()) {
       qs("#bgmStats").textContent = "Connect with your Studio API key to load the libraries.";
     }
@@ -844,8 +1032,8 @@
       });
     });
     window.addEventListener("hashchange", () => {
-      const tab = (location.hash || "").replace("#", "");
-      if (TABS.includes(tab) && tab !== state.active) activateTab(tab, false);
+      const tab = normalizeTab(location.hash);
+      if (tab !== state.active) activateTab(tab, false);
     });
     qs("#libRefresh").addEventListener("click", () => loadTab(state.active, true));
 
@@ -870,6 +1058,17 @@
     ["vectorsSearch", "vectorsSource"].forEach((id) =>
       qs("#" + id).addEventListener("input", () => { if (state.loaded.vectors) renderVectors(); }));
     qs("#motionSearch").addEventListener("input", () => { if (state.loaded.motion) renderMotion(); });
+    ["snipCategorySelect", "snipRoleSelect", "snipAspectSelect"].forEach((id) =>
+      qs("#" + id).addEventListener("change", () => { if (state.loaded.snippets) runSnipSearch(); }));
+    qs("#snipSearchInput").addEventListener("input", () => {
+      clearTimeout(state.snipTimer);
+      state.snipTimer = setTimeout(() => { if (state.loaded.snippets) runSnipSearch(); }, 250);
+    });
+    qs("#closeRecipeBtn").addEventListener("click", () => qs("#recipeDialog").close());
+    qs("#closeRecipeBtn2").addEventListener("click", () => qs("#recipeDialog").close());
+    qs("#copyRecipeBtn").addEventListener("click", (e) => {
+      App.copy(qs("#recipeJson").textContent, e.currentTarget);
+    });
 
     // One preview at a time across BGM + SFX.
     document.addEventListener("play", (event) => {
@@ -907,7 +1106,9 @@
         return;
       }
       const deleteBtn = event.target.closest("[data-motion-delete]");
-      if (deleteBtn) deleteMotion(deleteBtn.dataset.motionDelete, deleteBtn);
+      if (deleteBtn) { deleteMotion(deleteBtn.dataset.motionDelete, deleteBtn); return; }
+      const recipeBtn = event.target.closest("[data-recipe]");
+      if (recipeBtn) openSnipRecipe(recipeBtn.dataset.recipe);
     });
 
     qs("#motionRegisterForm").addEventListener("submit", registerMotion);

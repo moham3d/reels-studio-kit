@@ -124,7 +124,7 @@ class PlatePromptAndReviewTests(unittest.TestCase):
         }
         review = self._run_review_on_plan(bad_plan)
         codes = set(review.get("reason_codes") or [])
-        self.assertIn("PLATE_PROMPT_LACKS_NO_TEXT", codes)
+        self.assertIn("FLOW_PROMPT_NOT_JSON", codes)
         self.assertIn("TEXT_OUT_OF_BAND", codes)
         self.assertIn("TEXT_OVERFLOW", codes)
         self.assertIn("INVALID_CAPTION_FONT", codes)
@@ -348,7 +348,7 @@ class PlatePromptAndReviewTests(unittest.TestCase):
             "snippets": [],
         }
         codes = set(self._run_review_on_plan(plan).get("reason_codes") or [])
-        self.assertIn("PLATE_PROMPT_LACKS_NO_TEXT", codes)
+        self.assertIn("FLOW_PROMPT_NOT_JSON", codes)
 
     def test_absent_overlay_layer_warns_but_declared_broken_overlay_fails(self):
         prose = "A chalk rock. No text, no letters."

@@ -42,12 +42,13 @@ def _make_cover_jpg(path: str, w: int = 540, h: int = 960) -> None:
     img.save(path, format="JPEG")
 
 
-def _make_synthetic_mp4(path: str, w: int = 180, h: int = 320, dur: float = 2.0, fps: int = 15, color: str = "0x102030") -> None:
+def _make_synthetic_mp4(path: str, w: int = 180, h: int = 320, dur: float = 2.0, fps: int = 15, color: str = "0x102030", textured: bool = False) -> None:
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    lavfi = f"testsrc2=size={w}x{h}:duration={dur}:rate={fps}" if textured else f"color=c={color}:s={w}x{h}:d={dur}:r={fps}"
     subprocess.run(
         [
             ffmpeg, "-y", "-v", "error",
-            "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}:d={dur}:r={fps}",
+            "-f", "lavfi", "-i", lavfi,
             "-c:v", "libx264", "-pix_fmt", "yuv420p", path,
         ],
         check=True, capture_output=True, stdin=subprocess.DEVNULL,
@@ -126,7 +127,7 @@ class MotionLaneReportFixesTests(unittest.TestCase):
         with open(os.path.join(rdir, "script.txt"), "w", encoding="utf-8") as f:
             f.write("هذه تجربة نص عربي قصير")
         _make_wav(os.path.join(rdir, "vo.wav"), duration_sec=4.0, lead_in_silence_sec=lead_in_sec)
-        _make_synthetic_mp4(os.path.join(rdir, "final.mp4"), w=1080, h=1920, dur=4.0, fps=30)
+        _make_synthetic_mp4(os.path.join(rdir, "final.mp4"), w=1080, h=1920, dur=4.0, fps=30, textured=True)
         if with_cover:
             _make_cover_jpg(os.path.join(rdir, "cover.jpg"), w=540, h=960)
         if with_motion_plan:
@@ -147,8 +148,8 @@ class MotionLaneReportFixesTests(unittest.TestCase):
         if with_asr:
             asr = {
                 "segments": [
-                    {"start": 0.06, "end": 2.0, "text": "هذه تجربة", "words": [{"word": "هذه", "start": 0.06, "end": 0.9}, {"word": "تجربة", "start": 1.0, "end": 2.0}]},
-                    {"start": 2.0, "end": 3.85, "text": "نص عربي قصير", "words": [{"word": "نص", "start": 2.0, "end": 2.6}, {"word": "عربي", "start": 2.6, "end": 3.2}, {"word": "قصير", "start": 3.2, "end": 3.85}]},
+                    {"start": 0.06, "end": 1.4, "text": "هذه تجربة", "words": [{"word": "هذه", "start": 0.06, "end": 0.7}, {"word": "تجربة", "start": 0.75, "end": 1.4}]},
+                    {"start": 1.45, "end": 2.8, "text": "نص عربي قصير", "words": [{"word": "نص", "start": 1.45, "end": 1.9}, {"word": "عربي", "start": 1.95, "end": 2.35}, {"word": "قصير", "start": 2.4, "end": 2.8}]},
                 ]
             }
             with open(os.path.join(pdir, "work", "asr.json"), "w", encoding="utf-8") as f:
