@@ -834,30 +834,65 @@ td code { white-space: nowrap; }
 @media (max-width: 900px) {
   .shell { display: block; width: 100%; overflow-x: clip; }
   .rail {
+    position: sticky;
+    top: 0;
+    z-index: 50;
     height: auto;
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-areas:
+      "brand foot"
+      "nav nav";
     align-items: center;
-    gap: 8px;
-    padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
+    gap: 6px 10px;
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
     border-inline-end: 0;
     border-block-end: 1px solid var(--line);
     background: rgba(12, 14, 13, 0.96);
-    backdrop-filter: blur(8px);
+    backdrop-filter: blur(10px);
+    overflow: visible;
+  }
+  .brand { grid-area: brand; flex-direction: row; gap: 8px; flex-shrink: 0; }
+  .brand-mark { width: 26px; height: 26px; }
+  .brand-text { writing-mode: horizontal-tb; display: inline; font-size: 0.78rem; letter-spacing: 0.14em; }
+  .rail-foot {
+    grid-area: foot;
+    margin-top: 0;
+    margin-inline-start: auto;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  /* Avoid duplicate Queue timer icon on mobile (single Queue link lives in .rail-nav). */
+  .rail-foot .rail-queue { display: none; }
+  .rail-auth { width: auto; min-height: 36px; flex-direction: row; gap: 5px; padding: 6px 9px; font-size: var(--fs-xs); flex-shrink: 0; }
+  .auth-dot, .push-dot { position: static; }
+  .rail-nav {
+    grid-area: nav;
+    flex-direction: row;
+    width: 100%;
+    gap: 4px;
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    padding-bottom: 2px;
   }
-  .rail::-webkit-scrollbar { display: none; }
-  .brand { flex-direction: row; gap: 6px; flex-shrink: 0; }
-  .brand-mark { width: 26px; height: 26px; }
-  .brand-text { writing-mode: horizontal-tb; }
-  .rail-nav { flex-direction: row; width: auto; gap: 2px; flex-shrink: 0; }
-  .rail-link { width: auto; min-height: 40px; flex-direction: row; gap: 5px; padding: 7px 10px; font-size: var(--fs-xs); flex-shrink: 0; }
-  .rail-link.is-active::before { inset-block: auto; inset-block-end: -8px; inset-inline-start: 8px; width: auto; height: 2px; inset-inline-end: 8px; }
-  .rail-foot { margin-top: 0; margin-inline-start: auto; width: auto; flex-direction: row; flex-shrink: 0; }
-  .rail-auth { width: auto; min-height: 40px; flex-direction: row; gap: 5px; padding: 7px 10px; font-size: var(--fs-xs); flex-shrink: 0; }
-  .auth-dot { position: static; }
+  .rail-nav::-webkit-scrollbar { display: none; }
+  .rail-link {
+    width: auto;
+    min-height: 36px;
+    flex-direction: row;
+    gap: 5px;
+    padding: 6px 10px;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .rail-link .icon { width: 15px; height: 15px; }
+  .rail-link.is-active::before { inset-block: auto; inset-block-end: 0; inset-inline-start: 8px; width: auto; height: 2px; inset-inline-end: 8px; }
   .main { padding: 16px max(12px, env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
   .docs-layout { grid-template-columns: 1fr; gap: var(--space-4); }
   .toc { position: static; }
@@ -890,9 +925,9 @@ td code { white-space: nowrap; }
 }
 
 @media (max-width: 560px) {
-  .rail-link, .rail-auth { min-width: 42px; min-height: 42px; padding: 7px; justify-content: center; }
-  .rail-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-  .brand-text { display: none; }
+  /* Keep nav labels visible inside the horizontal scrollable strip; hide only foot button text. */
+  .rail-auth { min-width: 38px; min-height: 36px; padding: 6px 8px; justify-content: center; }
+  .rail-auth .rail-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .library-count { font-size: 1.6rem; }
   .frame__title { font-size: var(--fs-xs); }
   .render-stage-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
