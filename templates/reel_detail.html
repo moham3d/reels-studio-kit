@@ -1276,7 +1276,9 @@
     var badgeEl = $("testerLatestBadge");
     if (!listEl || !countEl) return;
     try {
-      var data = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews");
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json().catch(function () { return {}; });
       var openN = Number(data.open_recommendations_count || 0);
       countEl.textContent = (data.total_count || 0) + " review(s) · " + openN + " open recommendation(s)";
       if (badgeEl) {
@@ -1315,7 +1317,7 @@
             btn.addEventListener("click", async function () {
               await App.apiFetch(
                 "/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews/" + encodeURIComponent(rv.review_id) + "/recommendations/" + String(ridx),
-                { method: "PATCH", body: JSON.stringify({ status: "applied", decided_by: "studio-ui" }) }
+                { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "applied", decided_by: "studio-ui" }) }
               );
               loadTesterReviews();
             });
@@ -1345,6 +1347,7 @@
       if (sc !== "") payload.score = Number(sc);
       await App.apiFetch("/reels/api/" + encodeURIComponent(reelId) + "/tester-reviews", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ entry: payload }),
       });
       if ($("trNotes")) $("trNotes").value = "";

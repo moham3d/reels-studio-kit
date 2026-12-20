@@ -187,7 +187,16 @@
     if (state.role) qs.set("assignee_role", state.role);
     if (state.status) qs.set("status", state.status);
     try {
-      var data = await App.apiFetch("/reels/api/agent-tasks" + (qs.toString() ? "?" + qs.toString() : ""));
+      var res = await App.apiFetch("/reels/api/agent-tasks" + (qs.toString() ? "?" + qs.toString() : ""));
+      if (res.status === 401) {
+        $("agAuth").hidden = false;
+        $("agBody").hidden = true;
+        return;
+      }
+      if (!res.ok) {
+        throw new Error("HTTP " + res.status);
+      }
+      var data = await res.json().catch(function () { return {}; });
       $("agAuth").hidden = true;
       $("agBody").hidden = false;
       state.tasks = data.tasks || [];
