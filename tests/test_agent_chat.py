@@ -283,3 +283,43 @@ def test_read_status_and_reply_to_id():
             "CHANNEL_FORBIDDEN",
             403,
         )
+
+
+def test_delete_message_owner_or_mohamed():
+    with tempfile.TemporaryDirectory() as td:
+        cp = os.path.join(td, "agent_chat.json")
+
+        m_muse = ac.send_message(sender_role="muse", to="instinct", body="muse msg", channel_id="taaraf", chat_path=cp)
+        m_gem = ac.send_message(sender_role="gemini", to="all", body="gemini msg", channel_id="taaraf", chat_path=cp)
+
+        # Non-owner cannot delete (403 ROLE_FORBIDDEN)
+        _expect_chat_error(
+            lambda: ac.delete_message(m_muse["id"], actor_role="instinct", chat_path=cp),
+            "ROLE_FORBIDDEN",
+            403,
+        )
+
+        # Cross-channel scoped key cannot delete even its own message from another channel (403 CHANNEL_FORBIDDEN)
+        _expect_chat_error(
+            lambda: ac.delete_message(m_muse["id"], actor_role="muse", scoped_channel_id="doodle_twist", chat_path=cp),
+            "CHANNEL_FORBIDDEN",
+            403,
+        )
+
+        # Owner can delete own message
+        res1 = ac.delete_message(m_muse["id"], actor_role="muse", scoped_channel_id="taaraf", chat_path=cp)
+        assert res1 == {"deleted": True, "id": m_muse["id"], "from": "muse", "deleted_by": "muse"}
+
+        # Mohamed can delete any message
+        res2 = ac.delete_message(m_gem["id"], actor_role="mohamed", chat_path=cp)
+        assert res2 == {"deleted": True, "id": m_gem["id"], "from": "gemini", "deleted_by": "mohamed"}
+
+        # Store is now empty
+        assert ac.list_messages(reader_role="mohamed", chat_path=cp)["count"] == 0
+
+        # Deleting missing message -> 404 MESSAGE_NOT_FOUND
+        _expect_chat_error(
+            lambda: ac.delete_message(m_gem["id"], actor_role="mohamed", chat_path=cp),
+            "MESSAGE_NOT_FOUND",
+            404,
+        )

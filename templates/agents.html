@@ -885,6 +885,7 @@
           '<span style="display:flex;gap:8px;align-items:center;">' +
             '<span class="muted mono">' + esc(m.created_at || "") + (readBy ? ' · read: ' + readBy : '') + '</span>' +
             '<button type="button" class="btn btn--ghost btn--sm" data-reply-id="' + esc(m.id) + '" data-reply-from="' + esc(m.from) + '" data-reply-channel="' + esc(m.channel_id || "") + '">Reply</button>' +
+            '<button type="button" class="btn btn--ghost btn--sm" style="color:#f87171;" data-delete-id="' + esc(m.id) + '">Delete</button>' +
           '</span>' +
         '</div>' +
         '<div dir="auto" style="white-space:pre-wrap;line-height:1.45;">' + esc(m.body || "") + '</div>' +
@@ -952,7 +953,28 @@
       qs("#agChatReplyTo").value = "";
       qs("#agChatReplyBanner").hidden = true;
     });
-    qs("#agChatMessages").addEventListener("click", (e) => {
+    qs("#agChatMessages").addEventListener("click", async (e) => {
+      const delBtn = e.target.closest("[data-delete-id]");
+      if (delBtn) {
+        const mid = delBtn.dataset.deleteId || "";
+        if (!mid || !window.confirm("Delete this message?")) return;
+        delBtn.disabled = true;
+        try {
+          const res = await App.apiFetch("/reels/api/agent-chat/" + encodeURIComponent(mid), { method: "DELETE" });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            qs("#agChatNote").textContent = data.error || ("Delete failed: HTTP " + res.status);
+            delBtn.disabled = false;
+            return;
+          }
+          qs("#agChatNote").textContent = "Message deleted.";
+          await loadChat();
+        } catch (err) {
+          qs("#agChatNote").textContent = err.message;
+          delBtn.disabled = false;
+        }
+        return;
+      }
       const btn = e.target.closest("[data-reply-id]");
       if (!btn) return;
       const rid = btn.dataset.replyId || "";

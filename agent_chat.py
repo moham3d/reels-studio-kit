@@ -452,6 +452,53 @@ def mark_messages_read(
     return {"marked_ids": marked, "reader": reader, "count": len(marked)}
 
 
+def delete_message(
+    message_id: str,
+    *,
+    actor_role: str,
+    scoped_channel_id: Optional[str] = None,
+    chat_path: str = DEFAULT_CHAT_PATH,
+) -> Dict[str, Any]:
+    """Delete a message. Only the message owner (`from`) or `mohamed` may delete it."""
+    actor = _at.normalize_role(actor_role)
+    if actor not in VALID_SENDERS:
+        raise AgentChatError(
+            "ROLE_FORBIDDEN",
+            f"Role '{actor or 'anonymous'}' is not allowed to delete chat messages.",
+            status_code=403,
+        )
+    mid = str(message_id or "").strip()
+    if not mid:
+        raise AgentChatError("MESSAGE_NOT_FOUND", "message_id is required.", status_code=404)
+
+    scoped_cid = _norm_channel(scoped_channel_id)
+    with _LOCK:
+        store = _read_store(chat_path)
+        idx = next((i for i, m in enumerate(store["messages"]) if str(m.get("id") or "") == mid), None)
+        if idx is None:
+            raise AgentChatError("MESSAGE_NOT_FOUND", f"Message '{mid}' not found.", status_code=404)
+        msg = store["messages"][idx]
+        msg_cid = _norm_channel(msg.get("channel_id"))
+        if scoped_cid and msg_cid != scoped_cid:
+            raise AgentChatError(
+                "CHANNEL_FORBIDDEN",
+                f"Scoped key for '{scoped_cid}' cannot delete message '{mid}' from channel '{msg_cid}'.",
+                status_code=403,
+            )
+        owner = _at.normalize_role(msg.get("from"))
+        if actor != "mohamed" and actor != owner:
+            raise AgentChatError(
+                "ROLE_FORBIDDEN",
+                f"Only the message owner ('{owner}') or 'mohamed' may delete this message.",
+                status_code=403,
+            )
+        store["messages"].pop(idx)
+        _write_store(chat_path, store)
+        _notify_change_locked()
+
+    return {"deleted": True, "id": mid, "from": owner, "deleted_by": actor}
+
+
 def reset_rate_limits() -> None:
     """Test helper to clear in-memory rate-limit buckets."""
     with _LOCK:

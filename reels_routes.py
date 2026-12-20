@@ -2406,6 +2406,22 @@ async def api_mark_agent_chat_read(request: Request):
         return _chat_err_response(exc)
 
 
+@router.delete("/reels/api/agent-chat/{message_id}")
+async def api_delete_agent_chat(message_id: str, request: Request):
+    import agent_chat as _ac
+    try:
+        scoped_cid = _resolve_request_scoped_channel(request)
+        result = await asyncio.to_thread(
+            _ac.delete_message,
+            message_id,
+            actor_role=_agent_role(request),
+            scoped_channel_id=scoped_cid,
+        )
+        return Response(content=json.dumps(result, ensure_ascii=False), status_code=200, media_type="application/json")
+    except Exception as exc:
+        return _chat_err_response(exc)
+
+
 @router.get("/reels/api/agent-tasks")
 async def api_list_agent_tasks(
     request: Request,

@@ -169,6 +169,7 @@ SERVER_CAPABILITIES = {
             "GET /reels/api/agent-chat?to=me&unread=1&since=<cursor|id|iso>&channel_id=<id>&task_id=<id>&reel_id=<id>&wait=<=25",
             "POST /reels/api/agent-chat",
             "POST /reels/api/agent-chat/read",
+            "DELETE /reels/api/agent-chat/{message_id}",
         ],
         "ui_page": "/reels/agents (Chat tab)",
         "storage": "data/agent_chat.json (append-only, outside reel publish cleanup)",
@@ -206,7 +207,8 @@ SERVER_CAPABILITIES = {
             "max_body_chars": 4000,
             "rate_limit": "30 messages per 60s per sender role",
             "secrets_rejected": True,
-            "append_only": True,
+            "append_only": False,
+            "delete_rule": "Only the message owner (`from`) or `mohamed` may delete a message (DELETE /reels/api/agent-chat/{message_id}).",
         },
         "errors": [
             "ROLE_FORBIDDEN", "CHANNEL_FORBIDDEN", "INVALID_RECIPIENT",
