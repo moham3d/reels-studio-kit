@@ -2548,7 +2548,13 @@ async def _mcp_handle_message(
                     "Always identify your agent/client in the 'editor' field when calling create_reel "
                     "(or send the X-Reel-Editor HTTP header). Always specify the target 'channel_id' on create_reel "
                     "(or send X-Reel-Channel / use a channel-scoped API key). Call list_channels first to see "
-                    "configured channels, languages, audiences, and enabled publishing platforms."
+                    "configured channels, languages, audiences, and enabled publishing platforms. "
+                    "For agent coordination, use the Agent Chat tools (list_agent_messages, send_agent_message, "
+                    "mark_agent_messages_read) alongside Agent Tasks (queue first, then chat on staggered Cairo "
+                    "schedule: gemini :00/:30, muse :05/:35, instinct :10/:40). Agent role 'voice' was renamed to "
+                    "'instinct' (task kind 'voice' unchanged). Use agt_* scoped keys specifically for chat/tasks "
+                    "(from/created_by are derived from the key); keep chk_* or master keys for reel-building tools. "
+                    "Call server_capabilities for the full Agent Chat & Agent Tasks schema."
                 ),
             },
         }
