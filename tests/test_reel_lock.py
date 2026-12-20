@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import channels
 import reels_mcp
 import reels_routes
 
@@ -115,8 +116,14 @@ class ReelUnlockedAfterRenderTests(unittest.TestCase):
                     "facebook_url": "https://facebook.com/watch/3",
                 }, f)
 
+            ch_path = os.path.join(tmp, "channels.json")
             with mock.patch.object(reels_routes, "REELS_BASE", reels_dir), \
-                 mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", viedit_dir):
+                 mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", viedit_dir), \
+                 mock.patch.object(channels, "CHANNELS_PATH", ch_path):
+                channels.ensure_channels_initialized()
+                channels.update_channel("taaraf", {
+                    "enabled_platforms": {"youtube": True, "facebook": True, "instagram": True, "tiktok": True}
+                })
                 partial_meta = reels_routes._load_meta(partial_slug)
                 self.assertFalse(partial_meta["locked"])
                 self.assertFalse(partial_meta["all_platforms_published"])

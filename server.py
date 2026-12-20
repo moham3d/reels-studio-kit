@@ -93,6 +93,7 @@ async def upload_too_large_handler(request: Request, exc: UploadTooLarge):
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
+    request.state.scoped_channel_id = None
     if (
         request.method == "OPTIONS"
         or path in ("/health", "/")
@@ -122,7 +123,75 @@ async def auth_middleware(request: Request, call_next):
         for candidate in api_key_candidates
     ):
         request.state.agent_role = "mohamed"
+        request.state.scoped_channel_id = None
         return await call_next(request)
+
+    # Scoped per-channel API keys (chk_<channel_id>_...) restricted to one channel.
+    for candidate in (bearer, x_api_key, raw_auth):
+        if not candidate or not candidate.startswith("chk_"):
+            continue
+        import channels as _ch
+        scoped_cid = _ch.resolve_channel_from_key(candidate)
+        if scoped_cid:
+            request.state.agent_role = f"channel:{scoped_cid}"
+            request.state.scoped_channel_id = scoped_cid
+            if (
+                (path == "/reels/api/channels" and request.method != "GET")
+                or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate"))
+                or path == "/reels/api/queue/clear"
+                or path.startswith("/reels/api/settings/prompts")
+            ):
+                return JSONResponse(
+                    {
+                        "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access '{path}'.",
+                        "error_code": "CHANNEL_FORBIDDEN",
+                    },
+                    status_code=403,
+                )
+            if path.startswith("/reels/api/channels/"):
+                rest = path[len("/reels/api/channels/"):].split("/")
+                target_cid = rest[0].strip().lower() if rest else ""
+                if target_cid != scoped_cid:
+                    return JSONResponse(
+                        {
+                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access channel '{target_cid}'.",
+                            "error_code": "CHANNEL_FORBIDDEN",
+                        },
+                        status_code=403,
+                    )
+                if request.method in ("PUT", "PATCH", "DELETE") or any(
+                    seg in path for seg in ("/youtube/oauth/", "/youtube/token", "/keys")
+                ):
+                    return JSONResponse(
+                        {
+                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key cannot modify channel settings or credentials.",
+                            "error_code": "CHANNEL_FORBIDDEN",
+                        },
+                        status_code=403,
+                    )
+            if path.startswith("/reels/files/"):
+                parts = path[len("/reels/files/"):].split("/")
+                target_reel = parts[0].strip() if parts else ""
+                if target_reel:
+                    import json as _json
+                    import reels_routes as _rr
+                    mpath = os.path.join(_rr._reel_dir(target_reel), "metadata.json")
+                    reel_cid = _ch.DEFAULT_CHANNEL_ID
+                    if os.path.isfile(mpath):
+                        try:
+                            with open(mpath, "r", encoding="utf-8") as _mf:
+                                reel_cid = str((_json.load(_mf) or {}).get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower()
+                        except Exception:
+                            reel_cid = _ch.DEFAULT_CHANNEL_ID
+                    if reel_cid != scoped_cid:
+                        return JSONResponse(
+                            {
+                                "error": f"CHANNEL_FORBIDDEN: reel '{target_reel}' belongs to channel '{reel_cid}', not '{scoped_cid}'.",
+                                "error_code": "CHANNEL_FORBIDDEN",
+                            },
+                            status_code=403,
+                        )
+            return await call_next(request)
 
     # Scoped per-agent API keys (muse | voice | gemini) issued by Mohamed.
     for candidate in (bearer, x_api_key, raw_auth):

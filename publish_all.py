@@ -18,6 +18,7 @@ import tempfile
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
+import channels
 import job_queue
 import meta_upload
 import youtube_upload
@@ -133,23 +134,27 @@ async def _check_cdp_auth(pg: Any, platform_name: str) -> None:
             )
 
 
-def verify_publish_keys() -> dict:
-    """Pre-flight check for publishing API keys/credentials before attempting uploads."""
-    yt_ok = bool(youtube_upload.has_credentials())
+def verify_publish_keys(channel_id: str = "taaraf") -> dict:
+    """Pre-flight check for per-channel publishing credentials and On/Off toggles."""
+    cid = str(channel_id or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+    try:
+        ch = channels.get_channel(cid)
+        enabled_map = ch.get("enabled_platforms") or {}
+    except Exception:
+        enabled_map = dict(channels.DEFAULT_ENABLED_PLATFORMS)
+    yt_ok = bool(youtube_upload.has_credentials(cid))
     meta_ok = False
     try:
-        creds = meta_upload.load_creds() if hasattr(meta_upload, "load_creds") else {}
-        meta_ok = bool(
-            (creds and (creds.get("page_access_token") or creds.get("access_token")))
-            or os.environ.get("META_PAGE_ACCESS_TOKEN")
-        )
+        creds = meta_upload.load_creds(cid) if hasattr(meta_upload, "load_creds") else {}
+        meta_ok = bool(creds and (creds.get("page_access_token") or creds.get("access_token")))
     except Exception:
-        meta_ok = bool(os.environ.get("META_PAGE_ACCESS_TOKEN"))
+        meta_ok = False
+    cdp_allowed = cid == channels.DEFAULT_CHANNEL_ID
     return {
-        "youtube": {"configured": yt_ok, "via": "api" if yt_ok else "cdp_fallback"},
-        "facebook": {"configured": meta_ok, "via": "api" if meta_ok else "cdp_fallback"},
-        "instagram": {"configured": meta_ok, "via": "api" if meta_ok else "cdp_fallback"},
-        "tiktok": {"configured": True, "via": "cdp"},
+        "youtube": {"enabled": bool(enabled_map.get("youtube", False)), "configured": yt_ok, "via": "api" if yt_ok else "unconfigured"},
+        "facebook": {"enabled": bool(enabled_map.get("facebook", False)), "configured": meta_ok, "via": "api" if meta_ok else ("cdp_fallback" if cdp_allowed else "unconfigured")},
+        "instagram": {"enabled": bool(enabled_map.get("instagram", False)), "configured": meta_ok, "via": "api" if meta_ok else ("cdp_fallback" if cdp_allowed else "unconfigured")},
+        "tiktok": {"enabled": bool(enabled_map.get("tiktok", False)), "configured": cdp_allowed, "via": "cdp" if cdp_allowed else "unconfigured"},
     }
 
 
@@ -628,9 +633,10 @@ def verify_publish_receipt(
 def publish_unified(
     reel_id: str,
     platforms: Optional[List[str]] = None,
-    privacy: str = "public",
+    privacy: str = "",
     force: bool = False,
     on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    expected_channel_id: Optional[str] = None,
 ) -> Dict[str, dict]:
     rdir = os.path.join(REELS_DIR, reel_id)
     mpath = os.path.join(rdir, "metadata.json")
@@ -641,14 +647,37 @@ def publish_unified(
         raise FileNotFoundError(f"Missing {mp4}")
 
     meta = json.load(open(mpath, "r", encoding="utf-8"))
+    channel_id = str(meta.get("channel_id") or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+    if expected_channel_id:
+        exp_cid = str(expected_channel_id).strip().lower()
+        if exp_cid and exp_cid != channel_id:
+            raise ValueError(
+                f"CHANNEL_MISMATCH: Reel '{reel_id}' belongs to channel '{channel_id}', not '{exp_cid}'."
+            )
+    ch = channels.get_channel(channel_id)
+    enabled_map = ch.get("enabled_platforms") or {}
+    yt_defaults = ch.get("youtube_defaults") or {}
+    effective_privacy = str(privacy or yt_defaults.get("privacy") or "public").strip().lower() or "public"
+
     fmt = meta.get("format", "reel")
     title = meta.get("title") or reel_id
     desc = meta.get("description") or ""
-    hashtags = meta.get("hashtags") or "#shorts #reels"
+    hashtags = meta.get("hashtags") or "#shorts"
     full_caption = f"{title}\n\n{desc}\n\n{hashtags}".strip()
 
-    target_platforms = normalize_platforms(platforms, fmt)
-    results: Dict[str, dict] = {}
+    if platforms:
+        target_platforms = normalize_platforms(platforms, fmt)
+    else:
+        target_platforms = channels.get_enabled_platforms(channel_id, fmt)
+        if not target_platforms:
+            return {
+                "_keys": verify_publish_keys(channel_id),
+                "channel_id": channel_id,
+                "code": "ALL_PLATFORMS_DISABLED",
+                "error": f"All publishing platforms are turned OFF in Settings for channel '{channel_id}'.",
+            }
+
+    results: Dict[str, Any] = {"_keys": verify_publish_keys(channel_id)}
     total = max(1, len(target_platforms))
 
     def _emit(pct: int, current_p: str, message: str) -> None:
@@ -675,13 +704,13 @@ def publish_unified(
             json.dump(cur_meta, f, ensure_ascii=False, indent=2)
         os.replace(tmp_path, mpath)
 
-    results: Dict[str, Any] = {"_keys": verify_publish_keys()}
-
-    # Build or reuse compressed, IG-ready publish copy (final.publish.mp4) to cut metered upload 5-8x.
+    # Build or reuse compressed publish copy only if at least one ENABLED target platform needs uploading.
     upload_mp4 = mp4
     transcode_enabled = (os.environ.get("REELS_PUBLISH_TRANSCODE") or "1").strip().lower() not in ("0", "false", "no", "off")
-    if transcode_enabled and target_platforms:
-        needs_any = force or any(not json.load(open(mpath, "r", encoding="utf-8")).get(PLATFORM_URL_FIELD[p]) for p in target_platforms)
+    enabled_targets = [p for p in target_platforms if enabled_map.get(p, False)]
+    if transcode_enabled and enabled_targets:
+        cur_snapshot = json.load(open(mpath, "r", encoding="utf-8"))
+        needs_any = force or any(not cur_snapshot.get(PLATFORM_URL_FIELD[p]) for p in enabled_targets)
         if needs_any:
             publish_mp4 = os.path.join(rdir, "final.publish.mp4")
             try:
@@ -693,11 +722,24 @@ def publish_unified(
                 results["_publish_copy"] = {"error": str(tc_err), "fallback": mp4}
                 upload_mp4 = mp4
 
+    cdp_allowed = channel_id == channels.DEFAULT_CHANNEL_ID
+
     for idx, plat in enumerate(target_platforms):
         label = PLATFORM_LABELS.get(plat, plat)
         url_field = PLATFORM_URL_FIELD[plat]
         cur_meta = json.load(open(mpath, "r", encoding="utf-8"))
         _emit(int((idx / total) * 100), plat, f"Publishing {idx + 1}/{total}: {label}…")
+
+        # Hard-block platforms turned OFF in Settings for this channel.
+        if not enabled_map.get(plat, False):
+            results[plat] = {
+                "disabled": True,
+                "skipped": True,
+                "code": "PLATFORM_DISABLED",
+                "error": f"{label} uploads are turned OFF in Settings for channel '{channel_id}'.",
+            }
+            _emit(int(((idx + 1) / total) * 100), plat, f"{label} is turned OFF (blocked)")
+            continue
 
         if cur_meta.get(url_field) and not force:
             results[plat] = {"skipped": True, "url": cur_meta[url_field]}
@@ -705,17 +747,14 @@ def publish_unified(
             continue
 
         if plat == "youtube":
-            if not youtube_upload.has_credentials():
-                try:
-                    cdp_res = _open_youtube_studio_cdp()
-                    results["youtube"] = {
-                        "error": "Missing YouTube credentials; opened YouTube Studio in Chrome CDP (:9223).",
-                        "via": "cdp",
-                        "browser_opened": True,
-                        "studio_url": cdp_res.get("url"),
-                    }
-                except Exception as cdp_e:
-                    results["youtube"] = {"error": f"Missing YouTube credentials | CDP open failed: {cdp_e}"}
+            if not youtube_upload.has_credentials(channel_id):
+                results["youtube"] = {
+                    "code": "YOUTUBE_NOT_AUTHORIZED",
+                    "error": (
+                        f"Missing YouTube token for channel '{channel_id}'. "
+                        f"Authorize it in /reels/settings or run: python3 youtube_upload.py --channel {channel_id} --auth"
+                    ),
+                }
             else:
                 raw_thumb = _find_thumb(rdir)
                 yt_thumb = _prepare_yt_thumb(raw_thumb)
@@ -727,26 +766,21 @@ def publish_unified(
                     yt_meta = {
                         "title": yt_title,
                         "description": f"{desc}\n\n{hashtags}".strip(),
-                        "tags": tags or ["shorts", "facts"],
-                        "privacy": privacy,
+                        "tags": tags or list(yt_defaults.get("default_tags") or ["shorts"]),
+                        "privacy": effective_privacy,
+                        "category_id": yt_defaults.get("category_id") or "27",
+                        "made_for_kids": bool(yt_defaults.get("made_for_kids", False)),
+                        "default_language": yt_defaults.get("default_language") or ch.get("language") or "",
                     }
-                    res = youtube_upload.upload_video(upload_mp4, yt_meta, thumbnail=yt_thumb)
+                    res = youtube_upload.upload_video(upload_mp4, yt_meta, thumbnail=yt_thumb, channel_id=channel_id)
                     res["via"] = "api"
                     res = verify_publish_receipt(reel_id, "youtube", res)
                     if res.get("url") and res.get("verified", True):
                         _persist_platform_url("youtube_url", res["url"])
                     results["youtube"] = res
                 except Exception as e:
-                    try:
-                        cdp_res = _open_youtube_studio_cdp()
-                        results["youtube"] = {
-                            "error": f"{e} | Opened YouTube Studio in Chrome CDP (:9223).",
-                            "via": "cdp",
-                            "browser_opened": True,
-                            "studio_url": cdp_res.get("url"),
-                        }
-                    except Exception as cdp_e:
-                        results["youtube"] = {"error": f"{e} | CDP open failed: {cdp_e}"}
+                    # Never fall back to shared Chrome CDP YouTube Studio — prevents cross-channel uploads.
+                    results["youtube"] = {"error": str(e), "via": "api", "channel_id": channel_id}
                 finally:
                     if yt_thumb and yt_thumb != raw_thumb and os.path.exists(yt_thumb):
                         os.remove(yt_thumb)
@@ -754,16 +788,16 @@ def publish_unified(
         elif plat == "facebook":
             try:
                 if fmt == "long":
-                    res = meta_upload.upload_facebook_video(upload_mp4, title, full_caption)
+                    res = meta_upload.upload_facebook_video(upload_mp4, title, full_caption, channel_id=channel_id)
                 else:
-                    res = meta_upload.upload_facebook_reel(upload_mp4, full_caption)
+                    res = meta_upload.upload_facebook_reel(upload_mp4, full_caption, channel_id=channel_id)
                 res["via"] = "api"
                 res = verify_publish_receipt(reel_id, "facebook", res)
                 if res.get("url") and res.get("verified", True):
                     _persist_platform_url("facebook_url", res["url"])
                 results["facebook"] = res
             except Exception as e:
-                if fmt != "long" and _should_meta_cdp_fallback(e):
+                if cdp_allowed and fmt != "long" and _should_meta_cdp_fallback(e):
                     try:
                         res = _publish_facebook_cdp(upload_mp4, full_caption)
                         res = verify_publish_receipt(reel_id, "facebook", res)
@@ -777,14 +811,14 @@ def publish_unified(
 
         elif plat == "instagram":
             try:
-                res = meta_upload.upload_instagram_reel(upload_mp4, full_caption)
+                res = meta_upload.upload_instagram_reel(upload_mp4, full_caption, channel_id=channel_id)
                 res["via"] = "api"
                 res = verify_publish_receipt(reel_id, "instagram", res)
                 if res.get("url") and res.get("verified", True):
                     _persist_platform_url("instagram_url", res["url"])
                 results["instagram"] = res
             except Exception as e:
-                if _should_meta_cdp_fallback(e):
+                if cdp_allowed and _should_meta_cdp_fallback(e):
                     try:
                         res = _publish_instagram_cdp(upload_mp4, full_caption, fmt=fmt)
                         res = verify_publish_receipt(reel_id, "instagram", res)
@@ -797,14 +831,23 @@ def publish_unified(
                     results["instagram"] = {"error": str(e)}
 
         elif plat == "tiktok":
-            try:
-                res = _publish_tiktok(upload_mp4, full_caption)
-                res = verify_publish_receipt(reel_id, "tiktok", res)
-                if res.get("url") and res.get("verified", True):
-                    _persist_platform_url("tiktok_url", res["url"])
-                results["tiktok"] = res
-            except Exception as e:
-                results["tiktok"] = {"error": str(e)}
+            if not cdp_allowed:
+                results["tiktok"] = {
+                    "code": "TIKTOK_UNCONFIGURED_FOR_CHANNEL",
+                    "error": (
+                        f"TikTok publishing is not configured for channel '{channel_id}'. "
+                        "Shared Chrome CDP (:9223) is restricted to 'taaraf' to prevent cross-channel uploads."
+                    ),
+                }
+            else:
+                try:
+                    res = _publish_tiktok(upload_mp4, full_caption)
+                    res = verify_publish_receipt(reel_id, "tiktok", res)
+                    if res.get("url") and res.get("verified", True):
+                        _persist_platform_url("tiktok_url", res["url"])
+                    results["tiktok"] = res
+                except Exception as e:
+                    results["tiktok"] = {"error": str(e)}
 
         state_word = "done" if not results[plat].get("error") else "error"
         _emit(int(((idx + 1) / total) * 100), plat, f"{label} {state_word}")

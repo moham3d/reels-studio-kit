@@ -129,6 +129,11 @@
             <span class="field-hint">Lowercase slug. This becomes the folder and URL.</span>
           </div>
           <div class="field">
+            <label for="c_channel">Channel</label>
+            <select class="select" id="c_channel" required></select>
+            <span class="field-hint">Target channel for this reel (isolated auth, language, and branding).</span>
+          </div>
+          <div class="field">
             <label for="c_editor">Editor</label>
             <input class="input" id="c_editor" placeholder="studio-ui / claude-code / gemini" maxlength="64" required>
             <span class="field-hint">Agent or person creating this reel (remembered in browser).</span>
@@ -502,7 +507,10 @@
 
   function loadReels() {
     if (!App.getKey()) return;
-    App.apiFetch("/reels/api/list?format=" + encodeURIComponent(state.mode))
+    var activeCid = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
+    var url = "/reels/api/list?format=" + encodeURIComponent(state.mode);
+    if (activeCid && activeCid !== "all") url += "&channel_id=" + encodeURIComponent(activeCid);
+    App.apiFetch(url)
       .then(function (res) { return res.json(); })
       .then(function (data) {
         state.reels = data.reels || [];
@@ -616,6 +624,15 @@
 
     var meta = make("div", "frame__meta");
     meta.appendChild(make("span", "", reel.reel_id));
+    if (reel.channel_id) {
+      meta.appendChild(make("span", "dot", "·"));
+      var chBadge = make("span", "ch-badge");
+      var chDot = make("span", "ch-badge__dot");
+      chDot.style.background = reel.channel_accent || "#F59E0B";
+      chBadge.appendChild(chDot);
+      chBadge.appendChild(document.createTextNode(reel.channel_name || reel.channel_id));
+      meta.appendChild(chBadge);
+    }
     if (reel.category) {
       meta.appendChild(make("span", "dot", "·"));
       meta.appendChild(make("span", "", reel.category));
@@ -1021,6 +1038,22 @@
     $("createSub").textContent = "Create the package now; add assets and render it from the detail page.";
     $("createSubmitLabel").textContent = state.mode === "long" ? "Create video" : "Create reel";
     $("c_format").value = state.mode;
+    if ($("c_channel")) {
+      var chSel = $("c_channel");
+      chSel.replaceChildren();
+      var chList = (App.channels && App.channels.getList()) || [];
+      var items = chList.length ? chList : [{ channel_id: "taaraf", display_name: "Taaraf" }];
+      var activeCid = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
+      items.forEach(function (c) {
+        var o = document.createElement("option");
+        o.value = c.channel_id;
+        o.textContent = c.display_name + " (" + c.channel_id + ")";
+        chSel.appendChild(o);
+      });
+      if (activeCid !== "all" && items.some(function (c) { return c.channel_id === activeCid; })) {
+        chSel.value = activeCid;
+      }
+    }
     if ($("c_editor")) {
       var savedEditor = "";
       try { savedEditor = localStorage.getItem("reels_studio_editor") || ""; } catch (e) {}
@@ -1040,11 +1073,18 @@
     event.preventDefault();
     var id = $("c_id").value.trim();
     var editorVal = ($("c_editor") ? $("c_editor").value : "").trim();
+    var channelVal = ($("c_channel") ? $("c_channel").value : "").trim();
     var msg = $("createMsg");
     if (!id) {
       msg.textContent = "Reel ID is required.";
       msg.className = "form-note is-error";
       $("c_id").focus();
+      return;
+    }
+    if (!channelVal) {
+      msg.textContent = "Channel is required.";
+      msg.className = "form-note is-error";
+      if ($("c_channel")) $("c_channel").focus();
       return;
     }
     if (!editorVal) {
@@ -1061,6 +1101,7 @@
 
     var fd = new FormData();
     fd.append("reel_id", id);
+    fd.append("channel_id", channelVal);
     fd.append("editor", editorVal);
     fd.append("title", $("c_title").value);
     fd.append("category", $("c_cat").value);
@@ -1235,10 +1276,17 @@
     $("newItemLabel").textContent = state.mode === "long" ? "New video" : "New reel";
     $("emptyCreateBtn").textContent = state.mode === "long" ? "New video" : "New reel";
     $("formatFilterField").hidden = state.mode === "long";
-    document.title = (state.mode === "long" ? "Videos" : "Reels") + " — Taaraf Studio";
+    var activeChObj = App.channels && App.channels.getActive ? App.channels.getActive() : null;
+    document.title = (state.mode === "long" ? "Videos" : "Reels") + " — " + (activeChObj ? activeChObj.display_name : "Reels") + " Studio";
 
     readUrl();
     setView(state.view);
+
+    window.addEventListener("studio:channel-change", function () {
+      var obj = App.channels && App.channels.getActive ? App.channels.getActive() : null;
+      document.title = (state.mode === "long" ? "Videos" : "Reels") + " — " + (obj ? obj.display_name : "Reels") + " Studio";
+      if (App.getKey()) loadReels();
+    });
 
     App.onAuthChange(function (key) {
       if (key) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#08101d">
-  <title>Settings — Taaraf Studio</title>
+  <title>Settings — Reels Studio</title>
   <link rel="icon" href="/reels/ui/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,117 +19,827 @@
 <main class="main" id="main">
   <header class="detail-head">
     <div class="detail-title">
-      <h1>Studio Prompt Settings</h1>
+      <h1>Channel &amp; Studio Settings</h1>
       <p class="form-note">
-        Style prefixes automatically prepended before the agent's scene prompt whenever
-        <code>generate-cover</code> or <code>generate-post</code> runs. Saved reel prompts remain clean.
+        Manage isolated channels, per-channel publishing switches (On/Off), YouTube Brand Account OAuth tokens,
+        creative/language profiles, scoped channel API keys, and push alerts.
       </p>
     </div>
     <div class="page-actions">
-      <button class="btn btn--ghost" type="button" id="resetBtn">Reset defaults</button>
-      <button class="btn btn--primary" type="button" id="saveBtn">Save settings</button>
+      <button class="btn btn--ghost" type="button" id="addChannelBtn">+ Add Channel</button>
+      <button class="btn btn--primary" type="button" id="saveChannelBtn">Save channel</button>
     </div>
   </header>
 
-  <section class="card" style="max-width: 860px; margin-top: var(--space-4); padding: var(--space-5); display: grid; gap: var(--space-4);">
-    <div class="field">
-      <label for="thumbPrefix">Thumbnail prompt prefix (<code>thumb_prompt.txt</code>)</label>
-      <textarea class="textarea" id="thumbPrefix" rows="5" dir="ltr"></textarea>
-      <p class="form-note">Automatically prepended before <code>thumb_prompt.txt</code> during cover generation (aspect 9:16 / 16:9 is aligned automatically).</p>
-    </div>
+  <nav class="ch-tabs" id="channelTabs" aria-label="Configured channels"></nav>
 
-    <div class="field">
-      <label for="postPrefix">Post image prompt prefix (<code>post_prompt</code>)</label>
-      <textarea class="textarea" id="postPrefix" rows="4" dir="ltr"></textarea>
-      <p class="form-note">Automatically prepended before <code>post_prompt</code> during post image generation.</p>
+  <section class="card ch-card" id="platformsCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Publishing Platforms (On / Off)</h2>
+        <p class="form-note ch-mt-1">
+          Disabled (<code>OFF</code>) platforms are hard-blocked everywhere (UI, REST API, and MCP) until turned back ON.
+          Reels are marked fully published once all <code>ON</code> platforms succeed.
+        </p>
+      </div>
+      <span class="ch-badge" id="platChannelBadge">taaraf</span>
+    </div>
+    <div class="ch-plat-grid" id="platformToggles">
+      <label class="ch-plat-toggle" id="togWrapYoutube">
+        <div>
+          <strong>YouTube</strong>
+          <div class="form-note">Resumable API upload (Brand Account locked)</div>
+        </div>
+        <div class="ch-actions-row">
+          <span class="ch-plat-state is-on" id="togStateYoutube">ON</span>
+          <input type="checkbox" id="togYoutube">
+        </div>
+      </label>
+      <label class="ch-plat-toggle is-off" id="togWrapFacebook">
+        <div>
+          <strong>Facebook Page</strong>
+          <div class="form-note">Meta Graph API / Reels</div>
+        </div>
+        <div class="ch-actions-row">
+          <span class="ch-plat-state is-off" id="togStateFacebook">OFF</span>
+          <input type="checkbox" id="togFacebook">
+        </div>
+      </label>
+      <label class="ch-plat-toggle is-off" id="togWrapInstagram">
+        <div>
+          <strong>Instagram</strong>
+          <div class="form-note">Instagram Business Reels</div>
+        </div>
+        <div class="ch-actions-row">
+          <span class="ch-plat-state is-off" id="togStateInstagram">OFF</span>
+          <input type="checkbox" id="togInstagram">
+        </div>
+      </label>
+      <label class="ch-plat-toggle is-off" id="togWrapTiktok">
+        <div>
+          <strong>TikTok</strong>
+          <div class="form-note">Browser CDP Studio (Taaraf only)</div>
+        </div>
+        <div class="ch-actions-row">
+          <span class="ch-plat-state is-off" id="togStateTiktok">OFF</span>
+          <input type="checkbox" id="togTiktok">
+        </div>
+      </label>
     </div>
   </section>
 
-  <section class="card" id="pushSettingsCard" style="max-width: 860px; margin-top: var(--space-4); padding: var(--space-5); display: grid; gap: var(--space-4);">
-    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap: var(--space-3); flex-wrap:wrap;">
+  <section class="card ch-card" id="youtubeAuthCard">
+    <div class="ch-card__head">
       <div>
-        <h2 style="margin:0; font-size: var(--fs-md);">Push Notifications</h2>
-        <p class="form-note" id="pushStatusText" style="margin-top: 4px;">
+        <h2 class="ch-card__title">YouTube Account &amp; Auth File</h2>
+        <p class="form-note ch-mt-1">
+          Each channel stores its own token under <code>credentials/channels/&lt;id&gt;/yt_token.json</code> (mode <code>0600</code>),
+          locked to one unique <code>UC...</code> YouTube Channel ID.
+        </p>
+      </div>
+      <div class="ch-actions-row">
+        <span class="ch-scope-pill is-warn" id="ytConnBadge">Not connected</span>
+        <span class="ch-scope-pill is-warn" id="ytScopeBadge">No analytics scope</span>
+      </div>
+    </div>
+
+    <div class="ch-kv-row" id="ytMetaRow"></div>
+
+    <div class="ch-actions-row">
+      <button class="btn btn--primary btn--sm" type="button" id="ytStartOAuthBtn">Authorize / Re-authorize YouTube</button>
+      <button class="btn btn--ghost btn--sm" type="button" id="ytVerifyBtn">Verify token</button>
+      <button class="btn btn--ghost btn--sm" type="button" id="ytSyncStatsBtn">Sync YT stats</button>
+      <button class="btn btn--ghost btn--sm" type="button" id="ytDisconnectBtn">Disconnect</button>
+    </div>
+
+    <div class="ch-oauth-box" id="ytOAuthBox" hidden>
+      <div class="form-note">
+        <strong>Step 1:</strong> Open the Google consent link below, choose this channel's Brand Account, and approve access.
+        Google will redirect to <code>http://localhost:8765/?code=...</code> (the page won't load — copy the full URL from your browser address bar).
+      </div>
+      <div class="ch-actions-row">
+        <a class="btn btn--primary btn--sm" id="ytOAuthLink" href="#" target="_blank" rel="noopener">Open Google Consent Screen ↗</a>
+        <button class="btn btn--ghost btn--sm" type="button" id="ytOAuthCopyBtn">Copy link</button>
+      </div>
+      <div class="field">
+        <label for="ytRedirectInput"><strong>Step 2:</strong> Paste the full redirect URL (or raw authorization code)</label>
+        <input class="input" id="ytRedirectInput" dir="ltr" placeholder="http://localhost:8765/?state=...&amp;code=4/0A...">
+      </div>
+      <div class="ch-actions-row">
+        <button class="btn btn--primary btn--sm" type="button" id="ytCompleteOAuthBtn">Complete &amp; Lock Channel</button>
+        <button class="btn btn--ghost btn--sm" type="button" id="ytCancelOAuthBtn">Cancel</button>
+      </div>
+      <div class="form-note" id="ytOAuthMsg"></div>
+    </div>
+
+    <div class="ch-note-box" id="ytStatsResult" hidden></div>
+  </section>
+
+  <section class="card ch-card" id="channelProfileCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Channel Profile, Language &amp; Creative Isolation</h2>
+        <p class="form-note ch-mt-1">
+          Sent inside <code>get_reel_brief</code> so agents match this channel's language, audience, BGM rules, and brand handle.
+          <code>CROSS_CHANNEL_BRAND_LEAK</code> blocks reels referencing another channel's handles or domain.
+        </p>
+      </div>
+    </div>
+    <div class="ch-grid-2">
+      <div class="field">
+        <label for="chDisplayName">Display name</label>
+        <input class="input" id="chDisplayName" dir="auto">
+      </div>
+      <div class="field">
+        <label for="chShortLabel">Sidebar short label</label>
+        <input class="input" id="chShortLabel" maxlength="16">
+      </div>
+      <div class="field">
+        <label for="chLanguage">Language code</label>
+        <select class="select" id="chLanguage">
+          <option value="ar">ar — Arabic (RTL)</option>
+          <option value="en">en — English (LTR)</option>
+          <option value="fr">fr — French (LTR)</option>
+          <option value="es">es — Spanish (LTR)</option>
+          <option value="de">de — German (LTR)</option>
+          <option value="tr">tr — Turkish (LTR)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="chAccent">Accent color (hex)</label>
+        <input class="input mono" id="chAccent" placeholder="#F59E0B">
+      </div>
+      <div class="field field--wide">
+        <label for="chTopic">Topic summary</label>
+        <input class="input" id="chTopic" dir="auto" placeholder="What this channel is about">
+      </div>
+      <div class="field field--wide">
+        <label for="chAudience">Target audience</label>
+        <input class="input" id="chAudience" dir="auto" placeholder="Who watches this channel">
+      </div>
+      <div class="field field--wide">
+        <label for="chTone">Tone &amp; storytelling guidelines</label>
+        <textarea class="textarea" id="chTone" rows="2" dir="auto"></textarea>
+      </div>
+      <div class="field field--wide">
+        <label for="chBgmRule">BGM / audio style rule</label>
+        <textarea class="textarea" id="chBgmRule" rows="2" dir="auto"></textarea>
+      </div>
+      <div class="field">
+        <label for="chBrandHandle">Brand handle (e.g. @taaraf.eg)</label>
+        <input class="input mono" id="chBrandHandle" dir="ltr">
+      </div>
+      <div class="field">
+        <label for="chWebsiteUrl">Website URL</label>
+        <input class="input mono" id="chWebsiteUrl" dir="ltr" placeholder="https://example.com">
+      </div>
+      <div class="field">
+        <label for="chYtHandle">YouTube handle</label>
+        <input class="input mono" id="chYtHandle" dir="ltr">
+      </div>
+      <div class="field">
+        <label for="chYtCategory">YouTube categoryId</label>
+        <input class="input mono" id="chYtCategory" dir="ltr" placeholder="27 (Education), 28 (Tech), 24 (Entertainment)">
+      </div>
+      <div class="field">
+        <label for="chYtPrivacy">Default YouTube privacy</label>
+        <select class="select" id="chYtPrivacy">
+          <option value="public">public</option>
+          <option value="unlisted">unlisted</option>
+          <option value="private">private</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="chYtTags">Default YouTube tags (comma-separated)</label>
+        <input class="input" id="chYtTags" dir="auto" placeholder="shorts, facts">
+      </div>
+      <div class="field field--wide">
+        <label for="chFbUrl">Facebook Page URL (optional)</label>
+        <input class="input mono" id="chFbUrl" dir="ltr">
+      </div>
+      <div class="field">
+        <label for="chIgUrl">Instagram URL (optional)</label>
+        <input class="input mono" id="chIgUrl" dir="ltr">
+      </div>
+      <div class="field">
+        <label for="chTtUrl">TikTok URL (optional)</label>
+        <input class="input mono" id="chTtUrl" dir="ltr">
+      </div>
+    </div>
+    <div class="ch-actions-row">
+      <button class="btn btn--primary btn--sm" type="button" id="saveProfileBtn">Save profile</button>
+      <button class="btn btn--danger btn--sm" type="button" id="deleteChannelBtn" hidden>Delete empty channel</button>
+    </div>
+  </section>
+
+  <section class="card ch-card" id="promptSettingsCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Channel Prompt Prefixes</h2>
+        <p class="form-note ch-mt-1">
+          Isolated per channel so Channel 2 / Channel 3 never inherit Taaraf's parchment style prefix.
+        </p>
+      </div>
+      <div class="ch-actions-row">
+        <button class="btn btn--ghost btn--sm" type="button" id="resetPromptsBtn">Reset defaults</button>
+        <button class="btn btn--primary btn--sm" type="button" id="savePromptsBtn">Save prefixes</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="thumbPrefix">Thumbnail prompt prefix (<code>thumb_prompt.txt</code>)</label>
+      <textarea class="textarea" id="thumbPrefix" rows="4" dir="ltr"></textarea>
+    </div>
+    <div class="field">
+      <label for="postPrefix">Post image prompt prefix (<code>post_prompt</code>)</label>
+      <textarea class="textarea" id="postPrefix" rows="3" dir="ltr"></textarea>
+    </div>
+  </section>
+
+  <section class="card ch-card" id="scopedKeysCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Scoped Channel Agent Keys &amp; Master Key</h2>
+        <p class="form-note ch-mt-1">
+          Issue optional <code>chk_&lt;channel&gt;_...</code> API keys so an agent dedicated to one channel cannot list, read,
+          create, or publish reels in any other channel.
+        </p>
+      </div>
+    </div>
+    <div class="ch-actions-row">
+      <input class="input" id="newKeyLabel" placeholder="Agent label (e.g. ch2-hermes)" maxlength="64">
+      <button class="btn btn--primary btn--sm" type="button" id="issueKeyBtn">Issue scoped key</button>
+    </div>
+    <div class="ch-key-once" id="issuedKeyBox" hidden>
+      <div class="form-note"><strong>Copy this key now</strong> — it is stored hashed and will not be shown again:</div>
+      <div class="ch-actions-row">
+        <code id="issuedKeyVal" class="mono"></code>
+        <button class="btn btn--ghost btn--sm" type="button" id="copyIssuedKeyBtn">Copy</button>
+      </div>
+    </div>
+    <div class="ch-key-list" id="scopedKeysList"></div>
+    <div class="ch-note-box">
+      <strong>Rotating the Master Key (<code>REELS_API_KEY</code>):</strong>
+      Update <code>REELS_API_KEY</code> inside <code>.env</code> (keep mode <code>0600</code>) and run
+      <code>systemctl --user restart reels-studio.service</code>. Existing browser media sessions invalidate automatically;
+      re-connect in the sidebar <em>Connect</em> dialog and update any MCP client using the master key.
+      Scoped <code>chk_...</code> keys stay active until revoked here.
+    </div>
+  </section>
+
+  <section class="card ch-card" id="pushSettingsCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Push Notifications</h2>
+        <p class="form-note ch-mt-1" id="pushStatusText">
           Receive desktop and mobile push alerts even when this tab is closed.
         </p>
       </div>
-      <div style="display:flex; gap: var(--space-2); flex-wrap:wrap;">
+      <div class="ch-actions-row">
         <button class="btn btn--primary" type="button" id="pushToggleBtn">Enable on this device</button>
         <button class="btn btn--ghost" type="button" id="pushTestBtn">Send test</button>
       </div>
     </div>
-
-    <div style="display:grid; gap: 10px;">
-      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+    <div class="ch-key-list">
+      <label class="ch-actions-row">
         <input type="checkbox" id="pushEvReelCreated" checked>
         <span><strong>New reel created</strong> — when an agent or API creates a brand-new reel</span>
       </label>
-      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+      <label class="ch-actions-row">
         <input type="checkbox" id="pushEvJobQueued" checked>
         <span><strong>Job enters queue</strong> — when a render, Flow image, publish, or GPU job is queued</span>
       </label>
-      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+      <label class="ch-actions-row">
         <input type="checkbox" id="pushEvJobFinished">
         <span><strong>Job finished</strong> — when a queued job completes</span>
       </label>
-      <label style="display:flex; align-items:center; gap: 10px; cursor:pointer;">
+      <label class="ch-actions-row">
         <input type="checkbox" id="pushEvJobFailed">
         <span><strong>Job failed</strong> — when a queued job errors out</span>
       </label>
     </div>
-    <p class="form-note" id="pushDeviceCount" style="margin:0;"></p>
+    <p class="form-note ch-mb-0" id="pushDeviceCount"></p>
   </section>
 </main>
+
+<dialog class="dialog" id="addChannelDialog" aria-labelledby="addChannelTitle">
+  <form class="dialog-card" id="addChannelForm" novalidate>
+    <div class="dialog-head">
+      <div>
+        <h2 id="addChannelTitle">Add Channel</h2>
+        <p class="dialog-sub">New channels start completely isolated with YouTube ON and FB / IG / TikTok OFF.</p>
+      </div>
+      <button type="button" class="icon-btn" id="addChannelClose" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-close"></use></svg>
+      </button>
+    </div>
+    <div class="ch-grid-2">
+      <div class="field">
+        <label for="acId">Channel ID (slug) *</label>
+        <input class="input mono" id="acId" required placeholder="tech-pulse" pattern="[a-z0-9][a-z0-9_-]{1,31}">
+      </div>
+      <div class="field">
+        <label for="acName">Display name *</label>
+        <input class="input" id="acName" required placeholder="Tech Pulse">
+      </div>
+      <div class="field">
+        <label for="acLang">Language</label>
+        <select class="select" id="acLang">
+          <option value="en">en — English (LTR)</option>
+          <option value="ar">ar — Arabic (RTL)</option>
+          <option value="fr">fr — French (LTR)</option>
+          <option value="es">es — Spanish (LTR)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="acAccent">Accent color</label>
+        <input class="input mono" id="acAccent" value="#38BDF8">
+      </div>
+      <div class="field field--wide">
+        <label for="acTopic">Topic summary</label>
+        <input class="input" id="acTopic" dir="auto" placeholder="e.g. Fast-paced AI & engineering explainers">
+      </div>
+      <div class="field field--wide">
+        <label for="acAudience">Target audience</label>
+        <input class="input" id="acAudience" dir="auto" placeholder="e.g. Global English-speaking developers">
+      </div>
+      <div class="field field--wide">
+        <label for="acHandle">Brand handle (e.g. @techpulse)</label>
+        <input class="input mono" id="acHandle" dir="ltr">
+      </div>
+    </div>
+    <p class="form-note" id="addChannelMsg"></p>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="addChannelCancel">Cancel</button>
+      <button type="submit" class="btn btn--primary">Create channel</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 (function () {
-  if (window.App && window.App.initShell) window.App.initShell("settings");
-
+  "use strict";
   function $(id) { return document.getElementById(id); }
 
-  async function loadSettings() {
+  var state = {
+    channels: [],
+    selectedId: "taaraf",
+    current: null,
+    oauthUrl: ""
+  };
+
+  function toggleUi(plat, cbId, stateId, wrapId) {
+    var cb = $(cbId);
+    var st = $(stateId);
+    var wr = $(wrapId);
+    var on = !!(cb && cb.checked);
+    if (st) {
+      st.textContent = on ? "ON" : "OFF";
+      st.className = "ch-plat-state " + (on ? "is-on" : "is-off");
+    }
+    if (wr) wr.classList.toggle("is-off", !on);
+  }
+
+  function syncToggleLabels() {
+    toggleUi("youtube", "togYoutube", "togStateYoutube", "togWrapYoutube");
+    toggleUi("facebook", "togFacebook", "togStateFacebook", "togWrapFacebook");
+    toggleUi("instagram", "togInstagram", "togStateInstagram", "togWrapInstagram");
+    toggleUi("tiktok", "togTiktok", "togStateTiktok", "togWrapTiktok");
+  }
+
+  function renderTabs() {
+    var nav = $("channelTabs");
+    nav.replaceChildren();
+    state.channels.forEach(function (ch) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ch-tab" + (ch.channel_id === state.selectedId ? " is-active" : "");
+      var dot = document.createElement("span");
+      dot.className = "ch-badge__dot";
+      dot.style.background = ch.accent_color || "#F59E0B";
+      btn.appendChild(dot);
+      var lbl = document.createElement("span");
+      lbl.textContent = ch.display_name + " (" + String(ch.language || "").toUpperCase() + ")";
+      btn.appendChild(lbl);
+      btn.addEventListener("click", function () {
+        state.selectedId = ch.channel_id;
+        if (window.App && App.setActiveChannel) App.setActiveChannel(ch.channel_id, true);
+        renderTabs();
+        renderSelectedChannel();
+      });
+      nav.appendChild(btn);
+    });
+  }
+
+  function renderSelectedChannel() {
+    var ch = state.channels.find(function (c) { return c.channel_id === state.selectedId; }) || state.channels[0];
+    if (!ch) return;
+    state.current = ch;
+    state.selectedId = ch.channel_id;
+    $("platChannelBadge").textContent = ch.channel_id + " · " + String(ch.language || "").toUpperCase();
+
+    var ep = ch.enabled_platforms || {};
+    $("togYoutube").checked = !!ep.youtube;
+    $("togFacebook").checked = !!ep.facebook;
+    $("togInstagram").checked = !!ep.instagram;
+    $("togTiktok").checked = !!ep.tiktok;
+    syncToggleLabels();
+
+    var yt = ch.youtube_auth || {};
+    var conn = $("ytConnBadge");
+    if (yt.connected) {
+      conn.textContent = "Connected" + (yt.youtube_handle ? " · " + yt.youtube_handle : (yt.youtube_channel_id ? " · " + yt.youtube_channel_id : ""));
+      conn.className = "ch-scope-pill is-ok";
+    } else {
+      conn.textContent = "Not connected";
+      conn.className = "ch-scope-pill is-warn";
+    }
+    var sc = $("ytScopeBadge");
+    if (yt.has_analytics_scope) {
+      sc.textContent = "Analytics scope ON";
+      sc.className = "ch-scope-pill is-ok";
+    } else {
+      sc.textContent = yt.connected ? "Re-auth to add analytics scope" : "No analytics scope";
+      sc.className = "ch-scope-pill is-warn";
+    }
+    var metaRow = $("ytMetaRow");
+    metaRow.replaceChildren();
+    [
+      ["Token file", yt.token_file || ("credentials/channels/" + ch.channel_id + "/yt_token.json")],
+      ["Locked UC ID", yt.youtube_channel_id || "(locks on auth/first upload)"],
+      ["Channel title", yt.youtube_title || "—"]
+    ].forEach(function (pair) {
+      var span = document.createElement("span");
+      var strong = document.createElement("strong");
+      strong.textContent = pair[0] + ": ";
+      var code = document.createElement("code");
+      code.textContent = pair[1];
+      span.appendChild(strong);
+      span.appendChild(code);
+      metaRow.appendChild(span);
+    });
+    $("ytVerifyBtn").disabled = !yt.connected;
+    $("ytSyncStatsBtn").disabled = !yt.connected;
+    $("ytDisconnectBtn").disabled = !yt.connected;
+    $("ytOAuthBox").hidden = true;
+    $("ytStatsResult").hidden = true;
+
+    $("chDisplayName").value = ch.display_name || "";
+    $("chShortLabel").value = ch.short_label || "";
+    $("chLanguage").value = ch.language || "ar";
+    $("chAccent").value = ch.accent_color || "#F59E0B";
+    $("chTopic").value = ch.topic_summary || "";
+    $("chAudience").value = ch.target_audience || "";
+    $("chTone").value = ch.tone_guidelines || "";
+    $("chBgmRule").value = ch.bgm_style_rule || "";
+    $("chBrandHandle").value = ch.brand_handle || "";
+    $("chWebsiteUrl").value = ch.website_url || "";
+    var h = ch.handles || {};
+    $("chYtHandle").value = h.youtube || "";
+    $("chFbUrl").value = h.facebook || "";
+    $("chIgUrl").value = h.instagram || "";
+    $("chTtUrl").value = h.tiktok || "";
+    var yd = ch.youtube_defaults || {};
+    $("chYtCategory").value = yd.category_id || "27";
+    $("chYtPrivacy").value = yd.privacy || "public";
+    $("chYtTags").value = Array.isArray(yd.default_tags) ? yd.default_tags.join(", ") : "";
+    $("deleteChannelBtn").hidden = (ch.channel_id === "taaraf");
+
+    var pr = ch.prompts || {};
+    $("thumbPrefix").value = pr.thumb_prompt_prefix || "";
+    $("postPrefix").value = pr.post_prompt_prefix || "";
+    $("issuedKeyBox").hidden = true;
+
+    loadScopedKeys(ch.channel_id);
+  }
+
+  async function loadChannels() {
+    if (!App.getKey()) return;
     try {
-      var res = await App.apiFetch("/reels/api/settings/prompts");
+      var res = await App.apiFetch("/reels/api/channels");
       var d = await res.json();
-      $("thumbPrefix").value = d.thumb_prompt_prefix || "";
-      $("postPrefix").value = d.post_prompt_prefix || "";
+      if (!res.ok) return;
+      state.channels = d.channels || [];
+      var activeId = App.getActiveChannel ? App.getActiveChannel() : "taaraf";
+      if (activeId && activeId !== "all" && state.channels.some(function (c) { return c.channel_id === activeId; })) {
+        state.selectedId = activeId;
+      } else if (state.channels.length) {
+        state.selectedId = state.channels[0].channel_id;
+      }
+      renderTabs();
+      renderSelectedChannel();
+      if (App.channels && App.channels.refresh) App.channels.refresh();
     } catch (e) {
-      if (e.status !== 401) App.toast("Could not load settings", "error");
+      if (e.status !== 401) App.toast("Could not load channels", "error");
     }
   }
 
-  async function saveSettings(reset) {
-    $("saveBtn").disabled = true;
-    $("resetBtn").disabled = true;
+  async function saveChannelPatch(patch, okMsg) {
+    if (!state.current) return;
     try {
-      var payload = reset
-        ? { reset: true }
-        : {
-            thumb_prompt_prefix: $("thumbPrefix").value.trim(),
-            post_prompt_prefix: $("postPrefix").value.trim()
-          };
-      var res = await App.apiFetch("/reels/api/settings/prompts", {
-        method: "POST",
+      var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id), {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(patch)
       });
       var d = await res.json();
       if (!res.ok) {
         App.toast(d.error || "Save failed", "error");
         return;
       }
-      $("thumbPrefix").value = d.thumb_prompt_prefix || "";
-      $("postPrefix").value = d.post_prompt_prefix || "";
-      App.toast(reset ? "Reset to default prefixes" : "Prompt settings saved", "ok");
+      var idx = state.channels.findIndex(function (c) { return c.channel_id === state.current.channel_id; });
+      if (idx >= 0) state.channels[idx] = d.channel;
+      renderTabs();
+      renderSelectedChannel();
+      if (App.channels && App.channels.refresh) App.channels.refresh();
+      App.toast(okMsg || "Channel saved", "ok");
     } catch (e) {
       if (e.status !== 401) App.toast("Save failed", "error");
-    } finally {
-      $("saveBtn").disabled = false;
-      $("resetBtn").disabled = false;
     }
   }
 
-  $("saveBtn").addEventListener("click", function () { saveSettings(false); });
-  $("resetBtn").addEventListener("click", function () { saveSettings(true); });
+  function gatherFullPatch() {
+    var tags = $("chYtTags").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+    return {
+      display_name: $("chDisplayName").value.trim(),
+      short_label: $("chShortLabel").value.trim(),
+      language: $("chLanguage").value,
+      accent_color: $("chAccent").value.trim() || "#F59E0B",
+      topic_summary: $("chTopic").value.trim(),
+      target_audience: $("chAudience").value.trim(),
+      tone_guidelines: $("chTone").value.trim(),
+      bgm_style_rule: $("chBgmRule").value.trim(),
+      brand_handle: $("chBrandHandle").value.trim(),
+      website_url: $("chWebsiteUrl").value.trim(),
+      handles: {
+        youtube: $("chYtHandle").value.trim(),
+        facebook: $("chFbUrl").value.trim(),
+        instagram: $("chIgUrl").value.trim(),
+        tiktok: $("chTtUrl").value.trim()
+      },
+      enabled_platforms: {
+        youtube: $("togYoutube").checked,
+        facebook: $("togFacebook").checked,
+        instagram: $("togInstagram").checked,
+        tiktok: $("togTiktok").checked
+      },
+      youtube_defaults: {
+        category_id: $("chYtCategory").value.trim() || "27",
+        privacy: $("chYtPrivacy").value || "public",
+        default_tags: tags,
+        default_language: $("chLanguage").value
+      },
+      prompts: {
+        thumb_prompt_prefix: $("thumbPrefix").value.trim(),
+        post_prompt_prefix: $("postPrefix").value.trim()
+      }
+    };
+  }
+
+  async function loadScopedKeys(cid) {
+    var list = $("scopedKeysList");
+    list.replaceChildren();
+    try {
+      var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(cid) + "/keys");
+      if (!res.ok) return;
+      var d = await res.json();
+      var keys = d.keys || [];
+      if (!keys.length) {
+        var empty = document.createElement("p");
+        empty.className = "form-note ch-mb-0";
+        empty.textContent = "No scoped keys issued for this channel yet.";
+        list.appendChild(empty);
+        return;
+      }
+      keys.forEach(function (k) {
+        var row = document.createElement("div");
+        row.className = "ch-key-row";
+        var left = document.createElement("div");
+        var code = document.createElement("code");
+        code.textContent = k.key_prefix || k.key_id;
+        var lbl = document.createElement("span");
+        lbl.textContent = " · " + (k.label || "") + (k.revoked ? " (revoked)" : " (active)");
+        left.appendChild(code);
+        left.appendChild(lbl);
+        row.appendChild(left);
+        if (!k.revoked) {
+          var revBtn = document.createElement("button");
+          revBtn.type = "button";
+          revBtn.className = "btn btn--ghost btn--sm";
+          revBtn.textContent = "Revoke";
+          revBtn.addEventListener("click", async function () {
+            var ok = await App.confirm("Revoke scoped key " + k.key_id + "?", "Revoke");
+            if (!ok) return;
+            var rr = await App.apiFetch(
+              "/reels/api/channels/" + encodeURIComponent(cid) + "/keys/" + encodeURIComponent(k.key_id),
+              { method: "DELETE" }
+            );
+            if (rr.ok) { App.toast("Key revoked", "ok"); loadScopedKeys(cid); }
+            else App.toast("Could not revoke key", "error");
+          });
+          row.appendChild(revBtn);
+        }
+        list.appendChild(row);
+      });
+    } catch (e) {}
+  }
+
+  ["togYoutube", "togFacebook", "togInstagram", "togTiktok"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      syncToggleLabels();
+      saveChannelPatch({
+        enabled_platforms: {
+          youtube: $("togYoutube").checked,
+          facebook: $("togFacebook").checked,
+          instagram: $("togInstagram").checked,
+          tiktok: $("togTiktok").checked
+        }
+      }, "Platform toggles saved");
+    });
+  });
+
+  $("saveChannelBtn").addEventListener("click", function () {
+    saveChannelPatch(gatherFullPatch(), "Channel settings saved");
+  });
+  $("saveProfileBtn").addEventListener("click", function () {
+    saveChannelPatch(gatherFullPatch(), "Channel profile saved");
+  });
+  $("savePromptsBtn").addEventListener("click", function () {
+    saveChannelPatch({
+      prompts: {
+        thumb_prompt_prefix: $("thumbPrefix").value.trim(),
+        post_prompt_prefix: $("postPrefix").value.trim()
+      }
+    }, "Prompt prefixes saved");
+  });
+  $("resetPromptsBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var res = await App.apiFetch("/reels/api/settings/prompts?channel_id=" + encodeURIComponent(state.current.channel_id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reset: true, channel_id: state.current.channel_id })
+    });
+    if (res.ok) {
+      App.toast("Prompt prefixes reset", "ok");
+      loadChannels();
+    } else App.toast("Reset failed", "error");
+  });
+
+  $("deleteChannelBtn").addEventListener("click", async function () {
+    if (!state.current || state.current.channel_id === "taaraf") return;
+    var ok = await App.confirm("Delete empty channel '" + state.current.channel_id + "'?", "Delete");
+    if (!ok) return;
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id), { method: "DELETE" });
+    var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { App.toast(d.error || "Delete failed", "error"); return; }
+    App.toast("Channel deleted", "ok");
+    state.selectedId = "taaraf";
+    loadChannels();
+  });
+
+  $("ytStartOAuthBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    $("ytOAuthMsg").textContent = "";
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/youtube/oauth/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
+    });
+    var d = await res.json();
+    if (!res.ok) { App.toast(d.error || "Could not start OAuth", "error"); return; }
+    state.oauthUrl = d.auth_url;
+    $("ytOAuthLink").href = d.auth_url;
+    $("ytRedirectInput").value = "";
+    $("ytOAuthBox").hidden = false;
+  });
+  $("ytOAuthCopyBtn").addEventListener("click", function () {
+    if (state.oauthUrl && navigator.clipboard) {
+      navigator.clipboard.writeText(state.oauthUrl).then(function () { App.toast("OAuth URL copied", "ok"); });
+    }
+  });
+  $("ytCancelOAuthBtn").addEventListener("click", function () { $("ytOAuthBox").hidden = true; });
+  $("ytCompleteOAuthBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var raw = $("ytRedirectInput").value.trim();
+    if (!raw) { $("ytOAuthMsg").textContent = "Paste the redirect URL or code first."; return; }
+    $("ytCompleteOAuthBtn").disabled = true;
+    $("ytOAuthMsg").textContent = "Exchanging token and verifying Brand Account…";
+    try {
+      var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/youtube/oauth/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ redirect_url_or_code: raw })
+      });
+      var d = await res.json();
+      if (!res.ok) {
+        $("ytOAuthMsg").textContent = d.error || "Authorization failed";
+        App.toast(d.error || "Authorization failed", "error");
+        return;
+      }
+      App.toast("Locked to " + ((d.youtube && d.youtube.title) || state.current.channel_id), "ok");
+      $("ytOAuthBox").hidden = true;
+      await loadChannels();
+    } finally {
+      $("ytCompleteOAuthBtn").disabled = false;
+    }
+  });
+
+  $("ytVerifyBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/youtube/verify", { method: "POST" });
+    var d = await res.json();
+    if (!res.ok) { App.toast(d.error || "Verification failed", "error"); return; }
+    App.toast("Verified: " + ((d.youtube && d.youtube.title) || "OK"), "ok");
+    loadChannels();
+  });
+  $("ytSyncStatsBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var box = $("ytStatsResult");
+    box.hidden = false;
+    box.textContent = "Syncing YouTube statistics…";
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/youtube/sync-stats", { method: "POST" });
+    var d = await res.json();
+    if (!res.ok) { box.textContent = d.error || "Sync failed"; return; }
+    var lines = [
+      "Synced " + d.reels_synced + " reel(s) across " + d.videos_checked + " video(s). Total views: " + d.total_synced_video_views + "."
+    ];
+    if (d.analytics_summary) {
+      var a = d.analytics_summary;
+      lines.push("28d Analytics: " + a.views + " views · " + a.estimated_minutes_watched + " watch min · avg " + a.average_view_duration_sec + "s · +" + a.subscribers_gained + " subs.");
+    } else if (!d.has_analytics_scope) {
+      lines.push("Re-authorize YouTube above to add yt-analytics.readonly for watch time & retention summaries.");
+    } else if (d.analytics_error) {
+      lines.push("Analytics query note: " + d.analytics_error);
+    }
+    box.textContent = lines.join(" ");
+    App.toast("YouTube stats synced", "ok");
+  });
+  $("ytDisconnectBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var ok = await App.confirm("Disconnect YouTube token for '" + state.current.channel_id + "'?", "Disconnect");
+    if (!ok) return;
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/youtube/token", { method: "DELETE" });
+    if (res.ok) { App.toast("YouTube disconnected", "ok"); loadChannels(); }
+    else App.toast("Disconnect failed", "error");
+  });
+
+  $("issueKeyBtn").addEventListener("click", async function () {
+    if (!state.current) return;
+    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: $("newKeyLabel").value.trim() })
+    });
+    var d = await res.json();
+    if (!res.ok) { App.toast(d.error || "Could not issue key", "error"); return; }
+    $("issuedKeyVal").textContent = d.api_key;
+    $("issuedKeyBox").hidden = false;
+    $("newKeyLabel").value = "";
+    loadScopedKeys(state.current.channel_id);
+    App.toast("Scoped channel key issued", "ok");
+  });
+  $("copyIssuedKeyBtn").addEventListener("click", function () {
+    var val = $("issuedKeyVal").textContent;
+    if (val && navigator.clipboard) {
+      navigator.clipboard.writeText(val).then(function () { App.toast("Scoped key copied", "ok"); });
+    }
+  });
+
+  $("addChannelBtn").addEventListener("click", function () {
+    $("addChannelMsg").textContent = "";
+    $("addChannelForm").reset();
+    $("acAccent").value = "#38BDF8";
+    $("addChannelDialog").showModal();
+  });
+  $("addChannelClose").addEventListener("click", function () { $("addChannelDialog").close(); });
+  $("addChannelCancel").addEventListener("click", function () { $("addChannelDialog").close(); });
+  $("addChannelForm").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    var payload = {
+      channel_id: $("acId").value.trim().toLowerCase(),
+      display_name: $("acName").value.trim(),
+      language: $("acLang").value,
+      accent_color: $("acAccent").value.trim() || "#38BDF8",
+      topic_summary: $("acTopic").value.trim(),
+      target_audience: $("acAudience").value.trim(),
+      brand_handle: $("acHandle").value.trim()
+    };
+    var res = await App.apiFetch("/reels/api/channels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    var d = await res.json();
+    if (!res.ok) {
+      $("addChannelMsg").textContent = d.error || "Could not create channel";
+      return;
+    }
+    $("addChannelDialog").close();
+    state.selectedId = d.channel.channel_id;
+    if (App.setActiveChannel) App.setActiveChannel(state.selectedId, true);
+    App.toast("Created channel '" + state.selectedId + "' (YouTube ON, FB/IG/TT OFF)", "ok");
+    loadChannels();
+  });
 
   async function loadPushSettings() {
     try {
@@ -148,7 +858,6 @@
     } catch (e) {}
     syncPushCardState();
   }
-
   function syncPushCardState() {
     if (!window.App || !App.push) return;
     var st = App.push.getState();
@@ -162,7 +871,7 @@
     } else if (!st.supported) {
       btn.textContent = "Not supported here";
       btn.disabled = true;
-      statusEl.textContent = "Push requires HTTPS and a supported browser (on iOS Safari, Add to Home Screen first).";
+      statusEl.textContent = "Push requires HTTPS and a supported browser.";
     } else if (st.permission === "denied") {
       btn.textContent = "Blocked in browser";
       btn.disabled = true;
@@ -175,7 +884,6 @@
     }
     testBtn.disabled = !st.subscribed || !!st.busy;
   }
-
   async function savePushEvents() {
     try {
       var res = await App.apiFetch("/reels/api/push/settings", {
@@ -192,27 +900,34 @@
       });
       if (res.ok) App.toast("Notification preferences saved", "ok");
       else App.toast("Could not save notification preferences", "error");
-    } catch (e) {
-      if (e.status !== 401) App.toast("Could not save notification preferences", "error");
-    }
+    } catch (e) {}
   }
-
   ["pushEvReelCreated", "pushEvJobQueued", "pushEvJobFinished", "pushEvJobFailed"].forEach(function (id) {
     $(id).addEventListener("change", savePushEvents);
   });
   $("pushToggleBtn").addEventListener("click", async function () {
-    if (App.push) {
-      await App.push.toggle();
-      await loadPushSettings();
-    }
+    if (App.push) { await App.push.toggle(); await loadPushSettings(); }
   });
   $("pushTestBtn").addEventListener("click", async function () {
     if (App.push) await App.push.sendTest();
   });
   window.addEventListener("studio:push-update", syncPushCardState);
+  window.addEventListener("studio:channel-change", function (ev) {
+    var cid = ev && ev.detail && ev.detail.channel_id;
+    if (cid && cid !== "all" && state.channels.some(function (c) { return c.channel_id === cid; })) {
+      state.selectedId = cid;
+      renderTabs();
+      renderSelectedChannel();
+    }
+  });
+  App.onAuthChange(function (k) {
+    if (k) { loadChannels(); loadPushSettings(); }
+  });
 
-  loadSettings();
-  loadPushSettings();
+  if (App.getKey()) {
+    loadChannels();
+    loadPushSettings();
+  }
 })();
 </script>
 </body>

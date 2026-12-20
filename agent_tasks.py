@@ -349,6 +349,7 @@ def create_task(
         task: Dict[str, Any] = {
             "id": _new_ulid(),
             "reel_id": str(payload.get("reel_id") or "").strip() or None,
+            "channel_id": str(payload.get("channel_id") or "").strip().lower() or "taaraf",
             "parent_task_id": str(payload.get("parent_task_id") or "").strip() or None,
             "kind": kind,
             "title": title[:200],
@@ -394,6 +395,7 @@ def list_tasks(
     assignee_role: Optional[str] = None,
     status: Optional[str] = None,
     reel_id: Optional[str] = None,
+    channel_id: Optional[str] = None,
     since: Optional[str] = None,
     cursor: Optional[str] = None,
     limit: int = 50,
@@ -409,6 +411,9 @@ def list_tasks(
         items = list(store["tasks"])
         # Sort deterministically by ULID ascending (chronological) for cursor paging
         items.sort(key=lambda t: str(t.get("id") or ""))
+        if channel_id and str(channel_id).strip().lower() not in ("all", "*"):
+            fcid = str(channel_id).strip().lower()
+            items = [t for t in items if (str(t.get("channel_id") or "taaraf").strip().lower() or "taaraf") == fcid]
         if assignee_role:
             ar = str(assignee_role).strip().lower()
             items = [t for t in items if str(t.get("assignee_role") or "").lower() == ar]

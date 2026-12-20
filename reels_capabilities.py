@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.8"
+STUDIO_VERSION = "4.9"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -203,6 +203,17 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.9",
+            "date": "2026-12-20",
+            "items": [
+                "Multi-channel isolation: added channels.py registry (data/channels.json, 0600) with non-destructive migration of 'taaraf' (youtube=ON, facebook/instagram/tiktok=OFF) and credentials into credentials/channels/<channel_id>/ (0700/0600).",
+                "Platform On/Off hold toggles: hard-blocks uploads to disabled platforms (403 PLATFORM_DISABLED / ALL_PLATFORMS_DISABLED) across UI, REST, and MCP; locking & completion track enabled platforms only while disk cleanup keeps final.mp4 & cover.jpg.",
+                "Per-channel YouTube OAuth lock & stats: added 2-step paste-redirect OAuth wizard + CLI (--channel/--auth/--rebind/--verify/--sync-stats), yt-analytics.readonly scope on new/re-authorized tokens, UC... Brand Account uniqueness lock (409 DUPLICATE_YOUTUBE_CHANNEL), pre-upload identity verification, and removed shared Chrome CDP YouTube fallback.",
+                "Language, brand-leak & agent isolation: mandatory channel_id on create_reel (400 CHANNEL_REQUIRED, X-Reel-Channel header fallback), language-aware Flow JSON cover validation (COVER_LANGUAGE_MISMATCH), CROSS_CHANNEL_BRAND_LEAK review gate, channel-scoped API keys (chk_<channel>_... in data/channel_keys.json, 403 CHANNEL_FORBIDDEN), and channel-scoped agent tasks.",
+                "REST, MCP & UI: added /reels/api/channels* endpoints, MCP tools (list_channels, get_channel, sync_youtube_stats), sidebar Workspace Channel Switcher, multi-channel /reels/settings manager, and per-channel badges/filters across dashboard, reels, agents, and reel detail.",
+            ],
+        },
         {
             "version": "4.8",
             "date": "2026-12-20",
@@ -856,12 +867,38 @@ async def api_list_templates():
 
 
 @router.get("/reels/api/capabilities")
-async def api_server_capabilities():
+async def api_server_capabilities(channel_id: Optional[str] = None):
+    import channels as _ch
     import reels_routes as _rr
     os.makedirs(_rr.BGM_DIR, exist_ok=True)
     bgm = sorted([f for f in os.listdir(_rr.BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
-    return {
+    ch_list = [
+        {
+            "channel_id": c["channel_id"],
+            "display_name": c["display_name"],
+            "language": c["language"],
+            "rtl": c["rtl"],
+            "enabled_platforms": c["enabled_platforms"],
+        }
+        for c in _ch.list_channels()
+    ]
+    selected_ch = None
+    if channel_id and str(channel_id).strip():
+        try:
+            selected_ch = _ch.get_channel(channel_id)
+        except _ch.ChannelError:
+            selected_ch = None
+    out = {
         **SERVER_CAPABILITIES,
+        "channel_isolation": {
+            "required_on_create": True,
+            "header_fallback": "X-Reel-Channel",
+            "default_legacy_channel": _ch.DEFAULT_CHANNEL_ID,
+            "list_tool": "list_channels",
+            "platform_toggles_enforced": True,
+            "brand_leak_gate": "CROSS_CHANNEL_BRAND_LEAK",
+        },
+        "channels": ch_list,
         "art_styles": ART_STYLES,
         "bgm_tracks": bgm,
         "installed_fonts": _rr._list_fonts_catalog(),
@@ -870,13 +907,32 @@ async def api_server_capabilities():
         "cover_prompt_templates": COVER_PROMPT_TEMPLATES,
         "templates_and_snippets": TEMPLATES_CATALOG,
     }
+    if selected_ch:
+        out["active_channel"] = selected_ch
+    return out
 
 
 @router.get("/reels/api/system")
-async def api_system_manifest():
+async def api_system_manifest(channel_id: Optional[str] = None):
+    import channels as _ch
     import reels_routes as _rr
     os.makedirs(_rr.BGM_DIR, exist_ok=True)
     bgm = sorted([f for f in os.listdir(_rr.BGM_DIR) if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))])
+    active_cid = (str(channel_id or "").strip() or _ch.DEFAULT_CHANNEL_ID)
+    try:
+        ch = _ch.get_channel(active_cid)
+    except _ch.ChannelError:
+        ch = _ch.get_channel_or_default(_ch.DEFAULT_CHANNEL_ID)
+    ch_list = [
+        {
+            "channel_id": c["channel_id"],
+            "display_name": c["display_name"],
+            "language": c["language"],
+            "rtl": c["rtl"],
+            "enabled_platforms": c["enabled_platforms"],
+        }
+        for c in _ch.list_channels()
+    ]
     return {
         "service": "reels-studio",
         "version": STUDIO_VERSION,
@@ -884,9 +940,22 @@ async def api_system_manifest():
         "visual_aspect_policy": SERVER_CAPABILITIES.get("visual_aspect_policy"),
         "mcp_image_upload": SERVER_CAPABILITIES.get("mcp_image_upload"),
         "editor_attribution": SERVER_CAPABILITIES.get("editor_attribution"),
+        "channel_isolation": {
+            "required_on_create": True,
+            "header_fallback": "X-Reel-Channel",
+            "default_legacy_channel": _ch.DEFAULT_CHANNEL_ID,
+            "platform_toggles_enforced": True,
+            "brand_leak_gate": "CROSS_CHANNEL_BRAND_LEAK",
+        },
+        "channels": ch_list,
+        "active_channel_id": ch["channel_id"],
         "endpoints": {
-            "list_reels": "GET /reels/api/list (query: format=, status=, editor=)",
-            "create_reel": "POST /reels/api/create (requires editor= or X-Reel-Editor header on new reels)",
+            "list_channels": "GET /reels/api/channels",
+            "create_channel": "POST /reels/api/channels",
+            "get_channel": "GET /reels/api/channels/{channel_id}",
+            "update_channel": "PUT /reels/api/channels/{channel_id}",
+            "list_reels": "GET /reels/api/list (query: format=, status=, editor=, channel_id=)",
+            "create_reel": "POST /reels/api/create (requires editor= and channel_id= or headers)",
             "get_reel": "GET /reels/api/{reel_id}",
             "update_reel": "PUT /reels/api/{reel_id}",
             "upload_asset": "POST /reels/api/{reel_id}/upload",
@@ -951,19 +1020,15 @@ async def api_system_manifest():
         "templates": TEMPLATES_CATALOG,
         "bgm_tracks": bgm,
         "chrome_cdp": "http://127.0.0.1:9223",
-        "platforms": {
-            "youtube": "@taaraf_eg",
-            "facebook": "https://www.facebook.com/taaraf.eg/",
-            "instagram": "https://www.instagram.com/taaraf.eg/",
-            "tiktok": "https://www.tiktok.com/@taaraf.eg",
-        },
+        "platforms": ch.get("handles") or {},
+        "enabled_platforms": ch.get("enabled_platforms") or {},
         "audio_protocol": {
             "sample_rate": 48000,
             "channels": 2,
             "lead_silence_sec": 0.15,
             "bgm_volume": 0.25,
             "bgm_generator": "https://www.flowmusic.app/ (CDP 9223)",
-            "bgm_style_rule": "Daf (frame drum) ONLY, ZERO musical instruments; wordless human vocals/humming allowed with NO lyrics.",
+            "bgm_style_rule": ch.get("bgm_style_rule") or "",
         },
         "rate_limits": {
             "window_sec": 600,

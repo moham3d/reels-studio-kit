@@ -460,8 +460,12 @@
     loading = true;
     qs("#dashRefreshBtn").disabled = true;
     try {
+      const activeCid = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
+      const listUrl = activeCid && activeCid !== "all"
+        ? "/reels/api/list?channel_id=" + encodeURIComponent(activeCid)
+        : "/reels/api/list";
       const [list, queue, cap, bgm] = await Promise.all([
-        settle(fetchJson("/reels/api/list")),
+        settle(fetchJson(listUrl)),
         settle(fetchJson("/reels/api/queue")),
         settle(fetchJson("/reels/api/capabilities")),
         settle(fetchJson("/reels/api/bgm"))
@@ -512,6 +516,7 @@
     qs("#dashRefreshBtn").addEventListener("click", load);
     App.onAuthChange((key) => { if (key) load(); else showAuth(); });
     if (App.getKey()) { showBody(); load(); } else { showAuth(); }
+    window.addEventListener("studio:channel-change", () => { if (App.getKey()) load(); });
   });
 })();
 </script>

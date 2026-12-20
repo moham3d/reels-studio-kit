@@ -211,7 +211,7 @@ class PushRoutesAndHooksTests(unittest.TestCase):
                 web_push.notify_reel_created = lambda *a, **kw: calls.append((a, kw))
 
                 res1 = reels_mcp._mcp_create_reel(
-                    {"reel_id": "push-test-reel", "editor": "codex", "title": "First"}
+                    {"reel_id": "push-test-reel", "editor": "codex", "channel_id": "taaraf", "title": "First"}
                 )
                 self.assertEqual(res1["status"], "ok")
                 self.assertEqual(len(calls), 1)
@@ -219,7 +219,7 @@ class PushRoutesAndHooksTests(unittest.TestCase):
 
                 # Updating existing reel must NOT notify again
                 res2 = reels_mcp._mcp_create_reel(
-                    {"reel_id": "push-test-reel", "editor": "codex", "title": "Updated"}
+                    {"reel_id": "push-test-reel", "editor": "codex", "channel_id": "taaraf", "title": "Updated"}
                 )
                 self.assertEqual(res2["status"], "ok")
                 self.assertEqual(len(calls), 1)

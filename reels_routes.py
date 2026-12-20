@@ -37,6 +37,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 import artcraft_renderer
 import auto_plan
 import bgm_catalog
+import channels
+channels.ensure_channels_initialized()
 import motion_lane_renderer
 import chrome_overlay_renderer
 import flow_media
@@ -93,6 +95,7 @@ _REEL_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$")
 
 
 RESERVED_REEL_IDS = frozenset({
+    "channels",
     "dashboard",
     "list",
     "queue",
@@ -273,6 +276,70 @@ def _extract_header_editor(request: Optional[Request]) -> str:
     if request is None:
         return ""
     return (request.headers.get("X-Reel-Editor") or request.headers.get("X-Editor") or "").strip()
+
+
+def _extract_header_channel(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    return (request.headers.get("X-Reel-Channel") or request.headers.get("X-Channel-Id") or "").strip().lower()
+
+
+def _resolve_request_scoped_channel(request: Optional[Request]) -> Optional[str]:
+    if request is None:
+        return None
+    state = getattr(request, "state", None)
+    if state is None:
+        return None
+    cid = getattr(state, "scoped_channel_id", None)
+    return str(cid).strip().lower() if cid else None
+
+
+def _channel_forbidden_response(message: str) -> Response:
+    return Response(
+        content=json.dumps({"error": message, "code": "CHANNEL_FORBIDDEN"}),
+        status_code=403,
+        media_type="application/json",
+    )
+
+
+def _channel_err_response(exc: Exception) -> Response:
+    if isinstance(exc, channels.ChannelError):
+        body = {"error": exc.message, "code": exc.code}
+        if exc.extra:
+            body.update(exc.extra)
+        return Response(content=json.dumps(body, ensure_ascii=False), status_code=exc.status_code, media_type="application/json")
+    return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+def _reel_channel_id_from_meta(meta: Dict[str, Any]) -> str:
+    return str(meta.get("channel_id") or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+
+
+def _channel_profile_safe(channel_id: Optional[str]) -> Dict[str, Any]:
+    cid = str(channel_id or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+    try:
+        return channels.get_channel(cid)
+    except Exception:
+        return {
+            "channel_id": cid,
+            "display_name": cid.title(),
+            "short_label": cid.upper()[:10],
+            "accent_color": "#F59E0B",
+            "language": "ar",
+            "rtl": True,
+            "topic_summary": "",
+            "target_audience": "",
+            "tone_guidelines": "",
+            "bgm_style_rule": "",
+            "brand_theme": "",
+            "brand_handle": "",
+            "brand_subtext": "",
+            "website_url": "",
+            "handles": {p: "" for p in channels.ALL_PLATFORMS},
+            "enabled_platforms": dict(channels.DEFAULT_ENABLED_PLATFORMS),
+            "youtube_defaults": {"category_id": "27", "privacy": "public", "default_tags": [], "made_for_kids": False, "default_language": "ar", "expected_youtube_channel_id": ""},
+            "prompts": {"thumb_prompt_prefix": "", "post_prompt_prefix": ""},
+        }
 
 
 VALID_PROFILE_TEMPLATE_IDS = ("flow-images", "flow-videos", "snippet-only")
@@ -592,14 +659,23 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
             pass
 
     fmt_norm = _normalize_format(meta.get("format"))
-    default_pub_platforms = "youtube,facebook" if fmt_norm == "long" else "youtube,facebook,instagram,tiktok"
-    required_pub = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
-    all_pub = all(bool(str(meta.get(f"{p}_url") or "").strip()) for p in required_pub)
+    channel_id = _reel_channel_id_from_meta(meta)
+    ch_profile = _channel_profile_safe(channel_id)
+    enabled_map = dict(ch_profile.get("enabled_platforms") or channels.DEFAULT_ENABLED_PLATFORMS)
+    allowed_for_fmt = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
+    enabled_for_fmt = [p for p in allowed_for_fmt if bool(enabled_map.get(p, False))]
+    default_pub_platforms = ",".join(enabled_for_fmt)
+    all_pub = bool(enabled_for_fmt) and all(bool(str(meta.get(f"{p}_url") or "").strip()) for p in enabled_for_fmt)
     any_pub = any(bool(str(meta.get(f"{p}_url") or "").strip()) for p in publish_all.ALL_REEL_PLATFORMS)
     partial_pub = bool((status == "published" or any_pub) and not all_pub)
 
     return {
         "reel_id": reel_id,
+        "channel_id": channel_id,
+        "channel_name": ch_profile.get("display_name", channel_id),
+        "channel_language": ch_profile.get("language", "ar"),
+        "channel_accent": ch_profile.get("accent_color", "#F59E0B"),
+        "enabled_platforms": enabled_map,
         "editor": str(meta.get("editor") or "").strip(),
         "title": meta.get("title") or parsed["title"],
         "category": meta.get("category") or parsed["category"],
@@ -689,7 +765,13 @@ class ReelLockedError(PermissionError):
 
 def _is_all_platforms_published(meta: Dict[str, Any]) -> bool:
     fmt_norm = _normalize_format(meta.get("format"))
-    required_pub = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
+    channel_id = _reel_channel_id_from_meta(meta)
+    ch_profile = _channel_profile_safe(channel_id)
+    enabled_map = ch_profile.get("enabled_platforms") or channels.DEFAULT_ENABLED_PLATFORMS
+    allowed = publish_all.ALL_LONG_PLATFORMS if fmt_norm == "long" else publish_all.ALL_REEL_PLATFORMS
+    required_pub = [p for p in allowed if bool(enabled_map.get(p, False))]
+    if not required_pub:
+        return False
     return all(bool(str(meta.get(f"{p}_url") or "").strip()) for p in required_pub)
 
 
@@ -1000,25 +1082,44 @@ async def reel_detail_page(reel_id: str):
 
 @router.get("/reels/api/list")
 async def api_list_reels(
+    request: Request = None,
     format: Optional[str] = None,
     status: Optional[str] = None,
     editor: Optional[str] = None,
+    channel_id: Optional[str] = None,
 ):
+    scoped_cid = _resolve_request_scoped_channel(request)
     filter_fmt = _normalize_format(format) if format and format.strip() else None
     filter_status = status.strip().lower() if status and status.strip() else None
     filter_editor = editor.strip().lower() if editor and editor.strip() else None
+    req_channel = channel_id.strip().lower() if channel_id and channel_id.strip() else None
+    if req_channel in ("all", "*"):
+        req_channel = None
+    if scoped_cid:
+        if req_channel and req_channel != scoped_cid:
+            return _channel_forbidden_response(
+                f"Scoped key for channel '{scoped_cid}' cannot list channel '{req_channel}'."
+            )
+        filter_channel = scoped_cid
+    else:
+        filter_channel = req_channel
     reels = []
     counts = {
         "draft": 0, "ready": 0, "rendered": 0, "scheduled": 0,
         "published": 0, "partially_published": 0, "all_published": 0,
     }
     editors_set = set()
+    channel_counts: Dict[str, int] = {}
     if os.path.isdir(REELS_BASE):
         for entry in os.listdir(REELS_BASE):
             rdir = os.path.join(REELS_BASE, entry)
             if not os.path.isdir(rdir):
                 continue
             meta = _load_meta(entry)
+            mcid = _reel_channel_id_from_meta(meta)
+            channel_counts[mcid] = channel_counts.get(mcid, 0) + 1
+            if filter_channel and mcid != filter_channel:
+                continue
             if filter_fmt and meta.get("format", "reel") != filter_fmt:
                 continue
             ed = str(meta.get("editor") or "").strip()
@@ -1051,6 +1152,7 @@ async def api_list_reels(
             "total": len(reels),
             "counts": counts,
             "editors": sorted(editors_set),
+            "channels": {scoped_cid: channel_counts.get(scoped_cid, 0)} if scoped_cid else channel_counts,
             "base_dir": REELS_BASE,
         },
     }
@@ -1067,6 +1169,7 @@ async def api_create_reel(
     request: Request,
     reel_id: str = Form(...),
     editor: str = Form(""),
+    channel_id: str = Form(""),
     title: str = Form(""),
     category: str = Form(""),
     description: str = Form(""),
@@ -1121,6 +1224,41 @@ async def api_create_reel(
             status_code=400,
             media_type="application/json",
         )
+    scoped_cid = _resolve_request_scoped_channel(request)
+    raw_channel = (channel_id if isinstance(channel_id, str) else "").strip().lower() or _extract_header_channel(request)
+    if scoped_cid and raw_channel and raw_channel != scoped_cid:
+        return _channel_forbidden_response(
+            f"Scoped key for channel '{scoped_cid}' cannot create or modify reels in channel '{raw_channel}'."
+        )
+    if os.path.isdir(rdir):
+        existing_meta_check = _load_meta(slug)
+        existing_cid = _reel_channel_id_from_meta(existing_meta_check)
+        if scoped_cid and existing_cid != scoped_cid:
+            return _channel_forbidden_response(
+                f"Reel '{slug}' belongs to channel '{existing_cid}', not '{scoped_cid}'."
+            )
+        resolved_channel = existing_cid
+    else:
+        resolved_channel = raw_channel or (scoped_cid or "")
+        if not resolved_channel:
+            avail = [c["channel_id"] for c in channels.list_channels()]
+            return Response(
+                content=json.dumps({
+                    "error": (
+                        "channel_id is required when creating a new reel. Pass 'channel_id' form field "
+                        "or 'X-Reel-Channel' header (or use a channel-scoped API key)."
+                    ),
+                    "code": "CHANNEL_REQUIRED",
+                    "available_channels": avail,
+                }),
+                status_code=400,
+                media_type="application/json",
+            )
+        try:
+            resolved_channel = channels.sanitize_channel_id(resolved_channel)
+            channels.get_channel(resolved_channel)
+        except channels.ChannelError as exc:
+            return _channel_err_response(exc)
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         has_media_or_script = bool(
@@ -1172,6 +1310,8 @@ async def api_create_reel(
         await _save_upload_file(video_file, os.path.join(rdir, f"final{ext}"))
 
     existing = _load_meta(slug)
+    if is_new_reel or not existing.get("channel_id"):
+        existing["channel_id"] = resolved_channel
     if resolved_editor:
         existing["editor"] = resolved_editor
     if title.strip():
@@ -1265,36 +1405,52 @@ def _prompt_settings_path() -> str:
     return os.path.join(os.path.dirname(REELS_BASE), "prompt_settings.json")
 
 
-def _load_prompt_settings() -> Dict[str, str]:
+def _load_prompt_settings(channel_id: Optional[str] = None) -> Dict[str, str]:
+    cid = str(channel_id or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+    try:
+        ch = channels.get_channel(cid)
+        prompts = ch.get("prompts") or {}
+        return {
+            "thumb_prompt_prefix": str(prompts.get("thumb_prompt_prefix") or ""),
+            "post_prompt_prefix": str(prompts.get("post_prompt_prefix") or ""),
+        }
+    except Exception:
+        pass
     defaults = {
-        "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
-        "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+        "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
+        "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
     }
-    path = _prompt_settings_path()
-    if os.path.isfile(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f) or {}
-            if isinstance(data, dict):
-                return {
-                    "thumb_prompt_prefix": str(data.get("thumb_prompt_prefix", defaults["thumb_prompt_prefix"])),
-                    "post_prompt_prefix": str(data.get("post_prompt_prefix", defaults["post_prompt_prefix"])),
-                }
-        except Exception:
-            pass
+    if cid == channels.DEFAULT_CHANNEL_ID:
+        path = _prompt_settings_path()
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f) or {}
+                if isinstance(data, dict):
+                    return {
+                        "thumb_prompt_prefix": str(data.get("thumb_prompt_prefix", defaults["thumb_prompt_prefix"])),
+                        "post_prompt_prefix": str(data.get("post_prompt_prefix", defaults["post_prompt_prefix"])),
+                    }
+            except Exception:
+                pass
     return defaults
 
 
-def _save_prompt_settings(data: Dict[str, Any]) -> Dict[str, str]:
-    cur = _load_prompt_settings()
+def _save_prompt_settings(data: Dict[str, Any], channel_id: Optional[str] = None) -> Dict[str, str]:
+    cid = str(channel_id or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
+    cur = _load_prompt_settings(cid)
     if "thumb_prompt_prefix" in data and data["thumb_prompt_prefix"] is not None:
         cur["thumb_prompt_prefix"] = str(data["thumb_prompt_prefix"]).strip()
     if "post_prompt_prefix" in data and data["post_prompt_prefix"] is not None:
         cur["post_prompt_prefix"] = str(data["post_prompt_prefix"]).strip()
-    path = _prompt_settings_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(cur, f, ensure_ascii=False, indent=2)
+    try:
+        channels.update_channel(cid, {"prompts": cur})
+    except Exception:
+        if cid == channels.DEFAULT_CHANNEL_ID:
+            path = _prompt_settings_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(cur, f, ensure_ascii=False, indent=2)
     return cur
 
 
@@ -1490,6 +1646,8 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
     except Exception as exc:
         timing = {"error": str(exc), "speech_phrases": [], "recommended_scene_windows": [], "duration_sec": 0}
     fmt = meta.get("format") or "reel"
+    ch_id = _reel_channel_id_from_meta(meta)
+    ch_profile = _channel_profile_safe(ch_id)
     plan = _read_saved_plan(slug)
     review = reel_review.latest_review(slug) or {}
     versions = _plan_versions_dir(slug)
@@ -1517,8 +1675,27 @@ def _brief_payload(slug: str) -> Dict[str, Any]:
     }
     return {
         "reel_id": slug,
+        "channel_id": ch_id,
+        "channel": {
+            "channel_id": ch_profile.get("channel_id", ch_id),
+            "display_name": ch_profile.get("display_name", ch_id),
+            "language": ch_profile.get("language", "ar"),
+            "rtl": bool(ch_profile.get("rtl", True)),
+            "topic_summary": ch_profile.get("topic_summary", ""),
+            "target_audience": ch_profile.get("target_audience", ""),
+            "tone_guidelines": ch_profile.get("tone_guidelines", ""),
+            "bgm_style_rule": ch_profile.get("bgm_style_rule", ""),
+            "brand_theme": ch_profile.get("brand_theme", ""),
+            "brand_handle": ch_profile.get("brand_handle", ""),
+            "brand_subtext": ch_profile.get("brand_subtext", ""),
+            "website_url": ch_profile.get("website_url", ""),
+            "enabled_platforms": ch_profile.get("enabled_platforms") or {},
+            "youtube_defaults": ch_profile.get("youtube_defaults") or {},
+            "prompts": ch_profile.get("prompts") or {},
+        },
         "editor": meta.get("editor", ""),
         "reel": {
+            "channel_id": ch_id,
             "editor": meta.get("editor", ""),
             "title": meta.get("title") or "",
             "format": fmt,
@@ -1621,38 +1798,263 @@ def _validate_plan_payload(slug: str, plan_obj: Any) -> Dict[str, Any]:
     }
 
 
+@router.get("/reels/api/channels")
+async def api_list_channels(request: Request = None):
+    import youtube_upload as _yt
+    scoped_cid = _resolve_request_scoped_channel(request)
+    rows = []
+    for ch in channels.list_channels():
+        cid = ch["channel_id"]
+        if scoped_cid and cid != scoped_cid:
+            continue
+        item = dict(ch)
+        item["youtube_auth"] = _yt.get_auth_status(cid)
+        item["meta_configured"] = os.path.isfile(
+            os.path.join(channels.channel_creds_dir(cid), "meta_token.json")
+        ) or (cid == channels.DEFAULT_CHANNEL_ID and os.path.isfile(os.path.join(channels.CREDS_DIR, "meta_token.json")))
+        rows.append(item)
+    return {"channels": rows, "default_channel_id": channels.DEFAULT_CHANNEL_ID}
+
+
+@router.post("/reels/api/channels")
+async def api_create_channel(request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot create new channels.")
+    try:
+        body = await request.json()
+        ch = channels.create_channel(body)
+        import youtube_upload as _yt
+        ch["youtube_auth"] = _yt.get_auth_status(ch["channel_id"])
+        return JSONResponse({"status": "ok", "channel": ch}, status_code=201)
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.get("/reels/api/channels/{channel_id}")
+async def api_get_channel(channel_id: str, request: Request = None):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        if scoped_cid and cid != scoped_cid:
+            return _channel_forbidden_response(f"Scoped key for '{scoped_cid}' cannot access channel '{cid}'.")
+        ch = channels.get_channel(cid)
+        import youtube_upload as _yt
+        ch["youtube_auth"] = _yt.get_auth_status(cid)
+        ch["meta_configured"] = os.path.isfile(
+            os.path.join(channels.channel_creds_dir(cid), "meta_token.json")
+        ) or (cid == channels.DEFAULT_CHANNEL_ID and os.path.isfile(os.path.join(channels.CREDS_DIR, "meta_token.json")))
+        return ch
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.put("/reels/api/channels/{channel_id}")
+async def api_update_channel(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot modify channel settings.")
+    try:
+        body = await request.json()
+        allow_rebind = bool(isinstance(body, dict) and body.get("allow_rebind_youtube"))
+        ch = channels.update_channel(channel_id, body, allow_rebind_youtube=allow_rebind)
+        import youtube_upload as _yt
+        ch["youtube_auth"] = _yt.get_auth_status(ch["channel_id"])
+        return {"status": "ok", "channel": ch}
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.delete("/reels/api/channels/{channel_id}")
+async def api_delete_channel(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot delete channels.")
+    try:
+        return channels.delete_channel(channel_id, reels_dir=REELS_BASE)
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.post("/reels/api/channels/{channel_id}/youtube/oauth/start")
+async def api_channel_yt_oauth_start(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot start YouTube OAuth.")
+    try:
+        body = {}
+        try:
+            b = await request.json()
+            if isinstance(b, dict):
+                body = b
+        except Exception:
+            pass
+        import youtube_upload as _yt
+        res = _yt.start_oauth_flow(
+            channel_id,
+            redirect_uri=str(body.get("redirect_uri") or _yt.DEFAULT_REDIRECT_URI).strip() or _yt.DEFAULT_REDIRECT_URI,
+            allow_rebind=bool(body.get("allow_rebind", False)),
+        )
+        return res
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc), "code": "CLIENT_SECRET_MISSING"}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.post("/reels/api/channels/{channel_id}/youtube/oauth/complete")
+async def api_channel_yt_oauth_complete(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot complete YouTube OAuth.")
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("JSON object required")
+        import youtube_upload as _yt
+        res = await asyncio.to_thread(
+            _yt.complete_oauth_flow,
+            channel_id,
+            str(body.get("redirect_url_or_code") or body.get("code") or body.get("redirect_url") or "").strip(),
+            state=(str(body.get("state") or "").strip() or None),
+            allow_rebind=bool(body.get("allow_rebind", False)),
+        )
+        return res
+    except channels.ChannelError as exc:
+        return _channel_err_response(exc)
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.post("/reels/api/channels/{channel_id}/youtube/verify")
+async def api_channel_yt_verify(channel_id: str, request: Request = None):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        if scoped_cid and cid != scoped_cid:
+            return _channel_forbidden_response(f"Scoped key for '{scoped_cid}' cannot verify channel '{cid}'.")
+        import youtube_upload as _yt
+        return await asyncio.to_thread(_yt.verify_channel_token, cid, lock_if_empty=True)
+    except channels.ChannelError as exc:
+        return _channel_err_response(exc)
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.delete("/reels/api/channels/{channel_id}/youtube/token")
+async def api_channel_yt_disconnect(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return _channel_forbidden_response("Scoped channel keys cannot disconnect YouTube tokens.")
+    try:
+        import youtube_upload as _yt
+        return _yt.disconnect_channel_token(channel_id)
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.post("/reels/api/channels/{channel_id}/youtube/sync-stats")
+async def api_channel_yt_sync_stats(channel_id: str, request: Request = None):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    days = 28
+    if request is not None:
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("days"):
+                days = int(body["days"])
+        except Exception:
+            pass
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        if scoped_cid and cid != scoped_cid:
+            return _channel_forbidden_response(f"Scoped key for '{scoped_cid}' cannot sync stats for channel '{cid}'.")
+        import youtube_upload as _yt
+        return await asyncio.to_thread(_yt.sync_channel_youtube_stats, cid, reels_dir=REELS_BASE, days=days)
+    except channels.ChannelError as exc:
+        return _channel_err_response(exc)
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+
+
+@router.get("/reels/api/channels/{channel_id}/keys")
+async def api_list_channel_keys(channel_id: str, request: Request):
+    if _resolve_request_scoped_channel(request):
+        return _channel_forbidden_response("Scoped channel keys cannot list API keys.")
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        channels.get_channel(cid)
+        return {"channel_id": cid, "keys": channels.list_channel_keys(cid)}
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.post("/reels/api/channels/{channel_id}/keys")
+async def api_issue_channel_key(channel_id: str, request: Request):
+    if _resolve_request_scoped_channel(request):
+        return _channel_forbidden_response("Scoped channel keys cannot issue API keys.")
+    try:
+        body = {}
+        try:
+            b = await request.json()
+            if isinstance(b, dict):
+                body = b
+        except Exception:
+            pass
+        rec = channels.issue_channel_key(channel_id, label=str(body.get("label") or "").strip())
+        return JSONResponse(rec, status_code=201)
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
+@router.delete("/reels/api/channels/{channel_id}/keys/{key_id}")
+async def api_revoke_channel_key(channel_id: str, key_id: str, request: Request):
+    if _resolve_request_scoped_channel(request):
+        return _channel_forbidden_response("Scoped channel keys cannot revoke API keys.")
+    try:
+        ok = channels.revoke_channel_key(key_id, channel_id=channel_id)
+        if not ok:
+            return Response(content='{"error":"Key not found"}', status_code=404, media_type="application/json")
+        return {"revoked": True, "key_id": key_id, "channel_id": channel_id}
+    except Exception as exc:
+        return _channel_err_response(exc)
+
+
 @router.get("/reels/api/settings/prompts")
-async def api_get_prompt_settings():
+async def api_get_prompt_settings(channel_id: Optional[str] = None):
+    cid = str(channel_id or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
     return {
-        **_load_prompt_settings(),
+        "channel_id": cid,
+        **_load_prompt_settings(cid),
         "defaults": {
-            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
-            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
         },
     }
 
 
 @router.post("/reels/api/settings/prompts")
-async def api_save_prompt_settings(request: Request):
+async def api_save_prompt_settings(request: Request, channel_id: Optional[str] = None):
     try:
         body = await request.json()
     except Exception:
         body = {}
     if not isinstance(body, dict):
         return Response(content='{"error":"JSON object required"}', status_code=400, media_type="application/json")
+    cid = str(channel_id or body.get("channel_id") or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
     if body.get("reset"):
         saved = _save_prompt_settings({
-            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
-            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
-        })
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
+        }, channel_id=cid)
     else:
-        saved = _save_prompt_settings(body)
+        saved = _save_prompt_settings(body, channel_id=cid)
     return {
         "status": "ok",
+        "channel_id": cid,
         **saved,
         "defaults": {
-            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX,
-            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX,
+            "thumb_prompt_prefix": DEFAULT_THUMB_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
+            "post_prompt_prefix": DEFAULT_POST_PROMPT_PREFIX if cid == channels.DEFAULT_CHANNEL_ID else "",
         },
     }
 
@@ -1907,18 +2309,28 @@ async def api_list_agent_tasks(
     assignee_role: Optional[str] = None,
     status: Optional[str] = None,
     reel_id: Optional[str] = None,
+    channel_id: Optional[str] = None,
     since: Optional[str] = None,
     cursor: Optional[str] = None,
     limit: int = 50,
     wait: float = 0.0,
 ):
     import agent_tasks as _at
+    scoped_cid = _resolve_request_scoped_channel(request)
+    eff_cid = channel_id
+    if scoped_cid:
+        if channel_id and channel_id.strip().lower() not in ("all", scoped_cid):
+            return _channel_forbidden_response(
+                f"Scoped key for '{scoped_cid}' cannot list tasks for channel '{channel_id}'."
+            )
+        eff_cid = scoped_cid
     try:
         data = await asyncio.to_thread(
             _at.list_tasks,
             assignee_role=assignee_role,
             status=status,
             reel_id=reel_id,
+            channel_id=eff_cid,
             since=since,
             cursor=cursor,
             limit=limit,
@@ -1943,9 +2355,26 @@ async def api_create_agent_task(request: Request):
     import agent_tasks as _at
     try:
         body = await request.json()
+        payload = dict(body) if isinstance(body, dict) else {}
+        scoped_cid = _resolve_request_scoped_channel(request)
+        rid = str(payload.get("reel_id") or "").strip()
+        if rid and os.path.isdir(_reel_dir(rid)):
+            rmeta = _load_meta(rid)
+            rcid = _reel_channel_id_from_meta(rmeta)
+            if payload.get("channel_id") and str(payload["channel_id"]).strip().lower() != rcid:
+                return _channel_forbidden_response(
+                    f"Task reel '{rid}' belongs to channel '{rcid}', not '{payload['channel_id']}'."
+                )
+            payload["channel_id"] = rcid
+        if scoped_cid:
+            if payload.get("channel_id") and str(payload["channel_id"]).strip().lower() != scoped_cid:
+                return _channel_forbidden_response(
+                    f"Scoped key for '{scoped_cid}' cannot create tasks in channel '{payload['channel_id']}'."
+                )
+            payload["channel_id"] = scoped_cid
         task = await asyncio.to_thread(
             _at.create_task,
-            body if isinstance(body, dict) else {},
+            payload,
             actor_role=_agent_role(request),
             idem_key=_agent_idem(request),
         )
@@ -2142,12 +2571,17 @@ async def api_cancel_agent_task(task_id: str, request: Request):
 
 
 @router.get("/reels/api/{reel_id}")
-async def api_get_reel(reel_id: str):
+async def api_get_reel(reel_id: str, request: Request = None):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
     meta = _load_meta(slug)
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid and _reel_channel_id_from_meta(meta) != scoped_cid:
+        return _channel_forbidden_response(
+            f"Reel '{slug}' belongs to channel '{_reel_channel_id_from_meta(meta)}', not '{scoped_cid}'."
+        )
     meta["script_text"] = _read_text_safe(os.path.join(rdir, "script.txt"))
     cover_prompt_txt = (
         _read_text_safe(os.path.join(rdir, "cover_prompt.txt"))
@@ -2248,6 +2682,11 @@ async def api_update_reel(reel_id: str, request: Request):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
 
     meta = _load_meta(slug)
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid and _reel_channel_id_from_meta(meta) != scoped_cid:
+        return _channel_forbidden_response(
+            f"Reel '{slug}' belongs to channel '{_reel_channel_id_from_meta(meta)}', not '{scoped_cid}'."
+        )
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -4902,8 +5341,15 @@ async def _enqueue_cover_generation(
         raise ValueError("cover_prompt.txt is empty. Write a Cover Flow JSON prompt (large Arabic title + smaller Arabic description) first.")
     aspect = _derived_aspect(meta.get("format") or "reel")
     raw_prompt = str(final_prompt).strip()
+    ch_profile = _channel_profile_safe(_reel_channel_id_from_meta(meta))
+    ch_lang = str(ch_profile.get("language") or "ar").strip().lower() or "ar"
     import flow_json_prompt as _fj
-    check = _fj.validate_strict_flow_json(raw_prompt, require_arabic_text=True, role="cover")
+    check = _fj.validate_strict_flow_json(
+        raw_prompt,
+        require_arabic_text=(ch_lang.split("-")[0] == "ar"),
+        language=ch_lang,
+        role="cover",
+    )
     if not check["ok"]:
         raise FlowPromptValidationError(check)
     if prompt and str(prompt).strip():
@@ -6582,11 +7028,18 @@ async def _publish_reel_impl(
     force: bool = False,
     privacy: str = "public",
     async_mode: bool = False,
+    expected_channel_id: Optional[str] = None,
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
+    meta = _load_meta(slug)
+    reel_cid = _reel_channel_id_from_meta(meta)
+    if expected_channel_id and str(expected_channel_id).strip().lower() != reel_cid:
+        return _channel_forbidden_response(
+            f"Reel '{slug}' belongs to channel '{reel_cid}', not '{expected_channel_id}'."
+        )
     if not os.path.isfile(os.path.join(rdir, "final.mp4")):
         return Response(
             content=json.dumps({"error": "No final.mp4 found. Render the video first."}),
@@ -6604,11 +7057,42 @@ async def _publish_reel_impl(
                 status_code=400,
                 media_type="application/json",
             )
-    meta = _load_meta(slug)
-    try:
-        target_platforms = publish_all.normalize_platforms(platforms_arg, meta.get("format", "reel"))
-    except ValueError as exc:
-        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    ch_profile = _channel_profile_safe(reel_cid)
+    enabled_map = ch_profile.get("enabled_platforms") or channels.DEFAULT_ENABLED_PLATFORMS
+    fmt = meta.get("format", "reel")
+    if platforms_arg:
+        try:
+            requested_platforms = publish_all.normalize_platforms(platforms_arg, fmt)
+        except ValueError as exc:
+            return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+        disabled = [p for p in requested_platforms if not enabled_map.get(p, False)]
+        if len(disabled) == len(requested_platforms):
+            return Response(
+                content=json.dumps({
+                    "error": (
+                        f"Platform(s) {', '.join(disabled)} are turned OFF in Settings for channel '{reel_cid}'."
+                    ),
+                    "code": "PLATFORM_DISABLED",
+                    "channel_id": reel_cid,
+                    "disabled_platforms": disabled,
+                }),
+                status_code=403,
+                media_type="application/json",
+            )
+        target_platforms = requested_platforms
+    else:
+        allowed_for_fmt = publish_all.ALL_LONG_PLATFORMS if fmt == "long" else publish_all.ALL_REEL_PLATFORMS
+        target_platforms = [p for p in allowed_for_fmt if bool(enabled_map.get(p, False))]
+        if not target_platforms:
+            return Response(
+                content=json.dumps({
+                    "error": f"All publishing platforms are turned OFF in Settings for channel '{reel_cid}'.",
+                    "code": "ALL_PLATFORMS_DISABLED",
+                    "channel_id": reel_cid,
+                }),
+                status_code=403,
+                media_type="application/json",
+            )
 
     async def _run_publish_job(job: dict) -> str:
         jid = job["id"]
@@ -6640,6 +7124,7 @@ async def _publish_reel_impl(
             privacy,
             force,
             _on_pub_progress,
+            reel_cid,
         )
         ok_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("url") and not v.get("skipped"))
         skip_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("skipped"))
@@ -6772,7 +7257,14 @@ async def api_publish_all(reel_id: str, request: Request):
             async_mode = bool(body.get("async", False))
     except Exception:
         pass
-    return await _publish_reel_impl(reel_id, platforms, force=force, privacy=privacy, async_mode=async_mode)
+    return await _publish_reel_impl(
+        reel_id,
+        platforms,
+        force=force,
+        privacy=privacy,
+        async_mode=async_mode,
+        expected_channel_id=_resolve_request_scoped_channel(request),
+    )
 
 
 @router.post("/reels/api/{reel_id}/publish/{platform}")
@@ -6799,7 +7291,14 @@ async def api_publish_platform(reel_id: str, platform: str, request: Request):
             async_mode = bool(body.get("async", False))
     except Exception:
         pass
-    return await _publish_reel_impl(reel_id, [plat], force=force, privacy=privacy, async_mode=async_mode)
+    return await _publish_reel_impl(
+        reel_id,
+        [plat],
+        force=force,
+        privacy=privacy,
+        async_mode=async_mode,
+        expected_channel_id=_resolve_request_scoped_channel(request),
+    )
 
 
 def _save_motion_plan_sync(slug: str, plan_obj: dict, auto_align: Optional[bool] = None) -> dict:

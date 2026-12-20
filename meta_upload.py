@@ -32,10 +32,22 @@ PUBLIC_BASE_URL = (os.environ.get("REELS_PUBLIC_BASE_URL") or "https://co.undo.i
 GRAPH_VER = "v21.0"
 
 
-def load_creds() -> dict:
-    if not os.path.isfile(META_TOKEN_PATH):
-        raise FileNotFoundError(f"Missing {META_TOKEN_PATH}")
-    with open(META_TOKEN_PATH, "r", encoding="utf-8") as f:
+def meta_token_path(channel_id: str = "taaraf") -> str:
+    cid = str(channel_id or "taaraf").strip().lower() or "taaraf"
+    per_ch = os.path.join(SCRIPT_DIR, "credentials", "channels", cid, "meta_token.json")
+    if os.path.isfile(per_ch):
+        return per_ch
+    # Legacy fallback strictly for 'taaraf' only — never expose Taaraf's Meta token to another channel.
+    if cid == "taaraf" and os.path.isfile(META_TOKEN_PATH):
+        return META_TOKEN_PATH
+    return per_ch
+
+
+def load_creds(channel_id: str = "taaraf") -> dict:
+    tp = meta_token_path(channel_id)
+    if not os.path.isfile(tp):
+        raise FileNotFoundError(f"Missing {tp}")
+    with open(tp, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -83,20 +95,24 @@ def _graph_req(url: str, data: dict = None, method: str = None, app_secret: Opti
         raise RuntimeError(f"Graph API {e.code}: {body}") from e
 
 
-def check_connection() -> dict:
-    c = load_creds()
+def check_connection(channel_id: str = "taaraf") -> dict:
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
     page = _graph_req(
-        f"https://graph.facebook.com/{GRAPH_VER}/{c['page_id']}?fields=id,name,followers_count&access_token={c['page_access_token']}"
+        f"https://graph.facebook.com/{GRAPH_VER}/{c['page_id']}?fields=id,name,followers_count&access_token={c['page_access_token']}",
+        app_secret=sec,
     )
     ig = _graph_req(
-        f"https://graph.facebook.com/{GRAPH_VER}/{c['ig_user_id']}?fields=id,username,followers_count&access_token={c['system_user_token']}"
+        f"https://graph.facebook.com/{GRAPH_VER}/{c['ig_user_id']}?fields=id,username,followers_count&access_token={c['system_user_token']}",
+        app_secret=sec,
     )
-    return {"page": page, "instagram": ig}
+    return {"channel_id": channel_id, "page": page, "instagram": ig}
 
 
-def upload_facebook_reel(mp4_path: str, description: str, scheduled_ts: int = None) -> dict:
+def upload_facebook_reel(mp4_path: str, description: str, scheduled_ts: int = None, channel_id: str = "taaraf") -> dict:
     """Upload a 9:16 Reel to Facebook Page via Reels Publishing API."""
-    c = load_creds()
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
     pid = c["page_id"]
     ptok = c["page_access_token"]
     fsize = os.path.getsize(mp4_path)
@@ -105,6 +121,7 @@ def upload_facebook_reel(mp4_path: str, description: str, scheduled_ts: int = No
     start_res = _graph_req(
         f"https://graph.facebook.com/{GRAPH_VER}/{pid}/video_reels",
         data={"upload_phase": "start", "access_token": ptok},
+        app_secret=sec,
     )
     video_id = start_res["video_id"]
     upload_url = start_res.get("upload_url") or f"https://rupload.facebook.com/video-upload/{GRAPH_VER}/{video_id}"
@@ -141,14 +158,14 @@ def upload_facebook_reel(mp4_path: str, description: str, scheduled_ts: int = No
     else:
         fin_data["video_state"] = "PUBLISHED"
 
-    fin_res = _graph_req(f"https://graph.facebook.com/{GRAPH_VER}/{pid}/video_reels", data=fin_data)
+    fin_res = _graph_req(f"https://graph.facebook.com/{GRAPH_VER}/{pid}/video_reels", data=fin_data, app_secret=sec)
     return {"video_id": video_id, "url": f"https://www.facebook.com/reel/{video_id}", "response": fin_res}
 
 
-def upload_facebook_video(mp4_path: str, title: str, description: str, scheduled_ts: int = None) -> dict:
+def upload_facebook_video(mp4_path: str, title: str, description: str, scheduled_ts: int = None, channel_id: str = "taaraf") -> dict:
     """Upload a standard (16:9 long) video to Facebook Page using multipart upload."""
     import mimetypes
-    c = load_creds()
+    c = load_creds(channel_id)
     pid = c["page_id"]
     ptok = c["page_access_token"]
     boundary = f"----MetaBoundary{uuid.uuid4().hex}"
@@ -366,9 +383,10 @@ def _prepare_ig_mp4(src_path: str, dst_path: str) -> None:
         shutil.copy2(src_path, dst_path)
 
 
-def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
+def upload_instagram_reel(mp4_path: str, caption: str, channel_id: str = "taaraf") -> dict:
     """Upload a Reel to Instagram Business by temporarily staging to data/public_tmp/."""
-    c = load_creds()
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
     ig_id = c["ig_user_id"]
     tok = c["system_user_token"]
 
@@ -389,6 +407,7 @@ def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
                 "share_to_feed": "true",
                 "access_token": tok,
             },
+            app_secret=sec,
         )
         creation_id = cont["id"]
 
@@ -396,7 +415,8 @@ def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
         for _ in range(60):
             time.sleep(4)
             st = _graph_req(
-                f"https://graph.facebook.com/{GRAPH_VER}/{creation_id}?fields=status_code,status&access_token={tok}"
+                f"https://graph.facebook.com/{GRAPH_VER}/{creation_id}?fields=status_code,status&access_token={tok}",
+                app_secret=sec,
             )
             code = st.get("status_code")
             if code == "FINISHED":
@@ -410,10 +430,12 @@ def upload_instagram_reel(mp4_path: str, caption: str) -> dict:
         pub = _graph_req(
             f"https://graph.facebook.com/{GRAPH_VER}/{ig_id}/media_publish",
             data={"creation_id": creation_id, "access_token": tok},
+            app_secret=sec,
         )
         media_id = pub.get("id", "")
         perm_res = _graph_req(
-            f"https://graph.facebook.com/{GRAPH_VER}/{media_id}?fields=permalink&access_token={tok}"
+            f"https://graph.facebook.com/{GRAPH_VER}/{media_id}?fields=permalink&access_token={tok}",
+            app_secret=sec,
         )
         return {"id": media_id, "url": perm_res.get("permalink", "")}
     finally:

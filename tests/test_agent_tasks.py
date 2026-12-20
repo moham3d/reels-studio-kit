@@ -201,7 +201,7 @@ def test_lease_expiry_and_capabilities():
         assert any("Lease expired" in a["note"] for a in refreshed["audit"])
 
     caps = reels_capabilities.SERVER_CAPABILITIES
-    assert caps["version"] == "4.8"
+    assert caps["version"] == "4.9"
     assert "TASK_ALREADY_CLAIMED" in caps["agent_tasks"]["errors"]
     assert "VERSION_CONFLICT" in caps["agent_tasks"]["errors"]
     assert "ROLE_FORBIDDEN" in caps["agent_tasks"]["errors"]

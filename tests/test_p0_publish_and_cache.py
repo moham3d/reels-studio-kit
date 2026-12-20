@@ -129,16 +129,24 @@ class TestCleanupRetentionGuard(unittest.TestCase):
             self.assertFalse(os.path.isfile(os.path.join(rdir, "temp.log")))
 
     def test_all_platforms_published_guard(self):
-        partial = {"format": "reel", "youtube_url": "https://yt", "facebook_url": "https://fb"}
-        full = {
-            "format": "reel",
-            "youtube_url": "https://yt",
-            "facebook_url": "https://fb",
-            "instagram_url": "https://ig",
-            "tiktok_url": "https://tt",
-        }
-        self.assertFalse(reels_routes._is_all_platforms_published(partial))
-        self.assertTrue(reels_routes._is_all_platforms_published(full))
+        import channels
+        with tempfile.TemporaryDirectory() as td:
+            ch_path = os.path.join(td, "channels.json")
+            with mock.patch.object(channels, "CHANNELS_PATH", ch_path):
+                channels.ensure_channels_initialized()
+                channels.update_channel("taaraf", {
+                    "enabled_platforms": {"youtube": True, "facebook": True, "instagram": True, "tiktok": True}
+                })
+                partial = {"format": "reel", "youtube_url": "https://yt", "facebook_url": "https://fb"}
+                full = {
+                    "format": "reel",
+                    "youtube_url": "https://yt",
+                    "facebook_url": "https://fb",
+                    "instagram_url": "https://ig",
+                    "tiktok_url": "https://tt",
+                }
+                self.assertFalse(reels_routes._is_all_platforms_published(partial))
+                self.assertTrue(reels_routes._is_all_platforms_published(full))
 
     def test_compress_rendered_final_replaces_when_smaller(self):
         with tempfile.TemporaryDirectory() as td:

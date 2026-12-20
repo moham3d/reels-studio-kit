@@ -781,6 +781,7 @@ MCP_TOOLS_SPEC = [
                 "format": {"type": "string", "enum": ["reel", "long", "all"], "description": "Filter by format"},
                 "status": {"type": "string", "description": "Optional status filter (draft, rendered, published, etc.)"},
                 "editor": {"type": "string", "description": "Optional editor/agent name filter (case-insensitive exact match)."},
+                "channel_id": {"type": "string", "description": "Optional channel_id filter (e.g. 'taaraf')."},
             },
         },
     },
@@ -830,9 +831,10 @@ MCP_TOOLS_SPEC = [
                 "publish_mode": {"type": "string"},
                 "publish_platforms": {"type": "string"},
                 "scheduled_at": {"type": "string"},
+                "channel_id": {"type": "string", "description": "Target Studio channel_id (required for new reels unless X-Reel-Channel header or channel-scoped API key is set). Call list_channels first."},
                 "force": {"type": "boolean", "description": "Overwrite script/thumb prompt on published/scheduled reels"},
             },
-            "required": ["reel_id", "editor"],
+            "required": ["reel_id", "editor", "channel_id"],
         },
     },
     {
@@ -1037,8 +1039,35 @@ MCP_TOOLS_SPEC = [
                 },
                 "force": {"type": "boolean", "description": "Re-publish even if a URL already exists"},
                 "async": {"type": "boolean", "description": "Run asynchronously via queue (default true)"},
+                "expected_channel_id": {"type": "string", "description": "Optional safety assertion confirming the reel belongs to this channel_id."},
             },
             "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "list_channels",
+        "description": "List all configured Studio channels, languages, audience summaries, enabled publishing platforms (On/Off), and YouTube auth lock status.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_channel",
+        "description": "Get full creative profile, brand rules, BGM style rule, enabled platforms, and YouTube auth status for one Studio channel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"channel_id": {"type": "string", "description": "Studio channel slug/ID."}},
+            "required": ["channel_id"],
+        },
+    },
+    {
+        "name": "sync_youtube_stats",
+        "description": "Sync YouTube video stats (views/likes/comments) and 28-day YouTube Analytics summary (when yt-analytics.readonly scope is authorized) for a channel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string", "description": "Studio channel slug/ID."},
+                "days": {"type": "integer", "description": "Analytics window in days (default 28, max 365)."},
+            },
+            "required": ["channel_id"],
         },
     },
     {
@@ -1164,7 +1193,12 @@ def _save_edit_plan_obj(slug: str, plan_obj: dict) -> dict:
     }
 
 
-def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
+def _mcp_create_reel(
+    args: dict,
+    header_editor: Optional[str] = None,
+    header_channel: Optional[str] = None,
+    scoped_channel_id: Optional[str] = None,
+) -> dict:
     import reels_routes as _rr
     VOICE_EXTS = _rr.VOICE_EXTS
     _find_asset = _rr._find_asset
@@ -1203,6 +1237,29 @@ def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
             "editor is required when creating a new reel. Pass 'editor' (or X-Reel-Editor HTTP header) "
             "with your agent/client name (e.g. 'claude-code', 'gemini', 'codex', 'hermes')."
         )
+    import channels as _ch
+    raw_channel = str(args.get("channel_id") or "").strip().lower() or str(header_channel or "").strip().lower()
+    if scoped_channel_id and raw_channel and raw_channel != scoped_channel_id:
+        raise ValueError(
+            f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot access channel '{raw_channel}'."
+        )
+    if os.path.isdir(rdir):
+        existing_cid = str(_load_meta(slug).get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower()
+        if scoped_channel_id and existing_cid != scoped_channel_id:
+            raise ValueError(
+                f"CHANNEL_FORBIDDEN: Reel '{slug}' belongs to '{existing_cid}', not '{scoped_channel_id}'."
+            )
+        resolved_channel = existing_cid
+    else:
+        resolved_channel = raw_channel or (scoped_channel_id or "")
+        if not resolved_channel:
+            avail = [c["channel_id"] for c in _ch.list_channels()]
+            raise ValueError(
+                f"CHANNEL_REQUIRED: channel_id is required when creating a new reel. "
+                f"Available channels: {avail}. Pass 'channel_id' or X-Reel-Channel header."
+            )
+        resolved_channel = _ch.sanitize_channel_id(resolved_channel)
+        _ch.get_channel(resolved_channel)
     if os.path.isdir(rdir) and not force:
         cur_st = _load_meta(slug).get("status", "")
         if cur_st in ("published", "scheduled") and (script_text.strip() or cover_prompt.strip()):
@@ -1218,6 +1275,8 @@ def _mcp_create_reel(args: dict, header_editor: Optional[str] = None) -> dict:
             f.write(cover_prompt)
 
     existing = _load_meta(slug)
+    if is_new_reel or not existing.get("channel_id"):
+        existing["channel_id"] = resolved_channel
     if resolved_editor:
         existing["editor"] = resolved_editor
     for key in ("title", "category", "description", "hashtags"):
@@ -1503,7 +1562,13 @@ def _mcp_require(args: dict, *keys: str) -> None:
         raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
 
 
-async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str] = None):
+async def _dispatch_mcp_tool(
+    name: str,
+    args: dict,
+    header_editor: Optional[str] = None,
+    header_channel: Optional[str] = None,
+    scoped_channel_id: Optional[str] = None,
+):
     import reels_routes as _rr
     IMAGE_EXTS = _rr.IMAGE_EXTS
     MAX_IMAGE_UPLOAD_BYTES = _rr.MAX_IMAGE_UPLOAD_BYTES
@@ -1587,7 +1652,41 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
         return {"ok": bool(res.get("valid")), **res}
 
     if name == "get_capabilities":
-        return await api_server_capabilities()
+        return await api_server_capabilities(channel_id=args.get("channel_id") or scoped_channel_id)
+    if name == "list_channels":
+        import channels as _ch
+        import youtube_upload as _yt
+        rows = []
+        for ch in _ch.list_channels():
+            if scoped_channel_id and ch["channel_id"] != scoped_channel_id:
+                continue
+            item = dict(ch)
+            item["youtube_auth"] = _yt.get_auth_status(ch["channel_id"])
+            rows.append(item)
+        return {"channels": rows, "default_channel_id": _ch.DEFAULT_CHANNEL_ID}
+    if name == "get_channel":
+        _mcp_require(args, "channel_id")
+        import channels as _ch
+        import youtube_upload as _yt
+        cid = _ch.sanitize_channel_id(args["channel_id"])
+        if scoped_channel_id and cid != scoped_channel_id:
+            raise ValueError(f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot access channel '{cid}'.")
+        ch = _ch.get_channel(cid)
+        ch["youtube_auth"] = _yt.get_auth_status(cid)
+        return ch
+    if name == "sync_youtube_stats":
+        _mcp_require(args, "channel_id")
+        import channels as _ch
+        import youtube_upload as _yt
+        cid = _ch.sanitize_channel_id(args["channel_id"])
+        if scoped_channel_id and cid != scoped_channel_id:
+            raise ValueError(f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot sync channel '{cid}'.")
+        return await asyncio.to_thread(
+            _yt.sync_channel_youtube_stats,
+            cid,
+            reels_dir=_rr.REELS_BASE,
+            days=int(args.get("days") or 28),
+        )
     if name == "browse_snippet_catalog":
         return snippet_catalog.get_categories_summary(library=args.get("library"))
     if name == "search_snippets":
@@ -2024,9 +2123,22 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
         fmt = args.get("format")
         if fmt == "all":
             fmt = None
-        return await api_list_reels(format=fmt, status=args.get("status"), editor=args.get("editor"))
+        req_cid = str(args.get("channel_id") or "").strip().lower() or None
+        if scoped_channel_id and req_cid and req_cid not in ("all", scoped_channel_id):
+            raise ValueError(f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot list channel '{req_cid}'.")
+        return await api_list_reels(
+            format=fmt,
+            status=args.get("status"),
+            editor=args.get("editor"),
+            channel_id=scoped_channel_id or req_cid,
+        )
     if name == "create_reel":
-        return _mcp_create_reel(args, header_editor=header_editor)
+        return _mcp_create_reel(
+            args,
+            header_editor=header_editor,
+            header_channel=header_channel,
+            scoped_channel_id=scoped_channel_id,
+        )
     if name == "get_reel":
         _mcp_require(args, "reel_id")
         return await api_get_reel(args["reel_id"])
@@ -2140,6 +2252,7 @@ async def _dispatch_mcp_tool(name: str, args: dict, header_editor: Optional[str]
             plist,
             force=bool(args.get("force", False)),
             async_mode=bool(args.get("async", True)),
+            expected_channel_id=args.get("expected_channel_id") or scoped_channel_id,
         )
     if name == "reset_reel":
         _mcp_require(args, "reel_id")
@@ -2243,7 +2356,12 @@ def _mcp_rpc_error(req_id: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-async def _mcp_handle_message(message: Any, header_editor: Optional[str] = None) -> Optional[dict]:
+async def _mcp_handle_message(
+    message: Any,
+    header_editor: Optional[str] = None,
+    header_channel: Optional[str] = None,
+    scoped_channel_id: Optional[str] = None,
+) -> Optional[dict]:
     """Handle one JSON-RPC message. Returns None for notifications/client responses."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _mcp_rpc_error(None, -32600, "Invalid Request")
@@ -2279,7 +2397,9 @@ async def _mcp_handle_message(message: Any, header_editor: Optional[str] = None)
                 "serverInfo": {"name": "reels-studio-mcp", "version": "2.1.0"},
                 "instructions": (
                     "Always identify your agent/client in the 'editor' field when calling create_reel "
-                    "(or send the X-Reel-Editor HTTP header). Use list_reels(editor=...) to filter reels by editor."
+                    "(or send the X-Reel-Editor HTTP header). Always specify the target 'channel_id' on create_reel "
+                    "(or send X-Reel-Channel / use a channel-scoped API key). Call list_channels first to see "
+                    "configured channels, languages, audiences, and enabled publishing platforms."
                 ),
             },
         }
@@ -2299,7 +2419,13 @@ async def _mcp_handle_message(message: Any, header_editor: Optional[str] = None)
             return _mcp_rpc_error(req_id, -32602, "Tool arguments must be an object")
 
         try:
-            out = await _dispatch_mcp_tool(tool_name, tool_args, header_editor=header_editor)
+            out = await _dispatch_mcp_tool(
+                tool_name,
+                tool_args,
+                header_editor=header_editor,
+                header_channel=header_channel,
+                scoped_channel_id=scoped_channel_id,
+            )
         except KeyError as exc:
             return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
         except ValueError as exc:
@@ -2382,6 +2508,9 @@ async def mcp_jsonrpc_endpoint(request: Request):
         )
 
     header_editor = (request.headers.get("X-Reel-Editor") or request.headers.get("X-Editor") or "").strip() or None
+    header_channel = (request.headers.get("X-Reel-Channel") or request.headers.get("X-Channel-Id") or "").strip().lower() or None
+    req_state = getattr(request, "state", None)
+    scoped_channel_id = str(getattr(req_state, "scoped_channel_id", "") or "").strip().lower() or None
 
     if isinstance(payload, list):
         if not payload:
@@ -2390,12 +2519,29 @@ async def mcp_jsonrpc_endpoint(request: Request):
                 status_code=400,
                 media_type="application/json",
             )
-        responses = [out for out in [await _mcp_handle_message(m, header_editor=header_editor) for m in payload] if out is not None]
+        responses = [
+            out
+            for out in [
+                await _mcp_handle_message(
+                    m,
+                    header_editor=header_editor,
+                    header_channel=header_channel,
+                    scoped_channel_id=scoped_channel_id,
+                )
+                for m in payload
+            ]
+            if out is not None
+        ]
         if not responses:
             return Response(status_code=202)
         return Response(content=json.dumps(responses, ensure_ascii=False), media_type="application/json")
 
-    out = await _mcp_handle_message(payload, header_editor=header_editor)
+    out = await _mcp_handle_message(
+        payload,
+        header_editor=header_editor,
+        header_channel=header_channel,
+        scoped_channel_id=scoped_channel_id,
+    )
     if out is None:
         return Response(status_code=202)
     return Response(content=json.dumps(out, ensure_ascii=False), media_type="application/json")

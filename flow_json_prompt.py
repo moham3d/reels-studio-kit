@@ -338,11 +338,14 @@ def validate_strict_flow_json(
     prompt: Any,
     *,
     require_arabic_text: bool = False,
+    language: str = "ar",
     role: str = "scene",
 ) -> Dict[str, Any]:
     """Strict gate for Flow image prompts with actionable, reasoned errors for creative agents."""
     res = validate_flow_json_prompt(prompt)
     guide_url = "/reels/api/flow-json/guide"
+    lang = str(language or "ar").strip().lower().split("-")[0] or "ar"
+    is_arabic_channel = lang == "ar"
 
     if not res["is_json"] or not res["flow_json"]:
         raw_preview = str(prompt or "").strip()[:120]
@@ -378,49 +381,82 @@ def validate_strict_flow_json(
             "validation": res,
         }
 
-    if require_arabic_text:
+    if require_arabic_text or (role == "cover" and not is_arabic_channel):
         obj = _as_object(prompt) or {}
         texts = iter_text_elements(obj)
         non_empty = [item for item in texts if str(item.get("text") or "").strip()]
         has_arabic = any(_ARABIC_RE.search(str(item.get("text") or "")) for item in non_empty)
-        if not non_empty or not has_arabic:
-            code = "COVER_TEXT_MISSING"
+
+        if is_arabic_channel and (not non_empty or not has_arabic):
             return {
                 "ok": False,
-                "code": code,
+                "code": "COVER_TEXT_MISSING",
                 "role": role,
                 "detail": (
                     f"{role} Flow JSON has no Arabic title/description text in its declared text elements."
                 ),
                 "hint": (
-                    f"Add a large-font Arabic title element AND a smaller-font Arabic description/subtitle element "
-                    f"inside 'typography_and_layout' (Schema A) or 'elements[]' (Schema B)."
+                    "Add a large-font Arabic title element AND a smaller-font Arabic description/subtitle element "
+                    "inside 'typography_and_layout' (Schema A) or 'elements[]' (Schema B)."
                 ),
                 "guide_url": guide_url,
                 "validation": res,
             }
+        if not is_arabic_channel and not non_empty:
+            return {
+                "ok": False,
+                "code": "COVER_TEXT_MISSING",
+                "role": role,
+                "detail": (
+                    f"{role} Flow JSON has no title/description text in its declared text elements "
+                    f"(channel language: '{lang}')."
+                ),
+                "hint": (
+                    f"Add a large-font '{lang}' title element AND a smaller-font subtitle/description element "
+                    "inside 'typography_and_layout' (Schema A) or 'elements[]' (Schema B)."
+                ),
+                "guide_url": guide_url,
+                "validation": res,
+            }
+        if not is_arabic_channel and has_arabic:
+            return {
+                "ok": False,
+                "code": "COVER_LANGUAGE_MISMATCH",
+                "role": role,
+                "detail": (
+                    f"{role} Flow JSON contains Arabic text, but this channel's language is '{lang}'."
+                ),
+                "hint": f"Rewrite the declared cover text elements in '{lang}' to match this channel's audience.",
+                "guide_url": guide_url,
+                "validation": res,
+            }
         if role == "cover":
-            arabic_items = [item for item in non_empty if _ARABIC_RE.search(str(item.get("text") or ""))]
-            if len(non_empty) < 2 or len(arabic_items) < 2:
+            checked_items = (
+                [item for item in non_empty if _ARABIC_RE.search(str(item.get("text") or ""))]
+                if is_arabic_channel
+                else non_empty
+            )
+            if len(non_empty) < 2 or len(checked_items) < 2:
+                lang_label = "Arabic" if is_arabic_channel else f"'{lang}'"
                 return {
                     "ok": False,
                     "code": "COVER_TITLE_AND_DESCRIPTION_REQUIRED",
                     "role": role,
                     "detail": (
-                        "Unified cover Flow JSON must contain BOTH a large-font Arabic title/headline "
-                        "AND a smaller-font Arabic description/subtitle (at least 2 Arabic text elements)."
+                        f"Unified cover Flow JSON must contain BOTH a large-font {lang_label} title/headline "
+                        f"AND a smaller-font {lang_label} description/subtitle (at least 2 text elements)."
                     ),
                     "hint": (
-                        "Include two Arabic text elements: (1) a large-font headline (e.g. id='top_headline', "
-                        "box height ~0.075, styling='large bold Arabic headline') and (2) a smaller-font "
-                        "description/subtitle (e.g. id='subtitle', box height ~0.040, styling='smaller Arabic description')."
+                        f"Include two {lang_label} text elements: (1) a large-font headline (e.g. id='top_headline', "
+                        "box height ~0.075, styling='large bold headline') and (2) a smaller-font "
+                        "description/subtitle (e.g. id='subtitle', box height ~0.040, styling='smaller subtitle')."
                     ),
                     "guide_url": guide_url,
                     "validation": res,
                 }
             # Verify hierarchy when box heights are available: title should not be smaller than description
             heights = []
-            for item in arabic_items:
+            for item in checked_items:
                 b = item.get("box")
                 if isinstance(b, dict) and b.get("height") is not None:
                     try:

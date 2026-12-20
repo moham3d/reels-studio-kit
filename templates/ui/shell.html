@@ -1,10 +1,18 @@
 <a class="skip-link" href="#main">Skip to content</a>
 
 <aside class="rail" aria-label="Studio">
-  <a class="brand" href="/reels" aria-label="Taaraf Studio home">
-    <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg></span>
-    <span class="brand-text">TAARAF</span>
+  <a class="brand" href="/reels" aria-label="Reels Studio home">
+    <span class="brand-mark" id="brandMark"><svg class="icon" aria-hidden="true"><use href="/reels/ui/icons.svg#i-film"></use></svg></span>
+    <span class="brand-text" id="brandText">TAARAF</span>
   </a>
+
+  <div class="ch-switcher" id="channelSwitcher">
+    <label class="sr-only" for="activeChannelSelect">Active channel</label>
+    <span class="ch-switcher__dot" id="activeChannelDot" aria-hidden="true"></span>
+    <select class="ch-switcher__select" id="activeChannelSelect" title="Switch active channel">
+      <option value="taaraf">Taaraf</option>
+    </select>
+  </div>
 
   <nav class="rail-nav" aria-label="Primary">
     <a class="rail-link" data-nav="dashboard" href="/reels" title="Dashboard" aria-label="Dashboard">

@@ -28,6 +28,7 @@
       <h1 id="pageTitle" class="content" dir="auto">Loading…</h1>
       <p class="detail-meta">
         <span class="status status--draft" id="statusPill"><span class="status__dot"></span><span id="statusText">Loading</span></span>
+        <span class="ch-badge" id="channelBadge"><span class="ch-badge__dot" id="channelBadgeDot"></span><span id="channelBadgeText">taaraf</span></span>
         <span class="mono" id="reelId"></span>
         <span id="detailUpdated"></span>
       </p>
@@ -617,7 +618,9 @@
     $("reelId").textContent = d.reel_id;
     $("crumbId").textContent = d.reel_id;
     $("detailUpdated").textContent = d.updated_at ? "updated " + App.relTime(d.updated_at) : "";
-    document.title = title + " — Taaraf Studio";
+    if ($("channelBadgeText")) $("channelBadgeText").textContent = (d.channel_name || d.channel_id || "taaraf") + (d.channel_language ? " · " + String(d.channel_language).toUpperCase() : "");
+    if ($("channelBadgeDot")) $("channelBadgeDot").style.background = d.channel_accent || "#F59E0B";
+    document.title = title + " — " + (d.channel_name || "Reels") + " Studio";
     setActiveNavFor(d.format || "reel");
     updateStatus(d.status);
   }
@@ -1893,20 +1896,24 @@
     var currentPlat = extra.current_platform || pubJob.stage || "";
     var liveResults = pubJob.results || extra.results || {};
 
+    var enabledMap = reel.enabled_platforms || { youtube: true, facebook: false, instagram: false, tiktok: false };
+    var allowedFmt = fmt === "long" ? ["youtube", "facebook"] : ["youtube", "facebook", "instagram", "tiktok"];
+    var enabledList = allowedFmt.filter(function (k) { return !!enabledMap[k]; });
     if ($("menuPubAll")) {
-      $("menuPubAll").textContent = fmt === "long"
-        ? "Publish all (YT + FB)"
-        : "Publish all platforms (YT + FB + IG + TT)";
+      $("menuPubAll").textContent = enabledList.length
+        ? "Publish enabled (" + enabledList.map(function (k) { return k.toUpperCase().slice(0, 2); }).join(" + ") + ")"
+        : "All platforms OFF in Settings";
     }
     document.querySelectorAll('#publishMenu [data-plat-label]').forEach(function (btn) {
       var pkey = btn.getAttribute("data-platform");
       var baseLbl = btn.getAttribute("data-plat-label");
+      var isOn = !!enabledMap[pkey];
       var def = PLATFORM_DEFS.find(function (x) { return x.key === pkey; });
       var url = def ? reel[def.field] : "";
-      btn.textContent = "Publish " + baseLbl + (url ? " ✓" : "");
-      btn.disabled = pubActive;
+      btn.textContent = isOn ? ("Publish " + baseLbl + (url ? " ✓" : "")) : (baseLbl + " (OFF in Settings)");
+      btn.disabled = pubActive || !isOn;
     });
-    if ($("menuPubAll")) $("menuPubAll").disabled = pubActive;
+    if ($("menuPubAll")) $("menuPubAll").disabled = pubActive || enabledList.length === 0;
     if ($("publishAllDockBtn")) $("publishAllDockBtn").disabled = pubActive;
 
     var jobBox = $("publishJobBox");
@@ -1931,11 +1938,13 @@
       var platRes = liveResults[def.key] || null;
       var isNow = pubActive && currentPlat === def.key;
 
-      var row = make("div", "pub-row" + (isNow ? " is-active" : ""));
+      var isOn = !!enabledMap[def.key];
+      var row = make("div", "pub-row" + (isNow ? " is-active" : (!isOn ? " is-held" : "")));
       var info = make("div", "pub-row__info");
       var top = make("div", "pub-row__top");
       top.appendChild(make("span", "pub-row__badge", def.badge));
       top.appendChild(make("span", "pub-row__name", def.name));
+      if (!isOn) top.appendChild(make("span", "ch-held-pill", "Held (OFF)"));
       info.appendChild(top);
 
       var stateEl = make("div", "pub-row__state" + (url ? " is-ok" : (platRes && platRes.error ? " is-error" : "")));
@@ -1953,6 +1962,8 @@
         link.target = "_blank";
         link.rel = "noopener";
         stateEl.appendChild(link);
+      } else if (!isOn) {
+        stateEl.appendChild(make("span", "", "Turned OFF in Settings"));
       } else {
         var idleTxt = (fmt === "long" && (def.key === "instagram" || def.key === "tiktok"))
           ? "Optional for 16:9"
@@ -1963,11 +1974,11 @@
       row.appendChild(info);
 
       var actions = make("div", "pub-row__actions");
-      var btn = make("button", "btn btn--sm" + (url ? " btn--ghost" : ""), url ? "Re-publish" : "Publish");
+      var btn = make("button", "btn btn--sm" + (url ? " btn--ghost" : ""), !isOn ? "OFF" : (url ? "Re-publish" : "Publish"));
       btn.type = "button";
       btn.setAttribute("data-action", "publish-platform");
       btn.setAttribute("data-platform", def.key);
-      btn.disabled = pubActive;
+      btn.disabled = pubActive || !isOn;
       actions.appendChild(btn);
       row.appendChild(actions);
       listEl.appendChild(row);

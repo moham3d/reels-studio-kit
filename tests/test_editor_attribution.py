@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import channels
 import reels_capabilities
 import reels_mcp
 import reels_routes
@@ -30,12 +31,13 @@ def _resp_json(res):
     return res
 
 
-def _create_rest(reel_id, editor="", headers=None, title="Test"):
+def _create_rest(reel_id, editor="", channel_id="taaraf", headers=None, title="Test"):
     return asyncio.run(
         reels_routes.api_create_reel(
             request=_FakeRequest(headers=headers or {}),
             reel_id=reel_id,
             editor=editor,
+            channel_id=channel_id,
             title=title,
             category="",
             description="",
@@ -85,6 +87,8 @@ class EditorAttributionTests(unittest.TestCase):
         self.patchers = [
             mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir),
             mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", self.viedit_dir),
+            mock.patch.object(channels, "CHANNELS_PATH", os.path.join(self.tmp.name, "channels.json")),
+            mock.patch.object(channels, "CHANNEL_KEYS_PATH", os.path.join(self.tmp.name, "channel_keys.json")),
         ]
         for p in self.patchers:
             p.start()
@@ -183,7 +187,7 @@ class EditorAttributionTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 11,
                 "method": "tools/call",
-                "params": {"name": "create_reel", "arguments": {"reel_id": "mcp-ed-1", "editor": "codex"}},
+                "params": {"name": "create_reel", "arguments": {"reel_id": "mcp-ed-1", "editor": "codex", "channel_id": "taaraf"}},
             }
         )
         self.assertFalse(ok1["result"].get("isError", False))
@@ -195,7 +199,7 @@ class EditorAttributionTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 12,
                 "method": "tools/call",
-                "params": {"name": "create_reel", "arguments": {"reel_id": "mcp-ed-2"}},
+                "params": {"name": "create_reel", "arguments": {"reel_id": "mcp-ed-2", "channel_id": "taaraf"}},
             },
             headers={"X-Reel-Editor": "hermes"},
         )
@@ -217,11 +221,11 @@ class EditorAttributionTests(unittest.TestCase):
 
     def test_capabilities_and_system_manifest_include_editor_attribution(self):
         cap = asyncio.run(reels_capabilities.api_server_capabilities())
-        self.assertEqual(cap["version"], "4.8")
+        self.assertEqual(cap["version"], "4.9")
         self.assertTrue(cap["editor_attribution"]["required_on_create"])
 
         sys_data = asyncio.run(reels_capabilities.api_system_manifest())
-        self.assertEqual(sys_data["version"], "4.8")
+        self.assertEqual(sys_data["version"], "4.9")
         self.assertEqual(sys_data["editor_attribution"]["header_fallback"], "X-Reel-Editor")
 
 

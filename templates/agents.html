@@ -137,6 +137,10 @@
     </div>
     <div class="ag-form-grid">
       <div class="field field--wide">
+        <label for="agNewChannel">Channel *</label>
+        <select class="input" id="agNewChannel" required></select>
+      </div>
+      <div class="field field--wide">
         <label for="agNewTitle">Title *</label>
         <input class="input" id="agNewTitle" dir="auto" required placeholder="e.g. Record Arabic VO for Naica Crystal Cave">
       </div>
@@ -705,7 +709,11 @@
   async function load() {
     if (!App.getKey() || state.authBlocked) return;
     try {
-      const res = await App.apiFetch("/reels/api/agent-tasks?limit=200");
+      const activeCid = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
+      const qsUrl = activeCid && activeCid !== "all"
+        ? "/reels/api/agent-tasks?limit=200&channel_id=" + encodeURIComponent(activeCid)
+        : "/reels/api/agent-tasks?limit=200";
+      const res = await App.apiFetch(qsUrl);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json().catch(() => ({}));
       showBody();
@@ -735,6 +743,7 @@
     const durRaw = qs("#agNewDuration").value.trim();
     const honesty = qs("#agNewHonesty").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const payload = {
+      channel_id: (qs("#agNewChannel") && qs("#agNewChannel").value) || ((App.getActiveChannel && App.getActiveChannel() !== "all") ? App.getActiveChannel() : "taaraf"),
       title,
       kind,
       assignee_role: qs("#agNewAssignee").value,
@@ -827,6 +836,19 @@
 
     qs("#agNewBtn").addEventListener("click", () => {
       if (!App.getKey()) { App.openLogin(""); return; }
+      const chSel = qs("#agNewChannel");
+      if (chSel) {
+        chSel.replaceChildren();
+        const chs = (App.channels && App.channels.getList()) || [{ channel_id: "taaraf", display_name: "Taaraf" }];
+        const active = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
+        (chs.length ? chs : [{ channel_id: "taaraf", display_name: "Taaraf" }]).forEach((c) => {
+          const o = document.createElement("option");
+          o.value = c.channel_id;
+          o.textContent = c.display_name + " (" + c.channel_id + ")";
+          chSel.appendChild(o);
+        });
+        if (active !== "all") chSel.value = active;
+      }
       qs("#agCreateNote").textContent = "";
       qs("#agCreateDialog").showModal();
       qs("#agNewTitle").focus();
@@ -846,6 +868,7 @@
       else showAuth();
     });
     if (App.getKey()) { showBody(); load(); } else { showAuth(); }
+    window.addEventListener("studio:channel-change", () => { if (App.getKey()) load(); });
     setInterval(() => { if (!document.hidden) load(); }, 30000);
   });
 })();

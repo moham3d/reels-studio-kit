@@ -316,6 +316,7 @@
   function init() {
     updateAuthUI();
     initNav();
+    initChannels();
     initQueue();
     initPush();
 
@@ -639,6 +640,108 @@
     if (data.sent > 0) App.toast("Test notification sent (" + data.sent + " device" + (data.sent === 1 ? "" : "s") + ")", "ok");
     else App.toast("No subscribed devices reached (total: " + (data.total || 0) + ")", "info");
     return data;
+  }
+
+  /* ---------------------------------------------------------------- channels */
+
+  var CHANNEL_STORAGE = "studio_active_channel";
+  var channelState = {
+    list: [],
+    active: (function () {
+      try { return localStorage.getItem(CHANNEL_STORAGE) || "taaraf"; } catch (e) { return "taaraf"; }
+    })(),
+    loaded: false
+  };
+
+  function getActiveChannelObj() {
+    if (channelState.active === "all") return null;
+    return channelState.list.find(function (c) { return c.channel_id === channelState.active; }) || null;
+  }
+
+  function renderChannelSwitcher() {
+    var sel = document.getElementById("activeChannelSelect");
+    var dot = document.getElementById("activeChannelDot");
+    var brandText = document.getElementById("brandText");
+    if (!sel) return;
+    sel.replaceChildren();
+    var allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "All Channels";
+    sel.appendChild(allOpt);
+    var items = channelState.list.length
+      ? channelState.list
+      : [{ channel_id: "taaraf", display_name: "Taaraf", short_label: "TAARAF", language: "ar", accent_color: "#F59E0B" }];
+    items.forEach(function (ch) {
+      var opt = document.createElement("option");
+      opt.value = ch.channel_id;
+      opt.textContent = ch.display_name + " (" + String(ch.language || "").toUpperCase() + ")";
+      sel.appendChild(opt);
+    });
+    var valid = channelState.active === "all" || items.some(function (c) { return c.channel_id === channelState.active; });
+    if (!valid) channelState.active = items[0].channel_id;
+    sel.value = channelState.active;
+    var activeObj = getActiveChannelObj();
+    if (dot) dot.style.background = activeObj ? (activeObj.accent_color || "#F59E0B") : "#94a3b8";
+    if (brandText) brandText.textContent = activeObj ? (activeObj.short_label || activeObj.display_name.toUpperCase()) : "STUDIO";
+  }
+
+  function setActiveChannel(cid, silent) {
+    var next = String(cid || "taaraf").trim().toLowerCase() || "taaraf";
+    channelState.active = next;
+    try { localStorage.setItem(CHANNEL_STORAGE, next); } catch (e) {}
+    renderChannelSwitcher();
+    if (!silent) {
+      window.dispatchEvent(new CustomEvent("studio:channel-change", {
+        detail: { channel_id: next, channel: getActiveChannelObj() }
+      }));
+    }
+  }
+
+  async function loadChannels() {
+    if (!App.getKey()) {
+      renderChannelSwitcher();
+      return [];
+    }
+    try {
+      var res = await App.apiFetch("/reels/api/channels");
+      if (!res.ok) return channelState.list;
+      var data = await res.json();
+      channelState.list = Array.isArray(data.channels) ? data.channels : [];
+      channelState.loaded = true;
+      // If authenticated with a channel-scoped key, lock the switcher to that single channel.
+      if (channelState.list.length === 1 && channelState.active !== channelState.list[0].channel_id && channelState.active !== "all") {
+        setActiveChannel(channelState.list[0].channel_id, true);
+      } else {
+        renderChannelSwitcher();
+      }
+      window.dispatchEvent(new CustomEvent("studio:channels-loaded", { detail: { channels: channelState.list.slice() } }));
+      return channelState.list;
+    } catch (e) {
+      return channelState.list;
+    }
+  }
+
+  function initChannels() {
+    App.channels = {
+      getList: function () { return channelState.list.slice(); },
+      getActiveId: function () { return channelState.active || "taaraf"; },
+      getActive: getActiveChannelObj,
+      setActive: setActiveChannel,
+      refresh: loadChannels
+    };
+    App.getActiveChannel = function () { return channelState.active || "taaraf"; };
+    App.setActiveChannel = setActiveChannel;
+    renderChannelSwitcher();
+    var sel = document.getElementById("activeChannelSelect");
+    if (sel) {
+      sel.addEventListener("change", function () {
+        setActiveChannel(sel.value, false);
+      });
+    }
+    App.onAuthChange(function (key) {
+      if (key) loadChannels();
+    });
+    if (App.getKey()) loadChannels();
   }
 
   function initPush() {

@@ -853,17 +853,31 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not cover_prompt_txt:
         cover_prompt_txt = str(meta.get("cover_prompt") or meta.get("post_prompt") or "").strip()
 
+    import channels as _ch
+    reel_channel_id = str(meta.get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower() or _ch.DEFAULT_CHANNEL_ID
+    try:
+        reel_channel = _ch.get_channel(reel_channel_id)
+    except Exception:
+        reel_channel = {"channel_id": reel_channel_id, "language": "ar", "rtl": True}
+    ch_lang = str(reel_channel.get("language") or "ar").strip().lower() or "ar"
+    ch_rtl = bool(reel_channel.get("rtl", ch_lang.split("-")[0] in ("ar", "fa", "ur", "he")))
+
     cover_mode_val = str(meta.get("cover_mode") or "").strip().lower()
     if cover_prompt_txt:
         import flow_json_prompt as _fj
-        cov_chk = _fj.validate_strict_flow_json(cover_prompt_txt, require_arabic_text=True, role="cover")
+        cov_chk = _fj.validate_strict_flow_json(
+            cover_prompt_txt,
+            require_arabic_text=(ch_lang.split("-")[0] == "ar"),
+            language=ch_lang,
+            role="cover",
+        )
         if not cov_chk["ok"]:
             _check(checks, "cover_prompt", "fail", cov_chk["detail"],
                    {"hint": cov_chk["hint"], "guide_url": cov_chk["guide_url"]},
                    reason_code=cov_chk["code"])
         else:
             _check(checks, "cover_prompt", "pass",
-                   "Cover Flow JSON prompt includes a large Arabic title and smaller Arabic description.",
+                   f"Cover Flow JSON prompt includes a large title and smaller description ({ch_lang}).",
                    reason_code="COVER_PROMPT_OK")
     elif is_cleaned_up_published:
         _check(checks, "cover_prompt", "pass",
@@ -1542,8 +1556,61 @@ def deterministic_checks(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
         preset = str(caption_style.get("preset") or "")
         if preset and preset not in VALID_CAPTION_PRESETS:
             _check(checks, "caption_preset", "warn", f"Unknown caption preset: {preset}")
-        if re.search(r"[؀-ۿ]", script) and caption_style.get("rtl") is False:
+        if ch_rtl and re.search(r"[؀-ۿ]", script) and caption_style.get("rtl") is False:
             _check(checks, "caption_rtl", "warn", "Arabic script has rtl=false in captionStyle.")
+        elif not ch_rtl and caption_style.get("rtl") is True:
+            _check(checks, "caption_rtl", "warn", f"LTR channel '{reel_channel_id}' ({ch_lang}) has rtl=true in captionStyle.")
+
+    # Cross-channel brand leak gate: ensure this reel never references another channel's handles/domains.
+    try:
+        other_markers = _ch.get_other_channels_brand_markers(reel_channel_id)
+    except Exception:
+        other_markers = []
+    if other_markers:
+        scan_blobs: List[Tuple[str, str]] = [
+            ("title", str(meta.get("title") or "")),
+            ("description", str(meta.get("description") or "")),
+            ("hashtags", str(meta.get("hashtags") or "")),
+            ("cover_prompt", str(cover_prompt_txt or "")),
+        ]
+        if isinstance(plan, dict):
+            for k in ("brandBadge", "ctaEndCard", "qrUrl", "snippets", "motionOverlays", "captions"):
+                val = plan.get(k)
+                if val:
+                    scan_blobs.append((f"edit_plan.{k}", json.dumps(val, ensure_ascii=False)))
+        if isinstance(motion_plan, dict):
+            scan_blobs.append(("motion_plan", json.dumps(motion_plan, ensure_ascii=False)))
+        leaks: List[str] = []
+        seen_leaks = set()
+        for field_name, blob in scan_blobs:
+            low = blob.lower()
+            if not low:
+                continue
+            for item in other_markers:
+                marker = str(item.get("marker") or "").lower()
+                owner = str(item.get("owner_channel_id") or "")
+                if marker and marker in low:
+                    key = (field_name, marker, owner)
+                    if key not in seen_leaks:
+                        seen_leaks.add(key)
+                        leaks.append(f"{field_name} references '{marker}' (belongs to channel '{owner}')")
+        if leaks:
+            _check(
+                checks,
+                "cross_channel_brand_leak",
+                "fail",
+                "Cross-channel brand leak detected: " + "; ".join(leaks[:5]),
+                {"leaks": leaks, "channel_id": reel_channel_id},
+                reason_code="CROSS_CHANNEL_BRAND_LEAK",
+            )
+        else:
+            _check(
+                checks,
+                "cross_channel_brand_leak",
+                "pass",
+                f"No brand handles or domains from other channels found in '{reel_channel_id}'.",
+                reason_code="BRAND_ISOLATION_OK",
+            )
 
     # Band & line-width typography checks (TEXT_OUT_OF_BAND, TEXT_OVERFLOW)
     if isinstance(plan, dict):
