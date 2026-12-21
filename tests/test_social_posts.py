@@ -142,27 +142,31 @@ class _FakeYouTube:
 
 class TestYouTubeCommentClient(unittest.TestCase):
     def test_comments_scope_in_full_scopes_and_auth_status(self):
+        import json
+        import os
+        import tempfile
+
         self.assertEqual(
             youtube_upload.COMMENTS_SCOPE,
             "https://www.googleapis.com/auth/youtube.force-ssl",
         )
         self.assertIn(youtube_upload.COMMENTS_SCOPE, youtube_upload.FULL_SCOPES)
-        with (
-            mock.patch.object(
-                youtube_upload,
-                "get_token_scopes",
-                return_value=["https://www.googleapis.com/auth/youtube.upload"],
-            ),
-            mock.patch.object(youtube_upload, "has_credentials", return_value=True),
-            mock.patch.object(
-                youtube_upload.os.path,
-                "isfile",
-                side_effect=lambda p: "yt_token.json" in str(p),
-            ),
-        ):
-            self.assertFalse(youtube_upload.has_comments_scope("taaraf"))
-            st = youtube_upload.get_auth_status("taaraf")
-            self.assertFalse(st["has_comments_scope"])
+        with tempfile.TemporaryDirectory() as td:
+            fake_tok = os.path.join(td, "yt_token.json")
+            with open(fake_tok, "w", encoding="utf-8") as f:
+                json.dump({"scopes": ["https://www.googleapis.com/auth/youtube.upload"]}, f)
+            with (
+                mock.patch.object(youtube_upload, "token_path", return_value=fake_tok),
+                mock.patch.object(
+                    channels,
+                    "get_channel",
+                    return_value={"youtube_defaults": {"expected_youtube_channel_id": "UC_TAARAF_TEST"}},
+                ),
+            ):
+                self.assertFalse(youtube_upload.has_comments_scope("taaraf"))
+                st = youtube_upload.get_auth_status("taaraf")
+                self.assertTrue(st["connected"])
+                self.assertFalse(st["has_comments_scope"])
 
     def test_post_youtube_comment_rejects_missing_scope(self):
         with mock.patch.object(youtube_upload, "has_comments_scope", return_value=False):
