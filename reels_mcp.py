@@ -1470,26 +1470,48 @@ def _build_library_dependency_index(
     if kf in ("custom_snippet", "builtin_snippet", "snippet"):
         out: dict = {"kind": kf, "dependencies": refs["snippet"]}
         if idf:
+            known = idf in refs["snippet"]
+            if not known:
+                try:
+                    known = bool(snippet_catalog.has_snippet(idf, include_archived=True))
+                except Exception:
+                    pass
             out["id"] = idf
-            out["known_id"] = idf in refs["snippet"]
+            out["known_id"] = known
         return out
     if kf in ("motion_style", "custom_motion_template", "effectcraft_template", "chrome_overlay", "motion_brick"):
         out = {"kind": kf, "dependencies": refs[kf]}
         if idf:
             known = idf in refs[kf]
-            if not known and kf in ("effectcraft_template", "chrome_overlay"):
+            if not known:
                 try:
-                    import reels_capabilities as _rc
-                    ol = _rc.SERVER_CAPABILITIES.get("effectcraft_overlay") or {}
-                    pool = {
-                        str(x).strip().lower()
-                        for x in (
-                            (ol.get("reusable_templates") or [])
-                            if kf == "effectcraft_template"
-                            else (ol.get("chrome_templates") or [])
-                        )
-                    }
-                    known = idf.lower() in pool
+                    if kf == "motion_style":
+                        known = idf.lower() in {k.lower() for k in motion_lane_renderer.MOTION_STYLES.keys()}
+                    elif kf == "custom_motion_template":
+                        cmts = motion_lane_renderer.list_custom_motion_templates(include_archived=True).get("templates") or []
+                        known = idf.lower() in {
+                            str(t.get("id") or t.get("name") or "").strip().lower()
+                            for t in cmts if isinstance(t, dict)
+                        }
+                    elif kf == "motion_brick":
+                        import reels_capabilities as _rc
+                        mts = _rc.SERVER_CAPABILITIES.get("motion_templates") or []
+                        known = idf.lower() in {
+                            str(m.get("template") or "").strip().lower()
+                            for m in mts if isinstance(m, dict)
+                        }
+                    elif kf in ("effectcraft_template", "chrome_overlay"):
+                        import reels_capabilities as _rc
+                        ol = _rc.SERVER_CAPABILITIES.get("effectcraft_overlay") or {}
+                        pool = {
+                            str(x).strip().lower()
+                            for x in (
+                                (ol.get("reusable_templates") or [])
+                                if kf == "effectcraft_template"
+                                else (ol.get("chrome_templates") or [])
+                            )
+                        }
+                        known = idf.lower() in pool
                 except Exception:
                     pass
             out["id"] = idf

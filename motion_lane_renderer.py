@@ -1049,9 +1049,9 @@ def validate_and_normalize_plan(
             norm_props["image_url"] = norm_props["image"]
         if "layers" in norm_props and norm_props["layers"] is not None:
             raw_layers = norm_props["layers"]
-            if not isinstance(raw_layers, (list, dict)):
+            if not isinstance(raw_layers, dict):
                 raise ValueError(
-                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers must be a list or object (got {type(raw_layers).__name__})."
+                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers must be an object mapping layer names to asset refs (got {type(raw_layers).__name__})."
                 )
         if isinstance(norm_props.get("layers"), list):
             norm_layers = []

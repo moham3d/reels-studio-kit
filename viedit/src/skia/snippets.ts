@@ -650,20 +650,25 @@ const quoteCard: SnippetRenderer = (c) => {
     yCur = drawWrappedBlock(ctx, quoteBody, brand.width / 2, yCur, card.w - 110, 56, c.fontFamily, ui.ink, 1.32) + 22;
   }
   if (showHighlightBand) {
+    // Diagonal chisel highlighter marker sweep
     const sweep = easeOutExpo(c.localT / 0.6);
     const pillW = Math.min(card.w - 120, Math.max(240, highlight.length * 30 + 64));
     ctx.save();
-    drawRoundedRect(ctx, brand.width / 2 - pillW / 2, yCur, pillW * Math.max(0.15, sweep), 68, 14);
-    ctx.fillStyle = ui.isDark ? "rgba(250, 204, 21, 0.28)" : "rgba(250, 204, 21, 0.55)";
+    ctx.save();
+    ctx.translate(brand.width / 2 - pillW / 2, yCur + 8);
+    ctx.transform(1, 0, -0.14, 1, 0, 0);
+    drawRoundedRect(ctx, 0, 0, pillW * Math.max(0.18, sweep), 58, 4);
+    ctx.fillStyle = ui.isDark ? "rgba(250, 204, 21, 0.34)" : "rgba(250, 204, 21, 0.62)";
     ctx.fill();
-    ctx.font = skiaFont(48, 700);
+    ctx.restore();
+    ctx.font = skiaFont(50, 700);
     ctx.fillStyle = ui.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.direction = isRtlText(highlight) ? "rtl" : "ltr";
-    ctx.fillText(highlight, brand.width / 2, yCur + 34, card.w - 140);
+    ctx.fillText(highlight, brand.width / 2, yCur + 36, card.w - 140);
     ctx.restore();
-    yCur += 92;
+    yCur += 94;
   }
   const author = str(c.props.subtitle ?? c.props.author ?? c.props.attribution);
   if (author) {
@@ -993,17 +998,14 @@ function backgroundGrid(c: SnippetDrawContext): void {
   const { ctx, brand } = c;
   const cell = 90;
   const drift = (c.localT * 12) % cell;
-  const theme = str(c.props.theme ?? c.props.palette).toLowerCase();
-  const isEditorial = theme === "editorial" || theme === "light";
-  const ui = contrastInkAtPoint(ctx, brand.width / 2, brand.height / 2, !isEditorial);
+  // Derive stroke strictly from actual rendered canvas luminance so default
+  // dark scenes (where Zod defaults theme="editorial") stay clearly visible.
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, brand.height / 2, true);
   ctx.save();
-  // Ensure >= 1.5:1 visible grid contrast on both dark and light grounds
-  ctx.strokeStyle = isEditorial
-    ? "rgba(15, 23, 42, 0.30)"
-    : ui.isDark
-      ? "rgba(148, 163, 184, 0.48)"
-      : "rgba(15, 23, 42, 0.28)";
-  ctx.lineWidth = isEditorial ? 2.5 : 2.5;
+  ctx.strokeStyle = ui.isDark
+    ? "rgba(148, 163, 184, 0.48)"
+    : "rgba(15, 23, 42, 0.30)";
+  ctx.lineWidth = 2.5;
   for (let x = -cell + drift; x < brand.width + cell; x += cell) {
     ctx.beginPath();
     ctx.moveTo(x, 0);

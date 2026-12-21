@@ -529,6 +529,7 @@ export const MotionOverlaySchema = z
     subtitle: z.string().optional(),
     kicker: z.string().optional(),
     metric: z.string().optional(),
+    handle: z.string().optional(),
     highlightText: z.string().optional(),
     items: z.array(z.string()).optional(),
     values: z.array(z.number()).optional(),
