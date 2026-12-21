@@ -652,5 +652,195 @@ class TestSocialPostsStore(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
 
 
+class TestSocialPostsRoutesAndCleanup(unittest.TestCase):
+    def setUp(self):
+        import asyncio
+        import json
+        import os
+        import tempfile
+
+        self._asyncio = asyncio
+        self._json = json
+        self._os = os
+        self._td = tempfile.TemporaryDirectory()
+        self.reels_dir = self._td.name
+        self.viedit_dir = os.path.join(self._td.name, "_viedit")
+        os.makedirs(self.viedit_dir, exist_ok=True)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _make_req(self, *, scoped_channel_id=None, agent_role="mohamed", body=None):
+        req = mock.Mock()
+        req.state = mock.Mock(scoped_channel_id=scoped_channel_id, agent_role=agent_role)
+        req.headers = {}
+
+        async def _json():
+            return body if body is not None else {}
+
+        req.json = _json
+        return req
+
+    def _make_reel(self, slug: str, *, channel_id: str = "taaraf", youtube_url: str = "", locked: bool = False):
+        rdir = self._os.path.join(self.reels_dir, slug)
+        self._os.makedirs(rdir, exist_ok=True)
+        meta = {
+            "reel_id": slug,
+            "channel_id": channel_id,
+            "title": slug,
+            "status": "published" if youtube_url else "rendered",
+        }
+        if youtube_url:
+            meta["youtube_url"] = youtube_url
+        if locked:
+            meta["locked"] = True
+        with open(self._os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+        with open(self._os.path.join(rdir, "final.mp4"), "wb") as f:
+            f.write(b"mp4")
+        with open(self._os.path.join(rdir, "broll_temp.bin"), "wb") as f:
+            f.write(b"temp")
+        return rdir
+
+    def test_cleanup_preserves_social_posts_json(self):
+        import reels_routes
+        import social_posts as sp
+
+        rdir = self._make_reel("pub-clean", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        sp.create_social_item(
+            "pub-clean",
+            {"kind": "comment", "platform": "youtube", "text": "Keep me!"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        with (
+            mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir),
+            mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", self.viedit_dir),
+        ):
+            manifest = reels_routes._cleanup_published_reel_disk_sync("pub-clean")
+        self.assertIn("social_posts.json", manifest["kept_files"])
+        self.assertTrue(self._os.path.isfile(self._os.path.join(rdir, "social_posts.json")))
+        self.assertFalse(self._os.path.isfile(self._os.path.join(rdir, "broll_temp.bin")))
+
+    def test_rest_social_items_bypass_reel_locked_and_full_flow(self):
+        import reels_routes
+        import youtube_upload
+
+        self._make_reel(
+            "locked-yt",
+            channel_id="taaraf",
+            youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k",
+            locked=True,
+        )
+        fake_receipt = {
+            "id": "UgzRest1",
+            "thread_id": "UgzRestT1",
+            "video_id": "SAj6gaZRa2k",
+            "channel_id": "taaraf",
+            "url": "https://www.youtube.com/watch?v=SAj6gaZRa2k&lc=UgzRest1",
+            "verified": True,
+            "pinned": False,
+            "pin_status": "PIN_MANUAL_REQUIRED",
+        }
+        with (
+            mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir),
+            mock.patch.object(youtube_upload, "post_youtube_comment", return_value=fake_receipt),
+        ):
+            c_res = self._asyncio.run(
+                reels_routes.api_create_social_item(
+                    "locked-yt",
+                    self._make_req(body={"kind": "comment", "platform": "youtube", "text": "Locked reel question?"}),
+                )
+            )
+            self.assertEqual(c_res["status"], "ok")
+            item_id = c_res["item"]["id"]
+
+            a_res = self._asyncio.run(
+                reels_routes.api_approve_social_item("locked-yt", item_id, self._make_req())
+            )
+            self.assertEqual(a_res["item"]["status"], "approved")
+
+            s_res = self._asyncio.run(
+                reels_routes.api_send_social_item("locked-yt", item_id, self._make_req(body={}))
+            )
+            self.assertEqual(s_res["item"]["status"], "sent")
+            self.assertEqual(s_res["item"]["receipt"]["pin_status"], "PIN_MANUAL_REQUIRED")
+
+            l_res = self._asyncio.run(
+                reels_routes.api_list_social_items("locked-yt", self._make_req())
+            )
+            self.assertEqual(l_res["count"], 1)
+
+    def test_rest_channel_isolation_and_server_derived_actor(self):
+        import reels_routes
+
+        self._make_reel("dt-iso", channel_id="doodle_twist", youtube_url="https://youtube.com/watch?v=rLlTpMNAiE4")
+        self._make_reel("ta-iso", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+
+        with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir):
+            # taaraf scoped key blocked from doodle_twist reel
+            forb = self._asyncio.run(
+                reels_routes.api_create_social_item(
+                    "dt-iso",
+                    self._make_req(
+                        scoped_channel_id="taaraf",
+                        agent_role="channel:taaraf",
+                        body={"kind": "comment", "platform": "youtube", "text": "Nope"},
+                    ),
+                )
+            )
+            self.assertEqual(forb.status_code, 403)
+            self.assertEqual(self._json.loads(forb.body.decode())["code"], "CHANNEL_FORBIDDEN")
+
+            # Caller passing approved_by='mohamed' from channel:taaraf key must record 'channel:taaraf'
+            c_res = self._asyncio.run(
+                reels_routes.api_create_social_item(
+                    "ta-iso",
+                    self._make_req(
+                        scoped_channel_id="taaraf",
+                        agent_role="channel:taaraf",
+                        body={"kind": "comment", "platform": "youtube", "text": "Honest audit", "created_by": "mohamed"},
+                    ),
+                )
+            )
+            self.assertEqual(c_res["item"]["created_by"], "channel:taaraf")
+            a_res = self._asyncio.run(
+                reels_routes.api_approve_social_item(
+                    "ta-iso",
+                    c_res["item"]["id"],
+                    self._make_req(
+                        scoped_channel_id="taaraf",
+                        agent_role="channel:taaraf",
+                        body={"approved_by": "mohamed"},
+                    ),
+                )
+            )
+            self.assertEqual(a_res["item"]["approved_by"], "channel:taaraf")
+
+    def test_rest_agt_key_blocked_by_auth_middleware(self):
+        import agent_tasks
+        import server
+
+        req = mock.Mock()
+        req.method = "POST"
+        req.url = mock.Mock(path="/reels/api/ta-iso/social-items")
+        req.headers = {"X-Api-Key": "agt_muse_fake"}
+        req.cookies = {}
+        req.client = mock.Mock(host="127.0.0.1")
+        req.state = mock.Mock(scoped_channel_id=None, agent_role=None)
+
+        async def _call_next(r):
+            return mock.Mock(status_code=200)
+
+        with mock.patch.object(
+            agent_tasks,
+            "resolve_key_info",
+            return_value={"role": "muse", "channel_id": "taaraf"},
+        ):
+            res = self._asyncio.run(server.auth_middleware(req, _call_next))
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self._json.loads(res.body.decode())["error_code"], "ROLE_FORBIDDEN")
+
+
 if __name__ == "__main__":
     unittest.main()

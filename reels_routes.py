@@ -4013,7 +4013,7 @@ def _cleanup_published_reel_disk_sync(slug: str) -> Dict[str, Any]:
             kept_files.append(vo_name)
         if cover_name:
             kept_files.append(cover_name)
-        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json", "final.publish.mp4", "tester_reviews.json"):
+        for small_keep in ("script.txt", "cover_prompt.txt", "thumb_prompt.txt", "motion_plan.json", "final.publish.mp4", "tester_reviews.json", "social_posts.json"):
             if os.path.isfile(os.path.join(rdir, small_keep)):
                 kept_files.append(small_keep)
     kept_files.append("cleanup.json")
@@ -7952,6 +7952,212 @@ async def api_update_recommendation_status(reel_id: str, review_id: str, item_in
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
     except IndexError as exc:
         return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+
+
+# ---------- Social Posts & Comments (YouTube-only, API-only, bypasses REEL_LOCKED) ----------
+
+
+def _check_social_reel_access(slug: str, request: Request) -> Optional[Response]:
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        return Response(
+            content=json.dumps({"error": f"Reel '{slug}' not found", "code": "REEL_NOT_FOUND", "error_code": "REEL_NOT_FOUND"}),
+            status_code=404,
+            media_type="application/json",
+        )
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        mpath = os.path.join(rdir, "metadata.json")
+        meta: Dict[str, Any] = {}
+        if os.path.isfile(mpath):
+            try:
+                with open(mpath, "r", encoding="utf-8") as mf:
+                    loaded = json.load(mf)
+                    if isinstance(loaded, dict):
+                        meta = loaded
+            except Exception:
+                meta = {}
+        reel_cid = _reel_channel_id_from_meta(meta)
+        if reel_cid != scoped_cid:
+            return _channel_forbidden_response(
+                f"Scoped key for '{scoped_cid}' cannot access reel '{slug}' (channel '{reel_cid}')."
+            )
+    return None
+
+
+def _social_actor(request: Request) -> str:
+    role = _agent_role(request)
+    if role:
+        return role
+    scoped_cid = _resolve_request_scoped_channel(request)
+    if scoped_cid:
+        return f"channel:{scoped_cid}"
+    return "mohamed"
+
+
+def _social_err_response(exc: Exception) -> Response:
+    import social_posts as _sp
+    if isinstance(exc, _sp.SocialPostError):
+        return Response(
+            content=json.dumps(exc.to_dict(), ensure_ascii=False),
+            status_code=exc.status_code,
+            media_type="application/json",
+        )
+    return Response(
+        content=json.dumps({"error": str(exc), "code": "SOCIAL_ERROR", "error_code": "SOCIAL_ERROR"}),
+        status_code=400,
+        media_type="application/json",
+    )
+
+
+@router.get("/reels/api/{reel_id}/social-items")
+async def api_list_social_items(
+    reel_id: str,
+    request: Request,
+    kind: Optional[str] = None,
+    platform: Optional[str] = None,
+    status: Optional[str] = None,
+):
+    """List social teaser drafts and YouTube comment items for a reel (bypasses REEL_LOCKED)."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    try:
+        return await asyncio.to_thread(
+            _sp.list_social_items,
+            slug,
+            kind=kind,
+            platform=platform,
+            status=status,
+            reels_dir=REELS_BASE,
+        )
+    except Exception as exc:
+        return _social_err_response(exc)
+
+
+@router.post("/reels/api/{reel_id}/social-items")
+async def api_create_social_item(reel_id: str, request: Request):
+    """Create a YouTube teaser draft or comment draft for a reel (bypasses REEL_LOCKED)."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON","code":"INVALID_JSON"}', status_code=400, media_type="application/json")
+    try:
+        item = await asyncio.to_thread(
+            _sp.create_social_item,
+            slug,
+            body if isinstance(body, dict) else {},
+            actor=_social_actor(request),
+            reels_dir=REELS_BASE,
+        )
+        return {"status": "ok", "item": item}
+    except Exception as exc:
+        return _social_err_response(exc)
+
+
+@router.patch("/reels/api/{reel_id}/social-items/{item_id}")
+async def api_update_social_item(reel_id: str, item_id: str, request: Request):
+    """Edit a draft/approved/failed social item; resets approval if text or cover changes."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(content='{"error":"Body must be JSON","code":"INVALID_JSON"}', status_code=400, media_type="application/json")
+    try:
+        item = await asyncio.to_thread(
+            _sp.update_social_item,
+            slug,
+            str(item_id or "").strip(),
+            body if isinstance(body, dict) else {},
+            actor=_social_actor(request),
+            reels_dir=REELS_BASE,
+        )
+        return {"status": "ok", "item": item}
+    except Exception as exc:
+        return _social_err_response(exc)
+
+
+@router.post("/reels/api/{reel_id}/social-items/{item_id}/approve")
+async def api_approve_social_item(reel_id: str, item_id: str, request: Request):
+    """Approve a social item using server-derived actor identity (never caller-supplied)."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    try:
+        item = await asyncio.to_thread(
+            _sp.approve_social_item,
+            slug,
+            str(item_id or "").strip(),
+            actor=_social_actor(request),
+            reels_dir=REELS_BASE,
+        )
+        return {"status": "ok", "item": item}
+    except Exception as exc:
+        return _social_err_response(exc)
+
+
+@router.post("/reels/api/{reel_id}/social-items/{item_id}/send")
+async def api_send_social_item(reel_id: str, item_id: str, request: Request):
+    """Send an approved social item via API (YouTube comments only; zero browser fallback)."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    body: Dict[str, Any] = {}
+    try:
+        raw = await request.json()
+        if isinstance(raw, dict):
+            body = raw
+    except Exception:
+        body = {}
+    dry_run = bool(body.get("dry_run", False))
+    try:
+        res = await asyncio.to_thread(
+            _sp.send_social_item,
+            slug,
+            str(item_id or "").strip(),
+            actor=_social_actor(request),
+            dry_run=dry_run,
+            reels_dir=REELS_BASE,
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        return _social_err_response(exc)
+
+
+@router.post("/reels/api/{reel_id}/social-items/{item_id}/cancel")
+async def api_cancel_social_item(reel_id: str, item_id: str, request: Request):
+    """Cancel an unsent social item."""
+    import social_posts as _sp
+    slug = _sanitize_reel_id(reel_id)
+    guard = _check_social_reel_access(slug, request)
+    if guard is not None:
+        return guard
+    try:
+        item = await asyncio.to_thread(
+            _sp.cancel_social_item,
+            slug,
+            str(item_id or "").strip(),
+            actor=_social_actor(request),
+            reels_dir=REELS_BASE,
+        )
+        return {"status": "ok", "item": item}
+    except Exception as exc:
+        return _social_err_response(exc)
 
 
 # ---------- Remote Streamable HTTP MCP Endpoint (Auth via REELS_API_KEY) ----------
