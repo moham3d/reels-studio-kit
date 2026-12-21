@@ -620,22 +620,27 @@ def post_youtube_comment(
         citems = (cres or {}).get("items") or []
         if citems:
             readback_snip = (citems[0] or {}).get("snippet") or {}
-            readback_vid = str(readback_snip.get("videoId") or vid).strip()
+            readback_vid = str(readback_snip.get("videoId") or "").strip()
     except Exception:
         readback_snip = None
 
-    if readback_snip is None and thread_id:
+    if (readback_snip is None or not readback_vid) and thread_id:
         try:
             tres = yt.commentThreads().list(part="snippet", id=thread_id).execute()
             titems = (tres or {}).get("items") or []
             if titems:
                 tsnip = (titems[0] or {}).get("snippet") or {}
-                readback_vid = str(tsnip.get("videoId") or "").strip()
-                readback_snip = ((tsnip.get("topLevelComment") or {}).get("snippet")) or {}
-                if not readback_vid:
-                    readback_vid = str(readback_snip.get("videoId") or "").strip()
+                t_vid = str(tsnip.get("videoId") or "").strip()
+                t_comment_snip = ((tsnip.get("topLevelComment") or {}).get("snippet")) or {}
+                if not t_vid:
+                    t_vid = str(t_comment_snip.get("videoId") or "").strip()
+                if t_vid:
+                    readback_vid = t_vid
+                if t_comment_snip:
+                    readback_snip = t_comment_snip
         except Exception:
-            readback_snip = None
+            if readback_snip is None:
+                readback_snip = None
 
     if readback_snip is None:
         raise channels.ChannelError(

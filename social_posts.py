@@ -34,6 +34,7 @@ TERMINAL_STATUSES = ("sent", "cancelled", "unsupported")
 MAX_TEXT_CHARS = 10000
 
 _LOCK = threading.Lock()
+_IN_FLIGHT_SENDS: set = set()
 
 
 class SocialPostError(Exception):
@@ -732,88 +733,118 @@ def send_social_item(
             "item": snapshot,
         }
 
-    poster = yt_poster or youtube_upload.post_youtube_comment
-    try:
-        raw_receipt = poster(video_id, str(snapshot.get("text") or ""), channel_id=channel_id)
-    except channels.ChannelError as exc:
-        with _LOCK:
-            store = _read_store_unlocked(path, reel_id)
-            target = _find_item_unlocked(store, item_id)
-            if target is not None:
-                target["error_code"] = exc.code
-                target["error"] = exc.message
-                target["updated_at"] = _now_iso()
-                if exc.code == "PUBLISH_UNVERIFIED":
-                    target["status"] = "unverified"
-                    if isinstance(exc.extra.get("receipt"), dict):
-                        rec = dict(exc.extra["receipt"])
-                        rec["verified"] = False
-                        target["receipt"] = rec
-                    _append_history(target, "unverified", server_actor, exc.code)
-                else:
-                    target["status"] = "failed"
-                    _append_history(target, "failed", server_actor, exc.code)
-                _write_store_unlocked(path, store)
-                snapshot = dict(target)
-        raise SocialPostError(exc.code, exc.message, status_code=exc.status_code, extra={"item": snapshot}) from exc
-    except Exception as exc:
-        msg = str(exc)
-        with _LOCK:
-            store = _read_store_unlocked(path, reel_id)
-            target = _find_item_unlocked(store, item_id)
-            if target is not None:
-                target["status"] = "failed"
-                target["error_code"] = "SEND_FAILED"
-                target["error"] = msg
-                target["updated_at"] = _now_iso()
-                _append_history(target, "failed", server_actor, msg[:200])
-                _write_store_unlocked(path, store)
-                snapshot = dict(target)
-        raise SocialPostError("SEND_FAILED", msg, status_code=502, extra={"item": snapshot}) from exc
-
-    receipt = dict(raw_receipt or {})
-    receipt.setdefault("verified", False)
-    receipt.setdefault("pinned", False)
-    receipt.setdefault("pin_status", "PIN_MANUAL_REQUIRED")
-    receipt["sent_at"] = _now_iso()
-
-    # 6. Cross-reel duplicate receipt check.
-    dup_reel = _scan_cross_reel_duplicates(reel_id, receipt, reels_dir=reels_dir)
-    if dup_reel or not receipt.get("verified"):
-        receipt["verified"] = False
-        err_msg = (
-            f"PUBLISH_UNVERIFIED: YouTube returned comment/thread already recorded on reel '{dup_reel}'."
-            if dup_reel
-            else "PUBLISH_UNVERIFIED: YouTube comment receipt was not verified by read-back."
-        )
-        with _LOCK:
-            store = _read_store_unlocked(path, reel_id)
-            target = _find_item_unlocked(store, item_id)
-            if target is not None:
-                target["status"] = "unverified"
-                target["receipt"] = receipt
-                target["error_code"] = "PUBLISH_UNVERIFIED"
-                target["error"] = err_msg
-                target["updated_at"] = _now_iso()
-                _append_history(target, "unverified", server_actor, err_msg)
-                _write_store_unlocked(path, store)
-                snapshot = dict(target)
-        extra: Dict[str, Any] = {"item": snapshot}
-        if dup_reel:
-            extra["duplicate_of"] = dup_reel
-        raise SocialPostError("PUBLISH_UNVERIFIED", err_msg, status_code=502, extra=extra)
-
+    flight_key = (reel_id, str(snapshot.get("idempotency_key") or item_id))
     with _LOCK:
-        store = _read_store_unlocked(path, reel_id)
-        target = _find_item_unlocked(store, item_id)
-        if target is None:
-            raise SocialPostError("ITEM_NOT_FOUND", f"Social item '{item_id}' disappeared during send.", status_code=500)
-        target["status"] = "sent"
-        target["sent_by"] = server_actor
-        target["receipt"] = receipt
-        target["error_code"] = ""
-        target["error"] = ""
-        target["updated_at"] = _now_iso()
-        _append_history(target, "sent", server_actor, str(receipt.get("id") or ""))
-        _write_store_unlocked(path, store)
-        return {"deduplicated": False, "item": dict(target)}
+        if flight_key in _IN_FLIGHT_SENDS:
+            raise SocialPostError(
+                "SEND_IN_PROGRESS",
+                f"A send is already in progress for reel '{reel_id}' (item '{item_id}').",
+                status_code=409,
+            )
+        _IN_FLIGHT_SENDS.add(flight_key)
+
+    try:
+        poster = yt_poster or youtube_upload.post_youtube_comment
+        try:
+            raw_receipt = poster(video_id, str(snapshot.get("text") or ""), channel_id=channel_id)
+        except channels.ChannelError as exc:
+            with _LOCK:
+                store = _read_store_unlocked(path, reel_id)
+                target = _find_item_unlocked(store, item_id)
+                if target is not None:
+                    target["error_code"] = exc.code
+                    target["error"] = exc.message
+                    target["updated_at"] = _now_iso()
+                    if exc.code == "PUBLISH_UNVERIFIED":
+                        if target.get("status") not in TERMINAL_STATUSES:
+                            target["status"] = "unverified"
+                        if isinstance(exc.extra.get("receipt"), dict):
+                            rec = dict(exc.extra["receipt"])
+                            rec["verified"] = False
+                            target["receipt"] = rec
+                        _append_history(target, "unverified", server_actor, exc.code)
+                    else:
+                        if target.get("status") not in TERMINAL_STATUSES:
+                            target["status"] = "failed"
+                        _append_history(target, "failed", server_actor, exc.code)
+                    _write_store_unlocked(path, store)
+                    snapshot = dict(target)
+            raise SocialPostError(exc.code, exc.message, status_code=exc.status_code, extra={"item": snapshot}) from exc
+        except Exception as exc:
+            msg = str(exc)
+            with _LOCK:
+                store = _read_store_unlocked(path, reel_id)
+                target = _find_item_unlocked(store, item_id)
+                if target is not None:
+                    if target.get("status") not in TERMINAL_STATUSES:
+                        target["status"] = "failed"
+                    target["error_code"] = "SEND_FAILED"
+                    target["error"] = msg
+                    target["updated_at"] = _now_iso()
+                    _append_history(target, "failed", server_actor, msg[:200])
+                    _write_store_unlocked(path, store)
+                    snapshot = dict(target)
+            raise SocialPostError("SEND_FAILED", msg, status_code=502, extra={"item": snapshot}) from exc
+
+        receipt = dict(raw_receipt or {})
+        receipt.setdefault("verified", False)
+        receipt.setdefault("pinned", False)
+        receipt.setdefault("pin_status", "PIN_MANUAL_REQUIRED")
+        receipt["sent_at"] = _now_iso()
+
+        # 6. Cross-reel duplicate receipt check.
+        dup_reel = _scan_cross_reel_duplicates(reel_id, receipt, reels_dir=reels_dir)
+        if dup_reel or not receipt.get("verified"):
+            receipt["verified"] = False
+            err_msg = (
+                f"PUBLISH_UNVERIFIED: YouTube returned comment/thread already recorded on reel '{dup_reel}'."
+                if dup_reel
+                else "PUBLISH_UNVERIFIED: YouTube comment receipt was not verified by read-back."
+            )
+            with _LOCK:
+                store = _read_store_unlocked(path, reel_id)
+                target = _find_item_unlocked(store, item_id)
+                if target is not None:
+                    if target.get("status") not in TERMINAL_STATUSES:
+                        target["status"] = "unverified"
+                    target["receipt"] = receipt
+                    target["error_code"] = "PUBLISH_UNVERIFIED"
+                    target["error"] = err_msg
+                    target["updated_at"] = _now_iso()
+                    _append_history(target, "unverified", server_actor, err_msg)
+                    _write_store_unlocked(path, store)
+                    snapshot = dict(target)
+            extra: Dict[str, Any] = {"item": snapshot}
+            if dup_reel:
+                extra["duplicate_of"] = dup_reel
+            raise SocialPostError("PUBLISH_UNVERIFIED", err_msg, status_code=502, extra=extra)
+
+        with _LOCK:
+            store = _read_store_unlocked(path, reel_id)
+            target = _find_item_unlocked(store, item_id)
+            if target is None:
+                raise SocialPostError("ITEM_NOT_FOUND", f"Social item '{item_id}' disappeared during send.", status_code=500)
+            target["sent_by"] = server_actor
+            target["receipt"] = receipt
+            target["updated_at"] = _now_iso()
+            # Preserve mid-flight cancel or content change while keeping the real receipt on record.
+            if (
+                target.get("status") == "cancelled"
+                or target.get("content_hash") != snapshot.get("content_hash")
+            ):
+                _append_history(
+                    target,
+                    "sent_after_state_change",
+                    server_actor,
+                    f"status={target.get('status')}, comment_id={receipt.get('id') or ''}",
+                )
+            else:
+                target["status"] = "sent"
+                target["error_code"] = ""
+                target["error"] = ""
+                _append_history(target, "sent", server_actor, str(receipt.get("id") or ""))
+            _write_store_unlocked(path, store)
+            return {"deduplicated": False, "item": dict(target)}
+    finally:
+        with _LOCK:
+            _IN_FLIGHT_SENDS.discard(flight_key)

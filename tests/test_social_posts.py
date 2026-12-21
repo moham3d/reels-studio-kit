@@ -962,5 +962,156 @@ class TestSocialPostsMCPAndCapabilities(unittest.TestCase):
             self.assertIn("CHANNEL_FORBIDDEN", str(ctx_ch.exception))
 
 
+class TestSocialPostsReviewFixes(unittest.TestCase):
+    def setUp(self):
+        import asyncio
+        import json
+        import os
+        import tempfile
+        import threading
+
+        self._asyncio = asyncio
+        self._json = json
+        self._os = os
+        self._threading = threading
+        self._td = tempfile.TemporaryDirectory()
+        self.reels_dir = self._td.name
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _make_reel(self, slug: str, *, channel_id: str = "taaraf", youtube_url: str = ""):
+        rdir = self._os.path.join(self.reels_dir, slug)
+        self._os.makedirs(rdir, exist_ok=True)
+        meta = {"reel_id": slug, "channel_id": channel_id, "title": slug}
+        if youtube_url:
+            meta["youtube_url"] = youtube_url
+            meta["status"] = "published"
+        with open(self._os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+        return rdir
+
+    def test_post_youtube_comment_omitted_video_id_falls_back_to_threads(self):
+        with (
+            mock.patch.object(youtube_upload, "has_comments_scope", return_value=True),
+            mock.patch.object(
+                channels,
+                "get_channel",
+                return_value={"youtube_defaults": {"expected_youtube_channel_id": "UC_TAARAF_TEST"}},
+            ),
+            mock.patch.object(channels, "assert_youtube_channel_unique", return_value=None),
+        ):
+            yt_bad = _FakeYouTube(
+                uc_id="UC_TAARAF_TEST",
+                comment_id="UgzNoVid1",
+                thread_id="UgzNoVidT1",
+                readback_video_id="WRONG_VIDEO",
+                readback_author_uc="UC_TAARAF_TEST",
+                readback_items=[{"id": "UgzNoVid1", "snippet": {"authorChannelId": {"value": "UC_TAARAF_TEST"}}}],
+            )
+            with self.assertRaises(channels.ChannelError) as ctx:
+                youtube_upload.post_youtube_comment("abc12345678", "No vid test", channel_id="taaraf", service=yt_bad)
+            self.assertEqual(ctx.exception.code, "PUBLISH_UNVERIFIED")
+            self.assertEqual(len(yt_bad.comments_list_calls), 1)
+            self.assertEqual(len(yt_bad.threads_list_calls), 1)
+
+    def test_mcp_handle_message_preserves_social_post_error_payload(self):
+        import reels_mcp
+        import reels_routes
+        import social_posts as sp
+
+        self._make_reel("mcp-err", channel_id="taaraf")
+        item = sp.create_social_item(
+            "mcp-err",
+            {"kind": "teaser", "platform": "youtube", "text": "Teaser copy!"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("mcp-err", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+
+        with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir):
+            out = self._asyncio.run(
+                reels_mcp._mcp_handle_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 7,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "send_social_item",
+                            "arguments": {"reel_id": "mcp-err", "item_id": item["id"]},
+                        },
+                    },
+                    agent_role="mohamed",
+                )
+            )
+        self.assertTrue(out["result"]["isError"])
+        body = self._json.loads(out["result"]["content"][0]["text"])
+        self.assertEqual(body["code"], "POST_UNSUPPORTED")
+        self.assertEqual(body["error_code"], "POST_UNSUPPORTED")
+        self.assertEqual(body["manual_copy"]["text"], "Teaser copy!")
+
+    def test_concurrent_send_rejected_and_midflight_cancel_not_overwritten(self):
+        import social_posts as sp
+
+        self._make_reel("race-reel", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        item = sp.create_social_item(
+            "race-reel",
+            {"kind": "comment", "platform": "youtube", "text": "Race test comment"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("race-reel", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+
+        entered = self._threading.Event()
+        release = self._threading.Event()
+        calls = {"n": 0}
+        errors = []
+
+        def slow_poster(video_id, text, channel_id="taaraf"):
+            calls["n"] += 1
+            entered.set()
+            release.wait(timeout=5)
+            return {
+                "id": "UgzRace1",
+                "thread_id": "UgzRaceT1",
+                "video_id": video_id,
+                "channel_id": channel_id,
+                "url": f"https://www.youtube.com/watch?v={video_id}&lc=UgzRace1",
+                "verified": True,
+                "pinned": False,
+                "pin_status": "PIN_MANUAL_REQUIRED",
+            }
+
+        def run_first():
+            try:
+                sp.send_social_item(
+                    "race-reel", item["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=slow_poster
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        t = self._threading.Thread(target=run_first)
+        t.start()
+        self.assertTrue(entered.wait(timeout=2))
+
+        # Second concurrent send must fail SEND_IN_PROGRESS without calling slow_poster again
+        with self.assertRaises(sp.SocialPostError) as ctx_dup:
+            sp.send_social_item(
+                "race-reel", item["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=slow_poster
+            )
+        self.assertEqual(ctx_dup.exception.code, "SEND_IN_PROGRESS")
+        self.assertEqual(ctx_dup.exception.status_code, 409)
+
+        # Cancel mid-flight; finalizing must NOT overwrite status back to 'sent'
+        sp.cancel_social_item("race-reel", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        release.set()
+        t.join(timeout=5)
+
+        self.assertEqual(calls["n"], 1)
+        saved = sp.get_social_item("race-reel", item["id"], reels_dir=self.reels_dir)
+        self.assertEqual(saved["status"], "cancelled")
+        self.assertEqual(saved["receipt"]["id"], "UgzRace1")
+
+
 if __name__ == "__main__":
     unittest.main()

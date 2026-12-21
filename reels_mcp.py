@@ -3287,11 +3287,12 @@ async def _mcp_handle_message(
                 },
             }
         except Exception as exc:
+            err_payload = exc.to_dict() if hasattr(exc, "to_dict") and callable(exc.to_dict) else {"error": str(exc)}
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps({"error": str(exc)}, ensure_ascii=False)}],
+                    "content": [{"type": "text", "text": json.dumps(err_payload, ensure_ascii=False)}],
                     "isError": True,
                 },
             }
