@@ -235,7 +235,7 @@ const barChart: SnippetRenderer = (c) => {
     ctx.fill();
     // Numeric value label above bar
     ctx.save();
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(46, 700);
     ctx.fillStyle = highContrastInk;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
@@ -289,14 +289,14 @@ const bulletChart: SnippetRenderer = (c) => {
     const label = labels[i] ?? `Item ${i + 1}`;
     const isRtl = isRtlText(label);
     ctx.save();
-    ctx.font = skiaFont(42, 600);
+    ctx.font = skiaFont(46, 600);
     ctx.fillStyle = ui.ink;
     ctx.textBaseline = "bottom";
     ctx.direction = isRtl ? "rtl" : "ltr";
     ctx.textAlign = isRtl ? "right" : "left";
     ctx.fillText(label, isRtl ? trackX + trackW : trackX, rowY + 40, trackW - 120);
     // Numeric value opposite the label
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(46, 700);
     ctx.fillStyle = ui.sub;
     ctx.direction = "ltr";
     ctx.textAlign = isRtl ? "left" : "right";
@@ -328,58 +328,77 @@ const comparisonChart: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const kicker = str(c.props.kicker);
   const title = str(c.props.title);
-  const topOffset = (kicker ? 68 : 0) + (title ? 72 : 0);
-  const card = drawStageCard(c, 360 + topOffset);
+  const topOffset = (kicker ? 68 : 0) + (title ? 74 : 0);
+  const card = drawStageCard(c, 420 + topOffset);
   const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   const before = Number(c.props.beforeValue ?? 100);
   const after = Number(c.props.afterValue ?? 70);
   const max = Math.max(before, after, 1);
-  const rows = [
-    { label: str(c.props.beforeLabel, "before"), value: before, color: ui.isDark ? "#94A3B8" : "#64748B" },
-    { label: str(c.props.afterLabel, "after"), value: after, color: ui.accent },
+  const items = [
+    { label: str(c.props.beforeLabel, "before"), value: before, color: ui.isDark ? "#475569" : "#64748B", accent: ui.isDark ? "#CBD5E1" : "#334155" },
+    { label: str(c.props.afterLabel, "after"), value: after, color: "#B91C1C", accent: ui.accent },
   ];
+  const isRtl = isRtlText(items[0].label) || isRtlText(items[1].label);
   let yCur = card.y + 28;
   if (kicker) {
     yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 50, c.fontFamily, ui.kicker, 1.2) + 12;
   }
   if (title) {
-    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 28;
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 26;
   }
-  const barX = card.x + 60;
-  const barMax = card.w - 120;
-  rows.forEach((row, i) => {
-    const p = easeOutExpo((c.localT - i * 0.15) / Math.min(1.0, Math.max(0.3, c.durationSec * 0.5)));
-    const rowTop = yCur + i * 165;
-    const isRtl = isRtlText(row.label);
-    const barY = rowTop + 56;
-    const barH = 62;
-    const bw = Math.max(6, (row.value / max) * barMax * Math.max(0, p));
+  const gap = 28;
+  const padX = 44;
+  const colW = (card.w - padX * 2 - gap) / 2;
+  const colH = 310;
+  items.forEach((item, i) => {
+    const p = easeOutExpo((c.localT - i * 0.14) / Math.min(1.0, Math.max(0.3, c.durationSec * 0.5)));
+    const slot = isRtl ? 1 - i : i;
+    const cx0 = card.x + padX + slot * (colW + gap);
+    const cy0 = yCur;
+    const center = cx0 + colW / 2;
 
-    // Track
-    drawRoundedRect(ctx, barX, barY, barMax, barH, 16);
-    ctx.fillStyle = ui.track;
+    // Side-by-side card surface
+    drawRoundedRect(ctx, cx0, cy0, colW, colH, 24);
+    ctx.fillStyle = ui.rowBg;
     ctx.fill();
-    // Value bar anchored RTL-aware
-    const fillX = isRtl ? barX + barMax - bw : barX;
-    drawRoundedRect(ctx, fillX, barY, bw, barH, 16);
-    ctx.fillStyle = row.color;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = i === 1 ? item.color : ui.track;
+    ctx.stroke();
+
+    // Top color bar inside card
+    drawRoundedRect(ctx, cx0 + 20, cy0 + 18, colW - 40, 12, 6);
+    ctx.fillStyle = item.color;
     ctx.fill();
 
-    // Label
+    // Card label (>= 46px)
     ctx.save();
     ctx.font = skiaFont(46, 600);
     ctx.fillStyle = ui.ink;
-    ctx.direction = isRtl ? "rtl" : "ltr";
-    ctx.textAlign = isRtl ? "right" : "left";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(row.label, isRtl ? barX + barMax : barX, barY - 10, barMax - 120);
-    // Numeric value
-    ctx.font = skiaFont(46, 700);
-    ctx.fillStyle = ui.sub;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(item.label) ? "rtl" : "ltr";
+    ctx.fillText(item.label, center, cy0 + 84, colW - 36);
+
+    // Big numeric value
+    const valText = String(Math.round(item.value * Math.max(0, p)));
+    const numSize = fitSingleLineFontSize(ctx, valText, 96, colW - 40, 700, 48);
+    ctx.font = skiaFont(numSize, 700);
+    ctx.fillStyle = i === 1 ? ui.accent : ui.ink;
     ctx.direction = "ltr";
-    ctx.textAlign = isRtl ? "left" : "right";
-    ctx.fillText(String(Math.round(row.value)), isRtl ? barX : barX + barMax, barY - 10);
+    ctx.fillText(valText, center, cy0 + 178, colW - 36);
     ctx.restore();
+
+    // Proportional bar at bottom of card
+    const barTrackW = colW - 48;
+    const barX = cx0 + 24;
+    const barY = cy0 + colH - 54;
+    drawRoundedRect(ctx, barX, barY, barTrackW, 24, 12);
+    ctx.fillStyle = ui.track;
+    ctx.fill();
+    const fillW = Math.max(12, (item.value / max) * barTrackW * Math.max(0, p));
+    drawRoundedRect(ctx, isRtl ? barX + barTrackW - fillW : barX, barY, fillW, 24, 12);
+    ctx.fillStyle = item.color;
+    ctx.fill();
   });
 };
 
@@ -483,7 +502,7 @@ const stepsList: SnippetRenderer = (c) => {
     ctx.arc(badgeX, badgeY, 28, 0, Math.PI * 2);
     ctx.fillStyle = "#1D4ED8";
     ctx.fill();
-    ctx.font = skiaFont(34, 700);
+    ctx.font = skiaFont(42, 700);
     ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -540,7 +559,7 @@ const funnelChart: SnippetRenderer = (c) => {
     ctx.fillStyle = colors[i % colors.length];
     ctx.fill();
     const labelText = rawVals.length > 0 ? `${item}  ${Math.round(vals[i])}` : item;
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(46, 700);
     ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -725,7 +744,7 @@ const ctaCard: SnippetRenderer = (c) => {
   const baseY = brand.height * 0.34;
   if (handleText) {
     ctx.save();
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(46, 700);
     ctx.fillStyle = ui.kicker;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -764,7 +783,7 @@ const ctaCard: SnippetRenderer = (c) => {
   drawRoundedRect(ctx, cx - pillW / 2, yCur, pillW, pillH, 42);
   ctx.fillStyle = "#B91C1C";
   ctx.fill();
-  ctx.font = skiaFont(40, 700);
+  ctx.font = skiaFont(44, 700);
   ctx.fillStyle = "#FFFFFF";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";

@@ -78,9 +78,9 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
                     cue.get("start_sec") if cue.get("start_sec") is not None else cue.get("t")
                 )
             )
-            if ts_val is None or isinstance(ts_val, bool):
+            if ts_val is None or isinstance(ts_val, (bool, str)):
                 raise ValueError(
-                    f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] requires numeric at/time/start_sec/t."
+                    f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] requires numeric at/time/start_sec/t (got {ts_val!r})."
                 )
             try:
                 ts_num = float(ts_val)
@@ -101,14 +101,29 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
     if "fallbackStill" in obj and obj["fallbackStill"] is not None:
         fs = obj["fallbackStill"]
         if isinstance(fs, str):
-            if not fs.strip():
-                raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill must be a non-empty string or object.")
+            fs_s = fs.strip()
+            looks_valid = (
+                fs_s.startswith(("http://", "https://", "data:", "/", "brolls/", "overlays/", "work/"))
+                or ("/" in fs_s)
+                or ("." in fs_s and " " not in fs_s)
+            )
+            if not fs_s or not looks_valid:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.fallbackStill must be a valid asset path/URL string or object (got {fs!r})."
+                )
         elif isinstance(fs, dict):
+            allowed_fs_keys = {"url", "path", "asset", "src", "at", "time", "time_sec", "description", "label"}
+            unknown_fs = sorted(set(fs.keys()) - allowed_fs_keys)
+            if unknown_fs:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: unknown fallbackStill key(s) {unknown_fs} in {label}.fallbackStill. "
+                    f"Allowed: {', '.join(sorted(allowed_fs_keys))}."
+                )
             has_ref = any(isinstance(fs.get(k), str) and fs[k].strip() for k in ("url", "path", "asset", "src"))
             has_time = False
             for tk in ("time", "time_sec", "at"):
                 if tk in fs and fs[tk] is not None:
-                    if isinstance(fs[tk], bool) or not isinstance(fs[tk], (int, float)) or float(fs[tk]) < 0:
+                    if isinstance(fs[tk], (bool, str)) or not isinstance(fs[tk], (int, float)) or float(fs[tk]) < 0:
                         raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill.{tk} must be a number >= 0.")
                     if max_sec is not None and float(fs[tk]) > max_sec + 0.001:
                         raise ValueError(
@@ -986,7 +1001,7 @@ def validate_and_normalize_plan(
                     norm_layers.append(_normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True))
                 elif isinstance(lv, dict):
                     ld = dict(lv)
-                    for lk in ("url", "src", "image", "image_url", "asset"):
+                    for lk in ("url", "src", "image", "image_url", "asset", "path", "file"):
                         if isinstance(ld.get(lk), str) and ld[lk].strip():
                             ld[lk] = _normalize_broll_asset_ref(ld[lk], reel_dir=reel_dir, strict=True)
                     norm_layers.append(ld)
@@ -1000,7 +1015,7 @@ def validate_and_normalize_plan(
                     norm_layers_dict[lk] = _normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True)
                 elif isinstance(lv, dict):
                     ld = dict(lv)
-                    for subk in ("url", "src", "image", "image_url", "asset"):
+                    for subk in ("url", "src", "image", "image_url", "asset", "path", "file"):
                         if isinstance(ld.get(subk), str) and ld[subk].strip():
                             ld[subk] = _normalize_broll_asset_ref(ld[subk], reel_dir=reel_dir, strict=True)
                     norm_layers_dict[lk] = ld
