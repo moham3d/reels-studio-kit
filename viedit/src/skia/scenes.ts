@@ -34,6 +34,9 @@ interface CustomSnippetEntry {
   id: string;
   palette?: string;
   defaultProps?: Record<string, unknown>;
+  defaultOpacity?: number;
+  default_opacity?: number;
+  dark_only?: boolean;
 }
 
 function loadCustomSnippetsMap(): Map<string, CustomSnippetEntry> {
@@ -260,6 +263,19 @@ export function inferSkiaLayersFromPlan(
         ? { x: ax ?? 0.5, y: ay ?? 0.48 }
         : undefined;
 
+    const defaultOpacity =
+      typeof custom?.defaultOpacity === "number"
+        ? custom.defaultOpacity
+        : typeof custom?.default_opacity === "number"
+          ? custom.default_opacity
+          : 1;
+    const resolvedOpacity =
+      s.opacity !== undefined
+        ? s.opacity
+        : typeof mergedProps.opacity === "number"
+          ? mergedProps.opacity
+          : defaultOpacity;
+
     layers.push({
       id: `snippet_${i}_${s.snippetId}`,
       source: "snippet",
@@ -273,7 +289,7 @@ export function inferSkiaLayersFromPlan(
       placement,
       transparent: isTransparent,
       anchor,
-      opacity: s.opacity,
+      opacity: resolvedOpacity,
       blendMode: s.blendMode,
       enterAnim: s.enterAnim,
       exitAnim: s.exitAnim,

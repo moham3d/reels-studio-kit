@@ -27,7 +27,10 @@ import {
   easeOutBack,
   easeOutCubic,
   easeOutExpo,
+  effectiveSkiaFontSize,
+  fitTextToWidth,
   isRtlText,
+  PLATE_BANDS,
   skiaFont,
 } from "./layout.js";
 import { SUPPORTED_SNIPPET_IDS } from "./supportedSnippets.js";
@@ -643,15 +646,70 @@ const quoteCard: SnippetRenderer = (c) => {
   const rawTitle = str(c.props.title ?? c.props.text);
   const highlight = str(c.props.quote);
   const quoteBody = rawTitle || highlight;
-  const showHighlightBand = Boolean(rawTitle && highlight && highlight !== rawTitle);
+  const sweep = easeOutExpo(c.localT / 0.6);
+  const canInlineSweep = Boolean(highlight && quoteBody && quoteBody.includes(highlight));
 
   let yCur = card.y + 112;
+  let inlineMatched = false;
   if (quoteBody) {
-    yCur = drawWrappedBlock(ctx, quoteBody, brand.width / 2, yCur, card.w - 110, 56, c.fontFamily, ui.ink, 1.32) + 22;
+    if (canInlineSweep) {
+      const maxW = Math.min(PLATE_BANDS.maxLineWidth, card.w - 110);
+      const { lines, fontSize: fittedSize } = fitTextToWidth(ctx, quoteBody, {
+        maxWidth: maxW,
+        maxLines: 4,
+        startFontSize: 56,
+        minFontSize: 28,
+        weight: 400,
+      });
+      const step = effectiveSkiaFontSize(fittedSize) * 1.32;
+      const effSize = effectiveSkiaFontSize(fittedSize);
+      const rtl = isRtlText(quoteBody);
+      ctx.save();
+      ctx.font = skiaFont(fittedSize, 400);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.direction = rtl ? "rtl" : "ltr";
+      lines.forEach((lineText, idx) => {
+        const lineY = yCur + idx * step;
+        const pos = lineText.indexOf(highlight);
+        if (pos >= 0) {
+          inlineMatched = true;
+          const fullW = ctx.measureText(lineText).width;
+          const beforeW = ctx.measureText(lineText.slice(0, pos)).width;
+          const hlW = ctx.measureText(highlight).width;
+          const padX = 6;
+          const fullMarkW = hlW + padX * 2;
+          const drawW = fullMarkW * Math.max(0.18, sweep);
+          const hlLeft = rtl
+            ? brand.width / 2 + fullW / 2 - beforeW - hlW
+            : brand.width / 2 - fullW / 2 + beforeW;
+          const markX = rtl ? hlLeft + hlW + padX - drawW : hlLeft - padX;
+          const markH = effSize * 1.06;
+          ctx.save();
+          ctx.translate(markX + 0.07 * markH, lineY - 2);
+          ctx.transform(1, 0, -0.14, 1, 0, 0);
+          drawRoundedRect(ctx, 0, 0, drawW, markH, 4);
+          ctx.fillStyle = ui.isDark ? "rgba(250, 204, 21, 0.34)" : "rgba(250, 204, 21, 0.62)";
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.fillStyle = ui.ink;
+        ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillText(lineText, brand.width / 2, lineY);
+        ctx.restore();
+      });
+      ctx.restore();
+      yCur += lines.length * step + 22;
+    } else {
+      yCur = drawWrappedBlock(ctx, quoteBody, brand.width / 2, yCur, card.w - 110, 56, c.fontFamily, ui.ink, 1.32) + 22;
+    }
   }
+  const showHighlightBand = Boolean(rawTitle && highlight && highlight !== rawTitle && !inlineMatched);
   if (showHighlightBand) {
-    // Diagonal chisel highlighter marker sweep
-    const sweep = easeOutExpo(c.localT / 0.6);
+    // Diagonal chisel highlighter marker sweep callout row when highlightText is distinct from title
     const pillW = Math.min(card.w - 120, Math.max(240, highlight.length * 30 + 64));
     ctx.save();
     ctx.save();

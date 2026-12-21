@@ -627,9 +627,9 @@ SERVER_CAPABILITIES = {
     "motion_snippets": [
         {"template": "editorial-cover", "category": "Editorial", "fields": ["kicker", "metric", "title", "subtitle"], "description": "Newspaper/magazine masthead cover with animated rules."},
         {"template": "chapter-title", "category": "Editorial", "fields": ["kicker", "title", "subtitle"], "description": "Section divider with kicker badge and expanding rule."},
-        {"template": "quote-highlight", "category": "Editorial", "fields": ["title", "highlightText", "subtitle"], "description": "Quote card with animated marker sweep over highlightText."},
+        {"template": "quote-highlight", "category": "Editorial", "fields": ["title", "highlightText", "subtitle"], "description": "Quote card with animated chisel marker sweep inline over highlightText when it appears in title, or as a swept callout row below when distinct."},
         {"template": "lower-third", "category": "Editorial", "fields": ["title", "subtitle"], "description": "Accent-bordered speaker/source lower-third bar."},
-        {"template": "subscribe-cta", "category": "CTA", "fields": ["title", "subtitle"], "description": "Spring-animated pulsing call-to-action pill."},
+        {"template": "subscribe-cta", "category": "CTA", "fields": ["title", "subtitle", "handle"], "description": "Spring-animated pulsing call-to-action pill."},
         {"template": "stat-counter", "category": "Data Viz", "fields": ["kicker", "title", "subtitle", "values[0]", "metric"], "description": "easeOutExpo numeric counter with circular SVG ring."},
         {"template": "donut-chart", "category": "Data Viz", "fields": ["kicker", "title", "values[0]", "metric"], "description": "Animated SVG ring percentage chart."},
         {"template": "bar-chart", "category": "Data Viz", "fields": ["kicker", "title", "items[]", "values[]", "metric"], "description": "Staggered vertical bar chart with live labels."},

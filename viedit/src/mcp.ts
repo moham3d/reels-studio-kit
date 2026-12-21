@@ -142,7 +142,7 @@ export function createVieditMcpServer(): McpServer {
           { id: "progress-steps", name: "Progress Steps", description: "Numbered sequential action cards sliding in with stagger.", previewUrl: "/reels/templates-assets/remotion-timeline-flow.png" },
           { id: "timeline-era", name: "Timeline Era", description: "Vertical milestone timeline ('date | event') with growing track.", previewUrl: "/reels/templates-assets/remotion-timeline-flow.png" },
           { id: "explainer-flow", name: "Explainer Flow", description: "Cause-and-effect node flow diagram with directional arrows.", previewUrl: "/reels/templates-assets/remotion-timeline-flow.png" },
-          { id: "quote-highlight", name: "Quote Highlight", description: "Editorial quote card with animated highlighter marker sweep.", previewUrl: "/reels/templates-assets/remotion-editorial-cover.png" },
+          { id: "quote-highlight", name: "Quote Highlight", description: "Editorial quote card with animated chisel marker sweep inline over highlightText when matched in title, or as a swept callout row below when distinct.", previewUrl: "/reels/templates-assets/remotion-editorial-cover.png" },
           { id: "lower-third", name: "Lower Third", description: "Accent-bordered speaker/source bar wiping in cleanly.", previewUrl: "/reels/templates-assets/remotion-editorial-cover.png" },
           { id: "subscribe-cta", name: "Subscribe CTA", description: "Spring-animated pulsing call-to-action pill.", previewUrl: "/reels/templates-assets/remotion-editorial-motion.png" },
           { id: "grid-bg", name: "Grid Background", description: "Animated parchment/dark parallax grid backdrop.", previewUrl: "/reels/templates-assets/remotion-editorial-motion.png" },

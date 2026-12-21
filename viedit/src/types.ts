@@ -545,6 +545,7 @@ export const MotionOverlaySchema = z
     boxHeight: z.number().positive().optional(),
     boxPadding: z.number().min(0).max(200).optional(),
   })
+  .strict()
   .refine((m) => m.endSec > m.startSec, {
     message: "MotionOverlay endSec must be greater than startSec.",
   });
@@ -594,7 +595,7 @@ export const SnippetSceneSchema = z
         }),
       ])
       .optional(),
-    opacity: z.number().min(0).max(1).default(1),
+    opacity: z.number().min(0).max(1).optional(),
     fontScale: z.number().min(0.25).max(4).optional(),
     fontSize: z.number().min(10).max(240).optional(),
     titleFontSize: z.number().min(10).max(240).optional(),

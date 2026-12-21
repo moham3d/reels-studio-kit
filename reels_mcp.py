@@ -1362,6 +1362,15 @@ def _build_library_dependency_index(
         "motion_brick": {},
     }
 
+    _CHROME_PREFIXES = ("pixi-", "three-", "ogl-", "lottie-", "particles-")
+
+    def _overlay_bucket(tpl: str, renderer: str = "") -> str:
+        ren = str(renderer or "").strip().lower()
+        t = str(tpl or "").strip().lower()
+        if ren in ("chrome", "chrome-lane", "webgl") or t.startswith(_CHROME_PREFIXES):
+            return "chrome_overlay"
+        return "effectcraft_template"
+
     def _add(bucket: str, item_id: str, slug: str, status: str) -> None:
         if not item_id:
             return
@@ -1371,7 +1380,24 @@ def _build_library_dependency_index(
         if not any(x["reel_id"] == slug for x in entry):
             entry.append({"reel_id": slug, "status": status})
 
+    def _load_scene_overlay_map(meta: dict) -> dict:
+        mapping: dict = {}
+        for sc in (meta.get("scenes") or []):
+            if not isinstance(sc, dict):
+                continue
+            ov = sc.get("overlay")
+            if not isinstance(ov, dict):
+                continue
+            otpl = str(ov.get("template") or "").strip().lower()
+            oren = str(ov.get("renderer") or "").strip().lower()
+            oasset = str(ov.get("asset") or "").strip().lower().lstrip("./")
+            if oasset:
+                mapping[oasset] = (otpl, oren)
+                mapping[os.path.basename(oasset)] = (otpl, oren)
+        return mapping
+
     reels_base = _rr.REELS_BASE
+    meta_by_slug: dict = {}
     if os.path.isdir(reels_base):
         for slug in sorted(os.listdir(reels_base)):
             rdir = os.path.join(reels_base, slug)
@@ -1384,6 +1410,7 @@ def _build_library_dependency_index(
                     meta = json.load(open(meta_p, encoding="utf-8"))
                 except Exception:
                     meta = {}
+            meta_by_slug[slug] = meta
             if scoped_channel_id:
                 rcid = str(meta.get("channel_id") or "").strip().lower()
                 if rcid and rcid != scoped_channel_id:
@@ -1391,6 +1418,17 @@ def _build_library_dependency_index(
                 if not rcid and scoped_channel_id != "taaraf":
                     continue
             status = str(meta.get("status") or "")
+            asset_to_ov = _load_scene_overlay_map(meta)
+            for sc in (meta.get("scenes") or []):
+                if not isinstance(sc, dict):
+                    continue
+                ov = sc.get("overlay")
+                if not isinstance(ov, dict):
+                    continue
+                otpl = str(ov.get("template") or "").strip().lower()
+                oren = str(ov.get("renderer") or "").strip().lower()
+                if otpl:
+                    _add(_overlay_bucket(otpl, oren), otpl, slug, status)
             mp_p = os.path.join(rdir, "motion_plan.json")
             if os.path.isfile(mp_p):
                 try:
@@ -1406,23 +1444,27 @@ def _build_library_dependency_index(
                                 _add(bucket, tpl, slug, status)
                     for ov in (mp.get("overlays") or []):
                         if isinstance(ov, dict):
+                            raw_asset = str(ov.get("asset") or "").strip().lower().lstrip("./")
+                            asset_name = os.path.basename(raw_asset) if raw_asset else ""
+                            mapped_tpl, mapped_ren = asset_to_ov.get(raw_asset) or asset_to_ov.get(asset_name) or ("", "")
                             otpl = str(
                                 ov.get("template")
                                 or ov.get("template_id")
                                 or ov.get("source_template")
                                 or ov.get("overlay_template")
                                 or ov.get("id")
+                                or mapped_tpl
                                 or ""
                             ).strip().lower()
+                            oren = str(ov.get("renderer") or mapped_ren or "").strip().lower()
+                            bucket = _overlay_bucket(otpl, oren)
                             if otpl:
-                                bucket = "chrome_overlay" if otpl.startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")) else "effectcraft_template"
                                 _add(bucket, otpl, slug, status)
-                            asset_name = os.path.basename(str(ov.get("asset") or "")).lower()
                             if asset_name:
-                                _add("effectcraft_template", f"asset:{asset_name}", slug, status)
+                                _add(bucket, f"asset:{asset_name}", slug, status)
                                 stem = os.path.splitext(asset_name)[0].strip()
                                 if stem and stem != otpl:
-                                    _add("effectcraft_template", stem, slug, status)
+                                    _add(bucket, stem, slug, status)
                 except Exception:
                     pass
 
@@ -1432,13 +1474,15 @@ def _build_library_dependency_index(
             ep_p = os.path.join(proj_base, slug, "work", "edit_plan.json")
             if not os.path.isfile(ep_p):
                 continue
-            meta = {}
-            meta_p = os.path.join(reels_base, slug, "metadata.json")
-            if os.path.isfile(meta_p):
-                try:
-                    meta = json.load(open(meta_p, encoding="utf-8"))
-                except Exception:
-                    meta = {}
+            meta = meta_by_slug.get(slug)
+            if meta is None:
+                meta = {}
+                meta_p = os.path.join(reels_base, slug, "metadata.json")
+                if os.path.isfile(meta_p):
+                    try:
+                        meta = json.load(open(meta_p, encoding="utf-8"))
+                    except Exception:
+                        meta = {}
             if scoped_channel_id:
                 rcid = str(meta.get("channel_id") or "").strip().lower()
                 if rcid and rcid != scoped_channel_id:
@@ -1446,6 +1490,7 @@ def _build_library_dependency_index(
                 if not rcid and scoped_channel_id != "taaraf":
                     continue
             status = str(meta.get("status") or "")
+            asset_to_ov = _load_scene_overlay_map(meta)
             try:
                 ep = json.load(open(ep_p, encoding="utf-8"))
                 for sn in (ep.get("snippets") or []):
@@ -1460,24 +1505,37 @@ def _build_library_dependency_index(
                             _add("motion_brick", mt, slug, status)
                 for br in (ep.get("brolls") or []):
                     if isinstance(br, dict):
-                        bt = str(br.get("overlayTemplate") or br.get("template") or "").strip().lower()
+                        raw_asset = str(br.get("asset") or "").strip().lower().lstrip("./")
+                        asset_name = os.path.basename(raw_asset) if raw_asset else ""
+                        mapped_tpl, mapped_ren = asset_to_ov.get(raw_asset) or asset_to_ov.get(asset_name) or ("", "")
+                        bt = str(br.get("overlayTemplate") or br.get("template") or mapped_tpl or "").strip().lower()
+                        bren = str(br.get("renderer") or mapped_ren or "").strip().lower()
                         if bt:
-                            bucket = "chrome_overlay" if bt.startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")) else "effectcraft_template"
-                            _add(bucket, bt, slug, status)
+                            _add(_overlay_bucket(bt, bren), bt, slug, status)
             except Exception:
                 pass
 
     if kf in ("custom_snippet", "builtin_snippet", "snippet"):
-        out: dict = {"kind": kf, "dependencies": refs["snippet"]}
+        _custom_list = snippet_catalog.list_custom_snippets(include_archived=True).get("snippets") or []
+        custom_ids = {
+            str(s.get("id") or "").strip()
+            for s in _custom_list
+            if isinstance(s, dict) and str(s.get("id") or "").strip()
+        }
+        builtin_ids = set(getattr(snippet_catalog, "_BUILTIN_IDS", set()) or set())
+        if kf == "custom_snippet":
+            pool = custom_ids
+            filtered_deps = {k: v for k, v in refs["snippet"].items() if k in custom_ids}
+        elif kf == "builtin_snippet":
+            pool = builtin_ids
+            filtered_deps = {k: v for k, v in refs["snippet"].items() if k in builtin_ids}
+        else:
+            pool = custom_ids | builtin_ids
+            filtered_deps = refs["snippet"]
+        out: dict = {"kind": kf, "dependencies": filtered_deps}
         if idf:
-            known = idf in refs["snippet"]
-            if not known:
-                try:
-                    known = bool(snippet_catalog.has_snippet(idf, include_archived=True))
-                except Exception:
-                    pass
             out["id"] = idf
-            out["known_id"] = known
+            out["known_id"] = (idf in filtered_deps) or (idf in pool)
         return out
     if kf in ("motion_style", "custom_motion_template", "effectcraft_template", "chrome_overlay", "motion_brick"):
         out = {"kind": kf, "dependencies": refs[kf]}
@@ -1495,11 +1553,15 @@ def _build_library_dependency_index(
                         }
                     elif kf == "motion_brick":
                         import reels_capabilities as _rc
-                        mts = _rc.SERVER_CAPABILITIES.get("motion_templates") or []
-                        known = idf.lower() in {
+                        ms = _rc.SERVER_CAPABILITIES.get("motion_snippets") or []
+                        brick_pool = {
                             str(m.get("template") or "").strip().lower()
-                            for m in mts if isinstance(m, dict)
+                            for m in ms if isinstance(m, dict)
                         }
+                        for _style_spec in motion_lane_renderer.MOTION_STYLES.values():
+                            for _tpl in (_style_spec.get("templates") or []):
+                                brick_pool.add(str(_tpl).strip().lower())
+                        known = idf.lower() in brick_pool
                     elif kf in ("effectcraft_template", "chrome_overlay"):
                         import reels_capabilities as _rc
                         ol = _rc.SERVER_CAPABILITIES.get("effectcraft_overlay") or {}
@@ -1517,7 +1579,16 @@ def _build_library_dependency_index(
             out["id"] = idf
             out["known_id"] = known
         return out
-    return {"dependencies": refs}
+    result: dict = {"dependencies": refs}
+    if idf:
+        matched_kinds = sorted(b for b, entries in refs.items() if idf in entries)
+        result["id"] = idf
+        result["matched_kinds"] = matched_kinds
+        result["hint"] = (
+            "Pass 'kind' (e.g. custom_snippet, builtin_snippet, custom_motion_template, "
+            "motion_style, motion_brick, effectcraft_template, chrome_overlay) to compute known_id."
+        )
+    return result
 
 
 _OVERRIDE_ARCHIVE_KINDS = ("builtin_snippet", "effectcraft_template", "chrome_overlay", "motion_brick")

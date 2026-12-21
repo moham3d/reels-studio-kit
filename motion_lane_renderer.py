@@ -1053,50 +1053,36 @@ def validate_and_normalize_plan(
                 raise ValueError(
                     f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers must be an object mapping layer names to asset refs (got {type(raw_layers).__name__})."
                 )
-        if isinstance(norm_props.get("layers"), list):
-            norm_layers = []
-            for li, lv in enumerate(norm_props["layers"]):
-                if isinstance(lv, str):
-                    if not lv.strip():
-                        raise ValueError(f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}] must not be empty.")
-                    norm_layers.append(_normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True))
-                elif isinstance(lv, dict):
-                    ld = dict(lv)
-                    for lk in ("url", "src", "image", "image_url", "asset", "path", "file"):
-                        if lk in ld and ld[lk] is not None:
-                            if not isinstance(ld[lk], str):
-                                raise ValueError(
-                                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}].{lk} must be a string (got {type(ld[lk]).__name__})."
-                                )
-                            if ld[lk].strip():
-                                ld[lk] = _normalize_broll_asset_ref(ld[lk], reel_dir=reel_dir, strict=True)
-                    norm_layers.append(ld)
-                else:
+            _tpl_allowed_layers = {
+                "muse-parallax-gsap-v1": ("far", "mid", "near"),
+            }
+            allowed_layer_names = _tpl_allowed_layers.get(tpl)
+            _layer_ref_keys = ("url", "src", "image", "image_url", "asset", "path", "file")
+            norm_layers_dict: Dict[str, Any] = {}
+            for lk, lv in raw_layers.items():
+                if allowed_layer_names is not None and lk not in allowed_layer_names:
                     raise ValueError(
-                        f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}] must be a string or object (got {type(lv).__name__})."
+                        f"MOTION_LAYER_NAME_INVALID: beats[{idx}].props.layers.{lk!r} is not supported by template {tpl!r}. "
+                        f"Allowed: {', '.join(allowed_layer_names)}."
                     )
-            norm_props["layers"] = norm_layers
-        elif isinstance(norm_props.get("layers"), dict):
-            norm_layers_dict = dict(norm_props["layers"])
-            for lk, lv in list(norm_layers_dict.items()):
                 if isinstance(lv, str):
                     if not lv.strip():
                         raise ValueError(f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must not be empty.")
                     norm_layers_dict[lk] = _normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True)
                 elif isinstance(lv, dict):
-                    ld = dict(lv)
-                    for subk in ("url", "src", "image", "image_url", "asset", "path", "file"):
-                        if subk in ld and ld[subk] is not None:
-                            if not isinstance(ld[subk], str):
-                                raise ValueError(
-                                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk}.{subk} must be a string (got {type(ld[subk]).__name__})."
-                                )
-                            if ld[subk].strip():
-                                ld[subk] = _normalize_broll_asset_ref(ld[subk], reel_dir=reel_dir, strict=True)
-                    norm_layers_dict[lk] = ld
+                    chosen_key = next(
+                        (subk for subk in _layer_ref_keys if isinstance(lv.get(subk), str) and lv[subk].strip()),
+                        None,
+                    )
+                    if not chosen_key:
+                        bad_keys = ", ".join(sorted(str(k) for k in lv.keys())) or "empty"
+                        raise ValueError(
+                            f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} object must contain a non-empty string ref under one of {', '.join(_layer_ref_keys)} (got keys: {bad_keys})."
+                        )
+                    norm_layers_dict[lk] = _normalize_broll_asset_ref(lv[chosen_key], reel_dir=reel_dir, strict=True)
                 else:
                     raise ValueError(
-                        f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must be a string or object (got {type(lv).__name__})."
+                        f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must be a string or object with a ref key (got {type(lv).__name__})."
                     )
             norm_props["layers"] = norm_layers_dict
         _validate_contract_fields(b, f"beats[{idx}]", max_sec=max(0.0, end_sec - start_sec), reel_dir=reel_dir)
@@ -1150,6 +1136,28 @@ def validate_and_normalize_plan(
         raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 180s reel limit.")
     # Re-validate plan-level contract fields against resolved reel duration
     _validate_contract_fields(plan, "motion_plan", max_sec=max(0.0, duration_sec), reel_dir=reel_dir)
+
+    scene_overlay_meta: Dict[str, tuple[str, str]] = {}
+    if reel_dir:
+        meta_path = os.path.join(reel_dir, "metadata.json")
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, encoding="utf-8") as _mf:
+                    _rmeta = json.load(_mf)
+                for _sc in (_rmeta.get("scenes") or []):
+                    if not isinstance(_sc, dict):
+                        continue
+                    _ovm = _sc.get("overlay")
+                    if not isinstance(_ovm, dict):
+                        continue
+                    _ot = str(_ovm.get("template") or "").strip().lower()
+                    _or = str(_ovm.get("renderer") or "").strip().lower()
+                    _oa = str(_ovm.get("asset") or "").strip().lower().lstrip("./")
+                    if _oa:
+                        scene_overlay_meta[_oa] = (_ot, _or)
+                        scene_overlay_meta[os.path.basename(_oa)] = (_ot, _or)
+            except Exception:
+                pass
 
     raw_overlays = plan.get("overlays") or []
     if not isinstance(raw_overlays, list):
@@ -1234,7 +1242,14 @@ def validate_and_normalize_plan(
         crop = ov.get("crop") if isinstance(ov.get("crop"), dict) else None
 
         # P1.8: enforce proven overlay budget envelope on heavy templates (e.g. gold-seal)
-        ov_template = str(ov.get("template") or "").strip().lower()
+        _asset_key = asset.strip().lower().lstrip("./")
+        _mapped_tpl, _mapped_ren = (
+            scene_overlay_meta.get(_asset_key)
+            or scene_overlay_meta.get(os.path.basename(_asset_key))
+            or ("", "")
+        )
+        ov_template = str(ov.get("template") or _mapped_tpl or "").strip().lower()
+        ov_renderer = str(ov.get("renderer") or _mapped_ren or "").strip().lower()
         if not ov_template and "gold-seal" in asset.lower():
             ov_template = "gold-seal"
         if ov_template:
@@ -1280,6 +1295,8 @@ def validate_and_normalize_plan(
             norm_ov["anchor"] = anchor
         if ov_template:
             norm_ov["template"] = ov_template
+        if ov_renderer:
+            norm_ov["renderer"] = ov_renderer
         if crop:
             norm_ov["crop"] = crop
         norm_overlays.append(norm_ov)
