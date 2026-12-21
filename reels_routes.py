@@ -4553,16 +4553,19 @@ async def _preview_payload(slug: str, plan_obj: Optional[Dict[str, Any]] = None,
 
     env = dict(os.environ)
     env["REELS_CUSTOM_SNIPPETS_PATH"] = snippet_catalog._CUSTOM_SNIPPETS_PATH
-    temp_plan = os.path.join(proj_dir, "work", ".preview_plan.json")
+    run_id = uuid.uuid4().hex
+    temp_name = f".preview_plan_{run_id}.json"
+    temp_plan = os.path.join(proj_dir, "work", temp_name)
+    out_rel = f"work/preview/{run_id}"
     cli_parts = shlex.split(VIEDIT_CLI)
     cmd = [*cli_parts, "still", proj_dir, "--at", ",".join(str(t) for t in times),
-           "--out", "work/preview", "--scale", str(scale)]
+           "--out", out_rel, "--scale", str(scale)]
     try:
         if candidate is not None:
             os.makedirs(os.path.dirname(temp_plan), exist_ok=True)
             with open(temp_plan, "w", encoding="utf-8") as f:
                 json.dump(candidate, f, ensure_ascii=False)
-            cmd.extend(["--plan", "work/.preview_plan.json"])
+            cmd.extend(["--plan", f"work/{temp_name}"])
         proc = await asyncio.to_thread(
             subprocess.run, cmd, capture_output=True, text=True, timeout=180,
             cwd=proj_dir, env=env, stdin=subprocess.DEVNULL,
@@ -4596,6 +4599,29 @@ async def _preview_payload(slug: str, plan_obj: Optional[Dict[str, Any]] = None,
             "height": frame.get("height"),
             "data_uri": data_uri,
         })
+
+    # Retention cleanup for per-request preview subdirs (keep newest 16, drop > 1h old)
+    preview_root = os.path.join(proj_dir, "work", "preview")
+    try:
+        now = time.time()
+        subdirs: List[Tuple[float, str]] = []
+        for entry in os.scandir(preview_root):
+            if not entry.is_dir() or entry.name == run_id:
+                continue
+            try:
+                subdirs.append((entry.stat().st_mtime, entry.path))
+            except OSError:
+                continue
+        subdirs.sort(key=lambda item: item[0], reverse=True)
+        for idx, (mtime, dpath) in enumerate(subdirs):
+            if idx >= 15 or (now - mtime) > 3600:
+                try:
+                    shutil.rmtree(dpath, ignore_errors=True)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
     return {
         "reel_id": slug,
         "ok": validation.get("ok") if validation else None,
@@ -5943,6 +5969,17 @@ async def _render_overlay_impl(
         or bool(vector_assets)
         or bool(anicraft_steps)
     )
+    if template and str(template).strip():
+        t_clean = str(template).strip().lower()
+        ov = snippet_catalog.load_library_overrides()
+        for kind_key in ("effectcraft_template", "chrome_overlay"):
+            rec = (ov.get(kind_key) or {}).get(t_clean)
+            if isinstance(rec, dict) and rec.get("archived") is True:
+                raise ValueError(
+                    f"LIBRARY_ITEM_ARCHIVED: {kind_key} '{t_clean}' is archived "
+                    f"(archived_at={rec.get('archived_at')}, reason={rec.get('archive_reason')!r}). "
+                    "Restore it via restore_library_item before rendering."
+                )
     if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
         raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
 
@@ -6105,6 +6142,17 @@ async def _preview_overlay_impl(
     dur = float(duration_sec)
     if dur <= 0:
         raise ValueError("duration_sec must be > 0")
+    if template and str(template).strip():
+        t_clean = str(template).strip().lower()
+        ov = snippet_catalog.load_library_overrides()
+        for kind_key in ("effectcraft_template", "chrome_overlay"):
+            rec = (ov.get(kind_key) or {}).get(t_clean)
+            if isinstance(rec, dict) and rec.get("archived") is True:
+                raise ValueError(
+                    f"LIBRARY_ITEM_ARCHIVED: {kind_key} '{t_clean}' is archived "
+                    f"(archived_at={rec.get('archived_at')}, reason={rec.get('archive_reason')!r}). "
+                    "Restore it via restore_library_item before previewing."
+                )
     if not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
         raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
 
@@ -6198,6 +6246,17 @@ async def _enqueue_overlay_render(
         or bool(vector_assets)
         or bool(anicraft_steps)
     )
+    if template and str(template).strip():
+        t_clean = str(template).strip().lower()
+        ov = snippet_catalog.load_library_overrides()
+        for kind_key in ("effectcraft_template", "chrome_overlay"):
+            rec = (ov.get(kind_key) or {}).get(t_clean)
+            if isinstance(rec, dict) and rec.get("archived") is True:
+                raise ValueError(
+                    f"LIBRARY_ITEM_ARCHIVED: {kind_key} '{t_clean}' is archived "
+                    f"(archived_at={rec.get('archived_at')}, reason={rec.get('archive_reason')!r}). "
+                    "Restore it via restore_library_item before rendering."
+                )
     if not use_artcraft and not (jsx and str(jsx).strip()) and not (isinstance(commands, list) and commands) and not (template and str(template).strip()):
         raise ValueError("Provide custom 'jsx', 'commands', or a reusable 'template'.")
 

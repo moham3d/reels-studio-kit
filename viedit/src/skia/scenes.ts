@@ -91,9 +91,11 @@ export interface SkiaLayerSpec {
 function motionKind(template: string): string {
   switch (template) {
     case "stat-counter":
-    case "bar-chart":
-    case "bullet-chart":
       return "core-stat-counter";
+    case "bar-chart":
+      return "core-bar-chart";
+    case "bullet-chart":
+      return "rve-bullet-chart";
     case "donut-chart":
       return "core-donut-chart";
     case "comparison-chart":
@@ -101,17 +103,21 @@ function motionKind(template: string): string {
     case "quote-highlight":
       return "rve-quote-card";
     case "progress-steps":
-    case "explainer-flow":
-    case "funnel-chart":
       return "core-progress-steps";
+    case "explainer-flow":
+      return "core-explainer-flow";
+    case "funnel-chart":
+      return "core-funnel-chart";
     case "timeline-era":
       return "core-timeline-era";
     case "subscribe-cta":
       return "rve-end-card";
     case "chapter-title":
-    case "editorial-cover":
-    case "lower-third":
       return "rve-chapter-title";
+    case "editorial-cover":
+      return "rve-editorial-cover";
+    case "lower-third":
+      return "rve-lower-third";
     case "grid-bg":
       return "rve-grid-pulse";
     case "bokeh-bg":
@@ -122,25 +128,58 @@ function motionKind(template: string): string {
 }
 
 function motionProps(m: MotionOverlay, kind: string): Record<string, unknown> {
-  const p: Record<string, unknown> = {};
+  const raw = m as unknown as Record<string, unknown>;
+  const p: Record<string, unknown> =
+    raw.props && typeof raw.props === "object" && !Array.isArray(raw.props)
+      ? { ...(raw.props as Record<string, unknown>) }
+      : {};
   const title = m.title ?? m.metric;
-  if (title) p.title = title;
-  if (m.subtitle) p.subtitle = m.subtitle;
-  if (m.kicker) p.kicker = m.kicker;
-  if (m.items) p.items = m.items;
-  if (m.values) p.values = m.values;
-  if (m.highlightText) p.quote = m.highlightText;
-  if (kind === "rve-comparison-chart") {
-    p.beforeLabel = m.items?.[0] ?? "before";
-    p.afterLabel = m.items?.[1] ?? "after";
-    p.beforeValue = m.values?.[0] ?? 100;
-    p.afterValue = m.values?.[1] ?? 70;
+  if (title && p.title === undefined) p.title = title;
+  if (m.metric !== undefined && p.metric === undefined) p.metric = m.metric;
+  if (m.subtitle && p.subtitle === undefined) p.subtitle = m.subtitle;
+  if (m.kicker && p.kicker === undefined) p.kicker = m.kicker;
+  if (m.items && p.items === undefined) p.items = m.items;
+  if (m.values && p.values === undefined) p.values = m.values;
+  if (m.highlightText && p.quote === undefined) p.quote = m.highlightText;
+  if (m.theme !== undefined && p.theme === undefined) p.theme = m.theme;
+  if (kind === "rve-end-card" && p.handle === undefined) {
+    p.handle = typeof raw.handle === "string" ? raw.handle : "";
   }
-  if (kind === "core-stat-counter" && m.metric) {
-    const num = Number(String(m.metric).replace(/[^\d.-]/g, ""));
-    if (Number.isFinite(num)) p.value = num;
-    const suffix = String(m.metric).replace(/[\d.,\s-]/g, "");
-    if (suffix) p.suffix = suffix;
+  if (kind === "rve-comparison-chart") {
+    p.beforeLabel = m.items?.[0] ?? p.beforeLabel ?? "before";
+    p.afterLabel = m.items?.[1] ?? p.afterLabel ?? "after";
+    p.beforeValue = m.values?.[0] ?? p.beforeValue ?? 100;
+    p.afterValue = m.values?.[1] ?? p.afterValue ?? 70;
+  }
+  const parseMetricNum = (val: unknown): number | undefined => {
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+    if (typeof val === "string") {
+      const cleaned = val.replace(/[^\d.-]/g, "");
+      if (cleaned !== "") {
+        const n = Number(cleaned);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+    return undefined;
+  };
+  if (kind === "core-stat-counter") {
+    const rawNum = m.metric !== undefined ? parseMetricNum(m.metric) : parseMetricNum(m.values?.[0]);
+    if (rawNum !== undefined) p.value = rawNum;
+    if (typeof m.metric === "string") {
+      const suffix = m.metric.replace(/[\d.,\s-]/g, "");
+      if (suffix) p.suffix = suffix;
+    }
+  }
+  if (kind === "core-donut-chart") {
+    const rawNum =
+      parseMetricNum(raw.value) ??
+      (Array.isArray(m.values) && m.values.length > 0 ? parseMetricNum(m.values[0]) : undefined) ??
+      (m.metric !== undefined ? parseMetricNum(m.metric) : undefined);
+    if (rawNum !== undefined) p.value = rawNum;
+    if (typeof m.metric === "string") {
+      const suffix = m.metric.replace(/[\d.,\s-]/g, "");
+      if (suffix) p.suffix = suffix;
+    }
   }
   return p;
 }

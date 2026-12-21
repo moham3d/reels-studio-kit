@@ -36,8 +36,8 @@ async function makeCenterPatchImage(w: number, h: number, color: string) {
 }
 
 describe("Visual Enrichment, Transitions, Compositing & Snippets", () => {
-  it("supports all 65 Skia snippets including the 4 new documentary snippets", () => {
-    expect(SUPPORTED_SNIPPET_IDS.length).toBe(65);
+  it("supports all 68 Skia snippets including the 4 new documentary snippets", () => {
+    expect(SUPPORTED_SNIPPET_IDS.length).toBe(68);
     for (const id of [
       "skia-live-magnifier",
       "skia-before-after-wipe",

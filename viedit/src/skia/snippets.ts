@@ -81,101 +81,304 @@ function drawArcSegments(
   });
 }
 
+function contrastInkAtPoint(
+  ctx: SnippetDrawContext["ctx"],
+  x: number,
+  y: number,
+  defaultDarkBg = true,
+): {
+  isDark: boolean;
+  ink: string;
+  sub: string;
+  kicker: string;
+  accent: string;
+  track: string;
+  rowBg: string;
+} {
+  let isDark = defaultDarkBg;
+  try {
+    const px = Math.max(0, Math.round(x));
+    const py = Math.max(0, Math.round(y));
+    const data = ctx.getImageData(px, py, 1, 1).data;
+    const a = data[3] / 255;
+    if (a >= 0.15) {
+      const r = data[0];
+      const g = data[1];
+      const b = data[2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      isDark = lum <= 150;
+    }
+  } catch {
+    isDark = defaultDarkBg;
+  }
+  if (isDark) {
+    return {
+      isDark: true,
+      ink: "#FFFFFF",
+      sub: "#E2E8F0",
+      kicker: "#60A5FA",
+      accent: "#F87171",
+      track: "rgba(255, 255, 255, 0.18)",
+      rowBg: "rgba(255, 255, 255, 0.10)",
+    };
+  }
+  return {
+    isDark: false,
+    ink: "#0F172A",
+    sub: "#334155",
+    kicker: "#1D4ED8",
+    accent: "#DC2626",
+    track: "rgba(15, 23, 42, 0.14)",
+    rowBg: "rgba(15, 23, 42, 0.07)",
+  };
+}
+
+function fitSingleLineFontSize(
+  ctx: SnippetDrawContext["ctx"],
+  text: string,
+  startSize: number,
+  maxWidth: number,
+  weight = 700,
+  minSize = 28,
+): number {
+  let size = startSize;
+  while (size > minSize) {
+    ctx.font = skiaFont(size, weight);
+    if (ctx.measureText(text).width <= maxWidth) return size;
+    size -= 4;
+  }
+  return minSize;
+}
+
 const donutChart: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
-  const card = drawStageCard(c, 560);
-  const cx = brand.width / 2;
-  const cy = card.y + 230;
-  const segments = numbers(c.props.segments);
-  const values = segments.length > 0 ? segments : [70, 30];
+  const kicker = str(c.props.kicker);
   const labels = strings(c.props.labels);
-  const colors = [c.palette.accent, c.palette.accent2, c.palette.muted, c.palette.ink];
-  drawArcSegments(c, cx, cy, 150, values, colors);
+  const labelRowsH = labels.length > 0 ? labels.length * 56 + 24 : 0;
+  const card = drawStageCard(c, 580 + (kicker ? 76 : 0) + labelRowsH);
+  const cx = brand.width / 2;
+  let topOffset = 0;
+  const cy = card.y + 235 + (kicker ? 72 : 0);
+  const { ink: highContrastInk, sub: highContrastSub, kicker: highContrastKicker } = contrastInkAtPoint(ctx, cx, cy, true);
+  if (kicker) {
+    drawWrappedBlock(ctx, kicker, cx, card.y + 30, card.w - 72, 52, c.fontFamily, highContrastKicker, 1.2);
+    topOffset = 72;
+  }
+  const segments = numbers(c.props.segments);
+  const propValues = numbers(c.props.values);
+  const rawSingle = Number(c.props.value);
+  const hasSingle = c.props.value !== undefined && c.props.value !== null && Number.isFinite(rawSingle);
+  let values: number[];
+  if (segments.length > 0) {
+    values = segments;
+  } else if (propValues.length > 0) {
+    values = propValues.length === 1 ? [propValues[0], Math.max(0, 100 - propValues[0])] : propValues;
+  } else if (hasSingle) {
+    values = [rawSingle, Math.max(0, 100 - rawSingle)];
+  } else {
+    values = [70, 30];
+  }
+  const colors = [c.palette.accent, c.palette.accent2, highContrastSub, highContrastInk];
+  drawArcSegments(c, cx, cy, 155, values, colors);
   const top = Math.round(values[0]);
+  const suffix = str(c.props.suffix) || "%";
+  const centreText = `${top}${suffix}`;
   ctx.save();
-  ctx.fillStyle = c.palette.ink;
-  ctx.font = skiaFont(92, 400);
+  ctx.fillStyle = highContrastInk;
+  const centreSize = fitSingleLineFontSize(ctx, centreText, 104, 236, 700, 34);
+  ctx.font = skiaFont(centreSize, 700);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = "ltr";
-  ctx.fillText(`${top}%`, cx, cy);
+  ctx.fillText(centreText, cx, cy, 240);
   ctx.restore();
   const title = str(c.props.title ?? c.props.label);
   if (title) {
-    drawWrappedBlock(ctx, title, cx, card.y + 430, card.w - 80, 42, c.fontFamily, c.palette.ink, 1.25);
+    drawWrappedBlock(ctx, title, cx, card.y + 440 + topOffset, card.w - 72, 56, c.fontFamily, highContrastInk, 1.22);
   }
   labels.forEach((label, i) => {
-    const ly = card.y + 520 + i * 38;
+    const ly = card.y + 540 + topOffset + i * 56;
     if (ly > card.y + card.h - 10) return;
     ctx.fillStyle = colors[i % colors.length];
-    ctx.fillRect(card.x + 40, ly - 16, 18, 18);
-    drawWrappedBlock(ctx, label, cx, ly - 20, card.w - 120, 30, c.fontFamily, c.palette.muted, 1.2);
+    ctx.fillRect(card.x + 40, ly - 18, 26, 26);
+    drawWrappedBlock(ctx, label, cx, ly - 24, card.w - 130, 44, c.fontFamily, highContrastSub, 1.2);
   });
 };
 
 const barChart: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
-  const card = drawStageCard(c, 560);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title);
+  const topOffset = (kicker ? 68 : 0) + (title ? 68 : 0);
+  const card = drawStageCard(c, 580 + topOffset);
+  const { ink: highContrastInk, sub: highContrastSub, kicker: highContrastKicker } = contrastInkAtPoint(
+    ctx,
+    brand.width / 2,
+    card.y + 120,
+    true,
+  );
   const values = numbers(c.props.values ?? c.props.segments);
   const vals = values.length > 0 ? values : [40, 70, 55, 90];
   const labels = strings(c.props.labels ?? c.props.items);
   const max = Math.max(...vals, 1);
-  const chartH = 340;
+  const chartH = 300;
   const gap = 28;
-  const barW = (card.w - 120 - gap * (vals.length - 1)) / vals.length;
+  const barW = (card.w - 112 - gap * (vals.length - 1)) / vals.length;
+  const baseLineY = card.y + 460 + topOffset;
   vals.forEach((v, i) => {
     const p = easeOutExpo((c.localT - i * 0.12) / Math.min(1.0, Math.max(0.3, c.durationSec * 0.5)));
     const bh = (v / max) * chartH * Math.max(0, p);
-    const x = card.x + 60 + i * (barW + gap);
-    const y = card.y + 460 - bh;
+    const x = card.x + 56 + i * (barW + gap);
+    const y = baseLineY - bh;
     drawRoundedRect(ctx, x, y, barW, bh, 12);
     ctx.fillStyle = i % 2 === 0 ? c.palette.accent : c.palette.accent2;
     ctx.fill();
+    // Numeric value label above bar
+    ctx.save();
+    ctx.font = skiaFont(42, 700);
+    ctx.fillStyle = highContrastInk;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.direction = "ltr";
+    ctx.fillText(String(Math.round(v)), x + barW / 2, y - 10);
+    ctx.restore();
     if (labels[i]) {
       ctx.save();
-      ctx.font = skiaFont(26, 400);
-      ctx.fillStyle = c.palette.muted;
+      ctx.font = skiaFont(46, 600);
+      ctx.fillStyle = highContrastSub;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.direction = isRtlText(labels[i]) ? "rtl" : "ltr";
-      ctx.fillText(labels[i], x + barW / 2, card.y + 475);
+      ctx.fillText(labels[i], x + barW / 2, baseLineY + 14, barW + gap - 6);
       ctx.restore();
     }
   });
+  let yCur = card.y + 28;
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 52, c.fontFamily, highContrastKicker, 1.2) + 12;
+  }
+  if (title) drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, highContrastInk, 1.2);
+};
+
+const bulletChart: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const kicker = str(c.props.kicker);
   const title = str(c.props.title);
-  if (title) drawWrappedBlock(ctx, title, brand.width / 2, card.y + 40, card.w - 80, 40, c.fontFamily, c.palette.ink, 1.2);
+  const values = numbers(c.props.values ?? c.props.segments);
+  const vals = values.length > 0 ? values : [62, 40, 85];
+  const labels = strings(c.props.labels ?? c.props.items);
+  const max = Math.max(...vals, 100);
+  const targetVal = Number.isFinite(Number(c.props.target)) ? Number(c.props.target) : Math.round(max * 0.8);
+  const topOffset = (kicker ? 68 : 0) + (title ? 68 : 0);
+  const rowH = 128;
+  const card = drawStageCard(c, topOffset + 80 + vals.slice(0, 5).length * rowH);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
+  let yCur = card.y + 28;
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 50, c.fontFamily, ui.kicker, 1.2) + 10;
+  }
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 24;
+  }
+  const trackX = card.x + 60;
+  const trackW = card.w - 120;
+  const targetFrac = Math.min(1, Math.max(0, targetVal / max));
+  vals.slice(0, 5).forEach((v, i) => {
+    const p = easeOutExpo((c.localT - i * 0.12) / Math.min(1.0, Math.max(0.3, c.durationSec * 0.5)));
+    const rowY = yCur + i * rowH;
+    const label = labels[i] ?? `Item ${i + 1}`;
+    const isRtl = isRtlText(label);
+    ctx.save();
+    ctx.font = skiaFont(42, 600);
+    ctx.fillStyle = ui.ink;
+    ctx.textBaseline = "bottom";
+    ctx.direction = isRtl ? "rtl" : "ltr";
+    ctx.textAlign = isRtl ? "right" : "left";
+    ctx.fillText(label, isRtl ? trackX + trackW : trackX, rowY + 40, trackW - 120);
+    // Numeric value opposite the label
+    ctx.font = skiaFont(42, 700);
+    ctx.fillStyle = ui.sub;
+    ctx.direction = "ltr";
+    ctx.textAlign = isRtl ? "left" : "right";
+    ctx.fillText(`${Math.round(v)}`, isRtl ? trackX : trackX + trackW, rowY + 40);
+    ctx.restore();
+
+    const barY = rowY + 52;
+    const barH = 44;
+    // Outer qualitative range track
+    drawRoundedRect(ctx, trackX, barY, trackW, barH, 10);
+    ctx.fillStyle = ui.track;
+    ctx.fill();
+    // Actual value bar
+    const bw = Math.max(4, (v / max) * trackW * Math.max(0, p));
+    const bx = isRtl ? trackX + trackW - bw : trackX;
+    drawRoundedRect(ctx, bx, barY + 8, bw, barH - 16, 8);
+    ctx.fillStyle = i % 2 === 0 ? ui.accent : ui.kicker;
+    ctx.fill();
+    // Target marker vertical line
+    const tx = isRtl ? trackX + trackW - targetFrac * trackW : trackX + targetFrac * trackW;
+    ctx.save();
+    ctx.fillStyle = ui.ink;
+    ctx.fillRect(tx - 3, barY - 6, 6, barH + 12);
+    ctx.restore();
+  });
 };
 
 const comparisonChart: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
-  const card = drawStageCard(c, 480);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title);
+  const topOffset = (kicker ? 68 : 0) + (title ? 72 : 0);
+  const card = drawStageCard(c, 360 + topOffset);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   const before = Number(c.props.beforeValue ?? 100);
   const after = Number(c.props.afterValue ?? 70);
   const max = Math.max(before, after, 1);
   const rows = [
-    { label: str(c.props.beforeLabel, "before"), value: before, color: c.palette.muted },
-    { label: str(c.props.afterLabel, "after"), value: after, color: c.palette.accent },
+    { label: str(c.props.beforeLabel, "before"), value: before, color: ui.isDark ? "#94A3B8" : "#64748B" },
+    { label: str(c.props.afterLabel, "after"), value: after, color: ui.accent },
   ];
-  const title = str(c.props.title);
-  if (title) drawWrappedBlock(ctx, title, brand.width / 2, card.y + 36, card.w - 80, 40, c.fontFamily, c.palette.ink, 1.2);
+  let yCur = card.y + 28;
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 50, c.fontFamily, ui.kicker, 1.2) + 12;
+  }
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 28;
+  }
+  const barX = card.x + 60;
+  const barMax = card.w - 120;
   rows.forEach((row, i) => {
     const p = easeOutExpo((c.localT - i * 0.15) / Math.min(1.0, Math.max(0.3, c.durationSec * 0.5)));
-    const y = card.y + 150 + i * 150;
-    const barMax = card.w - 140;
-    const bw = (row.value / max) * barMax * Math.max(0, p);
-    drawRoundedRect(ctx, card.x + 70, y, barMax, 56, 16);
-    ctx.fillStyle = "rgba(255,255,255,0.10)";
+    const rowTop = yCur + i * 165;
+    const isRtl = isRtlText(row.label);
+    const barY = rowTop + 56;
+    const barH = 62;
+    const bw = Math.max(6, (row.value / max) * barMax * Math.max(0, p));
+
+    // Track
+    drawRoundedRect(ctx, barX, barY, barMax, barH, 16);
+    ctx.fillStyle = ui.track;
     ctx.fill();
-    drawRoundedRect(ctx, card.x + 70, y, Math.max(bw, 1), 56, 16);
+    // Value bar anchored RTL-aware
+    const fillX = isRtl ? barX + barMax - bw : barX;
+    drawRoundedRect(ctx, fillX, barY, bw, barH, 16);
     ctx.fillStyle = row.color;
     ctx.fill();
+
+    // Label
     ctx.save();
-    ctx.font = skiaFont(30, 400);
-    ctx.fillStyle = c.palette.ink;
-    ctx.direction = isRtlText(row.label) ? "rtl" : "ltr";
-    ctx.textAlign = ctx.direction === "rtl" ? "right" : "left";
+    ctx.font = skiaFont(46, 600);
+    ctx.fillStyle = ui.ink;
+    ctx.direction = isRtl ? "rtl" : "ltr";
+    ctx.textAlign = isRtl ? "right" : "left";
     ctx.textBaseline = "bottom";
-    ctx.fillText(row.label, ctx.direction === "rtl" ? card.x + card.w - 70 : card.x + 70, y - 8);
+    ctx.fillText(row.label, isRtl ? barX + barMax : barX, barY - 10, barMax - 120);
+    // Numeric value
+    ctx.font = skiaFont(46, 700);
+    ctx.fillStyle = ui.sub;
+    ctx.direction = "ltr";
+    ctx.textAlign = isRtl ? "left" : "right";
+    ctx.fillText(String(Math.round(row.value)), isRtl ? barX : barX + barMax, barY - 10);
     ctx.restore();
   });
 };
@@ -205,78 +408,246 @@ const statCounter: SnippetRenderer = (c) => {
   const kicker = str(c.props.kicker);
   const title = str(c.props.title ?? c.props.label);
   const subtitle = str(c.props.subtitle);
-  const cardH = 420 + (kicker ? 56 : 0) + (subtitle ? 40 : 0);
+  const cardH = 480 + (kicker ? 76 : 0) + (subtitle ? 72 : 0);
   const card = drawStageCard(c, cardH);
-  const target = Number(c.props.value ?? 100);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + cardH / 2, true);
+  const propValues = numbers(c.props.values);
+  const metricNum = Number(str(c.props.metric).replace(/[^\d.-]/g, ""));
+  const hasMetricNum = str(c.props.metric).trim() !== "" && Number.isFinite(metricNum);
+  const target =
+    c.props.value !== undefined && c.props.value !== null && Number.isFinite(Number(c.props.value))
+      ? Number(c.props.value)
+      : propValues.length > 0
+        ? propValues[0]
+        : hasMetricNum
+          ? metricNum
+          : 100;
   const p = easeOutExpo(c.localT / Math.min(1.6, Math.max(0.4, c.durationSec * 0.55)));
   const display = `${str(c.props.prefix)}${Math.round(target * p).toLocaleString("en-US")}${str(c.props.suffix)}`;
   let yCur = card.y + 34;
   if (kicker) {
-    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 80, 34, c.fontFamily, c.palette.accent2, 1.2) + 12;
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 52, c.fontFamily, ui.kicker, 1.2) + 14;
   }
   if (title) {
-    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 80, 44, c.fontFamily, c.palette.ink, 1.2) + 18;
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 58, c.fontFamily, ui.ink, 1.2) + 18;
   }
-  const numY = Math.max(yCur + 82, card.y + (kicker && title ? 245 : 210));
+  const numY = Math.max(yCur + 84, card.y + (kicker && title ? 280 : 225));
   ctx.save();
-  ctx.font = skiaFont(132, 400);
-  ctx.fillStyle = c.palette.accent;
+  const numSize = fitSingleLineFontSize(ctx, display, 140, card.w - 96, 700, 44);
+  ctx.font = skiaFont(numSize, 700);
+  ctx.fillStyle = ui.accent;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.direction = isRtlText(display) ? "rtl" : "ltr";
-  ctx.fillText(display, brand.width / 2, numY);
+  ctx.fillText(display, brand.width / 2, numY, card.w - 84);
   ctx.restore();
   if (subtitle) {
-    drawWrappedBlock(ctx, subtitle, brand.width / 2, numY + 86, card.w - 80, 34, c.fontFamily, c.palette.muted, 1.25);
+    drawWrappedBlock(ctx, subtitle, brand.width / 2, numY + 92, card.w - 72, 52, c.fontFamily, ui.sub, 1.25);
   }
 };
 
 const stepsList: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const items = strings(c.props.items ?? c.props.steps);
-  const list = items.length > 0 ? items : ["line one", "line two", "line three"];
-  const card = drawStageCard(c, 140 + list.slice(0, 4).length * 96);
+  const list = (items.length > 0 ? items : ["Step one", "Step two", "Step three"]).slice(0, 4);
+  const kicker = str(c.props.kicker);
   const title = str(c.props.title);
-  let y = card.y + 40;
-  if (title) {
-    y = drawWrappedBlock(ctx, title, brand.width / 2, y, card.w - 80, 40, c.fontFamily, c.palette.ink, 1.2) + 20;
+  const topOffset = (kicker ? 66 : 0) + (title ? 72 : 0);
+  const rowH = 114;
+  const card = drawStageCard(c, 80 + topOffset + list.length * rowH);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
+  let y = card.y + 28;
+  if (kicker) {
+    y = drawWrappedBlock(ctx, kicker, brand.width / 2, y, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
   }
-  list.slice(0, 4).forEach((item, i) => {
-    const p = easeOutCubic((c.localT - i * 0.2) / 0.4);
+  if (title) {
+    y = drawWrappedBlock(ctx, title, brand.width / 2, y, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 22;
+  }
+  list.forEach((item, i) => {
+    const p = easeOutCubic((c.localT - i * 0.16) / 0.4);
     if (p <= 0) return;
     ctx.save();
     ctx.globalAlpha *= p;
-    const ry = y + i * 96;
-    drawRoundedRect(ctx, card.x + 40, ry, card.w - 80, 76, 18);
-    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    const ry = y + i * rowH;
+    const isRtl = isRtlText(item);
+    drawRoundedRect(ctx, card.x + 40, ry, card.w - 80, 92, 20);
+    ctx.fillStyle = ui.rowBg;
     ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = ui.track;
+    ctx.stroke();
+    // Numbered step badge
+    const badgeX = isRtl ? card.x + card.w - 96 : card.x + 96;
+    const badgeY = ry + 46;
     ctx.beginPath();
-    ctx.arc(card.x + card.w - 76, ry + 38, 14, 0, Math.PI * 2);
-    ctx.fillStyle = c.palette.accent;
+    ctx.arc(badgeX, badgeY, 28, 0, Math.PI * 2);
+    ctx.fillStyle = ui.kicker;
     ctx.fill();
-    ctx.font = skiaFont(32, 400);
-    ctx.fillStyle = c.palette.ink;
+    ctx.font = skiaFont(34, 700);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(i + 1), badgeX, badgeY + 1);
+    // Step text
+    ctx.font = skiaFont(44, 600);
+    ctx.fillStyle = ui.ink;
+    ctx.textAlign = isRtl ? "right" : "left";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtl ? "rtl" : "ltr";
+    const textX = isRtl ? card.x + card.w - 144 : card.x + 144;
+    ctx.fillText(item, textX, badgeY, card.w - 208);
+    ctx.restore();
+  });
+};
+
+const funnelChart: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const items = strings(c.props.items ?? c.props.steps);
+  const rawVals = numbers(c.props.values ?? c.props.segments);
+  const list = (items.length > 0 ? items : ["Stage A", "Stage B", "Stage C"]).slice(0, 5);
+  const vals = list.map((_, i) =>
+    rawVals[i] !== undefined && Number.isFinite(rawVals[i]) ? Math.max(0, rawVals[i]) : Math.max(10, 100 - i * 25),
+  );
+  const maxVal = Math.max(...vals, 1);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title);
+  const topOffset = (kicker ? 66 : 0) + (title ? 72 : 0);
+  const rowH = 108;
+  const card = drawStageCard(c, 80 + topOffset + list.length * rowH);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
+  let y = card.y + 28;
+  if (kicker) {
+    y = drawWrappedBlock(ctx, kicker, brand.width / 2, y, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
+  }
+  if (title) {
+    y = drawWrappedBlock(ctx, title, brand.width / 2, y, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 22;
+  }
+  const cx = brand.width / 2;
+  const maxW = card.w - 88;
+  const minW = Math.round(maxW * 0.28);
+  const colors = ui.isDark
+    ? ["#DC2626", "#2563EB", "#0D9488", "#D97706", "#7C3AED"]
+    : ["#DC2626", "#1D4ED8", "#0F766E", "#B45309", "#6D28D9"];
+  list.forEach((item, i) => {
+    const p = easeOutExpo((c.localT - i * 0.14) / 0.5);
+    if (p <= 0) return;
+    const ry = y + i * rowH;
+    const frac = vals[i] / maxVal;
+    const bw = Math.max(minW, (minW + (maxW - minW) * frac) * p);
+    ctx.save();
+    drawRoundedRect(ctx, cx - bw / 2, ry, bw, 84, 16);
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.fill();
+    const labelText = rawVals.length > 0 ? `${item}  ${Math.round(vals[i])}` : item;
+    ctx.font = skiaFont(42, 700);
+    ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.direction = isRtlText(item) ? "rtl" : "ltr";
-    ctx.fillText(item, brand.width / 2, ry + 38, card.w - 200);
+    ctx.fillText(labelText, cx, ry + 42, Math.max(bw - 24, 80));
+    ctx.restore();
+  });
+};
+
+const explainerFlow: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const items = strings(c.props.items ?? c.props.steps);
+  const list = (items.length > 0 ? items : ["First", "Second", "Third"]).slice(0, 4);
+  const kicker = str(c.props.kicker);
+  const title = str(c.props.title);
+  const topOffset = (kicker ? 66 : 0) + (title ? 72 : 0);
+  const boxH = 88;
+  const arrowGap = 48;
+  const card = drawStageCard(c, 80 + topOffset + list.length * (boxH + arrowGap) - arrowGap);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
+  let y = card.y + 28;
+  if (kicker) {
+    y = drawWrappedBlock(ctx, kicker, brand.width / 2, y, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
+  }
+  if (title) {
+    y = drawWrappedBlock(ctx, title, brand.width / 2, y, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 22;
+  }
+  const cx = brand.width / 2;
+  const boxW = card.w - 100;
+  list.forEach((item, i) => {
+    const p = easeOutCubic((c.localT - i * 0.18) / 0.4);
+    if (p <= 0) return;
+    const ry = y + i * (boxH + arrowGap);
+    ctx.save();
+    ctx.globalAlpha *= p;
+    drawRoundedRect(ctx, cx - boxW / 2, ry, boxW, boxH, 22);
+    ctx.fillStyle = ui.rowBg;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = i === list.length - 1 ? ui.accent : ui.kicker;
+    ctx.stroke();
+    ctx.font = skiaFont(44, 600);
+    ctx.fillStyle = ui.ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(item) ? "rtl" : "ltr";
+    ctx.fillText(item, cx, ry + boxH / 2, boxW - 56);
+    if (i < list.length - 1) {
+      const ay1 = ry + boxH + 4;
+      const ay2 = ry + boxH + arrowGap - 6;
+      ctx.strokeStyle = ui.accent;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(cx, ay1);
+      ctx.lineTo(cx, ay2 - 8);
+      ctx.stroke();
+      ctx.fillStyle = ui.accent;
+      ctx.beginPath();
+      ctx.moveTo(cx, ay2);
+      ctx.lineTo(cx - 12, ay2 - 16);
+      ctx.lineTo(cx + 12, ay2 - 16);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   });
 };
 
 const quoteCard: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
-  const card = drawStageCard(c, 460);
+  const card = drawStageCard(c, 500);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + card.h / 2, true);
   ctx.save();
   ctx.font = `700 140px Georgia, serif`;
-  ctx.fillStyle = c.palette.accent;
-  ctx.globalAlpha = 0.5;
-  ctx.fillText("”", card.x + 50, card.y + 150);
+  ctx.fillStyle = ui.accent;
+  ctx.globalAlpha = 0.55;
+  ctx.fillText("“", card.x + 48, card.y + 130);
   ctx.restore();
-  const quote = str(c.props.quote ?? c.props.text ?? c.props.title);
-  drawWrappedBlock(ctx, quote, brand.width / 2, card.y + 120, card.w - 120, 46, c.fontFamily, c.palette.ink, 1.35);
-  const author = str(c.props.author ?? c.props.attribution);
-  if (author) drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, card.y + card.h - 80, card.w - 120, 30, c.fontFamily, c.palette.muted, 1.2);
+
+  const rawTitle = str(c.props.title ?? c.props.text);
+  const highlight = str(c.props.quote);
+  const quoteBody = rawTitle || highlight;
+  const showHighlightBand = Boolean(rawTitle && highlight && highlight !== rawTitle);
+
+  let yCur = card.y + 112;
+  if (quoteBody) {
+    yCur = drawWrappedBlock(ctx, quoteBody, brand.width / 2, yCur, card.w - 110, 56, c.fontFamily, ui.ink, 1.32) + 22;
+  }
+  if (showHighlightBand) {
+    const sweep = easeOutExpo(c.localT / 0.6);
+    const pillW = Math.min(card.w - 120, Math.max(240, highlight.length * 30 + 64));
+    ctx.save();
+    drawRoundedRect(ctx, brand.width / 2 - pillW / 2, yCur, pillW * Math.max(0.15, sweep), 68, 14);
+    ctx.fillStyle = ui.isDark ? "rgba(250, 204, 21, 0.28)" : "rgba(250, 204, 21, 0.55)";
+    ctx.fill();
+    ctx.font = skiaFont(48, 700);
+    ctx.fillStyle = ui.ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(highlight) ? "rtl" : "ltr";
+    ctx.fillText(highlight, brand.width / 2, yCur + 34, card.w - 140);
+    ctx.restore();
+    yCur += 92;
+  }
+  const author = str(c.props.subtitle ?? c.props.author ?? c.props.attribution);
+  if (author) {
+    drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, Math.max(yCur, card.y + card.h - 92), card.w - 110, 44, c.fontFamily, ui.sub, 1.25);
+  }
 };
 
 const timeline: SnippetRenderer = (c) => {
@@ -285,38 +656,58 @@ const timeline: SnippetRenderer = (c) => {
   const list = items.length > 0 ? items : ["past", "now", "next"];
   const kicker = str(c.props.kicker);
   const title = str(c.props.title);
-  const headerExtra = (kicker ? 48 : 0) + (title ? 68 : 0);
+  const headerExtra = (kicker ? 66 : 0) + (title ? 76 : 0);
   const card = drawStageCard(c, 520 + headerExtra);
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   let yCur = card.y + 28;
   if (kicker) {
-    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 80, 30, c.fontFamily, c.palette.accent2, 1.2) + 8;
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
   }
   if (title) {
-    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 80, 44, c.fontFamily, c.palette.ink, 1.2) + 20;
+    yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 28;
   }
-  const lineX = card.x + card.w - 90;
-  const top = Math.max(card.y + 70, yCur + 22);
-  const bottom = card.y + card.h - 60;
+  const lineX = card.x + card.w - 76;
+  const top = Math.max(card.y + 90, yCur + 24);
+  const bottom = card.y + card.h - 56;
   const grow = easeOutCubic(c.localT / Math.min(1.0, Math.max(0.4, c.durationSec * 0.4)));
-  ctx.fillStyle = "rgba(255,255,255,0.18)";
-  ctx.fillRect(lineX, top, 4, (bottom - top) * grow);
+  ctx.fillStyle = ui.track;
+  ctx.fillRect(lineX, top, 5, (bottom - top) * grow);
   const n = Math.min(list.length, 5);
   for (let i = 0; i < n; i++) {
     const y = top + ((bottom - top) * i) / Math.max(1, n - 1);
     const p = easeOutCubic((c.localT - i * 0.18) / 0.35);
     if (p <= 0) continue;
+    const rawItem = list[i];
+    const parts = rawItem.includes("|") ? rawItem.split("|").map((s) => s.trim()) : null;
     ctx.save();
     ctx.globalAlpha *= p;
     ctx.beginPath();
     ctx.arc(lineX + 2, y, 16, 0, Math.PI * 2);
-    ctx.fillStyle = c.palette.accent;
+    ctx.fillStyle = ui.accent;
     ctx.fill();
-    ctx.font = skiaFont(32, 400);
-    ctx.fillStyle = c.palette.ink;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.direction = isRtlText(list[i]) ? "rtl" : "ltr";
-    ctx.fillText(list[i], lineX - 40, y, card.w - 160);
+    if (parts && parts.length >= 2) {
+      const year = parts[0];
+      const evt = parts.slice(1).join(" · ");
+      ctx.font = skiaFont(44, 700);
+      ctx.fillStyle = ui.kicker;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(year, lineX - 34, y, 180);
+      const yearW = Math.min(180, ctx.measureText(year).width);
+      ctx.font = skiaFont(44, 600);
+      ctx.fillStyle = ui.ink;
+      ctx.textAlign = "right";
+      ctx.direction = isRtlText(evt) ? "rtl" : "ltr";
+      ctx.fillText(evt, lineX - 54 - yearW, y, card.w - 170 - yearW);
+    } else {
+      ctx.font = skiaFont(44, 600);
+      ctx.fillStyle = ui.ink;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.direction = isRtlText(rawItem) ? "rtl" : "ltr";
+      ctx.fillText(rawItem, lineX - 36, y, card.w - 140);
+    }
     ctx.restore();
   }
 };
@@ -325,28 +716,59 @@ const ctaCard: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const cx = brand.width / 2;
   const p = easeOutCubic(c.localT / 0.5);
+  const ui = contrastInkAtPoint(ctx, cx, brand.height * 0.48, true);
   ctx.save();
   ctx.globalAlpha *= p;
   const hasExplicitHandle = "handle" in c.props && c.props.handle !== undefined;
   const handleText = hasExplicitHandle ? str(c.props.handle, "").trim() : brand.channelHandle.trim();
+  const baseY = brand.height * 0.34;
   if (handleText) {
-    drawKicker(ctx, handleText, cx, brand.height * 0.34 + 60, brand);
+    ctx.save();
+    ctx.font = skiaFont(38, 700);
+    ctx.fillStyle = ui.kicker;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText(handleText.toUpperCase(), cx, baseY + 60);
+    ctx.restore();
   }
-  drawWrappedBlock(
+  let yCur = drawWrappedBlock(
     ctx,
-    str(c.props.title ?? c.props.headline, "تابع للمزيد"),
+    str(c.props.title ?? c.props.headline, "Follow for more"),
     cx,
-    brand.height * 0.34 + 110,
+    baseY + 110,
     brand.width - brand.safeZone.side * 2 - 80,
-    54,
+    62,
     c.fontFamily,
-    c.palette.ink,
+    ui.ink,
     1.25
-  );
+  ) + 28;
   const sub = str(c.props.subtitle ?? c.props.subtext);
   if (sub) {
-    drawWrappedBlock(ctx, sub, cx, brand.height * 0.34 + 250, brand.width - brand.safeZone.side * 2 - 80, 34, c.fontFamily, c.palette.muted, 1.25);
+    yCur = drawWrappedBlock(
+      ctx,
+      sub,
+      cx,
+      yCur,
+      brand.width - brand.safeZone.side * 2 - 80,
+      48,
+      c.fontFamily,
+      ui.sub,
+      1.25
+    ) + 34;
   }
+  // Visible rounded CTA pill button
+  const pillW = 360;
+  const pillH = 84;
+  drawRoundedRect(ctx, cx - pillW / 2, yCur, pillW, pillH, 42);
+  ctx.fillStyle = ui.accent;
+  ctx.fill();
+  ctx.font = skiaFont(40, 700);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isRtlText(str(c.props.title)) ? "rtl" : "ltr";
+  ctx.fillText(str(c.props.ctaLabel, "FOLLOW"), cx, yCur + pillH / 2);
   ctx.restore();
 };
 
@@ -384,34 +806,183 @@ const emojiSlider: SnippetRenderer = (c) => {
   if (username) drawWrappedBlock(ctx, username, brand.width / 2, card.y + card.h + 20, card.w, 26, c.fontFamily, c.palette.muted, 1.2);
 };
 
+const editorialCover: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const cx = brand.width / 2;
+  const pad = brand.safeZone.side;
+  const maxW = brand.width - pad * 2;
+  const ui = contrastInkAtPoint(ctx, cx, brand.height * 0.45, true);
+  // Top masthead rule
+  ctx.save();
+  ctx.fillStyle = ui.accent;
+  ctx.fillRect(pad, 240, maxW, 8);
+  let yCur = 286;
+  const kicker = str(c.props.kicker);
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, cx, yCur, maxW, 50, c.fontFamily, ui.kicker, 1.2) + 28;
+  }
+  const title = str(c.props.title ?? c.props.headline ?? c.props.label);
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, cx, yCur, maxW, 88, c.fontFamily, ui.ink, 1.18) + 26;
+  }
+  const metric = str(c.props.metric);
+  if (metric) {
+    yCur = drawWrappedBlock(ctx, metric, cx, yCur, maxW, 76, c.fontFamily, ui.accent, 1.15) + 24;
+  }
+  const subtitle = str(c.props.subtitle);
+  if (subtitle) {
+    yCur = drawWrappedBlock(ctx, subtitle, cx, yCur, maxW, 54, c.fontFamily, ui.sub, 1.25) + 32;
+  }
+  // Bottom masthead rule
+  ctx.fillStyle = ui.track;
+  ctx.fillRect(pad, yCur + 12, maxW, 4);
+  ctx.restore();
+};
+
+const chapterTitle: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const cx = brand.width / 2;
+  const pad = brand.safeZone.side;
+  const maxW = brand.width - pad * 2;
+  const ui = contrastInkAtPoint(ctx, cx, brand.height * 0.45, true);
+  let yCur = 460;
+  ctx.save();
+  const kicker = str(c.props.kicker);
+  if (kicker) {
+    ctx.font = skiaFont(42, 700);
+    const kw = Math.min(maxW - 40, ctx.measureText(kicker).width + 72);
+    drawRoundedRect(ctx, cx - kw / 2, yCur, kw, 70, 35);
+    ctx.fillStyle = ui.kicker;
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = isRtlText(kicker) ? "rtl" : "ltr";
+    ctx.fillText(kicker, cx, yCur + 35, maxW - 80);
+    yCur += 108;
+  }
+  const title = str(c.props.title ?? c.props.headline ?? c.props.label);
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, cx, yCur, maxW, 82, c.fontFamily, ui.ink, 1.2) + 24;
+  }
+  // Short centered accent divider
+  ctx.fillStyle = ui.accent;
+  ctx.fillRect(cx - 110, yCur, 220, 8);
+  yCur += 36;
+  const metric = str(c.props.metric);
+  if (metric) {
+    yCur = drawWrappedBlock(ctx, metric, cx, yCur, maxW, 68, c.fontFamily, ui.accent, 1.15) + 18;
+  }
+  const subtitle = str(c.props.subtitle);
+  if (subtitle) {
+    drawWrappedBlock(ctx, subtitle, cx, yCur, maxW, 54, c.fontFamily, ui.sub, 1.25);
+  }
+  ctx.restore();
+};
+
+const lowerThird: SnippetRenderer = (c) => {
+  const { ctx, brand } = c;
+  const pad = brand.safeZone.side;
+  const boxW = brand.width - pad * 2;
+  const title = str(c.props.title ?? c.props.headline ?? c.props.label);
+  const subtitle = str(c.props.subtitle);
+  const kicker = str(c.props.kicker);
+  const metric = str(c.props.metric);
+  const isRtl = isRtlText(title || subtitle || kicker);
+  const boxH = 110 + (kicker ? 56 : 0) + (subtitle ? 64 : 0) + (metric ? 56 : 0);
+  const boxX = pad;
+  const boxY = Math.round(brand.height * 0.72) - Math.round(boxH / 2);
+  const ui = contrastInkAtPoint(ctx, boxX + boxW / 2, boxY + boxH / 2, true);
+
+  ctx.save();
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 18);
+  ctx.fillStyle = ui.isDark ? "rgba(15, 23, 42, 0.86)" : "rgba(255, 255, 255, 0.90)";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = ui.track;
+  ctx.stroke();
+
+  // Thick vertical accent bar on leading edge
+  const barW = 14;
+  const barX = isRtl ? boxX + boxW - barW : boxX;
+  drawRoundedRect(ctx, barX, boxY, barW, boxH, 6);
+  ctx.fillStyle = ui.accent;
+  ctx.fill();
+
+  const textX = isRtl ? boxX + boxW - 44 : boxX + 44;
+  const maxTextW = boxW - 88;
+  ctx.textAlign = isRtl ? "right" : "left";
+  ctx.textBaseline = "top";
+  let yCur = boxY + 26;
+  if (kicker) {
+    ctx.font = skiaFont(40, 700);
+    ctx.fillStyle = ui.kicker;
+    ctx.direction = isRtlText(kicker) ? "rtl" : "ltr";
+    ctx.fillText(kicker, textX, yCur, maxTextW);
+    yCur += 52;
+  }
+  if (title) {
+    ctx.font = skiaFont(60, 700);
+    ctx.fillStyle = ui.ink;
+    ctx.direction = isRtlText(title) ? "rtl" : "ltr";
+    ctx.fillText(title, textX, yCur, maxTextW);
+    yCur += 74;
+  }
+  if (metric) {
+    ctx.font = skiaFont(44, 700);
+    ctx.fillStyle = ui.accent;
+    ctx.direction = isRtlText(metric) ? "rtl" : "ltr";
+    ctx.fillText(metric, textX, yCur, maxTextW);
+    yCur += 54;
+  }
+  if (subtitle) {
+    ctx.font = skiaFont(42, 500);
+    ctx.fillStyle = ui.sub;
+    ctx.direction = isRtlText(subtitle) ? "rtl" : "ltr";
+    ctx.fillText(subtitle, textX, yCur, maxTextW);
+  }
+  ctx.restore();
+};
+
 const genericHero: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const cx = brand.width / 2;
-  const topY = 280;
+  const maxW = brand.width - brand.safeZone.side * 2;
+  const ui = contrastInkAtPoint(ctx, cx, 420, true);
+  let yCur = 250;
+  const kicker = str(c.props.kicker);
+  if (kicker) {
+    yCur = drawWrappedBlock(ctx, kicker, cx, yCur, maxW, 54, c.fontFamily, ui.kicker, 1.2) + 20;
+  }
   const title = str(c.props.title ?? c.props.headline ?? c.props.label);
-  if (title) drawWrappedBlock(ctx, title, cx, topY, brand.width - brand.safeZone.side * 2, 78, c.fontFamily, c.palette.ink, 1.22);
-  const orbY = 1040;
-  const pulse = 1 + 0.04 * Math.sin(c.localT * 3);
-  ctx.save();
-  ctx.shadowColor = brand.colors.accent;
-  ctx.shadowBlur = 45;
-  ctx.beginPath();
-  ctx.arc(cx, orbY, 175 * pulse, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(14, 165, 233, 0.16)";
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = brand.colors.accent;
-  ctx.stroke();
-  ctx.restore();
+  if (title) {
+    yCur = drawWrappedBlock(ctx, title, cx, yCur, maxW, 82, c.fontFamily, ui.ink, 1.22) + 20;
+  }
+  const metric = str(c.props.metric);
+  if (metric) {
+    yCur = drawWrappedBlock(ctx, metric, cx, yCur, maxW, 74, c.fontFamily, ui.accent, 1.15) + 18;
+  }
+  const subtitle = str(c.props.subtitle);
+  if (subtitle) {
+    drawWrappedBlock(ctx, subtitle, cx, yCur, maxW, 56, c.fontFamily, ui.sub, 1.25);
+  }
 };
 
 function backgroundGrid(c: SnippetDrawContext): void {
   const { ctx, brand } = c;
   const cell = 90;
   const drift = (c.localT * 12) % cell;
+  const theme = str(c.props.theme ?? c.props.palette).toLowerCase();
+  const isEditorial = theme === "editorial" || theme === "light";
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, brand.height / 2, !isEditorial);
   ctx.save();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
-  ctx.lineWidth = 1;
+  // Ensure >= 1.5:1 visible grid contrast on both dark and light grounds
+  ctx.strokeStyle = isEditorial
+    ? "rgba(15, 23, 42, 0.28)"
+    : ui.isDark
+      ? "rgba(148, 163, 184, 0.34)"
+      : "rgba(15, 23, 42, 0.24)";
+  ctx.lineWidth = isEditorial ? 2.5 : 2;
   for (let x = -cell + drift; x < brand.width + cell; x += cell) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
@@ -424,19 +995,37 @@ function backgroundGrid(c: SnippetDrawContext): void {
     ctx.lineTo(brand.width, y);
     ctx.stroke();
   }
+  const title = str(c.props.title);
+  if (title) {
+    drawWrappedBlock(ctx, title, brand.width / 2, 160, brand.width - 140, 52, c.fontFamily, ui.ink, 1.2);
+  }
   ctx.restore();
 }
 
 function bokehBackground(c: SnippetDrawContext): void {
   const { ctx, brand } = c;
+  const theme = str(c.props.theme ?? c.props.palette).toLowerCase();
+  const isEditorial = theme === "editorial" || theme === "light";
+  const ui = contrastInkAtPoint(ctx, brand.width / 2, brand.height / 2, !isEditorial);
   ctx.save();
   for (let i = 0; i < 18; i++) {
     const x = ((Math.sin(i * 12.9898) + 1) / 2) * brand.width;
     const y = ((Math.sin(i * 78.233) + 1) / 2) * brand.height;
-    const r = 60 + ((i * 37) % 120);
+    const r = 70 + ((i * 37) % 130);
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, "rgba(56, 189, 248, 0.10)");
-    g.addColorStop(1, "rgba(56, 189, 248, 0)");
+    if (isEditorial) {
+      const rgb = i % 2 === 0 ? "217, 119, 6" : "29, 78, 216";
+      g.addColorStop(0, `rgba(${rgb}, 0.24)`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+    } else if (ui.isDark) {
+      const rgb = i % 2 === 0 ? "56, 189, 248" : "244, 114, 182";
+      g.addColorStop(0, `rgba(${rgb}, 0.20)`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+    } else {
+      const rgb = i % 2 === 0 ? "30, 64, 175" : "180, 83, 9";
+      g.addColorStop(0, `rgba(${rgb}, 0.20)`);
+      g.addColorStop(1, `rgba(${rgb}, 0)`);
+    }
     ctx.fillStyle = g;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
@@ -2181,6 +2770,7 @@ export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-donut-chart": donutChart,
   "dataviz-donut-kpi": donutChart,
   "core-bar-chart": barChart,
+  "rve-bullet-chart": bulletChart,
   "rve-chart-animation": barChart,
   "rve-comparison-chart": comparisonChart,
   "core-stat-counter": statCounter,
@@ -2193,12 +2783,14 @@ export const SNIPPET_REGISTRY: Record<string, SnippetRenderer> = {
   "rve-quote-card": quoteCard,
   "core-timeline-era": timeline,
   "rve-timeline-era": timeline,
-  "core-explainer-flow": stepsList,
-  "core-funnel-chart": barChart,
+  "core-explainer-flow": explainerFlow,
+  "core-funnel-chart": funnelChart,
   "rve-end-card": ctaCard,
   "stories-interactive-emoji-slider": emojiSlider,
   "rve-sound-wave": soundWave,
-  "rve-chapter-title": genericHero,
+  "rve-editorial-cover": editorialCover,
+  "rve-chapter-title": chapterTitle,
+  "rve-lower-third": lowerThird,
   "rve-animated-text": genericHero,
   "skia-line-area": lineAreaChart,
   "skia-rough-callout": roughCallout,
