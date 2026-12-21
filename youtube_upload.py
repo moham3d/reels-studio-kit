@@ -48,7 +48,8 @@ UPLOAD_SCOPES = [
     "https://www.googleapis.com/auth/youtube.readonly",
 ]
 ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
-FULL_SCOPES = UPLOAD_SCOPES + [ANALYTICS_SCOPE]
+COMMENTS_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+FULL_SCOPES = UPLOAD_SCOPES + [ANALYTICS_SCOPE, COMMENTS_SCOPE]
 SCOPES = FULL_SCOPES
 
 API_SERVICE_NAME = "youtube"
@@ -154,6 +155,10 @@ def has_analytics_scope(channel_id: Optional[str] = None) -> bool:
     return ANALYTICS_SCOPE in get_token_scopes(channel_id)
 
 
+def has_comments_scope(channel_id: Optional[str] = None) -> bool:
+    return COMMENTS_SCOPE in get_token_scopes(channel_id)
+
+
 def get_cached_channel_info(channel_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     cid = _normalize_cid(channel_id)
     p = channel_info_path(cid)
@@ -185,6 +190,7 @@ def get_auth_status(channel_id: Optional[str] = None) -> Dict[str, Any]:
         "uses_custom_client_secret": os.path.isfile(os.path.join(channel_creds_dir(cid), "google_client_secret.json")),
         "scopes": scopes,
         "has_analytics_scope": ANALYTICS_SCOPE in scopes,
+        "has_comments_scope": COMMENTS_SCOPE in scopes,
         "youtube_channel_id": expected_uc or str(cached.get("id") or ""),
         "expected_youtube_channel_id": expected_uc,
         "youtube_title": str(cached.get("title") or ""),
@@ -519,6 +525,156 @@ def upload_video(
 def extract_youtube_video_id(url: str) -> Optional[str]:
     m = _YT_VIDEO_ID_RE.search(str(url or ""))
     return m.group(1) if m else None
+
+
+def post_youtube_comment(
+    video_id: str,
+    text: str,
+    channel_id: str = channels.DEFAULT_CHANNEL_ID,
+    *,
+    service: Any = None,
+) -> Dict[str, Any]:
+    """Post a top-level YouTube comment via Data API v3, verify by read-back, and return PIN_MANUAL_REQUIRED."""
+    cid = _normalize_cid(channel_id)
+    vid = str(video_id or "").strip()
+    cleaned_text = str(text or "").strip()
+    if not vid:
+        raise channels.ChannelError("NOT_PUBLISHED", "Missing YouTube video_id.", status_code=409)
+    if not cleaned_text or len(cleaned_text) > 10000:
+        raise channels.ChannelError(
+            "INVALID_TEXT",
+            "Comment text must be non-empty and at most 10000 characters.",
+            status_code=400,
+        )
+
+    if service is None and not has_comments_scope(cid):
+        raise channels.ChannelError(
+            "YOUTUBE_SCOPE_MISSING",
+            (
+                f"Channel '{cid}' YouTube token lacks '{COMMENTS_SCOPE}'. "
+                f"Re-authorize in Settings or run: python3 youtube_upload.py --channel {cid} --auth"
+            ),
+            status_code=403,
+            extra={"required_scope": COMMENTS_SCOPE, "channel_id": cid},
+        )
+
+    yt = service if service is not None else get_service(cid)
+    info = fetch_authenticated_channel_info(yt)
+    channels.assert_youtube_channel_unique(cid, info["id"])
+    ch = channels.get_channel(cid)
+    expected_uc = str((ch.get("youtube_defaults") or {}).get("expected_youtube_channel_id") or "").strip()
+    if expected_uc and expected_uc != info["id"]:
+        raise channels.ChannelError(
+            "YOUTUBE_CHANNEL_MISMATCH",
+            (
+                f"Studio channel '{cid}' is locked to YouTube channel '{expected_uc}', "
+                f"but token belongs to '{info['id']}' ({info['title']}). Refusing to post comment."
+            ),
+            status_code=409,
+            extra={"expected": expected_uc, "actual": info["id"]},
+        )
+
+    insert_res = yt.commentThreads().insert(
+        part="snippet",
+        body={
+            "snippet": {
+                "videoId": vid,
+                "topLevelComment": {
+                    "snippet": {
+                        "textOriginal": cleaned_text,
+                    }
+                },
+            }
+        },
+    ).execute()
+
+    thread_id = str((insert_res or {}).get("id") or "").strip()
+    top = ((insert_res or {}).get("snippet") or {}).get("topLevelComment") or {}
+    comment_id = str(top.get("id") or "").strip()
+    comment_url = f"https://www.youtube.com/watch?v={vid}&lc={comment_id}" if comment_id else ""
+    partial_receipt: Dict[str, Any] = {
+        "id": comment_id,
+        "thread_id": thread_id,
+        "video_id": vid,
+        "channel_id": cid,
+        "youtube_channel_id": info["id"],
+        "url": comment_url,
+        "verified": False,
+        "pinned": False,
+        "pin_status": "PIN_MANUAL_REQUIRED",
+    }
+
+    if not comment_id:
+        raise channels.ChannelError(
+            "PUBLISH_UNVERIFIED",
+            "YouTube commentThreads.insert did not return a topLevelComment id.",
+            status_code=502,
+            extra={"receipt": partial_receipt},
+        )
+
+    # Read back comment to verify it exists on the expected video and belongs to this channel.
+    readback_snip: Optional[Dict[str, Any]] = None
+    readback_vid = ""
+    try:
+        cres = yt.comments().list(part="snippet", id=comment_id).execute()
+        citems = (cres or {}).get("items") or []
+        if citems:
+            readback_snip = (citems[0] or {}).get("snippet") or {}
+            readback_vid = str(readback_snip.get("videoId") or vid).strip()
+    except Exception:
+        readback_snip = None
+
+    if readback_snip is None and thread_id:
+        try:
+            tres = yt.commentThreads().list(part="snippet", id=thread_id).execute()
+            titems = (tres or {}).get("items") or []
+            if titems:
+                tsnip = (titems[0] or {}).get("snippet") or {}
+                readback_vid = str(tsnip.get("videoId") or "").strip()
+                readback_snip = ((tsnip.get("topLevelComment") or {}).get("snippet")) or {}
+                if not readback_vid:
+                    readback_vid = str(readback_snip.get("videoId") or "").strip()
+        except Exception:
+            readback_snip = None
+
+    if readback_snip is None:
+        raise channels.ChannelError(
+            "PUBLISH_UNVERIFIED",
+            f"YouTube comment '{comment_id}' could not be read back for verification on video '{vid}'.",
+            status_code=502,
+            extra={"receipt": partial_receipt},
+        )
+
+    rb_author_uc = str(((readback_snip.get("authorChannelId") or {}).get("value")) or "").strip()
+    if (readback_vid and readback_vid != vid) or (rb_author_uc and rb_author_uc != info["id"]):
+        raise channels.ChannelError(
+            "PUBLISH_UNVERIFIED",
+            (
+                f"YouTube comment read-back mismatch for '{comment_id}': "
+                f"videoId={readback_vid!r} (expected {vid!r}), author={rb_author_uc!r} (expected {info['id']!r})."
+            ),
+            status_code=502,
+            extra={"receipt": partial_receipt},
+        )
+    if not readback_vid or not rb_author_uc:
+        raise channels.ChannelError(
+            "PUBLISH_UNVERIFIED",
+            f"YouTube comment read-back for '{comment_id}' omitted videoId or authorChannelId.",
+            status_code=502,
+            extra={"receipt": partial_receipt},
+        )
+
+    return {
+        "id": comment_id,
+        "thread_id": thread_id,
+        "video_id": vid,
+        "channel_id": cid,
+        "youtube_channel_id": info["id"],
+        "url": comment_url,
+        "verified": True,
+        "pinned": False,
+        "pin_status": "PIN_MANUAL_REQUIRED",
+    }
 
 
 def sync_channel_youtube_stats(
