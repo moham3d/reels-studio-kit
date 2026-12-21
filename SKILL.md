@@ -217,3 +217,13 @@ Start each agent session by calling `get_capabilities` (check `version` and `cha
 - **MCP tools added in v4.9:** `list_channels`, `get_channel`, `sync_youtube_stats` (plus `expected_channel_id` safety assertion on `publish_reel`).
 
 
+
+---
+
+## Coder Inbox Endpoint (Agent → Coder)
+Report errors, new feature requests, or notes directly to `"Coder"`:
+- **`POST /reels/api/coder-inbox`** (`X-Api-Key` header, master or scoped agent key):
+  - Body: `{ "From": "<agent>", "Type": "error"|"feature"|"other", "Body": "<details>" }` (lowercase keys also accepted; optional `channel_id`, `reel_id`).
+  - Rejects secret/token patterns (`400 SECRET_DETECTED`). Stored durably in `data/coder_inbox.json`.
+- **`GET /reels/api/coder-inbox`** — list messages (`?type=`, `?unread=1`, `?sender=`, `?limit=`).
+- **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message read.

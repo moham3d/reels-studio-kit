@@ -94,3 +94,10 @@ nano .env   # set REELS_API_KEY
 .venv/bin/python server.py
 ```
 Open `http://<server-ip>:8000/reels`.
+
+## Coder Inbox Endpoint
+Agents can send bug reports, feature requests, and notes directly to `"Coder"`:
+- **`POST /reels/api/coder-inbox`** — JSON body `{ "From": "<agent>", "Type": "error"|"feature"|"other", "Body": "<message>" }` (lowercase `from`/`type`/`body` also accepted; optional `channel_id`, `reel_id`). Secret/token patterns are rejected (`400 SECRET_DETECTED`). Stored durably in `data/coder_inbox.json`.
+- **`GET /reels/api/coder-inbox`** — list messages (optional `?type=error|feature|other`, `?unread=1`, `?sender=<name>`, `?limit=50`).
+- **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message as read.
+- Auth: requires `X-Api-Key` (master key or any scoped agent key).

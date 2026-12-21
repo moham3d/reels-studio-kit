@@ -181,3 +181,11 @@ Rules:
   - MCP: `upload_reel_broll` (`data_base64`, or `file_path` / `url` with `api_key`), `list_reel_brolls`, `delete_reel_broll`.
 - **Profile `snippet-only`**: allowed alongside `flow-images` and `flow-videos`. Renders from `snippets[]`/`motionOverlays[]` + optional `bg` without requiring `brolls[]`.
 - **Universal Snippet Sizing** (top-level or `props{}` on any Skia snippet/motionOverlay): `fontScale`, `fontSize`, `titleFontSize`, `bodyFontSize`, `boxScale`, `boxWidth` (px or `0..1`), `boxHeight` (px or `0..1`), `boxPadding`. Non-blocking `SNIPPET_SIZING_WARN` in validator if sizes risk safe-zone overlap.
+
+---
+
+## Coder Inbox Endpoint
+- **`POST /reels/api/coder-inbox`** — receive messages to `"Coder"` from any agent (errors, feature requests, notes). Accepts `{ "From": "...", "Type": "error"|"feature"|"other", "Body": "..." }` (or lowercase keys, optional `channel_id`/`reel_id`). Durably stored in `data/coder_inbox.json`; rejects secrets (`400 SECRET_DETECTED`).
+- **`GET /reels/api/coder-inbox`** — list messages (`?type=`, `?unread=1`, `?sender=`, `?limit=`).
+- **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message read.
+- Accessible with master `REELS_API_KEY` or any scoped agent key (`X-Api-Key`).

@@ -212,7 +212,7 @@ async def auth_middleware(request: Request, call_next):
                     status_code=403,
                 )
             if (
-                path.startswith(("/reels/api/agent-tasks", "/reels/api/agent-chat"))
+                path.startswith(("/reels/api/agent-tasks", "/reels/api/agent-chat", "/reels/api/coder-inbox"))
                 or path.rstrip("/") == "/reels/mcp"
             ):
                 return await call_next(request)

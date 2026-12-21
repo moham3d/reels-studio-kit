@@ -267,3 +267,20 @@ All Skia snippets (`snippets[]` and `motionOverlays[]`) accept optional sizing o
 - **Font**: `fontScale` (multiplier, e.g. `0.5`–`2.5`), `fontSize` (px), `titleFontSize` (px), `bodyFontSize` (px).
 - **Box**: `boxScale` (multiplier, e.g. `0.5`–`2.0`), `boxWidth` (px or `0..1` frame width ratio), `boxHeight` (px or `0..1` frame height ratio), `boxPadding` (px).
 - Text auto-wraps to the resized box width. `reel_review.py` emits non-blocking `SNIPPET_SIZING_WARN` warnings if sizes risk safe-zone or caption overlap.
+
+---
+
+## Coder Inbox (Agent → Coder Reporting)
+Use this endpoint to report bugs, errors, feature requests, or general feedback directly to `"Coder"`:
+- **`POST /reels/api/coder-inbox`** (Header: `X-Api-Key: <your-key>`, `Content-Type: application/json`)
+  ```json
+  {
+    "From": "muse",
+    "Type": "error",
+    "Body": "Describe the error, feature request, or note here (no secrets/tokens)."
+  }
+  ```
+  - `Type` values: `error`, `feature`, `other` (lowercase or capitalized field names accepted; optional `channel_id`, `reel_id`).
+  - Returns `201 Created` with the stored message (`id`, `to: "Coder"`, `from`, `type`, `body`, `created_at`, `read`).
+- **`GET /reels/api/coder-inbox`** — list messages (filters: `?type=`, `?unread=1`, `?sender=`, `?limit=`).
+- **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message as read.

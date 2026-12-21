@@ -26,6 +26,7 @@ import subprocess
 import sys
 import uuid
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -2452,6 +2453,164 @@ async def api_delete_agent_chat(message_id: str, request: Request):
         return Response(content=json.dumps(result, ensure_ascii=False), status_code=200, media_type="application/json")
     except Exception as exc:
         return _chat_err_response(exc)
+
+
+# ---------------------------------------------------------------------------
+# Coder Inbox — durable endpoint for agents to report errors/features/notes
+# ---------------------------------------------------------------------------
+
+_CODER_INBOX_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "coder_inbox.json")
+_CODER_INBOX_LOCK = threading.Lock()
+_CODER_INBOX_TYPES = ("error", "feature", "other")
+_CODER_INBOX_MAX_BODY = 16000
+
+
+def _load_coder_inbox_unlocked() -> List[Dict[str, Any]]:
+    if not os.path.isfile(_CODER_INBOX_PATH):
+        return []
+    try:
+        with open(_CODER_INBOX_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_coder_inbox_unlocked(items: List[Dict[str, Any]]) -> None:
+    os.makedirs(os.path.dirname(_CODER_INBOX_PATH), exist_ok=True)
+    tmp = f"{_CODER_INBOX_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(items, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, _CODER_INBOX_PATH)
+
+
+@router.post("/reels/api/coder-inbox")
+async def api_post_coder_inbox(request: Request):
+    import agent_chat as _ac
+    try:
+        raw = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body.", "error_code": "INVALID_JSON"}, status_code=400)
+    payload = raw if isinstance(raw, dict) else {}
+
+    sender = str(payload.get("from") if payload.get("from") is not None else (payload.get("From") or "")).strip()
+    if not sender:
+        sender = str(_agent_role(request) or "").strip()
+    if not sender or len(sender) > 80:
+        return JSONResponse(
+            {"error": "Field 'From' (or 'from') is required and must be 1..80 chars.", "error_code": "INVALID_FROM"},
+            status_code=400,
+        )
+
+    raw_type = payload.get("type") if payload.get("type") is not None else payload.get("Type")
+    msg_type = str(raw_type or "other").strip().lower()
+    if msg_type not in _CODER_INBOX_TYPES:
+        return JSONResponse(
+            {
+                "error": f"Invalid 'Type' {raw_type!r}. Allowed: {', '.join(_CODER_INBOX_TYPES)}.",
+                "error_code": "INVALID_TYPE",
+            },
+            status_code=400,
+        )
+
+    body = str(payload.get("body") if payload.get("body") is not None else (payload.get("Body") or "")).strip()
+    if not body:
+        return JSONResponse(
+            {"error": "Field 'Body' (or 'body') is required and must be non-empty.", "error_code": "INVALID_BODY"},
+            status_code=400,
+        )
+    if len(body) > _CODER_INBOX_MAX_BODY:
+        return JSONResponse(
+            {"error": f"Body exceeds {_CODER_INBOX_MAX_BODY} chars.", "error_code": "BODY_TOO_LONG"},
+            status_code=400,
+        )
+    for pat in _ac._SECRET_PATTERNS:
+        if pat.search(body):
+            return JSONResponse(
+                {"error": "SECRET_DETECTED: message body appears to contain a secret/token.", "error_code": "SECRET_DETECTED"},
+                status_code=400,
+            )
+
+    msg: Dict[str, Any] = {
+        "id": f"ci_{uuid.uuid4().hex[:12]}",
+        "to": "Coder",
+        "from": sender,
+        "type": msg_type,
+        "body": body,
+        "auth_role": str(_agent_role(request) or ""),
+        "channel_id": str(payload.get("channel_id") or "").strip().lower() or None,
+        "reel_id": str(payload.get("reel_id") or "").strip() or None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "read": False,
+        "read_at": None,
+    }
+
+    def _append() -> None:
+        with _CODER_INBOX_LOCK:
+            items = _load_coder_inbox_unlocked()
+            items.append(msg)
+            _save_coder_inbox_unlocked(items)
+
+    await asyncio.to_thread(_append)
+    return JSONResponse(msg, status_code=201)
+
+
+@router.get("/reels/api/coder-inbox")
+async def api_list_coder_inbox(
+    type: Optional[str] = None,
+    unread: Optional[str] = None,
+    sender: Optional[str] = None,
+    limit: int = 50,
+):
+    tf = str(type or "").strip().lower()
+    if tf and tf not in _CODER_INBOX_TYPES:
+        return JSONResponse(
+            {"error": f"Invalid type filter {type!r}. Allowed: {', '.join(_CODER_INBOX_TYPES)}.", "error_code": "INVALID_TYPE"},
+            status_code=400,
+        )
+    only_unread = str(unread or "").strip().lower() in ("1", "true", "yes")
+    sf = str(sender or "").strip().lower()
+    lim = max(1, min(200, int(limit or 50)))
+
+    def _read() -> List[Dict[str, Any]]:
+        with _CODER_INBOX_LOCK:
+            items = _load_coder_inbox_unlocked()
+        out = []
+        for item in reversed(items):
+            if tf and str(item.get("type") or "").lower() != tf:
+                continue
+            if only_unread and bool(item.get("read")):
+                continue
+            if sf and str(item.get("from") or "").lower() != sf:
+                continue
+            out.append(item)
+            if len(out) >= lim:
+                break
+        return out
+
+    messages = await asyncio.to_thread(_read)
+    return JSONResponse({"to": "Coder", "count": len(messages), "messages": messages}, status_code=200)
+
+
+@router.post("/reels/api/coder-inbox/{message_id}/read")
+async def api_mark_coder_inbox_read(message_id: str):
+    mid = str(message_id or "").strip()
+
+    def _mark() -> Optional[Dict[str, Any]]:
+        with _CODER_INBOX_LOCK:
+            items = _load_coder_inbox_unlocked()
+            for item in items:
+                if item.get("id") == mid:
+                    item["read"] = True
+                    item["read_at"] = datetime.now(timezone.utc).isoformat()
+                    _save_coder_inbox_unlocked(items)
+                    return item
+        return None
+
+    updated = await asyncio.to_thread(_mark)
+    if updated is None:
+        return JSONResponse({"error": f"Message {mid!r} not found.", "error_code": "NOT_FOUND"}, status_code=404)
+    return JSONResponse(updated, status_code=200)
 
 
 @router.get("/reels/api/agent-tasks")
