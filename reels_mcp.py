@@ -1398,15 +1398,22 @@ def _build_library_dependency_index(
                     st = str(mp.get("style") or "").strip().lower()
                     if st and st != "custom":
                         _add("motion_style", st, slug, status)
-                    if st == "custom":
-                        for b in (mp.get("beats") or []):
-                            if isinstance(b, dict):
-                                tpl = str(b.get("template") or "").strip().lower()
-                                if tpl:
-                                    _add("custom_motion_template", tpl, slug, status)
+                    for b in (mp.get("beats") or []):
+                        if isinstance(b, dict):
+                            tpl = str(b.get("template") or "").strip().lower()
+                            if tpl:
+                                bucket = "custom_motion_template" if st == "custom" else "motion_brick"
+                                _add(bucket, tpl, slug, status)
                     for ov in (mp.get("overlays") or []):
                         if isinstance(ov, dict):
-                            otpl = str(ov.get("template") or ov.get("template_id") or ov.get("id") or "").strip().lower()
+                            otpl = str(
+                                ov.get("template")
+                                or ov.get("template_id")
+                                or ov.get("source_template")
+                                or ov.get("overlay_template")
+                                or ov.get("id")
+                                or ""
+                            ).strip().lower()
                             if otpl:
                                 bucket = "chrome_overlay" if otpl.startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")) else "effectcraft_template"
                                 _add(bucket, otpl, slug, status)

@@ -370,9 +370,9 @@ const comparisonChart: SnippetRenderer = (c) => {
     ctx.fillStyle = item.color;
     ctx.fill();
 
-    // Card label (>= 46px)
+    // Card label (>= 50px for >= 9.4px cap @ 390)
     ctx.save();
-    ctx.font = skiaFont(46, 600);
+    ctx.font = skiaFont(50, 600);
     ctx.fillStyle = ui.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -388,14 +388,15 @@ const comparisonChart: SnippetRenderer = (c) => {
     ctx.fillText(valText, center, cy0 + 178, colW - 36);
     ctx.restore();
 
-    // Proportional bar at bottom of card
+    // Proportional bar at bottom of card (absolute 0..100 scale when values fit in 0..100)
+    const scaleMax = max <= 100 ? 100 : max;
     const barTrackW = colW - 48;
     const barX = cx0 + 24;
     const barY = cy0 + colH - 54;
     drawRoundedRect(ctx, barX, barY, barTrackW, 24, 12);
     ctx.fillStyle = ui.track;
     ctx.fill();
-    const fillW = Math.max(12, (item.value / max) * barTrackW * Math.max(0, p));
+    const fillW = Math.max(12, Math.min(1, Math.max(0, item.value / scaleMax)) * barTrackW * Math.max(0, p));
     drawRoundedRect(ctx, isRtl ? barX + barTrackW - fillW : barX, barY, fillW, 24, 12);
     ctx.fillStyle = item.color;
     ctx.fill();
@@ -468,11 +469,11 @@ const statCounter: SnippetRenderer = (c) => {
 const stepsList: SnippetRenderer = (c) => {
   const { ctx, brand } = c;
   const items = strings(c.props.items ?? c.props.steps);
-  const list = (items.length > 0 ? items : ["Step one", "Step two", "Step three"]).slice(0, 4);
+  const list = (items.length > 0 ? items : ["Step one", "Step two", "Step three"]).slice(0, 5);
   const kicker = str(c.props.kicker);
   const title = str(c.props.title);
   const topOffset = (kicker ? 70 : 0) + (title ? 74 : 0);
-  const rowH = 116;
+  const rowH = 114;
   const card = drawStageCard(c, 84 + topOffset + list.length * rowH);
   const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   let y = card.y + 28;
@@ -489,7 +490,7 @@ const stepsList: SnippetRenderer = (c) => {
     ctx.globalAlpha *= p;
     const ry = y + i * rowH;
     const isRtl = isRtlText(item);
-    drawRoundedRect(ctx, card.x + 40, ry, card.w - 80, 92, 20);
+    drawRoundedRect(ctx, card.x + 40, ry, card.w - 80, 94, 20);
     ctx.fillStyle = ui.rowBg;
     ctx.fill();
     ctx.lineWidth = 2;
@@ -497,24 +498,24 @@ const stepsList: SnippetRenderer = (c) => {
     ctx.stroke();
     // Numbered step badge (dark blue fill for >= 4.5:1 contrast with white text)
     const badgeX = isRtl ? card.x + card.w - 96 : card.x + 96;
-    const badgeY = ry + 46;
+    const badgeY = ry + 47;
     ctx.beginPath();
-    ctx.arc(badgeX, badgeY, 28, 0, Math.PI * 2);
+    ctx.arc(badgeX, badgeY, 31, 0, Math.PI * 2);
     ctx.fillStyle = "#1D4ED8";
     ctx.fill();
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(48, 700);
     ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(i + 1), badgeX, badgeY + 1);
     // Step text
-    ctx.font = skiaFont(44, 600);
+    ctx.font = skiaFont(50, 600);
     ctx.fillStyle = ui.ink;
     ctx.textAlign = isRtl ? "right" : "left";
     ctx.textBaseline = "middle";
     ctx.direction = isRtl ? "rtl" : "ltr";
-    const textX = isRtl ? card.x + card.w - 144 : card.x + 144;
-    ctx.fillText(item, textX, badgeY, card.w - 208);
+    const textX = isRtl ? card.x + card.w - 148 : card.x + 148;
+    ctx.fillText(item, textX, badgeY, card.w - 212);
     ctx.restore();
   });
 };
@@ -601,7 +602,7 @@ const explainerFlow: SnippetRenderer = (c) => {
     ctx.lineWidth = 3;
     ctx.strokeStyle = i === list.length - 1 ? ui.accent : ui.kicker;
     ctx.stroke();
-    ctx.font = skiaFont(44, 600);
+    ctx.font = skiaFont(50, 600);
     ctx.fillStyle = ui.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -666,7 +667,7 @@ const quoteCard: SnippetRenderer = (c) => {
   }
   const author = str(c.props.subtitle ?? c.props.author ?? c.props.attribution);
   if (author) {
-    drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, Math.max(yCur, card.y + card.h - 96), card.w - 110, 50, c.fontFamily, ui.sub, 1.25);
+    drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, Math.max(yCur, card.y + card.h - 96), card.w - 110, 52, c.fontFamily, ui.sub, 1.25);
   }
 };
 
@@ -708,20 +709,20 @@ const timeline: SnippetRenderer = (c) => {
     if (parts && parts.length >= 2) {
       const year = parts[0];
       const evt = parts.slice(1).join(" · ");
-      ctx.font = skiaFont(44, 700);
+      ctx.font = skiaFont(50, 700);
       ctx.fillStyle = ui.kicker;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.direction = "ltr";
-      ctx.fillText(year, lineX - 34, y, 180);
-      const yearW = Math.min(180, ctx.measureText(year).width);
-      ctx.font = skiaFont(44, 600);
+      ctx.fillText(year, lineX - 34, y, 200);
+      const yearW = Math.min(200, ctx.measureText(year).width);
+      ctx.font = skiaFont(50, 600);
       ctx.fillStyle = ui.ink;
       ctx.textAlign = "right";
       ctx.direction = isRtlText(evt) ? "rtl" : "ltr";
       ctx.fillText(evt, lineX - 54 - yearW, y, card.w - 170 - yearW);
     } else {
-      ctx.font = skiaFont(44, 600);
+      ctx.font = skiaFont(50, 600);
       ctx.fillStyle = ui.ink;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -778,12 +779,12 @@ const ctaCard: SnippetRenderer = (c) => {
     ) + 34;
   }
   // Visible rounded CTA pill button (deep red fill >= 6.4:1 with white text)
-  const pillW = 360;
-  const pillH = 84;
-  drawRoundedRect(ctx, cx - pillW / 2, yCur, pillW, pillH, 42);
+  const pillW = 380;
+  const pillH = 90;
+  drawRoundedRect(ctx, cx - pillW / 2, yCur, pillW, pillH, 45);
   ctx.fillStyle = "#B91C1C";
   ctx.fill();
-  ctx.font = skiaFont(44, 700);
+  ctx.font = skiaFont(50, 700);
   ctx.fillStyle = "#FFFFFF";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -998,11 +999,11 @@ function backgroundGrid(c: SnippetDrawContext): void {
   ctx.save();
   // Ensure >= 1.5:1 visible grid contrast on both dark and light grounds
   ctx.strokeStyle = isEditorial
-    ? "rgba(15, 23, 42, 0.28)"
+    ? "rgba(15, 23, 42, 0.30)"
     : ui.isDark
-      ? "rgba(148, 163, 184, 0.34)"
-      : "rgba(15, 23, 42, 0.24)";
-  ctx.lineWidth = isEditorial ? 2.5 : 2;
+      ? "rgba(148, 163, 184, 0.48)"
+      : "rgba(15, 23, 42, 0.28)";
+  ctx.lineWidth = isEditorial ? 2.5 : 2.5;
   for (let x = -cell + drift; x < brand.width + cell; x += cell) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
