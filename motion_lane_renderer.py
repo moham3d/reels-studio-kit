@@ -38,7 +38,8 @@ _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 AUTO_SFX_DEFAULT = False
 AUTO_ALIGN_DEFAULT = True
 VALID_MOTION_FPS = (30, 60)
-VALID_CAPTION_MODES = ("phrase", "word")
+VALID_CAPTION_MODES = ("phrase", "word", "none")
+GSAP_VENDOR_VERSION = "3.15.1"
 VALID_OVERLAY_BLENDS = ("normal", "screen")
 VALID_PARALLAX_DIRECTIONS = ("left", "right", "up", "down", "dolly-in", "dolly-out", "dolly-pan")
 VALID_DRAW_EASINGS = ("easeOutCubic", "easeOutExpo", "easeInOutCubic", "linear")
@@ -64,7 +65,117 @@ def _validate_motion_fps(raw_fps: Any) -> int:
     return int(raw_fps)
 
 
-def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None) -> str:
+def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optional[float] = None) -> None:
+    if "cues" in obj and obj["cues"] is not None:
+        cues = obj["cues"]
+        if not isinstance(cues, list):
+            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.cues must be a list of cue objects.")
+        for ci, cue in enumerate(cues):
+            if not isinstance(cue, dict):
+                raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] must be an object.")
+            ts_val = cue.get("at") if cue.get("at") is not None else (
+                cue.get("time") if cue.get("time") is not None else (
+                    cue.get("start_sec") if cue.get("start_sec") is not None else cue.get("t")
+                )
+            )
+            if ts_val is None or isinstance(ts_val, bool):
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] requires numeric at/time/start_sec/t."
+                )
+            try:
+                ts_num = float(ts_val)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] timestamp must be numeric (got {ts_val!r})."
+                )
+            if ts_num < 0:
+                raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] timestamp must be >= 0.")
+            if max_sec is not None and ts_num > max_sec + 0.001:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] timestamp {ts_num:.3f}s exceeds scene duration {max_sec:.3f}s."
+                )
+    if "seed" in obj and obj["seed"] is not None:
+        seed = obj["seed"]
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.seed must be an integer (got {seed!r}).")
+    if "fallbackStill" in obj and obj["fallbackStill"] is not None:
+        fs = obj["fallbackStill"]
+        if isinstance(fs, str):
+            if not fs.strip():
+                raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill must be a non-empty string or object.")
+        elif isinstance(fs, dict):
+            has_ref = any(isinstance(fs.get(k), str) and fs[k].strip() for k in ("url", "path", "asset", "src"))
+            has_time = False
+            for tk in ("time", "time_sec", "at"):
+                if tk in fs and fs[tk] is not None:
+                    if isinstance(fs[tk], bool) or not isinstance(fs[tk], (int, float)) or float(fs[tk]) < 0:
+                        raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill.{tk} must be a number >= 0.")
+                    if max_sec is not None and float(fs[tk]) > max_sec + 0.001:
+                        raise ValueError(
+                            f"INVALID_CONTRACT_FIELD: {label}.fallbackStill.{tk} ({float(fs[tk]):.3f}s) exceeds scene duration {max_sec:.3f}s."
+                        )
+                    has_time = True
+            if not has_ref and not has_time:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.fallbackStill object requires url/path/asset/src or numeric at/time/time_sec."
+                )
+        else:
+            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill must be a non-empty string or object.")
+    if "budget" in obj and obj["budget"] is not None:
+        budget = obj["budget"]
+        if not isinstance(budget, dict):
+            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.budget must be an object.")
+        if not budget:
+            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.budget must not be empty.")
+        budget_caps = {
+            "max_ms": 600_000,
+            "max_sec": 600,
+            "max_bytes": 2_000_000_000,
+            "max_render_sec": 600,
+            "max_layers": 200,
+            "max_frames": 18_000,
+            "max_fps": 120,
+        }
+        for bk, bv in budget.items():
+            if bk not in budget_caps:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: unknown budget key {bk!r} in {label}.budget. "
+                    f"Allowed: {', '.join(sorted(budget_caps.keys()))}."
+                )
+            if isinstance(bv, bool) or not isinstance(bv, (int, float)) or float(bv) <= 0:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.budget.{bk} must be a positive number (got {bv!r})."
+                )
+            if float(bv) > budget_caps[bk]:
+                raise ValueError(
+                    f"INVALID_CONTRACT_FIELD: {label}.budget.{bk} ({bv}) exceeds cap {budget_caps[bk]}."
+                )
+    props_obj = obj.get("props")
+    if isinstance(props_obj, dict):
+        if "cues" in props_obj and props_obj["cues"] is not None:
+            pcues = props_obj["cues"]
+            if isinstance(pcues, dict):
+                for ck, cv in pcues.items():
+                    if isinstance(cv, bool) or not isinstance(cv, (int, float)):
+                        raise ValueError(
+                            f"INVALID_CONTRACT_FIELD: {label}.props.cues.{ck} must be numeric (got {cv!r})."
+                        )
+                    if float(cv) < 0:
+                        raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.props.cues.{ck} must be >= 0.")
+                    if max_sec is not None and float(cv) > max_sec + 0.001:
+                        raise ValueError(
+                            f"INVALID_CONTRACT_FIELD: {label}.props.cues.{ck} ({float(cv):.3f}s) exceeds scene duration {max_sec:.3f}s."
+                        )
+            elif isinstance(pcues, list):
+                _validate_contract_fields({"cues": pcues}, f"{label}.props", max_sec=max_sec)
+            else:
+                raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.props.cues must be a list or object.")
+        for sub_key in ("seed", "fallbackStill", "budget"):
+            if sub_key in props_obj and props_obj[sub_key] is not None:
+                _validate_contract_fields({sub_key: props_obj[sub_key]}, f"{label}.props", max_sec=max_sec)
+
+
+def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None, strict: bool = False) -> str:
     """Validate and resolve a brolls/... reference to /reel-assets/... while blocking traversal."""
     val = str(raw_ref or "").strip()
     if not val:
@@ -76,8 +187,27 @@ def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None) 
     if val.lower().startswith("file:") or val.startswith("/"):
         if val.startswith("/reel-assets/"):
             rel_part = val[len("/reel-assets/"):]
-            if ".." in rel_part.split("/") or "\\" in rel_part:
+            rel_parts = [p for p in rel_part.split("/") if p]
+            if ".." in rel_parts or "\\" in rel_part:
                 raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: path traversal blocked in {val!r}.")
+            if reel_dir and rel_parts:
+                rdir_abs = os.path.abspath(reel_dir)
+                slug = os.path.basename(rdir_abs)
+                direct_cand = os.path.join(rdir_abs, *rel_parts)
+                if os.path.isfile(direct_cand):
+                    return val
+                if rel_parts[0] == "work":
+                    viedit_cand = os.path.join(BASE_DIR, "data", "viedit_projects", slug, *rel_parts)
+                    if os.path.isfile(viedit_cand):
+                        return val
+                else:
+                    viedit_cand = os.path.join(BASE_DIR, "data", "viedit_projects", slug, "work", *rel_parts)
+                    if os.path.isfile(viedit_cand):
+                        return f"/reel-assets/work/{'/'.join(rel_parts)}"
+                if strict:
+                    raise ValueError(
+                        f"MOTION_LAYER_ASSET_MISSING: {val!r} not found under reel directory or work/."
+                    )
             return val
         raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: absolute or file:// asset path not allowed ({val!r}).")
     # Reject backslashes or traversal segments.
@@ -96,6 +226,11 @@ def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None) 
                 return f"/reel-assets/work/{rel}"
             if os.path.isfile(reel_cand):
                 return f"/reel-assets/{rel}"
+            if strict:
+                raise ValueError(
+                    f"MOTION_LAYER_ASSET_MISSING: {val!r} not found under reel brolls/ "
+                    f"(checked work/{rel} and {rel})."
+                )
         return f"/reel-assets/work/{rel}"
     return val
 
@@ -593,6 +728,7 @@ def list_motion_styles(include_archived: bool = False) -> Dict[str, Any]:
         "custom_templates": custom["templates"],
         "custom_templates_count": custom["count"],
         "custom_template_limits": CUSTOM_TEMPLATE_LIMITS,
+        "gsap_version": GSAP_VENDOR_VERSION,
         "fps_options": list(VALID_MOTION_FPS),
         "schema": {
             "style": "One of: " + ", ".join([s["id"] for s in styles_out] + ["custom"]),
@@ -729,7 +865,17 @@ def validate_and_normalize_plan(
     style = str(plan.get("style") or "").strip().lower()
     custom_all = _load_custom_motion_templates(include_archived=True)
     inline_custom = plan.get("_custom_templates") if isinstance(plan.get("_custom_templates"), dict) else {}
-    merged_custom = {**{k: {"css": v.get("css", ""), "render_js": v.get("render_js", "")} for k, v in custom_all.items()}, **inline_custom}
+    merged_custom = {
+        **{
+            k: {
+                "css": v.get("css", ""),
+                "render_js": v.get("render_js", ""),
+                "assets": v.get("assets") if isinstance(v.get("assets"), dict) else {},
+            }
+            for k, v in custom_all.items()
+        },
+        **inline_custom,
+    }
 
     if style == "custom":
         spec = {
@@ -765,6 +911,7 @@ def validate_and_normalize_plan(
         raise ValueError(f"Invalid caption_mode {plan_caption_mode!r}. Allowed: {', '.join(VALID_CAPTION_MODES)}.")
     auto_align_val = AUTO_ALIGN_DEFAULT if plan.get("auto_align") is None else bool(plan.get("auto_align"))
     tail_cfg = _validate_tail_cfg(plan.get("tail"))
+    _validate_contract_fields(plan, "motion_plan")
 
     raw_beats = plan.get("beats")
     if not isinstance(raw_beats, list) or not raw_beats:
@@ -832,6 +979,33 @@ def validate_and_normalize_plan(
                 norm_props[img_key] = resolved_ref
         if norm_props.get("image") and not norm_props.get("image_url"):
             norm_props["image_url"] = norm_props["image"]
+        if isinstance(norm_props.get("layers"), list):
+            norm_layers = []
+            for lv in norm_props["layers"]:
+                if isinstance(lv, str) and lv.strip():
+                    norm_layers.append(_normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True))
+                elif isinstance(lv, dict):
+                    ld = dict(lv)
+                    for lk in ("url", "src", "image", "image_url", "asset"):
+                        if isinstance(ld.get(lk), str) and ld[lk].strip():
+                            ld[lk] = _normalize_broll_asset_ref(ld[lk], reel_dir=reel_dir, strict=True)
+                    norm_layers.append(ld)
+                else:
+                    norm_layers.append(lv)
+            norm_props["layers"] = norm_layers
+        elif isinstance(norm_props.get("layers"), dict):
+            norm_layers_dict = dict(norm_props["layers"])
+            for lk, lv in list(norm_layers_dict.items()):
+                if isinstance(lv, str) and lv.strip():
+                    norm_layers_dict[lk] = _normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True)
+                elif isinstance(lv, dict):
+                    ld = dict(lv)
+                    for subk in ("url", "src", "image", "image_url", "asset"):
+                        if isinstance(ld.get(subk), str) and ld[subk].strip():
+                            ld[subk] = _normalize_broll_asset_ref(ld[subk], reel_dir=reel_dir, strict=True)
+                    norm_layers_dict[lk] = ld
+            norm_props["layers"] = norm_layers_dict
+        _validate_contract_fields(b, f"beats[{idx}]", max_sec=max(0.0, end_sec - start_sec))
         if beat_kind == "draw":
             norm_props = _validate_draw_props(norm_props, idx, reel_dir=reel_dir)
 
@@ -858,6 +1032,9 @@ def validate_and_normalize_plan(
             norm_beat["parallax"] = parallax_cfg
         if blur_cfg is not None:
             norm_beat["blur"] = blur_cfg
+        for contract_key in ("cues", "seed", "fallbackStill", "budget"):
+            if contract_key in b and b[contract_key] is not None:
+                norm_beat[contract_key] = b[contract_key]
         norm_beats.append(norm_beat)
 
     # Reject overlapping beats (F-03)
@@ -1033,6 +1210,9 @@ def validate_and_normalize_plan(
         out_plan["tail"] = tail_cfg
     if plan.get("captions"):
         out_plan["captions"] = str(plan.get("captions")).strip().lower()
+    for contract_key in ("cues", "seed", "fallbackStill", "budget"):
+        if contract_key in plan and plan[contract_key] is not None:
+            out_plan[contract_key] = plan[contract_key]
     if style == "custom":
         used_ids = {b["template"] for b in norm_beats}
         out_plan["_custom_templates"] = {k: merged_custom[k] for k in used_ids if k in merged_custom}

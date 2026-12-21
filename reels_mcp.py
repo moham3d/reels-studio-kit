@@ -76,7 +76,14 @@ MCP_TOOLS_SPEC = [
             "overlays with exact parameter schemas, GPU preprocessing lane (Depth Anything V2, BiRefNet, LaMa, 2.5D parallax, RIFE), "
             "5 curated finishing_presets, RTL progressBar/brandBadge/autoSfx, and the 65 Skia Snippet Catalog."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string"},
+                "include_archived": {"type": "boolean", "default": False, "description": "Include temporarily archived built-in templates/overlays/bricks."},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "browse_snippet_catalog",
@@ -531,7 +538,19 @@ MCP_TOOLS_SPEC = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["custom_snippet", "custom_motion_template", "motion_style"], "description": "Library item kind."},
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "custom_snippet",
+                        "builtin_snippet",
+                        "custom_motion_template",
+                        "motion_style",
+                        "effectcraft_template",
+                        "chrome_overlay",
+                        "motion_brick",
+                    ],
+                    "description": "Library item kind.",
+                },
                 "id": {"type": "string", "description": "Item ID to archive."},
                 "reason": {"type": "string", "description": "Optional reason for archiving."},
             },
@@ -545,7 +564,19 @@ MCP_TOOLS_SPEC = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["custom_snippet", "custom_motion_template", "motion_style"], "description": "Library item kind."},
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "custom_snippet",
+                        "builtin_snippet",
+                        "custom_motion_template",
+                        "motion_style",
+                        "effectcraft_template",
+                        "chrome_overlay",
+                        "motion_brick",
+                    ],
+                    "description": "Library item kind.",
+                },
                 "id": {"type": "string", "description": "Item ID to restore."},
             },
             "required": ["kind", "id"],
@@ -582,6 +613,42 @@ MCP_TOOLS_SPEC = [
                 "template_id": {"type": "string", "description": "Custom motion template ID to delete."},
             },
             "required": ["template_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_motion_plan",
+        "description": "Read the saved motion_plan.json for a reel (mirrors GET /reels/api/{reel_id}/motion-plan). Useful for inspecting beat templates, styles, and dependency audits.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug ID."},
+            },
+            "required": ["reel_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_library_dependency_index",
+        "description": "Scan saved motion_plan.json and edit_plan.json files across reels and return a reverse dependency index (which reels reference each motion_style, custom_motion_template, custom_snippet, or builtin_snippet).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "custom_snippet",
+                        "builtin_snippet",
+                        "custom_motion_template",
+                        "motion_style",
+                        "effectcraft_template",
+                        "chrome_overlay",
+                        "motion_brick",
+                    ],
+                    "description": "Optional filter by library item kind.",
+                },
+                "id": {"type": "string", "description": "Optional filter by specific item ID."},
+            },
             "additionalProperties": False,
         },
     },
@@ -1262,6 +1329,147 @@ MCP_TOOLS_SPEC = [
 ]
 
 
+def _build_library_dependency_index(
+    kind_filter: str = "",
+    id_filter: str = "",
+    scoped_channel_id: Optional[str] = None,
+) -> dict:
+    import reels_routes as _rr
+    kf = str(kind_filter or "").strip().lower()
+    valid_kinds = {
+        "",
+        "custom_snippet",
+        "builtin_snippet",
+        "snippet",
+        "motion_style",
+        "custom_motion_template",
+        "effectcraft_template",
+        "chrome_overlay",
+        "motion_brick",
+    }
+    if kf not in valid_kinds:
+        raise ValueError(
+            f"INVALID_LIBRARY_KIND: unknown kind {kind_filter!r}. "
+            f"Allowed: {', '.join(sorted(k for k in valid_kinds if k))}."
+        )
+    idf = str(id_filter or "").strip()
+    refs: dict = {
+        "motion_style": {},
+        "custom_motion_template": {},
+        "snippet": {},
+        "effectcraft_template": {},
+        "chrome_overlay": {},
+        "motion_brick": {},
+    }
+
+    def _add(bucket: str, item_id: str, slug: str, status: str) -> None:
+        if not item_id:
+            return
+        if idf and item_id != idf:
+            return
+        entry = refs[bucket].setdefault(item_id, [])
+        if not any(x["reel_id"] == slug for x in entry):
+            entry.append({"reel_id": slug, "status": status})
+
+    reels_base = _rr.REELS_BASE
+    if os.path.isdir(reels_base):
+        for slug in sorted(os.listdir(reels_base)):
+            rdir = os.path.join(reels_base, slug)
+            if not os.path.isdir(rdir):
+                continue
+            meta = {}
+            meta_p = os.path.join(rdir, "metadata.json")
+            if os.path.isfile(meta_p):
+                try:
+                    meta = json.load(open(meta_p, encoding="utf-8"))
+                except Exception:
+                    meta = {}
+            if scoped_channel_id:
+                rcid = str(meta.get("channel_id") or "").strip().lower()
+                if rcid and rcid != scoped_channel_id:
+                    continue
+                if not rcid and scoped_channel_id != "taaraf":
+                    continue
+            status = str(meta.get("status") or "")
+            mp_p = os.path.join(rdir, "motion_plan.json")
+            if os.path.isfile(mp_p):
+                try:
+                    mp = json.load(open(mp_p, encoding="utf-8"))
+                    st = str(mp.get("style") or "").strip().lower()
+                    if st and st != "custom":
+                        _add("motion_style", st, slug, status)
+                    if st == "custom":
+                        for b in (mp.get("beats") or []):
+                            if isinstance(b, dict):
+                                tpl = str(b.get("template") or "").strip().lower()
+                                if tpl:
+                                    _add("custom_motion_template", tpl, slug, status)
+                    for ov in (mp.get("overlays") or []):
+                        if isinstance(ov, dict):
+                            otpl = str(ov.get("template") or ov.get("template_id") or ov.get("id") or "").strip().lower()
+                            if otpl:
+                                bucket = "chrome_overlay" if otpl.startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")) else "effectcraft_template"
+                                _add(bucket, otpl, slug, status)
+                            asset_name = os.path.basename(str(ov.get("asset") or "")).lower()
+                            if asset_name:
+                                _add("effectcraft_template", f"asset:{asset_name}", slug, status)
+                                stem = os.path.splitext(asset_name)[0].strip()
+                                if stem and stem != otpl:
+                                    _add("effectcraft_template", stem, slug, status)
+                except Exception:
+                    pass
+
+    proj_base = _rr.VIEDIT_PROJECTS_DIR
+    if os.path.isdir(proj_base):
+        for slug in sorted(os.listdir(proj_base)):
+            ep_p = os.path.join(proj_base, slug, "work", "edit_plan.json")
+            if not os.path.isfile(ep_p):
+                continue
+            meta = {}
+            meta_p = os.path.join(reels_base, slug, "metadata.json")
+            if os.path.isfile(meta_p):
+                try:
+                    meta = json.load(open(meta_p, encoding="utf-8"))
+                except Exception:
+                    meta = {}
+            if scoped_channel_id:
+                rcid = str(meta.get("channel_id") or "").strip().lower()
+                if rcid and rcid != scoped_channel_id:
+                    continue
+                if not rcid and scoped_channel_id != "taaraf":
+                    continue
+            status = str(meta.get("status") or "")
+            try:
+                ep = json.load(open(ep_p, encoding="utf-8"))
+                for sn in (ep.get("snippets") or []):
+                    if isinstance(sn, dict):
+                        sid = str(sn.get("snippetId") or sn.get("id") or "").strip()
+                        if sid:
+                            _add("snippet", sid, slug, status)
+                for mo in (ep.get("motionOverlays") or []):
+                    if isinstance(mo, dict):
+                        mt = str(mo.get("template") or "").strip().lower()
+                        if mt:
+                            _add("motion_brick", mt, slug, status)
+                for br in (ep.get("brolls") or []):
+                    if isinstance(br, dict):
+                        bt = str(br.get("overlayTemplate") or br.get("template") or "").strip().lower()
+                        if bt:
+                            bucket = "chrome_overlay" if bt.startswith(("pixi-", "three-", "ogl-", "lottie-", "particles-")) else "effectcraft_template"
+                            _add(bucket, bt, slug, status)
+            except Exception:
+                pass
+
+    if kf in ("custom_snippet", "builtin_snippet", "snippet"):
+        return {"kind": kf, "dependencies": refs["snippet"]}
+    if kf in ("motion_style", "custom_motion_template", "effectcraft_template", "chrome_overlay", "motion_brick"):
+        return {"kind": kf, "dependencies": refs[kf]}
+    return {"dependencies": refs}
+
+
+_OVERRIDE_ARCHIVE_KINDS = ("builtin_snippet", "effectcraft_template", "chrome_overlay", "motion_brick")
+
+
 def _archive_library_item_sync(kind: str, item_id: str, reason: str = "") -> dict:
     k = str(kind or "").strip().lower()
     iid = str(item_id or "").strip()
@@ -1271,8 +1479,10 @@ def _archive_library_item_sync(kind: str, item_id: str, reason: str = "") -> dic
         return motion_lane_renderer.archive_custom_motion_template(iid, reason=reason)
     if k == "motion_style":
         return motion_lane_renderer.archive_motion_style(iid, reason=reason)
+    if k in _OVERRIDE_ARCHIVE_KINDS:
+        return snippet_catalog.archive_override_item(k, iid, reason=reason)
     raise ValueError(
-        f"Invalid kind {kind!r}. Must be one of: custom_snippet, custom_motion_template, motion_style."
+        f"Invalid kind {kind!r}. Must be one of: custom_snippet, builtin_snippet, custom_motion_template, motion_style, effectcraft_template, chrome_overlay, motion_brick."
     )
 
 
@@ -1285,8 +1495,10 @@ def _restore_library_item_sync(kind: str, item_id: str) -> dict:
         return motion_lane_renderer.restore_custom_motion_template(iid)
     if k == "motion_style":
         return motion_lane_renderer.restore_motion_style(iid)
+    if k in _OVERRIDE_ARCHIVE_KINDS:
+        return snippet_catalog.restore_override_item(k, iid)
     raise ValueError(
-        f"Invalid kind {kind!r}. Must be one of: custom_snippet, custom_motion_template, motion_style."
+        f"Invalid kind {kind!r}. Must be one of: custom_snippet, builtin_snippet, custom_motion_template, motion_style, effectcraft_template, chrome_overlay, motion_brick."
     )
 
 
@@ -1800,7 +2012,10 @@ async def _dispatch_mcp_tool(
         return {"ok": bool(res.get("valid")), **res}
 
     if name == "get_capabilities":
-        return await api_server_capabilities(channel_id=args.get("channel_id") or scoped_channel_id)
+        return await api_server_capabilities(
+            channel_id=args.get("channel_id") or scoped_channel_id,
+            include_archived=bool(args.get("include_archived", False)),
+        )
     if name == "list_channels":
         import channels as _ch
         import youtube_upload as _yt
@@ -2124,6 +2339,27 @@ async def _dispatch_mcp_tool(
         if not deleted:
             raise ValueError(f"Custom motion template not found: {args['template_id']}")
         return {"status": "ok", "deleted": str(args["template_id"])}
+    if name == "get_motion_plan":
+        _mcp_require(args, "reel_id")
+        slug = _rr._sanitize_reel_id(str(args["reel_id"]))
+        if scoped_channel_id:
+            meta_cid = str((_rr._load_meta(slug) or {}).get("channel_id") or "").strip().lower()
+            if meta_cid != scoped_channel_id:
+                raise ValueError(
+                    f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot read motion_plan for reel '{slug}' (channel '{meta_cid}')."
+                )
+        plan_path = os.path.join(_rr._reel_dir(slug), "motion_plan.json")
+        if not os.path.isfile(plan_path):
+            raise FileNotFoundError(f"No motion_plan.json found for reel '{slug}'.")
+        with open(plan_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    if name == "get_library_dependency_index":
+        return await asyncio.to_thread(
+            _build_library_dependency_index,
+            str(args.get("kind") or ""),
+            str(args.get("id") or ""),
+            scoped_channel_id,
+        )
     if name == "save_motion_plan":
         _mcp_require(args, "reel_id", "plan")
         raw_aa = args.get("auto_align")

@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.11"
+STUDIO_VERSION = "4.12"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -221,7 +221,7 @@ SERVER_CAPABILITIES = {
     "motion": {
         "fps_options": [30, 60],
         "fps_default": 30,
-        "caption_modes": ["phrase", "word"],
+        "caption_modes": ["phrase", "word", "none"],
         "caption_mode_default": "phrase",
         "auto_align_default": True,
         "draw_easings": ["easeOutCubic", "easeOutExpo", "easeInOutCubic", "linear"],
@@ -260,6 +260,16 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.12",
+            "date": "2026-12-21",
+            "items": [
+                "Motion lane GSAP & contract: vendored pinned GSAP 3.15.1 at motion_lane/vendor/gsap.min.js (/vendor/gsap.min.js, no CDN), executed custom template .js/.css assets and exposed ctx.gsap/ctx.assets, normalized props.layers b-roll refs to /reel-assets/, allowed caption_mode='none', and preserved cues/seed/fallbackStill/budget contract fields.",
+                "Motion plan readability & dependency index: added get_motion_plan and get_library_dependency_index MCP tools (84 total) scanning saved motion_plan.json and edit_plan.json across reels.",
+                "Built-in hide overrides: extended archive_library_item / restore_library_item to support builtin_snippet, effectcraft_template, chrome_overlay, and motion_brick via data/library_overrides.json (LIBRARY_ITEM_ARCHIVED on new plans, existing plans grandfathered).",
+                "viedit motionOverlays binding: fixed bar-chart routing to core-bar-chart, extracted numeric value/suffix for core-donut-chart and core-stat-counter from values[]/metric, and forwarded metric/props.",
+            ],
+        },
         {
             "version": "4.11",
             "date": "2026-12-21",
@@ -501,12 +511,16 @@ SERVER_CAPABILITIES = {
     },
     "motion_lane": {
         "description": "Full-reel deterministic HTML/CSS/SVG Playwright -> FFmpeg motion-graphic renderer reusing existing VO, Whisper ASR word-sync (-0.08s..-0.15s visual-leads-voice), BGM/bgm_segments, bundled SFX auto-mapped via measured t_hit, lock, and publishing (bypasses Flow B-roll generation).",
+        "gsap_version": "3.15.1",
+        "gsap_bundle": "motion_lane/vendor/gsap.min.js (/vendor/gsap.min.js, no CDN)",
+        "caption_modes": ["phrase", "word", "none"],
         "auto_sfx": "plan.auto_sfx (default false since 4.5): when true, beats get bundled SFX auto-mapped per style (whoosh-in, pop, paper-turn, shimmer…) aligned via list_sfx t_hit; explicit plan.sfx[] always plays.",
         "built_in_styles": ["evidence-board", "glass-ui", "neon-glow", "editorial-cutout", "custom"],
         "endpoints": {
             "list_styles": "GET /reels/api/motion/styles (MCP: list_motion_styles) — lists the 4 built-in styles, custom templates, and motion_plan.json schema",
             "save_plan": "POST /reels/api/{reel_id}/motion-plan (MCP: save_motion_plan) — validates, Whisper-ASR-aligns, and saves motion_plan.json (sets render_lane='motion')",
-            "get_plan": "GET /reels/api/{reel_id}/motion-plan — returns saved motion_plan.json",
+            "get_plan": "GET /reels/api/{reel_id}/motion-plan (MCP: get_motion_plan) — returns saved motion_plan.json",
+            "dependency_index": "MCP: get_library_dependency_index — scans saved motion_plan.json & edit_plan.json across reels",
             "preview_stills": "POST /reels/api/{reel_id}/motion-preview (MCP: preview_motion_stills) — renders fast preview PNG stills + tiled contact_sheet.png",
             "render": "POST /reels/api/{reel_id}/render (MCP: render_reel) — automatically routes to motion_lane when motion_plan.json is active",
             "custom_templates": "GET|POST /reels/api/motion/templates, DELETE /reels/api/motion/templates/{template_id} (MCP: list_custom_motion_templates, register_custom_motion_template, delete_custom_motion_template) — submit reusable HTML/CSS/JS beat templates with auto-rendered Playwright PNG preview (/static/templates/motion_<id>.png)",
@@ -943,7 +957,7 @@ async def api_list_templates():
 
 
 @router.get("/reels/api/capabilities")
-async def api_server_capabilities(channel_id: Optional[str] = None):
+async def api_server_capabilities(channel_id: Optional[str] = None, include_archived: bool = False):
     import channels as _ch
     import reels_routes as _rr
     os.makedirs(_rr.BGM_DIR, exist_ok=True)
@@ -985,6 +999,88 @@ async def api_server_capabilities(channel_id: Optional[str] = None):
     }
     if selected_ch:
         out["active_channel"] = selected_ch
+    import snippet_catalog as _sc
+    ov = _sc.load_library_overrides()
+    ec_ov = ov.get("effectcraft_template") or {}
+    ch_ov = ov.get("chrome_overlay") or {}
+    mb_ov = ov.get("motion_brick") or {}
+    if isinstance(out.get("effectcraft_overlay"), dict):
+        ol = dict(out["effectcraft_overlay"])
+        if not include_archived:
+            if isinstance(ol.get("reusable_templates"), list):
+                ol["reusable_templates"] = [
+                    t for t in ol["reusable_templates"]
+                    if not (isinstance(ec_ov.get(str(t).lower()), dict) and ec_ov[str(t).lower()].get("archived") is True)
+                ]
+            if isinstance(ol.get("effectcraft_template_props"), dict):
+                ol["effectcraft_template_props"] = {
+                    k: v for k, v in ol["effectcraft_template_props"].items()
+                    if not (isinstance(ec_ov.get(str(k).lower()), dict) and ec_ov[str(k).lower()].get("archived") is True)
+                }
+            if isinstance(ol.get("chrome_templates"), list):
+                ol["chrome_templates"] = [
+                    t for t in ol["chrome_templates"]
+                    if not (isinstance(ch_ov.get(str(t).lower()), dict) and ch_ov[str(t).lower()].get("archived") is True)
+                ]
+        else:
+            archived_ec = {
+                k: {
+                    "archived": True,
+                    "archived_at": v.get("archived_at"),
+                    "archive_reason": v.get("archive_reason"),
+                }
+                for k, v in ec_ov.items()
+                if isinstance(v, dict) and v.get("archived") is True
+            }
+            archived_ch = {
+                k: {
+                    "archived": True,
+                    "archived_at": v.get("archived_at"),
+                    "archive_reason": v.get("archive_reason"),
+                }
+                for k, v in ch_ov.items()
+                if isinstance(v, dict) and v.get("archived") is True
+            }
+            if archived_ec:
+                ol["archived_effectcraft_templates"] = archived_ec
+            if archived_ch:
+                ol["archived_chrome_templates"] = archived_ch
+            if isinstance(ol.get("effectcraft_template_props"), dict):
+                flagged_props = {}
+                for k, v in ol["effectcraft_template_props"].items():
+                    rec = ec_ov.get(str(k).lower())
+                    if isinstance(rec, dict) and rec.get("archived") is True and isinstance(v, dict):
+                        flagged_props[k] = {
+                            **v,
+                            "archived": True,
+                            "archived_at": rec.get("archived_at"),
+                            "archive_reason": rec.get("archive_reason"),
+                        }
+                    else:
+                        flagged_props[k] = v
+                ol["effectcraft_template_props"] = flagged_props
+        out["effectcraft_overlay"] = ol
+    if isinstance(out.get("motion_templates"), list):
+        if not include_archived:
+            out["motion_templates"] = [
+                m for m in out["motion_templates"]
+                if not (isinstance(m, dict) and isinstance(mb_ov.get(str(m.get("template") or "").lower()), dict) and mb_ov[str(m.get("template") or "").lower()].get("archived") is True)
+            ]
+        else:
+            flagged_mt = []
+            for m in out["motion_templates"]:
+                if isinstance(m, dict):
+                    rec = mb_ov.get(str(m.get("template") or "").lower())
+                    if isinstance(rec, dict) and rec.get("archived") is True:
+                        flagged_mt.append({
+                            **m,
+                            "archived": True,
+                            "archived_at": rec.get("archived_at"),
+                            "archive_reason": rec.get("archive_reason"),
+                        })
+                        continue
+                flagged_mt.append(m)
+            out["motion_templates"] = flagged_mt
     return out
 
 

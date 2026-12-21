@@ -476,12 +476,12 @@ const stepsList: SnippetRenderer = (c) => {
     ctx.lineWidth = 2;
     ctx.strokeStyle = ui.track;
     ctx.stroke();
-    // Numbered step badge
+    // Numbered step badge (dark blue fill for >= 4.5:1 contrast with white text)
     const badgeX = isRtl ? card.x + card.w - 96 : card.x + 96;
     const badgeY = ry + 46;
     ctx.beginPath();
     ctx.arc(badgeX, badgeY, 28, 0, Math.PI * 2);
-    ctx.fillStyle = ui.kicker;
+    ctx.fillStyle = "#1D4ED8";
     ctx.fill();
     ctx.font = skiaFont(34, 700);
     ctx.fillStyle = "#FFFFFF";
@@ -525,9 +525,10 @@ const funnelChart: SnippetRenderer = (c) => {
   const cx = brand.width / 2;
   const maxW = card.w - 88;
   const minW = Math.round(maxW * 0.28);
+  // All fills guarantee >= 4.5:1 contrast against #FFFFFF text
   const colors = ui.isDark
-    ? ["#DC2626", "#2563EB", "#0D9488", "#D97706", "#7C3AED"]
-    : ["#DC2626", "#1D4ED8", "#0F766E", "#B45309", "#6D28D9"];
+    ? ["#B91C1C", "#1D4ED8", "#0F766E", "#B45309", "#6D28D9"]
+    : ["#B91C1C", "#1D4ED8", "#0F766E", "#B45309", "#6D28D9"];
   list.forEach((item, i) => {
     const p = easeOutExpo((c.localT - i * 0.14) / 0.5);
     if (p <= 0) return;
@@ -724,7 +725,7 @@ const ctaCard: SnippetRenderer = (c) => {
   const baseY = brand.height * 0.34;
   if (handleText) {
     ctx.save();
-    ctx.font = skiaFont(38, 700);
+    ctx.font = skiaFont(42, 700);
     ctx.fillStyle = ui.kicker;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -757,11 +758,11 @@ const ctaCard: SnippetRenderer = (c) => {
       1.25
     ) + 34;
   }
-  // Visible rounded CTA pill button
+  // Visible rounded CTA pill button (deep red fill >= 6.4:1 with white text)
   const pillW = 360;
   const pillH = 84;
   drawRoundedRect(ctx, cx - pillW / 2, yCur, pillW, pillH, 42);
-  ctx.fillStyle = ui.accent;
+  ctx.fillStyle = "#B91C1C";
   ctx.fill();
   ctx.font = skiaFont(40, 700);
   ctx.fillStyle = "#FFFFFF";
@@ -849,10 +850,10 @@ const chapterTitle: SnippetRenderer = (c) => {
   ctx.save();
   const kicker = str(c.props.kicker);
   if (kicker) {
-    ctx.font = skiaFont(42, 700);
+    ctx.font = skiaFont(44, 700);
     const kw = Math.min(maxW - 40, ctx.measureText(kicker).width + 72);
-    drawRoundedRect(ctx, cx - kw / 2, yCur, kw, 70, 35);
-    ctx.fillStyle = ui.kicker;
+    drawRoundedRect(ctx, cx - kw / 2, yCur, kw, 72, 36);
+    ctx.fillStyle = "#1D4ED8";
     ctx.fill();
     ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
@@ -915,11 +916,11 @@ const lowerThird: SnippetRenderer = (c) => {
   ctx.textBaseline = "top";
   let yCur = boxY + 26;
   if (kicker) {
-    ctx.font = skiaFont(40, 700);
+    ctx.font = skiaFont(44, 700);
     ctx.fillStyle = ui.kicker;
     ctx.direction = isRtlText(kicker) ? "rtl" : "ltr";
     ctx.fillText(kicker, textX, yCur, maxTextW);
-    yCur += 52;
+    yCur += 56;
   }
   if (title) {
     ctx.font = skiaFont(60, 700);
@@ -929,14 +930,14 @@ const lowerThird: SnippetRenderer = (c) => {
     yCur += 74;
   }
   if (metric) {
-    ctx.font = skiaFont(44, 700);
+    ctx.font = skiaFont(46, 700);
     ctx.fillStyle = ui.accent;
     ctx.direction = isRtlText(metric) ? "rtl" : "ltr";
     ctx.fillText(metric, textX, yCur, maxTextW);
-    yCur += 54;
+    yCur += 56;
   }
   if (subtitle) {
-    ctx.font = skiaFont(42, 500);
+    ctx.font = skiaFont(46, 500);
     ctx.fillStyle = ui.sub;
     ctx.direction = isRtlText(subtitle) ? "rtl" : "ltr";
     ctx.fillText(subtitle, textX, yCur, maxTextW);
