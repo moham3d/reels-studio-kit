@@ -285,5 +285,372 @@ class TestYouTubeCommentClient(unittest.TestCase):
         self.assertEqual(len(yt.threads_list_calls), 1)
 
 
+class TestSocialPostsStore(unittest.TestCase):
+    def setUp(self):
+        import json
+        import os
+        import tempfile
+
+        self._td = tempfile.TemporaryDirectory()
+        self.reels_dir = self._td.name
+        self._json = json
+        self._os = os
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _make_reel(self, slug: str, *, channel_id: str = "taaraf", youtube_url: str = "", cover: bool = True):
+        rdir = self._os.path.join(self.reels_dir, slug)
+        self._os.makedirs(rdir, exist_ok=True)
+        meta = {"reel_id": slug, "channel_id": channel_id, "title": f"Title {slug}"}
+        if youtube_url:
+            meta["youtube_url"] = youtube_url
+            meta["status"] = "published"
+        else:
+            meta["status"] = "rendered"
+        with open(self._os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+        if cover:
+            with open(self._os.path.join(rdir, "cover.jpg"), "wb") as f:
+                f.write(b"fake-jpeg-bytes-" + slug.encode("utf-8"))
+        return rdir
+
+    def test_brand_leak_rejected_on_draft_and_send(self):
+        import social_posts as sp
+
+        self._make_reel("dt-ep1", channel_id="doodle_twist")
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.create_social_item(
+                "dt-ep1",
+                {"kind": "comment", "platform": "youtube", "text": "Check out @taaraf.eg too!"},
+                actor="channel:doodle_twist",
+                reels_dir=self.reels_dir,
+            )
+        self.assertEqual(ctx.exception.code, "CROSS_CHANNEL_BRAND_LEAK")
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        # Clean draft -> approve -> inject leak on disk -> send must still reject!
+        created = sp.create_social_item(
+            "dt-ep1",
+            {"kind": "comment", "platform": "youtube", "text": "Would you open the door?"},
+            actor="channel:doodle_twist",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("dt-ep1", created["id"], actor="channel:doodle_twist", reels_dir=self.reels_dir)
+        spath = self._os.path.join(self.reels_dir, "dt-ep1", sp.SOCIAL_POSTS_FILENAME)
+        data = self._json.load(open(spath, "r", encoding="utf-8"))
+        data["items"][0]["text"] = "Visit @taaraf.eg"
+        with open(spath, "w", encoding="utf-8") as f:
+            self._json.dump(data, f)
+        with self.assertRaises(sp.SocialPostError) as ctx2:
+            sp.send_social_item("dt-ep1", created["id"], actor="channel:doodle_twist", reels_dir=self.reels_dir)
+        self.assertEqual(ctx2.exception.code, "CROSS_CHANNEL_BRAND_LEAK")
+
+    def test_empty_and_oversized_text_rejected(self):
+        import social_posts as sp
+
+        self._make_reel("t-text", channel_id="taaraf")
+        for bad in ("", "   ", "x" * 10001):
+            with self.assertRaises(sp.SocialPostError) as ctx:
+                sp.create_social_item(
+                    "t-text",
+                    {"kind": "comment", "platform": "youtube", "text": bad},
+                    actor="mohamed",
+                    reels_dir=self.reels_dir,
+                )
+            self.assertEqual(ctx.exception.code, "INVALID_TEXT")
+            self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_non_youtube_platform_returns_disabled_or_unsupported(self):
+        import social_posts as sp
+
+        self._make_reel("t-plat", channel_id="taaraf")
+        item = sp.create_social_item(
+            "t-plat",
+            {"kind": "teaser", "platform": "facebook", "text": "Coming soon!"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("t-plat", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        # Facebook is OFF for taaraf -> PLATFORM_DISABLED (403)
+        with self.assertRaises(sp.SocialPostError) as ctx_off:
+            sp.send_social_item("t-plat", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        self.assertEqual(ctx_off.exception.code, "PLATFORM_DISABLED")
+        self.assertEqual(ctx_off.exception.status_code, 403)
+
+        # Mock Facebook ON -> PLATFORM_UNSUPPORTED (501)
+        fake_ch = dict(channels.get_channel("taaraf"))
+        fake_ch["enabled_platforms"] = {"youtube": True, "facebook": True, "instagram": False, "tiktok": False}
+        with mock.patch.object(channels, "get_channel", return_value=fake_ch):
+            with self.assertRaises(sp.SocialPostError) as ctx_on:
+                sp.send_social_item("t-plat", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        self.assertEqual(ctx_on.exception.code, "PLATFORM_UNSUPPORTED")
+        self.assertEqual(ctx_on.exception.status_code, 501)
+
+    def test_teaser_draft_warns_when_published_and_send_blocks_already_published(self):
+        import social_posts as sp
+
+        self._make_reel("t-pub", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        item = sp.create_social_item(
+            "t-pub",
+            {"kind": "teaser", "platform": "youtube", "text": "Soon!"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        self.assertIn("ALREADY_PUBLISHED", item["warnings"])
+        sp.approve_social_item("t-pub", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item("t-pub", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        self.assertEqual(ctx.exception.code, "ALREADY_PUBLISHED")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_teaser_send_returns_post_unsupported_and_marks_terminal(self):
+        import social_posts as sp
+
+        self._make_reel("t-tease", channel_id="taaraf")
+        item = sp.create_social_item(
+            "t-tease",
+            {"kind": "teaser", "platform": "youtube", "text": "New mystery tomorrow!"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        self.assertEqual(item["cover_file"], "cover.jpg")
+        self.assertTrue(item["cover_hash"])
+        sp.approve_social_item("t-tease", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item("t-tease", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        self.assertEqual(ctx.exception.code, "POST_UNSUPPORTED")
+        self.assertEqual(ctx.exception.status_code, 501)
+        self.assertEqual(ctx.exception.extra["manual_copy"]["text"], "New mystery tomorrow!")
+        self.assertEqual(ctx.exception.extra["manual_copy"]["cover_file"], "cover.jpg")
+
+        saved = sp.get_social_item("t-tease", item["id"], reels_dir=self.reels_dir)
+        self.assertEqual(saved["status"], "unsupported")
+        # Subsequent send remains unsupported/terminal
+        with self.assertRaises(sp.SocialPostError) as ctx2:
+            sp.send_social_item("t-tease", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        self.assertEqual(ctx2.exception.code, "POST_UNSUPPORTED")
+
+    def test_edit_resets_approval_only_when_content_changes(self):
+        import social_posts as sp
+
+        self._make_reel("t-edit", channel_id="taaraf")
+        item = sp.create_social_item(
+            "t-edit",
+            {"kind": "teaser", "platform": "youtube", "text": "Original teaser"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("t-edit", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+
+        # Updating only scheduled_for keeps approval intact
+        same_content = sp.update_social_item(
+            "t-edit",
+            item["id"],
+            {"scheduled_for": "2026-12-22T12:00:00Z", "text": "Original teaser"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        self.assertEqual(same_content["status"], "approved")
+        self.assertEqual(same_content["approved_by"], "mohamed")
+
+        # Changing text resets status to draft and clears approval
+        changed = sp.update_social_item(
+            "t-edit",
+            item["id"],
+            {"text": "Updated teaser copy"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        self.assertEqual(changed["status"], "draft")
+        self.assertEqual(changed["approved_by"], "")
+        self.assertEqual(changed["approved_at"], "")
+
+    def test_send_requires_approval_and_ignores_caller_actor(self):
+        import social_posts as sp
+
+        self._make_reel("t-gate", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        item = sp.create_social_item(
+            "t-gate",
+            {"kind": "comment", "platform": "youtube", "text": "What do you think?", "created_by": "mohamed"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        self.assertEqual(item["created_by"], "channel:taaraf")
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item("t-gate", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        self.assertEqual(ctx.exception.code, "ITEM_NOT_APPROVED")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        approved = sp.approve_social_item("t-gate", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        self.assertEqual(approved["approved_by"], "channel:taaraf")
+
+    def test_comment_send_idempotent_even_if_metadata_loses_url(self):
+        import social_posts as sp
+
+        rdir = self._make_reel("t-idem", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        calls = []
+
+        def fake_poster(video_id, text, channel_id="taaraf"):
+            calls.append((video_id, text, channel_id))
+            return {
+                "id": "UgzIdem1",
+                "thread_id": "UgzIdemT1",
+                "video_id": video_id,
+                "channel_id": channel_id,
+                "youtube_channel_id": "UCCOlY0iaVRZL1-FSpCHgEag",
+                "url": f"https://www.youtube.com/watch?v={video_id}&lc=UgzIdem1",
+                "verified": True,
+                "pinned": False,
+                "pin_status": "PIN_MANUAL_REQUIRED",
+            }
+
+        item = sp.create_social_item(
+            "t-idem",
+            {"kind": "comment", "platform": "youtube", "text": "Which clue surprised you?"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("t-idem", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        res1 = sp.send_social_item(
+            "t-idem", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir, yt_poster=fake_poster
+        )
+        self.assertFalse(res1["deduplicated"])
+        self.assertEqual(res1["item"]["status"], "sent")
+        self.assertEqual(len(calls), 1)
+
+        # Strip youtube_url from metadata.json; idempotent retry still returns verified receipt!
+        mpath = self._os.path.join(rdir, "metadata.json")
+        meta = self._json.load(open(mpath, "r", encoding="utf-8"))
+        meta.pop("youtube_url", None)
+        with open(mpath, "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+
+        res2 = sp.send_social_item(
+            "t-idem", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir, yt_poster=fake_poster
+        )
+        self.assertTrue(res2["deduplicated"])
+        self.assertEqual(res2["item"]["receipt"]["id"], "UgzIdem1")
+        self.assertEqual(len(calls), 1)
+
+        # Fresh unsent comment without youtube_url fails NOT_PUBLISHED (409)
+        fresh = sp.create_social_item(
+            "t-idem",
+            {"kind": "comment", "platform": "youtube", "text": "A brand new question"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("t-idem", fresh["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item(
+                "t-idem", fresh["id"], actor="channel:taaraf", reels_dir=self.reels_dir, yt_poster=fake_poster
+            )
+        self.assertEqual(ctx.exception.code, "NOT_PUBLISHED")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_cross_reel_duplicate_comment_id_marks_unverified_and_blocks_retry(self):
+        import social_posts as sp
+
+        self._make_reel("r-one", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=11111111111")
+        self._make_reel("r-two", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=22222222222")
+
+        def dup_poster(video_id, text, channel_id="taaraf"):
+            return {
+                "id": "UgzDup1",
+                "thread_id": "UgzDupT1",
+                "video_id": video_id,
+                "channel_id": channel_id,
+                "url": f"https://www.youtube.com/watch?v={video_id}&lc=UgzDup1",
+                "verified": True,
+                "pinned": False,
+                "pin_status": "PIN_MANUAL_REQUIRED",
+            }
+
+        i1 = sp.create_social_item("r-one", {"kind": "comment", "platform": "youtube", "text": "First"}, actor="mohamed", reels_dir=self.reels_dir)
+        sp.approve_social_item("r-one", i1["id"], actor="mohamed", reels_dir=self.reels_dir)
+        sp.send_social_item("r-one", i1["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=dup_poster)
+
+        i2 = sp.create_social_item("r-two", {"kind": "comment", "platform": "youtube", "text": "Second"}, actor="mohamed", reels_dir=self.reels_dir)
+        sp.approve_social_item("r-two", i2["id"], actor="mohamed", reels_dir=self.reels_dir)
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item("r-two", i2["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=dup_poster)
+        self.assertEqual(ctx.exception.code, "PUBLISH_UNVERIFIED")
+        self.assertEqual(ctx.exception.status_code, 502)
+        saved = sp.get_social_item("r-two", i2["id"], reels_dir=self.reels_dir)
+        self.assertEqual(saved["status"], "unverified")
+        self.assertFalse(saved["receipt"]["verified"])
+
+        with self.assertRaises(sp.SocialPostError) as ctx_retry:
+            sp.send_social_item("r-two", i2["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=dup_poster)
+        self.assertEqual(ctx_retry.exception.code, "ITEM_UNVERIFIED")
+        self.assertEqual(ctx_retry.exception.status_code, 409)
+
+    def test_failed_comment_retryable_in_place_and_dry_run_no_call(self):
+        import social_posts as sp
+
+        self._make_reel("t-retry", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        item = sp.create_social_item(
+            "t-retry",
+            {"kind": "comment", "platform": "youtube", "text": "Retry me"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("t-retry", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+
+        called = {"n": 0}
+
+        def dry_fail(video_id, text, channel_id="taaraf"):
+            called["n"] += 1
+            raise AssertionError("yt_poster must not be called during dry_run")
+
+        dry = sp.send_social_item(
+            "t-retry", item["id"], actor="mohamed", dry_run=True, reels_dir=self.reels_dir, yt_poster=dry_fail
+        )
+        self.assertTrue(dry["dry_run"])
+        self.assertTrue(dry["would_send"])
+        self.assertEqual(called["n"], 0)
+        self.assertEqual(sp.get_social_item("t-retry", item["id"], reels_dir=self.reels_dir)["status"], "approved")
+
+        def boom(video_id, text, channel_id="taaraf"):
+            raise RuntimeError("transient network error")
+
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item("t-retry", item["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=boom)
+        self.assertEqual(ctx.exception.code, "SEND_FAILED")
+        self.assertEqual(sp.get_social_item("t-retry", item["id"], reels_dir=self.reels_dir)["status"], "failed")
+
+        def ok_poster(video_id, text, channel_id="taaraf"):
+            return {
+                "id": "UgzOk1",
+                "thread_id": "UgzOkT1",
+                "video_id": video_id,
+                "channel_id": channel_id,
+                "url": f"https://www.youtube.com/watch?v={video_id}&lc=UgzOk1",
+                "verified": True,
+                "pinned": False,
+                "pin_status": "PIN_MANUAL_REQUIRED",
+            }
+
+        res = sp.send_social_item("t-retry", item["id"], actor="mohamed", reels_dir=self.reels_dir, yt_poster=ok_poster)
+        self.assertEqual(res["item"]["status"], "sent")
+
+    def test_cancel_blocks_terminal_and_allows_unsent(self):
+        import social_posts as sp
+
+        self._make_reel("t-cancel", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        item = sp.create_social_item(
+            "t-cancel",
+            {"kind": "comment", "platform": "youtube", "text": "Cancel me"},
+            actor="mohamed",
+            reels_dir=self.reels_dir,
+        )
+        cancelled = sp.cancel_social_item("t-cancel", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        self.assertEqual(cancelled["status"], "cancelled")
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.cancel_social_item("t-cancel", item["id"], actor="mohamed", reels_dir=self.reels_dir)
+        self.assertEqual(ctx.exception.code, "ITEM_TERMINAL")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()
