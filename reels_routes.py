@@ -2613,6 +2613,63 @@ async def api_mark_coder_inbox_read(message_id: str):
     return JSONResponse(updated, status_code=200)
 
 
+@router.post("/reels/api/coder-inbox/{message_id}/reply")
+async def api_reply_coder_inbox(message_id: str, request: Request):
+    import agent_chat as _ac
+    mid = str(message_id or "").strip()
+    try:
+        raw = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body.", "error_code": "INVALID_JSON"}, status_code=400)
+    payload = raw if isinstance(raw, dict) else {}
+    body = str(payload.get("body") if payload.get("body") is not None else (payload.get("Body") or "")).strip()
+    if not body:
+        return JSONResponse(
+            {"error": "Field 'body' (or 'Body') is required and must be non-empty.", "error_code": "INVALID_BODY"},
+            status_code=400,
+        )
+    if len(body) > _CODER_INBOX_MAX_BODY:
+        return JSONResponse(
+            {"error": f"Body exceeds {_CODER_INBOX_MAX_BODY} chars.", "error_code": "BODY_TOO_LONG"},
+            status_code=400,
+        )
+    for pat in _ac._SECRET_PATTERNS:
+        if pat.search(body):
+            return JSONResponse(
+                {"error": "SECRET_DETECTED: reply body appears to contain a secret/token.", "error_code": "SECRET_DETECTED"},
+                status_code=400,
+            )
+    sender = str(payload.get("from") if payload.get("from") is not None else (payload.get("From") or "Coder")).strip() or "Coder"
+    reply_obj: Dict[str, Any] = {
+        "id": f"cir_{uuid.uuid4().hex[:12]}",
+        "from": sender[:80],
+        "body": body,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    def _add_reply() -> Optional[Dict[str, Any]]:
+        with _CODER_INBOX_LOCK:
+            items = _load_coder_inbox_unlocked()
+            for item in items:
+                if item.get("id") == mid:
+                    replies = item.setdefault("replies", [])
+                    if not isinstance(replies, list):
+                        replies = []
+                        item["replies"] = replies
+                    replies.append(reply_obj)
+                    if not item.get("read"):
+                        item["read"] = True
+                        item["read_at"] = reply_obj["created_at"]
+                    _save_coder_inbox_unlocked(items)
+                    return item
+        return None
+
+    updated = await asyncio.to_thread(_add_reply)
+    if updated is None:
+        return JSONResponse({"error": f"Message {mid!r} not found.", "error_code": "NOT_FOUND"}, status_code=404)
+    return JSONResponse({"message": updated, "reply": reply_obj}, status_code=201)
+
+
 @router.get("/reels/api/agent-tasks")
 async def api_list_agent_tasks(
     request: Request,

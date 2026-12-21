@@ -950,8 +950,69 @@
       bodyEl.textContent = m.body || "";
       card.appendChild(head);
       card.appendChild(bodyEl);
+
+      const replies = Array.isArray(m.replies) ? m.replies : [];
+      if (replies.length) {
+        const rWrap = document.createElement("div");
+        rWrap.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-left:12px;border-left:2px solid rgba(56,189,248,.45);";
+        replies.forEach((rep) => {
+          const rb = document.createElement("div");
+          rb.style.cssText = "padding:8px 10px;border-radius:8px;background:rgba(56,189,248,.08);display:flex;flex-direction:column;gap:4px;";
+          const rh = document.createElement("div");
+          rh.style.cssText = "display:flex;gap:8px;align-items:center;font-size:11px;";
+          const rf = document.createElement("strong");
+          rf.textContent = rep.from || "Coder";
+          const rt = document.createElement("span");
+          rt.className = "muted mono";
+          rt.textContent = rep.created_at ? String(rep.created_at).replace("T", " ").slice(0, 19) : "";
+          rh.appendChild(rf);
+          rh.appendChild(rt);
+          const rBody = document.createElement("div");
+          rBody.dir = "auto";
+          rBody.style.cssText = "white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.45;";
+          rBody.textContent = rep.body || "";
+          rb.appendChild(rh);
+          rb.appendChild(rBody);
+          rWrap.appendChild(rb);
+        });
+        card.appendChild(rWrap);
+      }
+
+      const rForm = document.createElement("div");
+      rForm.style.cssText = "display:flex;gap:8px;align-items:flex-end;margin-top:4px;";
+      const rInput = document.createElement("textarea");
+      rInput.className = "input";
+      rInput.rows = 1;
+      rInput.dir = "auto";
+      rInput.placeholder = "Reply as Coder…";
+      rInput.style.cssText = "flex:1;resize:vertical;font-size:12.5px;";
+      const rBtn = document.createElement("button");
+      rBtn.type = "button";
+      rBtn.className = "btn btn--primary btn--sm";
+      rBtn.textContent = "Reply";
+      rBtn.addEventListener("click", () => replyCoderInbox(m.id, rInput.value));
+      rForm.appendChild(rInput);
+      rForm.appendChild(rBtn);
+      card.appendChild(rForm);
+
       box.appendChild(card);
     });
+  }
+
+  async function replyCoderInbox(id, text) {
+    const body = String(text || "").trim();
+    if (!App.getKey() || !id || !body) return;
+    try {
+      const resp = await fetch("/reels/api/coder-inbox/" + encodeURIComponent(id) + "/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": App.getKey() },
+        body: JSON.stringify({ from: "Coder", body }),
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      await loadCoderInbox();
+    } catch (err) {
+      qs("#agCoderMeta").textContent = "Failed to reply: " + err.message;
+    }
   }
 
   async function loadCoderInbox() {
