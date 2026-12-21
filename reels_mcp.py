@@ -1461,9 +1461,33 @@ def _build_library_dependency_index(
                 pass
 
     if kf in ("custom_snippet", "builtin_snippet", "snippet"):
-        return {"kind": kf, "dependencies": refs["snippet"]}
+        out: dict = {"kind": kf, "dependencies": refs["snippet"]}
+        if idf:
+            out["id"] = idf
+            out["known_id"] = idf in refs["snippet"]
+        return out
     if kf in ("motion_style", "custom_motion_template", "effectcraft_template", "chrome_overlay", "motion_brick"):
-        return {"kind": kf, "dependencies": refs[kf]}
+        out = {"kind": kf, "dependencies": refs[kf]}
+        if idf:
+            known = idf in refs[kf]
+            if not known and kf in ("effectcraft_template", "chrome_overlay"):
+                try:
+                    import reels_capabilities as _rc
+                    ol = _rc.SERVER_CAPABILITIES.get("effectcraft_overlay") or {}
+                    pool = {
+                        str(x).strip().lower()
+                        for x in (
+                            (ol.get("reusable_templates") or [])
+                            if kf == "effectcraft_template"
+                            else (ol.get("chrome_templates") or [])
+                        )
+                    }
+                    known = idf.lower() in pool
+                except Exception:
+                    pass
+            out["id"] = idf
+            out["known_id"] = known
+        return out
     return {"dependencies": refs}
 
 

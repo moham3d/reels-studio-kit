@@ -94,9 +94,9 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
                 raise ValueError(
                     f"INVALID_CONTRACT_FIELD: {label}.cues[{ci}] timestamp {ts_num:.3f}s exceeds scene duration {max_sec:.3f}s."
                 )
-    if "seed" in obj and obj["seed"] is not None:
+    if "seed" in obj:
         seed = obj["seed"]
-        if isinstance(seed, bool) or not isinstance(seed, int):
+        if seed is None or isinstance(seed, bool) or not isinstance(seed, int):
             raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.seed must be an integer (got {seed!r}).")
     if "fallbackStill" in obj and obj["fallbackStill"] is not None:
         fs = obj["fallbackStill"]
@@ -186,7 +186,7 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
             else:
                 raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.props.cues must be a list or object.")
         for sub_key in ("seed", "fallbackStill", "budget"):
-            if sub_key in props_obj and props_obj[sub_key] is not None:
+            if sub_key in props_obj and (sub_key == "seed" or props_obj[sub_key] is not None):
                 _validate_contract_fields({sub_key: props_obj[sub_key]}, f"{label}.props", max_sec=max_sec)
 
 
@@ -227,9 +227,24 @@ def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None, 
         raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: absolute or file:// asset path not allowed ({val!r}).")
     # Reject backslashes or traversal segments.
     normalized_sep = val.replace("\\", "/")
+    while normalized_sep.startswith("./"):
+        normalized_sep = normalized_sep[2:]
     parts = [p for p in normalized_sep.split("/") if p]
     if any(p == ".." for p in parts):
         raise ValueError(f"MOTION_ASSET_PATH_FORBIDDEN: path traversal blocked in {val!r}.")
+    if parts and parts[0] == "work" and len(parts) >= 2:
+        rel = "/".join(parts)
+        if reel_dir:
+            rdir_abs = os.path.abspath(reel_dir)
+            slug = os.path.basename(rdir_abs)
+            viedit_cand = os.path.join(BASE_DIR, "data", "viedit_projects", slug, *parts)
+            if os.path.isfile(viedit_cand):
+                return f"/reel-assets/{rel}"
+            if strict:
+                raise ValueError(
+                    f"MOTION_LAYER_ASSET_MISSING: {val!r} not found under {rel}."
+                )
+        return f"/reel-assets/{rel}"
     if parts and parts[0] == "brolls":
         rel = "/".join(parts)
         if reel_dir:
@@ -247,6 +262,25 @@ def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None, 
                     f"(checked work/{rel} and {rel})."
                 )
         return f"/reel-assets/work/{rel}"
+    if strict:
+        # Bare filename (e.g. "cover.jpg") — try under brolls/ and work/brolls/ before rejecting
+        if len(parts) == 1 and "." in parts[0] and reel_dir:
+            rdir_abs = os.path.abspath(reel_dir)
+            slug = os.path.basename(rdir_abs)
+            fname = parts[0]
+            viedit_cand = os.path.join(BASE_DIR, "data", "viedit_projects", slug, "work", "brolls", fname)
+            reel_cand = os.path.join(rdir_abs, "brolls", fname)
+            if os.path.isfile(viedit_cand):
+                return f"/reel-assets/work/brolls/{fname}"
+            if os.path.isfile(reel_cand):
+                return f"/reel-assets/brolls/{fname}"
+            raise ValueError(
+                f"MOTION_LAYER_ASSET_MISSING: bare layer ref {val!r} not found under brolls/ or work/brolls/."
+            )
+        raise ValueError(
+            f"MOTION_LAYER_ASSET_INVALID: unsupported layer asset ref {val!r}. "
+            "Use brolls/<file>, /reel-assets/..., http(s)://, or data: URI."
+        )
     return val
 
 
@@ -996,29 +1030,49 @@ def validate_and_normalize_plan(
             norm_props["image_url"] = norm_props["image"]
         if isinstance(norm_props.get("layers"), list):
             norm_layers = []
-            for lv in norm_props["layers"]:
-                if isinstance(lv, str) and lv.strip():
+            for li, lv in enumerate(norm_props["layers"]):
+                if isinstance(lv, str):
+                    if not lv.strip():
+                        raise ValueError(f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}] must not be empty.")
                     norm_layers.append(_normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True))
                 elif isinstance(lv, dict):
                     ld = dict(lv)
                     for lk in ("url", "src", "image", "image_url", "asset", "path", "file"):
-                        if isinstance(ld.get(lk), str) and ld[lk].strip():
-                            ld[lk] = _normalize_broll_asset_ref(ld[lk], reel_dir=reel_dir, strict=True)
+                        if lk in ld and ld[lk] is not None:
+                            if not isinstance(ld[lk], str):
+                                raise ValueError(
+                                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}].{lk} must be a string (got {type(ld[lk]).__name__})."
+                                )
+                            if ld[lk].strip():
+                                ld[lk] = _normalize_broll_asset_ref(ld[lk], reel_dir=reel_dir, strict=True)
                     norm_layers.append(ld)
                 else:
-                    norm_layers.append(lv)
+                    raise ValueError(
+                        f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers[{li}] must be a string or object (got {type(lv).__name__})."
+                    )
             norm_props["layers"] = norm_layers
         elif isinstance(norm_props.get("layers"), dict):
             norm_layers_dict = dict(norm_props["layers"])
             for lk, lv in list(norm_layers_dict.items()):
-                if isinstance(lv, str) and lv.strip():
+                if isinstance(lv, str):
+                    if not lv.strip():
+                        raise ValueError(f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must not be empty.")
                     norm_layers_dict[lk] = _normalize_broll_asset_ref(lv, reel_dir=reel_dir, strict=True)
                 elif isinstance(lv, dict):
                     ld = dict(lv)
                     for subk in ("url", "src", "image", "image_url", "asset", "path", "file"):
-                        if isinstance(ld.get(subk), str) and ld[subk].strip():
-                            ld[subk] = _normalize_broll_asset_ref(ld[subk], reel_dir=reel_dir, strict=True)
+                        if subk in ld and ld[subk] is not None:
+                            if not isinstance(ld[subk], str):
+                                raise ValueError(
+                                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk}.{subk} must be a string (got {type(ld[subk]).__name__})."
+                                )
+                            if ld[subk].strip():
+                                ld[subk] = _normalize_broll_asset_ref(ld[subk], reel_dir=reel_dir, strict=True)
                     norm_layers_dict[lk] = ld
+                else:
+                    raise ValueError(
+                        f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must be a string or object (got {type(lv).__name__})."
+                    )
             norm_props["layers"] = norm_layers_dict
         _validate_contract_fields(b, f"beats[{idx}]", max_sec=max(0.0, end_sec - start_sec))
         if beat_kind == "draw":
@@ -1069,6 +1123,8 @@ def validate_and_normalize_plan(
     )
     if duration_sec > 182.0:
         raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 180s reel limit.")
+    # Re-validate plan-level contract fields against resolved reel duration
+    _validate_contract_fields(plan, "motion_plan", max_sec=max(0.0, duration_sec))
 
     raw_overlays = plan.get("overlays") or []
     if not isinstance(raw_overlays, list):

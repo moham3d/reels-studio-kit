@@ -581,11 +581,11 @@ export function drawKicker(
   const { lines, fontSize } = fitTextToWidth(ctx, text.toUpperCase(), {
     maxWidth: PLATE_BANDS.maxLineWidth,
     maxLines: 1,
-    startFontSize: 22,
-    minFontSize: 14,
-    weight: 400,
+    startFontSize: 40,
+    minFontSize: 32,
+    weight: 700,
   });
-  ctx.font = skiaFont(fontSize, 400);
+  ctx.font = skiaFont(fontSize, 700);
   ctx.fillStyle = brand.colors.accentLight;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
