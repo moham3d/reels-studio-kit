@@ -2679,7 +2679,7 @@ async def _dispatch_mcp_tool(
             if "scheduled_for" in args:
                 payload["scheduled_for"] = args["scheduled_for"]
             item = await asyncio.to_thread(_sp.create_social_item, slug, payload, actor=actor, reels_dir=_rr.REELS_BASE)
-            return {"status": "ok", "item": item}
+            return {"status": "ok", "deduplicated": bool(item.get("deduplicated", False)), "item": item}
         if name == "draft_social_comment":
             _mcp_require(args, "text")
             payload = {
@@ -2688,7 +2688,7 @@ async def _dispatch_mcp_tool(
                 "text": args["text"],
             }
             item = await asyncio.to_thread(_sp.create_social_item, slug, payload, actor=actor, reels_dir=_rr.REELS_BASE)
-            return {"status": "ok", "item": item}
+            return {"status": "ok", "deduplicated": bool(item.get("deduplicated", False)), "item": item}
         if name == "list_social_items":
             return await asyncio.to_thread(
                 _sp.list_social_items,

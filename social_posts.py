@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -217,7 +218,13 @@ def find_brand_leaks(channel_id: str, text: str) -> List[str]:
     for item in markers:
         marker = str(item.get("marker") or "").lower()
         owner = str(item.get("owner_channel_id") or "")
-        if marker and marker in low:
+        if not marker:
+            continue
+        if marker.startswith("@") or "." in marker or "/" in marker:
+            matched = marker in low
+        else:
+            matched = bool(re.search(rf"(?<!\w){re.escape(marker)}(?!\w)", low))
+        if matched:
             key = (marker, owner)
             if key not in seen:
                 seen.add(key)
@@ -398,6 +405,16 @@ def create_social_item(
     path = _store_path(reel_id, reels_dir)
     with _LOCK:
         store = _read_store_unlocked(path, reel_id)
+        for existing in store.get("items") or []:
+            if (
+                existing.get("status") != "cancelled"
+                and str(existing.get("kind") or "") == kind
+                and str(existing.get("platform") or "") == platform
+                and str(existing.get("idempotency_key") or "") == idempotency_key
+            ):
+                dup = dict(existing)
+                dup["deduplicated"] = True
+                return dup
         store["reel_id"] = reel_id
         store["items"].append(item)
         _write_store_unlocked(path, store)
@@ -717,21 +734,35 @@ def send_social_item(
     # 5. YouTube comment.
     yt_url = str(meta.get("youtube_url") or "").strip()
     video_id = youtube_upload.extract_youtube_video_id(yt_url)
+    if dry_run:
+        has_scope = youtube_upload.has_comments_scope(channel_id)
+        if not video_id:
+            return {
+                "dry_run": True,
+                "would_send": False,
+                "reason_code": "NOT_PUBLISHED",
+                "video_id": None,
+                "youtube_url": "",
+                "has_comments_scope": has_scope,
+                "brand_leaks": [],
+                "item": snapshot,
+            }
+        return {
+            "dry_run": True,
+            "would_send": True,
+            "video_id": video_id,
+            "youtube_url": yt_url,
+            "has_comments_scope": has_scope,
+            "brand_leaks": [],
+            "item": snapshot,
+        }
+
     if not video_id:
         raise SocialPostError(
             "NOT_PUBLISHED",
             f"Reel '{reel_id}' has no published YouTube video URL in metadata.json.",
             status_code=409,
         )
-
-    if dry_run:
-        return {
-            "dry_run": True,
-            "would_send": True,
-            "video_id": video_id,
-            "youtube_url": yt_url,
-            "item": snapshot,
-        }
 
     flight_key = (reel_id, str(snapshot.get("idempotency_key") or item_id))
     with _LOCK:

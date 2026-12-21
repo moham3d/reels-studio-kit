@@ -639,11 +639,34 @@ def _extract_handle_markers(value: str) -> List[str]:
         vl = v.lower().strip()
         if len(vl) >= 4:
             out.append(vl)
+            if vl.startswith("@"):
+                bare = vl[1:].strip()
+                if len(bare) >= 4:
+                    out.append(bare)
+    return out
+
+
+def _extract_channel_identity_markers(ch: Dict[str, Any]) -> List[str]:
+    """Return all distinctive identity markers (handles w/ & w/o @, id, display_name, subtext, series title)."""
+    out: List[str] = []
+    raw_sources = [ch.get("brand_handle", ""), ch.get("website_url", "")] + list((ch.get("handles") or {}).values())
+    for src in raw_sources:
+        out.extend(_extract_handle_markers(src))
+    for field in ("channel_id", "display_name", "brand_subtext"):
+        val = str(ch.get(field) or "").strip().lower()
+        if len(val) >= 4:
+            out.append(val)
+    topic = str(ch.get("topic_summary") or "").strip()
+    if ":" in topic:
+        prefix = topic.split(":", 1)[0].strip().lower()
+        words = prefix.split()
+        if 8 <= len(prefix) <= 60 and 2 <= len(words) <= 6:
+            out.append(prefix)
     return out
 
 
 def get_other_channels_brand_markers(channel_id: str) -> List[Dict[str, str]]:
-    """Return distinctive handles and domains belonging to OTHER registered channels."""
+    """Return distinctive handles, domains, names, and series titles belonging to OTHER registered channels."""
     try:
         cid = sanitize_channel_id(channel_id)
     except ChannelError:
@@ -651,9 +674,8 @@ def get_other_channels_brand_markers(channel_id: str) -> List[Dict[str, str]]:
     own = set()
     try:
         own_ch = get_channel(cid)
-        for val in [own_ch.get("brand_handle", ""), own_ch.get("website_url", "")] + list((own_ch.get("handles") or {}).values()):
-            for m in _extract_handle_markers(val):
-                own.add(m)
+        for m in _extract_channel_identity_markers(own_ch):
+            own.add(m)
     except ChannelError:
         pass
 
@@ -662,13 +684,11 @@ def get_other_channels_brand_markers(channel_id: str) -> List[Dict[str, str]]:
     for ch in list_channels():
         if ch["channel_id"] == cid:
             continue
-        raw_sources = [ch.get("brand_handle", ""), ch.get("website_url", "")] + list((ch.get("handles") or {}).values())
-        for src in raw_sources:
-            for m in _extract_handle_markers(src):
-                if len(m) < 4 or m in own or (ch["channel_id"], m) in seen:
-                    continue
-                seen.add((ch["channel_id"], m))
-                markers.append({"owner_channel_id": ch["channel_id"], "marker": m})
+        for m in _extract_channel_identity_markers(ch):
+            if len(m) < 4 or m in own or (ch["channel_id"], m) in seen:
+                continue
+            seen.add((ch["channel_id"], m))
+            markers.append({"owner_channel_id": ch["channel_id"], "marker": m})
     return markers
 
 

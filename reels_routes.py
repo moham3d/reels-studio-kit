@@ -8057,7 +8057,7 @@ async def api_create_social_item(reel_id: str, request: Request):
             actor=_social_actor(request),
             reels_dir=REELS_BASE,
         )
-        return {"status": "ok", "item": item}
+        return {"status": "ok", "deduplicated": bool(item.get("deduplicated", False)), "item": item}
     except Exception as exc:
         return _social_err_response(exc)
 

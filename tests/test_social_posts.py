@@ -1117,5 +1117,164 @@ class TestSocialPostsReviewFixes(unittest.TestCase):
         self.assertEqual(saved["receipt"]["id"], "UgzRace1")
 
 
+class TestSocialPostsMuseResiduals(unittest.TestCase):
+    def setUp(self):
+        import json
+        import os
+        import tempfile
+
+        self._json = json
+        self._os = os
+        self._td = tempfile.TemporaryDirectory()
+        self.reels_dir = self._td.name
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _make_reel(self, slug: str, *, channel_id: str = "taaraf", youtube_url: str = ""):
+        rdir = self._os.path.join(self.reels_dir, slug)
+        self._os.makedirs(rdir, exist_ok=True)
+        meta = {"reel_id": slug, "channel_id": channel_id, "title": slug}
+        if youtube_url:
+            meta["youtube_url"] = youtube_url
+            meta["status"] = "published"
+        with open(self._os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+        return rdir
+
+    def test_expanded_bidirectional_brand_leak_markers_on_create_and_update(self):
+        import social_posts as sp
+
+        self._make_reel("ta-leak", channel_id="taaraf")
+        self._make_reel("dt-leak", channel_id="doodle_twist")
+
+        # taaraf rejects bare channel_id, display_name, handles w/ & w/o @, and series name
+        for bad in (
+            "Coming soon on doodle_twist",
+            "Inspired by Doodle Twist!",
+            "New episode of The Polite Haunting tonight",
+            "Follow @Doodle_Twist",
+            "Follow @doodle_twist",
+        ):
+            for kind in ("teaser", "comment"):
+                with self.assertRaises(sp.SocialPostError, msg=f"taaraf {kind} should reject {bad!r}") as ctx:
+                    sp.create_social_item(
+                        "ta-leak",
+                        {"kind": kind, "platform": "youtube", "text": bad},
+                        actor="channel:taaraf",
+                        reels_dir=self.reels_dir,
+                    )
+                self.assertEqual(ctx.exception.code, "CROSS_CHANNEL_BRAND_LEAK")
+
+        # Clean text and own @taaraf.eg pass; updating to Doodle Twist rejects
+        ok_item = sp.create_social_item(
+            "ta-leak",
+            {"kind": "comment", "platform": "youtube", "text": "تابعونا على @taaraf.eg للمزيد"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        with self.assertRaises(sp.SocialPostError) as ctx_upd:
+            sp.update_social_item(
+                "ta-leak",
+                ok_item["id"],
+                {"text": "Watch Doodle Twist instead"},
+                actor="channel:taaraf",
+                reels_dir=self.reels_dir,
+            )
+        self.assertEqual(ctx_upd.exception.code, "CROSS_CHANNEL_BRAND_LEAK")
+
+        # Reverse direction: doodle_twist rejects taaraf markers
+        for bad_dt in ("Check out taaraf", "Visit Taaraf", "Follow @taaraf.eg", "Follow @taaraf_eg", "قناة تعرف"):
+            with self.assertRaises(sp.SocialPostError, msg=f"doodle_twist should reject {bad_dt!r}") as ctx_dt:
+                sp.create_social_item(
+                    "dt-leak",
+                    {"kind": "comment", "platform": "youtube", "text": bad_dt},
+                    actor="channel:doodle_twist",
+                    reels_dir=self.reels_dir,
+                )
+            self.assertEqual(ctx_dt.exception.code, "CROSS_CHANNEL_BRAND_LEAK")
+
+        # Own doodle_twist branding passes
+        own_ok = sp.create_social_item(
+            "dt-leak",
+            {"kind": "comment", "platform": "youtube", "text": "New episode of The Polite Haunting on @Doodle_Twist!"},
+            actor="channel:doodle_twist",
+            reels_dir=self.reels_dir,
+        )
+        self.assertEqual(own_ok["status"], "draft")
+
+    def test_draft_creation_is_idempotent_unless_cancelled(self):
+        import social_posts as sp
+
+        self._make_reel("idem-draft", channel_id="taaraf")
+        first = sp.create_social_item(
+            "idem-draft",
+            {"kind": "comment", "platform": "youtube", "text": "Same question twice"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        self.assertFalse(first.get("deduplicated", False))
+        second = sp.create_social_item(
+            "idem-draft",
+            {"kind": "comment", "platform": "youtube", "text": "  Same   question twice  "},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        self.assertTrue(second.get("deduplicated"))
+        self.assertEqual(second["id"], first["id"])
+        listed = sp.list_social_items("idem-draft", reels_dir=self.reels_dir)
+        self.assertEqual(listed["total_count"], 1)
+
+        # After cancelling, re-drafting creates a fresh item
+        sp.cancel_social_item("idem-draft", first["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+        third = sp.create_social_item(
+            "idem-draft",
+            {"kind": "comment", "platform": "youtube", "text": "Same question twice"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        self.assertFalse(third.get("deduplicated", False))
+        self.assertNotEqual(third["id"], first["id"])
+
+    def test_comment_dry_run_on_unpublished_reel_returns_preview(self):
+        import social_posts as sp
+
+        self._make_reel("unpub-dry", channel_id="taaraf")
+        item = sp.create_social_item(
+            "unpub-dry",
+            {"kind": "comment", "platform": "youtube", "text": "Which theory do you believe?"},
+            actor="channel:taaraf",
+            reels_dir=self.reels_dir,
+        )
+        sp.approve_social_item("unpub-dry", item["id"], actor="channel:taaraf", reels_dir=self.reels_dir)
+
+        with mock.patch.object(youtube_upload, "has_comments_scope", return_value=True):
+            dry = sp.send_social_item(
+                "unpub-dry",
+                item["id"],
+                actor="channel:taaraf",
+                dry_run=True,
+                reels_dir=self.reels_dir,
+            )
+        self.assertTrue(dry["dry_run"])
+        self.assertFalse(dry["would_send"])
+        self.assertEqual(dry["reason_code"], "NOT_PUBLISHED")
+        self.assertTrue(dry["has_comments_scope"])
+        self.assertEqual(dry["brand_leaks"], [])
+        self.assertEqual(dry["item"]["status"], "approved")
+
+        # Non-dry-run still strictly raises NOT_PUBLISHED (409)
+        with self.assertRaises(sp.SocialPostError) as ctx:
+            sp.send_social_item(
+                "unpub-dry",
+                item["id"],
+                actor="channel:taaraf",
+                dry_run=False,
+                reels_dir=self.reels_dir,
+            )
+        self.assertEqual(ctx.exception.code, "NOT_PUBLISHED")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()
