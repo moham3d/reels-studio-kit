@@ -201,7 +201,7 @@ const donutChart: SnippetRenderer = (c) => {
     if (ly > card.y + card.h - 10) return;
     ctx.fillStyle = colors[i % colors.length];
     ctx.fillRect(card.x + 40, ly - 18, 26, 26);
-    drawWrappedBlock(ctx, label, cx, ly - 24, card.w - 130, 44, c.fontFamily, highContrastSub, 1.2);
+    drawWrappedBlock(ctx, label, cx, ly - 24, card.w - 130, 48, c.fontFamily, highContrastSub, 1.2);
   });
 };
 
@@ -471,13 +471,13 @@ const stepsList: SnippetRenderer = (c) => {
   const list = (items.length > 0 ? items : ["Step one", "Step two", "Step three"]).slice(0, 4);
   const kicker = str(c.props.kicker);
   const title = str(c.props.title);
-  const topOffset = (kicker ? 66 : 0) + (title ? 72 : 0);
-  const rowH = 114;
-  const card = drawStageCard(c, 80 + topOffset + list.length * rowH);
+  const topOffset = (kicker ? 70 : 0) + (title ? 74 : 0);
+  const rowH = 116;
+  const card = drawStageCard(c, 84 + topOffset + list.length * rowH);
   const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   let y = card.y + 28;
   if (kicker) {
-    y = drawWrappedBlock(ctx, kicker, brand.width / 2, y, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
+    y = drawWrappedBlock(ctx, kicker, brand.width / 2, y, card.w - 72, 52, c.fontFamily, ui.kicker, 1.2) + 12;
   }
   if (title) {
     y = drawWrappedBlock(ctx, title, brand.width / 2, y, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 22;
@@ -666,7 +666,7 @@ const quoteCard: SnippetRenderer = (c) => {
   }
   const author = str(c.props.subtitle ?? c.props.author ?? c.props.attribution);
   if (author) {
-    drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, Math.max(yCur, card.y + card.h - 92), card.w - 110, 44, c.fontFamily, ui.sub, 1.25);
+    drawWrappedBlock(ctx, `— ${author}`, brand.width / 2, Math.max(yCur, card.y + card.h - 96), card.w - 110, 50, c.fontFamily, ui.sub, 1.25);
   }
 };
 
@@ -681,7 +681,7 @@ const timeline: SnippetRenderer = (c) => {
   const ui = contrastInkAtPoint(ctx, brand.width / 2, card.y + 120, true);
   let yCur = card.y + 28;
   if (kicker) {
-    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 48, c.fontFamily, ui.kicker, 1.2) + 12;
+    yCur = drawWrappedBlock(ctx, kicker, brand.width / 2, yCur, card.w - 72, 52, c.fontFamily, ui.kicker, 1.2) + 12;
   }
   if (title) {
     yCur = drawWrappedBlock(ctx, title, brand.width / 2, yCur, card.w - 72, 56, c.fontFamily, ui.ink, 1.2) + 28;
@@ -744,7 +744,7 @@ const ctaCard: SnippetRenderer = (c) => {
   const baseY = brand.height * 0.34;
   if (handleText) {
     ctx.save();
-    ctx.font = skiaFont(46, 700);
+    ctx.font = skiaFont(50, 700);
     ctx.fillStyle = ui.kicker;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -771,7 +771,7 @@ const ctaCard: SnippetRenderer = (c) => {
       cx,
       yCur,
       brand.width - brand.safeZone.side * 2 - 80,
-      48,
+      52,
       c.fontFamily,
       ui.sub,
       1.25
@@ -869,9 +869,9 @@ const chapterTitle: SnippetRenderer = (c) => {
   ctx.save();
   const kicker = str(c.props.kicker);
   if (kicker) {
-    ctx.font = skiaFont(44, 700);
+    ctx.font = skiaFont(48, 700);
     const kw = Math.min(maxW - 40, ctx.measureText(kicker).width + 72);
-    drawRoundedRect(ctx, cx - kw / 2, yCur, kw, 72, 36);
+    drawRoundedRect(ctx, cx - kw / 2, yCur, kw, 76, 38);
     ctx.fillStyle = "#1D4ED8";
     ctx.fill();
     ctx.fillStyle = "#FFFFFF";
@@ -935,11 +935,11 @@ const lowerThird: SnippetRenderer = (c) => {
   ctx.textBaseline = "top";
   let yCur = boxY + 26;
   if (kicker) {
-    ctx.font = skiaFont(44, 700);
+    ctx.font = skiaFont(48, 700);
     ctx.fillStyle = ui.kicker;
     ctx.direction = isRtlText(kicker) ? "rtl" : "ltr";
     ctx.fillText(kicker, textX, yCur, maxTextW);
-    yCur += 56;
+    yCur += 58;
   }
   if (title) {
     ctx.font = skiaFont(60, 700);
@@ -949,14 +949,14 @@ const lowerThird: SnippetRenderer = (c) => {
     yCur += 74;
   }
   if (metric) {
-    ctx.font = skiaFont(46, 700);
+    ctx.font = skiaFont(50, 700);
     ctx.fillStyle = ui.accent;
     ctx.direction = isRtlText(metric) ? "rtl" : "ltr";
     ctx.fillText(metric, textX, yCur, maxTextW);
-    yCur += 56;
+    yCur += 58;
   }
   if (subtitle) {
-    ctx.font = skiaFont(46, 500);
+    ctx.font = skiaFont(50, 500);
     ctx.fillStyle = ui.sub;
     ctx.direction = isRtlText(subtitle) ? "rtl" : "ltr";
     ctx.fillText(subtitle, textX, yCur, maxTextW);

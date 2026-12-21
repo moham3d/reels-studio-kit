@@ -613,7 +613,7 @@ export function drawWrappedBlock(
     maxWidth: Math.min(PLATE_BANDS.maxLineWidth, maxWidth),
     maxLines: 4,
     startFontSize: fontSize,
-    minFontSize: 16,
+    minFontSize: 28,
     weight: 400,
   });
   ctx.font = skiaFont(fittedSize, 400);

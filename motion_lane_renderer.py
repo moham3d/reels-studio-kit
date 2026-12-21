@@ -65,7 +65,13 @@ def _validate_motion_fps(raw_fps: Any) -> int:
     return int(raw_fps)
 
 
-def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optional[float] = None) -> None:
+def _validate_contract_fields(
+    obj: Dict[str, Any],
+    label: str,
+    *,
+    max_sec: Optional[float] = None,
+    reel_dir: Optional[str] = None,
+) -> None:
     if "cues" in obj and obj["cues"] is not None:
         cues = obj["cues"]
         if not isinstance(cues, list):
@@ -111,6 +117,11 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
                 raise ValueError(
                     f"INVALID_CONTRACT_FIELD: {label}.fallbackStill must be a valid asset path/URL string or object (got {fs!r})."
                 )
+            if reel_dir and not fs_s.startswith(("http://", "https://", "data:")):
+                try:
+                    _normalize_broll_asset_ref(fs_s, reel_dir=reel_dir, strict=True)
+                except ValueError as exc:
+                    raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill asset invalid/missing ({exc}).")
         elif isinstance(fs, dict):
             allowed_fs_keys = {"url", "path", "asset", "src", "at", "time", "time_sec", "description", "label"}
             unknown_fs = sorted(set(fs.keys()) - allowed_fs_keys)
@@ -120,6 +131,14 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
                     f"Allowed: {', '.join(sorted(allowed_fs_keys))}."
                 )
             has_ref = any(isinstance(fs.get(k), str) and fs[k].strip() for k in ("url", "path", "asset", "src"))
+            if reel_dir:
+                for rk in ("url", "path", "asset", "src"):
+                    rv = fs.get(rk)
+                    if isinstance(rv, str) and rv.strip() and not rv.strip().startswith(("http://", "https://", "data:")):
+                        try:
+                            _normalize_broll_asset_ref(rv.strip(), reel_dir=reel_dir, strict=True)
+                        except ValueError as exc:
+                            raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.fallbackStill.{rk} asset invalid/missing ({exc}).")
             has_time = False
             for tk in ("time", "time_sec", "at"):
                 if tk in fs and fs[tk] is not None:
@@ -182,12 +201,12 @@ def _validate_contract_fields(obj: Dict[str, Any], label: str, *, max_sec: Optio
                             f"INVALID_CONTRACT_FIELD: {label}.props.cues.{ck} ({float(cv):.3f}s) exceeds scene duration {max_sec:.3f}s."
                         )
             elif isinstance(pcues, list):
-                _validate_contract_fields({"cues": pcues}, f"{label}.props", max_sec=max_sec)
+                _validate_contract_fields({"cues": pcues}, f"{label}.props", max_sec=max_sec, reel_dir=reel_dir)
             else:
                 raise ValueError(f"INVALID_CONTRACT_FIELD: {label}.props.cues must be a list or object.")
         for sub_key in ("seed", "fallbackStill", "budget"):
             if sub_key in props_obj and (sub_key == "seed" or props_obj[sub_key] is not None):
-                _validate_contract_fields({sub_key: props_obj[sub_key]}, f"{label}.props", max_sec=max_sec)
+                _validate_contract_fields({sub_key: props_obj[sub_key]}, f"{label}.props", max_sec=max_sec, reel_dir=reel_dir)
 
 
 def _normalize_broll_asset_ref(raw_ref: str, *, reel_dir: Optional[str] = None, strict: bool = False) -> str:
@@ -1028,6 +1047,12 @@ def validate_and_normalize_plan(
                 norm_props[img_key] = resolved_ref
         if norm_props.get("image") and not norm_props.get("image_url"):
             norm_props["image_url"] = norm_props["image"]
+        if "layers" in norm_props and norm_props["layers"] is not None:
+            raw_layers = norm_props["layers"]
+            if not isinstance(raw_layers, (list, dict)):
+                raise ValueError(
+                    f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers must be a list or object (got {type(raw_layers).__name__})."
+                )
         if isinstance(norm_props.get("layers"), list):
             norm_layers = []
             for li, lv in enumerate(norm_props["layers"]):
@@ -1074,7 +1099,7 @@ def validate_and_normalize_plan(
                         f"MOTION_LAYER_ASSET_INVALID: beats[{idx}].props.layers.{lk} must be a string or object (got {type(lv).__name__})."
                     )
             norm_props["layers"] = norm_layers_dict
-        _validate_contract_fields(b, f"beats[{idx}]", max_sec=max(0.0, end_sec - start_sec))
+        _validate_contract_fields(b, f"beats[{idx}]", max_sec=max(0.0, end_sec - start_sec), reel_dir=reel_dir)
         if beat_kind == "draw":
             norm_props = _validate_draw_props(norm_props, idx, reel_dir=reel_dir)
 
@@ -1124,7 +1149,7 @@ def validate_and_normalize_plan(
     if duration_sec > 182.0:
         raise ValueError(f"motion_plan duration {duration_sec:.1f}s exceeds 180s reel limit.")
     # Re-validate plan-level contract fields against resolved reel duration
-    _validate_contract_fields(plan, "motion_plan", max_sec=max(0.0, duration_sec))
+    _validate_contract_fields(plan, "motion_plan", max_sec=max(0.0, duration_sec), reel_dir=reel_dir)
 
     raw_overlays = plan.get("overlays") or []
     if not isinstance(raw_overlays, list):
