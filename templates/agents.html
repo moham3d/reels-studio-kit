@@ -26,6 +26,7 @@
       <div class="ag-seg" role="tablist" aria-label="Agents view">
         <button class="ag-seg__btn is-active" type="button" role="tab" aria-selected="true" id="agTabTasks">Tasks</button>
         <button class="ag-seg__btn" type="button" role="tab" aria-selected="false" id="agTabChat">Chat <span id="agChatCount"></span></button>
+        <button class="ag-seg__btn" type="button" role="tab" aria-selected="false" id="agTabCoder">Coder Inbox <span id="agCoderCount"></span></button>
       </div>
       <span class="muted mono" id="agUpdated" style="font-size:12px;" role="status"></span>
       <button class="btn btn--ghost btn--sm" type="button" id="agRefreshBtn">Refresh</button>
@@ -151,6 +152,23 @@
       </div>
       <span class="muted mono" id="agChatNote" style="font-size:11px;" role="status"></span>
     </form>
+  </section>
+
+  <section id="agCoderPanel" hidden aria-label="Coder inbox" style="margin-top:16px;display:flex;flex-direction:column;gap:14px;">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <select id="agCoderFilterType" class="input" style="max-width:160px;" aria-label="Filter by type">
+        <option value="">All types</option>
+        <option value="error">Errors</option>
+        <option value="feature">Features</option>
+        <option value="other">Other</option>
+      </select>
+      <input class="input" id="agCoderFilterSender" type="search" dir="auto" placeholder="Filter by sender…" style="max-width:200px;">
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+        <input type="checkbox" id="agCoderUnreadOnly"> Unread only
+      </label>
+      <span class="muted mono" id="agCoderMeta" style="font-size:12px;"></span>
+    </div>
+    <div id="agCoderMessages" style="display:flex;flex-direction:column;gap:10px;max-height:68vh;overflow-y:auto;padding:4px 2px;"></div>
   </section>
 
   <div class="ag-drawer-backdrop" id="agDrawerBackdrop" hidden></div>
@@ -837,17 +855,139 @@
   }
 
   const chatState = { tab: "tasks", messages: [] };
+  const coderState = { messages: [] };
 
   function switchTab(tab) {
-    chatState.tab = tab === "chat" ? "chat" : "tasks";
+    chatState.tab = tab === "chat" ? "chat" : (tab === "coder" ? "coder" : "tasks");
     const isChat = chatState.tab === "chat";
-    qs("#agTabTasks").classList.toggle("is-active", !isChat);
-    qs("#agTabTasks").setAttribute("aria-selected", String(!isChat));
+    const isCoder = chatState.tab === "coder";
+    const isTasks = !isChat && !isCoder;
+    qs("#agTabTasks").classList.toggle("is-active", isTasks);
+    qs("#agTabTasks").setAttribute("aria-selected", String(isTasks));
     qs("#agTabChat").classList.toggle("is-active", isChat);
     qs("#agTabChat").setAttribute("aria-selected", String(isChat));
-    qs("#agBody").hidden = isChat || !App.getKey();
+    qs("#agTabCoder").classList.toggle("is-active", isCoder);
+    qs("#agTabCoder").setAttribute("aria-selected", String(isCoder));
+    qs("#agBody").hidden = !isTasks || !App.getKey();
     qs("#agChatPanel").hidden = !isChat || !App.getKey();
+    qs("#agCoderPanel").hidden = !isCoder || !App.getKey();
     if (isChat && App.getKey()) loadChat();
+    if (isCoder && App.getKey()) loadCoderInbox();
+  }
+
+  function renderCoderInbox() {
+    const unreadCount = coderState.messages.filter((m) => !m.read).length;
+    qs("#agCoderCount").textContent = unreadCount ? "(" + unreadCount + ")" : "";
+    const meta = qs("#agCoderMeta");
+    meta.textContent = coderState.messages.length + " messages" + (unreadCount ? " · " + unreadCount + " unread" : "");
+    const box = qs("#agCoderMessages");
+    box.replaceChildren();
+    if (!coderState.messages.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.style.cssText = "padding:18px;text-align:center;";
+      empty.textContent = "No messages in Coder Inbox.";
+      box.appendChild(empty);
+      return;
+    }
+    const badgeColors = {
+      error: "background:rgba(220,38,38,.22);color:#FCA5A5;border:1px solid rgba(220,38,38,.45);",
+      feature: "background:rgba(37,99,235,.22);color:#93C5FD;border:1px solid rgba(37,99,235,.45);",
+      other: "background:rgba(148,163,184,.18);color:#CBD5E1;border:1px solid rgba(148,163,184,.35);",
+    };
+    coderState.messages.forEach((m) => {
+      const card = document.createElement("div");
+      card.style.cssText = "padding:12px 14px;border-radius:12px;border:1px solid var(--border,rgba(255,255,255,.1));background:" + (m.read ? "rgba(255,255,255,.02)" : "rgba(255,255,255,.055)") + ";display:flex;flex-direction:column;gap:8px;";
+      const head = document.createElement("div");
+      head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+      const left = document.createElement("div");
+      left.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+      const badge = document.createElement("span");
+      const t = String(m.type || "other").toLowerCase();
+      badge.textContent = t.toUpperCase();
+      badge.style.cssText = "font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;" + (badgeColors[t] || badgeColors.other);
+      left.appendChild(badge);
+      const fromEl = document.createElement("strong");
+      fromEl.textContent = m.from || "unknown";
+      left.appendChild(fromEl);
+      if (m.channel_id) {
+        const ch = document.createElement("span");
+        ch.className = "muted mono";
+        ch.style.fontSize = "11px";
+        ch.textContent = "#" + m.channel_id;
+        left.appendChild(ch);
+      }
+      if (m.reel_id) {
+        const rl = document.createElement("span");
+        rl.className = "muted mono";
+        rl.style.fontSize = "11px";
+        rl.textContent = "reel:" + m.reel_id;
+        left.appendChild(rl);
+      }
+      const ts = document.createElement("span");
+      ts.className = "muted mono";
+      ts.style.fontSize = "11px";
+      ts.textContent = m.created_at ? String(m.created_at).replace("T", " ").slice(0, 19) : "";
+      left.appendChild(ts);
+      head.appendChild(left);
+      if (!m.read) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn--ghost btn--sm";
+        btn.textContent = "Mark read";
+        btn.addEventListener("click", () => markCoderRead(m.id));
+        head.appendChild(btn);
+      } else {
+        const r = document.createElement("span");
+        r.className = "muted mono";
+        r.style.fontSize = "11px";
+        r.textContent = "Read";
+        head.appendChild(r);
+      }
+      const bodyEl = document.createElement("div");
+      bodyEl.dir = "auto";
+      bodyEl.style.cssText = "white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.5;";
+      bodyEl.textContent = m.body || "";
+      card.appendChild(head);
+      card.appendChild(bodyEl);
+      box.appendChild(card);
+    });
+  }
+
+  async function loadCoderInbox() {
+    if (!App.getKey()) return;
+    const params = new URLSearchParams();
+    params.set("limit", "100");
+    const tf = (qs("#agCoderFilterType").value || "").trim();
+    const sf = (qs("#agCoderFilterSender").value || "").trim();
+    const unread = qs("#agCoderUnreadOnly").checked;
+    if (tf) params.set("type", tf);
+    if (sf) params.set("sender", sf);
+    if (unread) params.set("unread", "1");
+    try {
+      const resp = await fetch("/reels/api/coder-inbox?" + params.toString(), {
+        headers: { "X-Api-Key": App.getKey() },
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      coderState.messages = Array.isArray(data.messages) ? data.messages : [];
+      renderCoderInbox();
+    } catch (err) {
+      qs("#agCoderMeta").textContent = "Failed to load: " + err.message;
+    }
+  }
+
+  async function markCoderRead(id) {
+    if (!App.getKey() || !id) return;
+    try {
+      const resp = await fetch("/reels/api/coder-inbox/" + encodeURIComponent(id) + "/read", {
+        method: "POST",
+        headers: { "X-Api-Key": App.getKey() },
+      });
+      if (resp.ok) await loadCoderInbox();
+    } catch (err) {
+      qs("#agCoderMeta").textContent = "Failed to mark read: " + err.message;
+    }
   }
 
   function renderChat() {
@@ -946,6 +1086,10 @@
   document.addEventListener("DOMContentLoaded", () => {
     qs("#agTabTasks").addEventListener("click", () => switchTab("tasks"));
     qs("#agTabChat").addEventListener("click", () => switchTab("chat"));
+    qs("#agTabCoder").addEventListener("click", () => switchTab("coder"));
+    qs("#agCoderFilterType").addEventListener("change", loadCoderInbox);
+    qs("#agCoderFilterSender").addEventListener("input", loadCoderInbox);
+    qs("#agCoderUnreadOnly").addEventListener("change", loadCoderInbox);
     qs("#agChatFilterTo").addEventListener("change", renderChat);
     qs("#agChatSearch").addEventListener("input", renderChat);
     qs("#agChatForm").addEventListener("submit", submitChat);
@@ -1061,12 +1205,25 @@
     qs("#agCreateForm").addEventListener("submit", submitCreate);
 
     App.onAuthChange((key) => {
-      if (key) { showBody(); load(); loadChat(); if (chatState.tab === "chat") switchTab("chat"); }
-      else { showAuth(); qs("#agChatPanel").hidden = true; }
+      if (key) {
+        showBody(); load(); loadChat(); loadCoderInbox();
+        if (chatState.tab === "chat") switchTab("chat");
+        else if (chatState.tab === "coder") switchTab("coder");
+      } else {
+        showAuth();
+        qs("#agChatPanel").hidden = true;
+        qs("#agCoderPanel").hidden = true;
+      }
     });
-    if (App.getKey()) { showBody(); load(); loadChat(); } else { showAuth(); }
-    window.addEventListener("studio:channel-change", () => { if (App.getKey()) { load(); loadChat(); } });
-    setInterval(() => { if (!document.hidden) { load(); if (chatState.tab === "chat") loadChat(); } }, 30000);
+    if (App.getKey()) { showBody(); load(); loadChat(); loadCoderInbox(); } else { showAuth(); }
+    window.addEventListener("studio:channel-change", () => { if (App.getKey()) { load(); loadChat(); loadCoderInbox(); } });
+    setInterval(() => {
+      if (!document.hidden) {
+        load();
+        if (chatState.tab === "chat") loadChat();
+        if (chatState.tab === "coder") loadCoderInbox();
+      }
+    }, 30000);
   });
 })();
 </script>
