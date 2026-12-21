@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.12"
+STUDIO_VERSION = "4.13"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -250,6 +250,53 @@ SERVER_CAPABILITIES = {
         "unknown_version_flag": "REVIEW_VERSION_UNKNOWN",
         "verdicts": ["ok", "needs_changes", "fix_first", "publishable", "do_not_publish"],
     },
+    "social_posts": {
+        "policy": "youtube_api_only_no_browser_fallback",
+        "supported_platforms": ["youtube"],
+        "required_youtube_scope": "https://www.googleapis.com/auth/youtube.force-ssl",
+        "bypasses_reel_locked": True,
+        "survives_cleanup": True,
+        "storage": "data/reels/<slug>/social_posts.json",
+        "lifecycle": ["draft", "approved", "sent", "failed", "unverified", "unsupported", "cancelled"],
+        "pin_policy": "PIN_MANUAL_REQUIRED (YouTube Data API v3 does not expose comment pinning)",
+        "teaser_policy": "Draft/approve/preview supported; send returns POST_UNSUPPORTED (501) with manual copy + cover",
+        "rest_endpoints": [
+            "GET /reels/api/{reel_id}/social-items",
+            "POST /reels/api/{reel_id}/social-items",
+            "PATCH /reels/api/{reel_id}/social-items/{item_id}",
+            "POST /reels/api/{reel_id}/social-items/{item_id}/approve",
+            "POST /reels/api/{reel_id}/social-items/{item_id}/send",
+            "POST /reels/api/{reel_id}/social-items/{item_id}/cancel",
+        ],
+        "mcp_tools": [
+            "draft_social_post",
+            "draft_social_comment",
+            "update_social_item",
+            "list_social_items",
+            "approve_social_item",
+            "send_social_item",
+            "cancel_social_item",
+            "post_youtube_comment",
+        ],
+        "error_codes": [
+            "ITEM_NOT_APPROVED",
+            "ITEM_NOT_YOUTUBE_COMMENT",
+            "ITEM_TERMINAL",
+            "ITEM_UNVERIFIED",
+            "ALREADY_PUBLISHED",
+            "NOT_PUBLISHED",
+            "PLATFORM_DISABLED",
+            "PLATFORM_UNSUPPORTED",
+            "POST_UNSUPPORTED",
+            "YOUTUBE_SCOPE_MISSING",
+            "YOUTUBE_CHANNEL_MISMATCH",
+            "CROSS_CHANNEL_BRAND_LEAK",
+            "PUBLISH_UNVERIFIED",
+            "CHANNEL_FORBIDDEN",
+            "ROLE_FORBIDDEN",
+            "INVALID_TEXT",
+        ],
+    },
     "editor_attribution": {
         "field": "editor",
         "required_on_create": True,
@@ -260,6 +307,15 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.13",
+            "date": "2026-12-21",
+            "items": [
+                "YouTube-only API-only social posts & comments (zero browser/CDP fallback): durable per-reel data/reels/<slug>/social_posts.json sidecar preserved by publish cleanup, draft -> approve -> send -> verified receipt lifecycle, REEL_LOCKED bypass, cross-channel brand-leak gate, server-derived audit actor (master + chk_* own-channel; agt_* blocked), idempotency keys, and cross-reel duplicate receipt scanning.",
+                "Added youtube.force-ssl scope to FULL_SCOPES (load_credentials keeps scopes=None so existing tokens keep refreshing), has_comments_scope status flag, and youtube_upload.post_youtube_comment with UC... identity lock, comments.list/commentThreads.list read-back verification, and honest PIN_MANUAL_REQUIRED + ?lc= URL.",
+                "Added 6 REST endpoints (/reels/api/{reel_id}/social-items...) and 8 MCP tools (draft_social_post, draft_social_comment, update_social_item, list_social_items, approve_social_item, send_social_item, cancel_social_item, post_youtube_comment requiring an already-approved YouTube comment item_id). Total MCP tools: 92.",
+            ],
+        },
         {
             "version": "4.12",
             "date": "2026-12-21",

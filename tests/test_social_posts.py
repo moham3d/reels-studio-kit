@@ -842,5 +842,125 @@ class TestSocialPostsRoutesAndCleanup(unittest.TestCase):
         self.assertEqual(self._json.loads(res.body.decode())["error_code"], "ROLE_FORBIDDEN")
 
 
+class TestSocialPostsMCPAndCapabilities(unittest.TestCase):
+    def setUp(self):
+        import asyncio
+        import json
+        import os
+        import tempfile
+
+        self._asyncio = asyncio
+        self._json = json
+        self._os = os
+        self._td = tempfile.TemporaryDirectory()
+        self.reels_dir = self._td.name
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _make_reel(self, slug: str, *, channel_id: str = "taaraf", youtube_url: str = ""):
+        rdir = self._os.path.join(self.reels_dir, slug)
+        self._os.makedirs(rdir, exist_ok=True)
+        meta = {"reel_id": slug, "channel_id": channel_id, "title": slug}
+        if youtube_url:
+            meta["youtube_url"] = youtube_url
+            meta["status"] = "published"
+        with open(self._os.path.join(rdir, "metadata.json"), "w", encoding="utf-8") as f:
+            self._json.dump(meta, f)
+        return rdir
+
+    def test_mcp_social_tools_registered_and_capabilities_updated(self):
+        import reels_capabilities
+        import reels_mcp
+
+        names = {t["name"] for t in reels_mcp.MCP_TOOLS_SPEC}
+        expected = {
+            "draft_social_post",
+            "draft_social_comment",
+            "update_social_item",
+            "list_social_items",
+            "approve_social_item",
+            "send_social_item",
+            "cancel_social_item",
+            "post_youtube_comment",
+        }
+        self.assertTrue(expected.issubset(names), f"Missing MCP tools: {expected - names}")
+        self.assertEqual(reels_capabilities.STUDIO_VERSION, "4.13")
+        sp_cap = reels_capabilities.SERVER_CAPABILITIES["social_posts"]
+        self.assertEqual(sp_cap["policy"], "youtube_api_only_no_browser_fallback")
+        self.assertEqual(sp_cap["supported_platforms"], ["youtube"])
+
+    def test_mcp_post_youtube_comment_requires_approved_comment_item(self):
+        import reels_mcp
+        import reels_routes
+        import social_posts as sp
+
+        self._make_reel("mcp-yt", channel_id="taaraf", youtube_url="https://youtube.com/watch?v=SAj6gaZRa2k")
+        with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir):
+            draft_c = self._asyncio.run(
+                reels_mcp._dispatch_mcp_tool(
+                    "draft_social_comment",
+                    {"reel_id": "mcp-yt", "text": "Question?", "platform": "youtube"},
+                    agent_role="mohamed",
+                )
+            )
+            cid = draft_c["item"]["id"]
+            with self.assertRaises(sp.SocialPostError) as ctx_unapp:
+                self._asyncio.run(
+                    reels_mcp._dispatch_mcp_tool(
+                        "post_youtube_comment",
+                        {"reel_id": "mcp-yt", "item_id": cid},
+                        agent_role="mohamed",
+                    )
+                )
+            self.assertEqual(ctx_unapp.exception.code, "ITEM_NOT_APPROVED")
+
+            draft_t = self._asyncio.run(
+                reels_mcp._dispatch_mcp_tool(
+                    "draft_social_post",
+                    {"reel_id": "mcp-yt", "text": "Teaser!", "platform": "youtube"},
+                    agent_role="mohamed",
+                )
+            )
+            tid = draft_t["item"]["id"]
+            with self.assertRaises(sp.SocialPostError) as ctx_kind:
+                self._asyncio.run(
+                    reels_mcp._dispatch_mcp_tool(
+                        "post_youtube_comment",
+                        {"reel_id": "mcp-yt", "item_id": tid},
+                        agent_role="mohamed",
+                    )
+                )
+            self.assertEqual(ctx_kind.exception.code, "ITEM_NOT_YOUTUBE_COMMENT")
+
+    def test_mcp_channel_isolation_and_agent_key_blocked(self):
+        import reels_mcp
+        import reels_routes
+
+        self._make_reel("mcp-dt", channel_id="doodle_twist", youtube_url="https://youtube.com/watch?v=rLlTpMNAiE4")
+        with mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir):
+            for tool, targs in (
+                ("draft_social_comment", {"reel_id": "mcp-dt", "text": "Hi"}),
+                ("approve_social_item", {"reel_id": "mcp-dt", "item_id": "sp_x"}),
+                ("post_youtube_comment", {"reel_id": "mcp-dt", "item_id": "sp_x"}),
+            ):
+                with self.assertRaises(ValueError) as ctx_role:
+                    self._asyncio.run(
+                        reels_mcp._dispatch_mcp_tool(tool, targs, agent_role="muse")
+                    )
+                self.assertIn("ROLE_FORBIDDEN", str(ctx_role.exception))
+
+            with self.assertRaises(ValueError) as ctx_ch:
+                self._asyncio.run(
+                    reels_mcp._dispatch_mcp_tool(
+                        "draft_social_comment",
+                        {"reel_id": "mcp-dt", "text": "Wrong channel"},
+                        scoped_channel_id="taaraf",
+                        agent_role="channel:taaraf",
+                    )
+                )
+            self.assertIn("CHANNEL_FORBIDDEN", str(ctx_ch.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

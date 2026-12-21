@@ -699,6 +699,121 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "draft_social_post",
+        "description": "Create a brand-leak-checked teaser post draft for a reel (YouTube-only, API-only; sending returns POST_UNSUPPORTED with manual copy + cover, zero browser fallback). Bypasses REEL_LOCKED.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "text": {"type": "string", "description": "Teaser post text."},
+                "platform": {"type": "string", "default": "youtube", "description": "Target platform (only 'youtube' supported in v1; OFF platforms return PLATFORM_DISABLED)."},
+                "cover_file": {"type": "string", "description": "Optional cover image filename inside the reel dir (defaults to cover.*/thumb.*/post.*)."},
+                "scheduled_for": {"type": "string", "description": "Optional ISO-8601 timestamp for teaser planning."},
+            },
+            "required": ["reel_id", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "draft_social_comment",
+        "description": "Create a brand-leak-checked top-level comment draft for a reel (YouTube-only, API-only; requires approve_social_item before sending). Bypasses REEL_LOCKED.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string", "description": "Reel slug/ID."},
+                "text": {"type": "string", "description": "Comment text."},
+                "platform": {"type": "string", "default": "youtube", "description": "Target platform (only 'youtube' supported in v1)."},
+            },
+            "required": ["reel_id", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "update_social_item",
+        "description": "Edit a draft/approved/failed social item. Changing text or cover resets status to draft and clears approval; re-runs brand-leak check.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "item_id": {"type": "string"},
+                "text": {"type": "string"},
+                "cover_file": {"type": "string"},
+                "scheduled_for": {"type": "string"},
+            },
+            "required": ["reel_id", "item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_social_items",
+        "description": "List durable social teaser drafts and YouTube comment items/receipts for a reel (newest first).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "kind": {"type": "string", "enum": ["teaser", "comment"]},
+                "platform": {"type": "string"},
+                "status": {"type": "string"},
+            },
+            "required": ["reel_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "approve_social_item",
+        "description": "Approve a social item draft for sending (approved_by is always server-derived from the authenticated API key).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "item_id": {"type": "string"},
+            },
+            "required": ["reel_id", "item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "send_social_item",
+        "description": "Send an approved social item via API (YouTube comments via Data API v3 with read-back verification and PIN_MANUAL_REQUIRED; YouTube teasers return POST_UNSUPPORTED with zero browser fallback). Supports dry_run=true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "item_id": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cancel_social_item",
+        "description": "Cancel an unsent social item (draft/approved/failed).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "item_id": {"type": "string"},
+            },
+            "required": ["reel_id", "item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "post_youtube_comment",
+        "description": "Strict alias of send_social_item for an already-approved YouTube comment item_id (never auto-approves; returns verified receipt with PIN_MANUAL_REQUIRED).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "item_id": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "create_agent_task",
         "description": "Create an Agent Meeting Place task (muse/mohamed) for voice, gemini, or muse.",
         "inputSchema": {
@@ -2519,6 +2634,119 @@ async def _dispatch_mcp_tool(
             has_open_recommendations=args.get("has_open_recommendations"),
             reels_dir=_rr.REELS_BASE,
         )
+    if name in (
+        "draft_social_post",
+        "draft_social_comment",
+        "update_social_item",
+        "list_social_items",
+        "approve_social_item",
+        "send_social_item",
+        "cancel_social_item",
+        "post_youtube_comment",
+    ):
+        import social_posts as _sp
+        _mcp_require(args, "reel_id")
+        slug = _rr._sanitize_reel_id(str(args["reel_id"]))
+        rdir = os.path.join(_rr.REELS_BASE, slug)
+        if not os.path.isdir(rdir):
+            raise _sp.SocialPostError("REEL_NOT_FOUND", f"Reel '{slug}' not found.", status_code=404)
+        if scoped_channel_id:
+            mpath = os.path.join(rdir, "metadata.json")
+            meta: dict = {}
+            if os.path.isfile(mpath):
+                try:
+                    with open(mpath, "r", encoding="utf-8") as mf:
+                        loaded = json.load(mf)
+                        if isinstance(loaded, dict):
+                            meta = loaded
+                except Exception:
+                    meta = {}
+            reel_cid = _rr._reel_channel_id_from_meta(meta)
+            if reel_cid != scoped_channel_id:
+                raise ValueError(
+                    f"CHANNEL_FORBIDDEN: Scoped key for '{scoped_channel_id}' cannot access reel '{slug}' (channel '{reel_cid}')."
+                )
+        actor = agent_role or (f"channel:{scoped_channel_id}" if scoped_channel_id else "mohamed")
+        if name == "draft_social_post":
+            _mcp_require(args, "text")
+            payload = {
+                "kind": "teaser",
+                "platform": str(args.get("platform") or "youtube"),
+                "text": args["text"],
+            }
+            if "cover_file" in args:
+                payload["cover_file"] = args["cover_file"]
+            if "scheduled_for" in args:
+                payload["scheduled_for"] = args["scheduled_for"]
+            item = await asyncio.to_thread(_sp.create_social_item, slug, payload, actor=actor, reels_dir=_rr.REELS_BASE)
+            return {"status": "ok", "item": item}
+        if name == "draft_social_comment":
+            _mcp_require(args, "text")
+            payload = {
+                "kind": "comment",
+                "platform": str(args.get("platform") or "youtube"),
+                "text": args["text"],
+            }
+            item = await asyncio.to_thread(_sp.create_social_item, slug, payload, actor=actor, reels_dir=_rr.REELS_BASE)
+            return {"status": "ok", "item": item}
+        if name == "list_social_items":
+            return await asyncio.to_thread(
+                _sp.list_social_items,
+                slug,
+                kind=args.get("kind"),
+                platform=args.get("platform"),
+                status=args.get("status"),
+                reels_dir=_rr.REELS_BASE,
+            )
+        if name == "update_social_item":
+            _mcp_require(args, "item_id")
+            patch = {k: args[k] for k in ("text", "cover_file", "scheduled_for") if k in args}
+            item = await asyncio.to_thread(
+                _sp.update_social_item, slug, str(args["item_id"]), patch, actor=actor, reels_dir=_rr.REELS_BASE
+            )
+            return {"status": "ok", "item": item}
+        if name == "approve_social_item":
+            _mcp_require(args, "item_id")
+            item = await asyncio.to_thread(
+                _sp.approve_social_item, slug, str(args["item_id"]), actor=actor, reels_dir=_rr.REELS_BASE
+            )
+            return {"status": "ok", "item": item}
+        if name == "cancel_social_item":
+            _mcp_require(args, "item_id")
+            item = await asyncio.to_thread(
+                _sp.cancel_social_item, slug, str(args["item_id"]), actor=actor, reels_dir=_rr.REELS_BASE
+            )
+            return {"status": "ok", "item": item}
+        if name == "post_youtube_comment":
+            _mcp_require(args, "item_id")
+            iid = str(args["item_id"])
+            existing = await asyncio.to_thread(_sp.get_social_item, slug, iid, reels_dir=_rr.REELS_BASE)
+            if existing.get("kind") != "comment" or str(existing.get("platform") or "").lower() != "youtube":
+                raise _sp.SocialPostError(
+                    "ITEM_NOT_YOUTUBE_COMMENT",
+                    f"Social item '{iid}' is not a YouTube comment (kind={existing.get('kind')!r}, platform={existing.get('platform')!r}).",
+                    status_code=400,
+                )
+            res = await asyncio.to_thread(
+                _sp.send_social_item,
+                slug,
+                iid,
+                actor=actor,
+                dry_run=bool(args.get("dry_run", False)),
+                reels_dir=_rr.REELS_BASE,
+            )
+            return {"status": "ok", **res}
+        # send_social_item
+        _mcp_require(args, "item_id")
+        res = await asyncio.to_thread(
+            _sp.send_social_item,
+            slug,
+            str(args["item_id"]),
+            actor=actor,
+            dry_run=bool(args.get("dry_run", False)),
+            reels_dir=_rr.REELS_BASE,
+        )
+        return {"status": "ok", **res}
     if name == "create_agent_task":
         _mcp_require(args, "title")
         import agent_tasks as _at
