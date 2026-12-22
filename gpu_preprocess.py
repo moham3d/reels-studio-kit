@@ -104,6 +104,7 @@ def get_gpu_capabilities() -> Dict[str, Any]:
             "lama": os.path.isfile(os.path.join(WORKERS_DIR, "lama_worker.py")),
             "parallax": os.path.isfile(os.path.join(WORKERS_DIR, "parallax_worker.py")),
             "rife": os.path.isfile(os.path.join(WORKERS_DIR, "rife_worker.py")),
+            "paper": os.path.isfile(os.path.join(WORKERS_DIR, "paper_worker.py")),
         },
     }
 
@@ -365,4 +366,52 @@ async def run_interpolate_pipeline(
     )
     if on_progress:
         on_progress(100, "done", f"Interpolated clip ready ({target_fps} fps)")
+    return res
+
+
+async def run_paper_pipeline(
+    plate_path: str,
+    crease_path: str,
+    out_mp4: str,
+    *,
+    duration_sec: float = 2.0,
+    fps: int = 30,
+    strength: float = 30.0,
+    decay: str = "easeOutCubic",
+    light: Optional[Dict[str, Any]] = None,
+    resolution: str = "1080x1920",
+    job_id: Optional[str] = None,
+    on_progress: Optional[Callable[[int, str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Warp a still plate along a crease normal map and relight with Lambert shading -> MP4."""
+    if not os.path.isfile(plate_path):
+        raise FileNotFoundError(f"Plate image not found: {plate_path}")
+    if not os.path.isfile(crease_path):
+        raise FileNotFoundError(f"Crease image not found: {crease_path}")
+    os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
+    lt = light if isinstance(light, dict) else {}
+    azimuth = float(lt.get("azimuth", 315.0))
+    elevation = float(lt.get("elevation", 35.0))
+    intensity = float(lt.get("intensity", 0.85))
+    if on_progress:
+        on_progress(15, "paper", f"Rendering paper unfold clip ({duration_sec:.1f}s, strength={strength})…")
+    res = await _run_worker(
+        "paper_worker.py",
+        [
+            "--plate", plate_path,
+            "--crease", crease_path,
+            "--output", out_mp4,
+            "--duration", str(float(duration_sec)),
+            "--fps", str(int(fps)),
+            "--strength", str(float(strength)),
+            "--decay", str(decay or "easeOutCubic"),
+            "--azimuth", str(azimuth),
+            "--elevation", str(elevation),
+            "--intensity", str(intensity),
+            "--resolution", str(resolution or "1080x1920"),
+        ],
+        job_id=job_id,
+    )
+    if on_progress:
+        on_progress(100, "done", "Paper unfold clip ready")
     return res

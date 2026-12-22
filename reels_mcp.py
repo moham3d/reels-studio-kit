@@ -232,6 +232,49 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "preprocess_reel_paper",
+        "description": "Warp a still plate along a crease photo normal map with a decaying amplitude, relight from a fixed Lambert key light, and write brolls/<scene_id>_paper.mp4 on the serialized GPU lane.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scene_id": {"type": "string", "description": "Output basename; writes brolls/<scene_id>_paper.mp4"},
+                "asset": {"type": "string", "description": "Bare filename in brolls/ for the still plate."},
+                "crease_asset": {"type": "string", "description": "Bare filename in brolls/ for the mid-grey crease photo."},
+                "duration_sec": {"type": "number", "description": "Clip length in seconds (typically 1.0 to 3.0)."},
+                "fps": {"type": "integer", "default": 30},
+                "strength": {"type": "number", "default": 30, "description": "Displacement in pixels at t=0."},
+                "decay": {"type": "string", "enum": ["easeOutCubic", "easeOutQuad", "easeInOutCubic", "linear"], "default": "easeOutCubic"},
+                "light": {
+                    "type": "object",
+                    "description": "Key light direction and intensity.",
+                    "properties": {
+                        "azimuth": {"type": "number", "default": 315},
+                        "elevation": {"type": "number", "default": 35},
+                        "intensity": {"type": "number", "default": 0.85},
+                    },
+                },
+                "resolution": {"type": "string", "default": "1080x1920"},
+                "wait": {"type": "boolean", "default": False},
+            },
+            "required": ["reel_id", "scene_id", "asset", "crease_asset", "duration_sec"],
+        },
+    },
+    {
+        "name": "upload_motion_template_asset",
+        "description": "Upload a PNG/JPEG image asset for a custom motion template so beats can reference it via 'asset:<name>' instead of inlining base64 data URIs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_id": {"type": "string"},
+                "name": {"type": "string", "description": "Asset key referenced as 'asset:<name>' in props."},
+                "file_path": {"type": "string", "description": "Local path to PNG/JPEG image file to upload."},
+                "content_type": {"type": "string", "enum": ["image/png", "image/jpeg"]},
+            },
+            "required": ["template_id", "name", "file_path"],
+        },
+    },
+    {
         "name": "interpolate_reel_video",
         "description": "Smooth a 3-4s flow-videos clip to 30 or 60 fps via RIFE/MCI on the serialized GPU lane.",
         "inputSchema": {
@@ -2365,6 +2408,33 @@ async def _dispatch_mcp_tool(
             inpaint_bg=bool(args.get("inpaint_bg", True)),
             dilate_px=int(args.get("dilate_px") or 14),
             wait=bool(args.get("wait", False)),
+        )
+    if name == "preprocess_reel_paper":
+        _mcp_require(args, "reel_id", "scene_id", "asset", "crease_asset", "duration_sec")
+        return await _enqueue_gpu_paper(
+            slug=_sanitize_reel_id(args["reel_id"]),
+            scene_id=str(args["scene_id"]),
+            asset=str(args["asset"]),
+            crease_asset=str(args["crease_asset"]),
+            duration_sec=float(args["duration_sec"]),
+            fps=int(args.get("fps") or 30),
+            strength=float(args.get("strength") if args.get("strength") is not None else 30.0),
+            decay=str(args.get("decay") or "easeOutCubic"),
+            light=args.get("light") if isinstance(args.get("light"), dict) else None,
+            resolution=str(args.get("resolution") or "1080x1920"),
+            wait=bool(args.get("wait", False)),
+        )
+    if name == "upload_motion_template_asset":
+        _mcp_require(args, "template_id", "name", "file_path")
+        fpath = str(args["file_path"])
+        with open(fpath, "rb") as f:
+            raw_bytes = f.read()
+        return await asyncio.to_thread(
+            motion_lane_renderer.upload_custom_motion_template_asset,
+            str(args["template_id"]),
+            str(args["name"]),
+            raw_bytes,
+            str(args.get("content_type") or ""),
         )
     if name == "interpolate_reel_video":
         _mcp_require(args, "reel_id", "scene_id")

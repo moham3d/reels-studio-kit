@@ -6758,6 +6758,72 @@ async def _enqueue_gpu_interpolate(
     return {"ok": True, "queued": True, **enq, "output_mp4": out_mp4}
 
 
+async def _enqueue_gpu_paper(
+    slug: str,
+    scene_id: str,
+    *,
+    asset: str,
+    crease_asset: str,
+    duration_sec: float = 2.0,
+    fps: int = 30,
+    strength: float = 30.0,
+    decay: str = "easeOutCubic",
+    light: Optional[Dict[str, Any]] = None,
+    resolution: str = "1080x1920",
+    wait: bool = False,
+) -> Dict[str, Any]:
+    _assert_reel_unlocked(slug)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+    safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene_id or "").strip()).strip("_") or "scene"
+    plate_path = _resolve_reel_media_file(slug, asset)
+    crease_path = _resolve_reel_media_file(slug, crease_asset)
+    proj_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug)
+    out_mp4 = os.path.join(proj_dir, "work", "brolls", f"{safe_scene}_paper.mp4")
+
+    result_box: Dict[str, Any] = {}
+
+    async def _runner(job: Dict[str, Any]) -> str:
+        jid = job["id"]
+        res = await gpu_preprocess.run_paper_pipeline(
+            plate_path,
+            crease_path,
+            out_mp4,
+            duration_sec=duration_sec,
+            fps=fps,
+            strength=strength,
+            decay=decay,
+            light=light,
+            resolution=resolution,
+            job_id=jid,
+            on_progress=lambda p, st, msg: job_queue.queue.update_progress(jid, p, msg, stage=st),
+        )
+        result_box["result"] = res
+        return f"Paper unfold clip ready: {os.path.basename(out_mp4)}"
+
+    enq = job_queue.queue.enqueue(
+        lane="gpu",
+        job_type=f"gpu_paper:{safe_scene}",
+        reel_id=slug,
+        title=f"{slug} paper ({safe_scene})",
+        runner=_runner,
+    )
+    if wait:
+        final_job = await job_queue.queue.wait_for(enq["job"]["id"], timeout=360.0)
+        res = result_box.get("result") or {}
+        return {
+            "ok": final_job.get("status") == "done",
+            "status": final_job.get("status"),
+            "asset": f"brolls/{safe_scene}_paper.mp4",
+            "frames": res.get("frames"),
+            "seconds": res.get("seconds"),
+            "job": final_job,
+            "result": res,
+        }
+    return {"ok": True, "queued": True, **enq, "asset": f"brolls/{safe_scene}_paper.mp4", "output_mp4": out_mp4}
+
+
 @router.post("/reels/api/{reel_id}/preprocess/parallax")
 async def api_preprocess_parallax(reel_id: str, request: Request):
     """Run Depth Anything V2 + BiRefNet/LaMa -> 2.5D parallax clip on the serialized GPU lane."""
@@ -6810,6 +6876,92 @@ async def api_preprocess_cutout(reel_id: str, request: Request):
             asset=str(body.get("asset") or ""),
             inpaint_bg=bool(body.get("inpaint_bg", True)),
             dilate_px=int(body.get("dilate_px") or 14),
+            wait=bool(body.get("wait", False)),
+        )
+    except FileNotFoundError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.post("/reels/api/motion/templates/{template_id}/assets")
+async def api_upload_motion_template_asset(template_id: str, request: Request):
+    """Upload a PNG/JPEG image asset for a custom motion template (multipart: file, name)."""
+    try:
+        form = await request.form()
+        file_obj = form.get("file")
+        name = str(form.get("name") or "").strip()
+        if file_obj is None or not hasattr(file_obj, "read"):
+            return Response(content='{"error":"file is required (multipart)"}', status_code=400, media_type="application/json")
+        if not name:
+            return Response(content='{"error":"name is required"}', status_code=400, media_type="application/json")
+        raw_bytes = await file_obj.read()
+        content_type = str(getattr(file_obj, "content_type", "") or "")
+        res = await asyncio.to_thread(
+            motion_lane_renderer.upload_custom_motion_template_asset,
+            template_id,
+            name,
+            raw_bytes,
+            content_type,
+        )
+        return res
+    except KeyError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=404, media_type="application/json")
+    except ValueError as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
+    except Exception as exc:
+        return Response(content=json.dumps({"error": str(exc)}), status_code=500, media_type="application/json")
+
+
+@router.get("/reels/api/motion/templates/{template_id}/assets/{filename}")
+async def api_get_motion_template_asset(template_id: str, filename: str):
+    """Serve a stored image asset for a custom motion template."""
+    safe_tid = re.sub(r"[^a-z0-9_-]+", "_", str(template_id or "").strip().lower()).strip("_")
+    safe_file = os.path.basename(str(filename or "").strip())
+    if not safe_tid or not safe_file or ".." in safe_file:
+        return Response(content='{"error":"Invalid template asset path"}', status_code=400, media_type="application/json")
+    full_path = os.path.join(motion_lane_renderer.CUSTOM_TEMPLATE_IMAGE_ASSETS_DIR, safe_tid, safe_file)
+    if not os.path.isfile(full_path):
+        return Response(content='{"error":"Template asset not found"}', status_code=404, media_type="application/json")
+    media_type = "image/png" if safe_file.lower().endswith(".png") else "image/jpeg"
+    return FileResponse(full_path, media_type=media_type)
+
+
+@router.post("/reels/api/{reel_id}/preprocess/paper")
+async def api_preprocess_paper(reel_id: str, request: Request):
+    """Warp a still plate along a crease normal map and relight with Lambert shading on the GPU lane."""
+    slug = _sanitize_reel_id(reel_id)
+    if _is_reel_locked(slug):
+        return _locked_response(slug)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return Response(content='{"error":"Body must be JSON"}', status_code=400, media_type="application/json")
+    scene_id = str(body.get("scene_id") or "").strip()
+    asset = str(body.get("asset") or "").strip()
+    crease_asset = str(body.get("crease_asset") or "").strip()
+    if not scene_id or not asset or not crease_asset:
+        return Response(
+            content='{"error":"scene_id, asset, and crease_asset are required"}',
+            status_code=400,
+            media_type="application/json",
+        )
+    try:
+        return await _enqueue_gpu_paper(
+            slug=slug,
+            scene_id=scene_id,
+            asset=asset,
+            crease_asset=crease_asset,
+            duration_sec=float(body.get("duration_sec") or 2.0),
+            fps=int(body.get("fps") or 30),
+            strength=float(body.get("strength") if body.get("strength") is not None else 30.0),
+            decay=str(body.get("decay") or "easeOutCubic"),
+            light=body.get("light") if isinstance(body.get("light"), dict) else None,
+            resolution=str(body.get("resolution") or "1080x1920"),
             wait=bool(body.get("wait", False)),
         )
     except FileNotFoundError as exc:

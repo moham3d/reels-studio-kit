@@ -30,6 +30,9 @@ MOTION_LANE_DIR = os.path.join(BASE_DIR, "motion_lane")
 VIEDIT_FONTS_DIR = os.path.join(BASE_DIR, "viedit", "assets", "fonts")
 VECTORS_DIR = os.path.join(BASE_DIR, "libraries", "vectors")
 CUSTOM_TEMPLATES_PATH = os.path.join(BASE_DIR, "data", "custom_motion_templates.json")
+CUSTOM_TEMPLATE_IMAGE_ASSETS_DIR = os.path.join(BASE_DIR, "data", "motion_template_assets")
+MAX_TEMPLATE_IMAGE_ASSETS_BYTES = 4 * 1024 * 1024
+MAX_TEMPLATE_IMAGE_ASSETS_COUNT = 6
 MOTION_STYLE_OVERRIDES_PATH = os.path.join(BASE_DIR, "data", "motion_style_overrides.json")
 TEMPLATE_PREVIEWS_DIR = os.path.join(BASE_DIR, "static", "templates")
 _CUSTOM_TPL_LOCK = threading.Lock()
@@ -563,6 +566,113 @@ def list_custom_motion_templates(include_archived: bool = False) -> Dict[str, An
     }
 
 
+def upload_custom_motion_template_asset(
+    template_id: str,
+    name: str,
+    raw_bytes: bytes,
+    content_type: str = "",
+    *,
+    max_width: int = 1080,
+    max_height: int = 1920,
+) -> Dict[str, Any]:
+    """Store an image asset (PNG/JPEG) for a custom motion template, downscaled to frame size."""
+    import io
+    from PIL import Image
+
+    raw_id = re.sub(r"[^a-z0-9_-]+", "_", str(template_id or "").strip().lower()).strip("_")
+    if not raw_id:
+        raise ValueError("template_id is required")
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(name or "").strip()).strip("_")
+    if not safe_name:
+        raise ValueError("name is required")
+    if not raw_bytes:
+        raise ValueError("Empty image file")
+
+    ct = str(content_type or "").lower().split(";")[0].strip()
+    if ct not in ("image/png", "image/jpeg", "image/jpg"):
+        # Infer from magic bytes if content_type missing
+        if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            ct = "image/png"
+        elif raw_bytes.startswith(b"\xff\xd8\xff"):
+            ct = "image/jpeg"
+        else:
+            raise ValueError("Only image/png and image/jpeg are supported for template image assets.")
+
+    ext = "png" if ct == "image/png" else "jpg"
+    norm_ct = "image/png" if ext == "png" else "image/jpeg"
+
+    img = Image.open(io.BytesIO(raw_bytes))
+    if img.width > max_width or img.height > max_height:
+        img.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    if ext == "png":
+        img.save(buf, format="PNG", optimize=True)
+    else:
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+    out_bytes = buf.getvalue()
+
+    with _CUSTOM_TPL_LOCK:
+        raw_tpls = _read_raw_custom_motion_templates()
+        if raw_id not in raw_tpls or not isinstance(raw_tpls[raw_id], dict):
+            raise KeyError(f"Custom motion template '{raw_id}' not found")
+        tpl = raw_tpls[raw_id]
+        img_assets = tpl.get("image_assets")
+        if not isinstance(img_assets, dict):
+            img_assets = {}
+        is_replace = safe_name in img_assets
+        if not is_replace and len(img_assets) >= MAX_TEMPLATE_IMAGE_ASSETS_COUNT:
+            raise ValueError(f"Template '{raw_id}' already has the maximum of {MAX_TEMPLATE_IMAGE_ASSETS_COUNT} image assets.")
+        other_bytes = sum(
+            int(v.get("bytes") or 0)
+            for k, v in img_assets.items()
+            if k != safe_name and isinstance(v, dict)
+        )
+        if other_bytes + len(out_bytes) > MAX_TEMPLATE_IMAGE_ASSETS_BYTES:
+            raise ValueError(
+                f"Template image assets exceed {MAX_TEMPLATE_IMAGE_ASSETS_BYTES // (1024 * 1024)} MB total limit."
+            )
+
+        tpl_dir = os.path.join(CUSTOM_TEMPLATE_IMAGE_ASSETS_DIR, raw_id)
+        os.makedirs(tpl_dir, exist_ok=True)
+        fname = f"{safe_name}.{ext}"
+        dest = os.path.join(tpl_dir, fname)
+        with open(dest, "wb") as f:
+            f.write(out_bytes)
+
+        rel_url = f"/reels/api/motion/templates/{raw_id}/assets/{fname}"
+        meta = {
+            "name": safe_name,
+            "file": fname,
+            "mime": norm_ct,
+            "bytes": len(out_bytes),
+            "width": img.width,
+            "height": img.height,
+            "url": rel_url,
+            "ref": f"asset:{safe_name}",
+        }
+        img_assets[safe_name] = meta
+        tpl["image_assets"] = img_assets
+        _save_custom_motion_templates(raw_tpls)
+
+    return {"ok": True, "template_id": raw_id, "asset": meta}
+
+
+def _resolve_template_asset_refs(obj: Any, image_assets: Dict[str, Any]) -> Any:
+    if isinstance(obj, str) and obj.startswith("asset:"):
+        key = obj[len("asset:"):].strip()
+        meta = image_assets.get(key)
+        if isinstance(meta, dict) and meta.get("url"):
+            return str(meta["url"])
+        return obj
+    if isinstance(obj, list):
+        return [_resolve_template_asset_refs(v, image_assets) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _resolve_template_asset_refs(v, image_assets) for k, v in obj.items()}
+    return obj
+
+
 def archive_custom_motion_template(template_id: str, reason: str = "") -> Dict[str, Any]:
     raw_id = str(template_id or "").strip().lower()
     if not raw_id:
@@ -939,6 +1049,7 @@ def validate_and_normalize_plan(
                 "css": v.get("css", ""),
                 "render_js": v.get("render_js", ""),
                 "assets": v.get("assets") if isinstance(v.get("assets"), dict) else {},
+                "image_assets": v.get("image_assets") if isinstance(v.get("image_assets"), dict) else {},
             }
             for k, v in custom_all.items()
         },
@@ -1041,8 +1152,13 @@ def validate_and_normalize_plan(
         cursor = end_sec
 
         norm_props = dict(b.get("props") or {})
+        tpl_meta = merged_custom.get(tpl) if tpl in merged_custom else None
+        if isinstance(tpl_meta, dict) and isinstance(tpl_meta.get("image_assets"), dict) and tpl_meta["image_assets"]:
+            norm_props = _resolve_template_asset_refs(norm_props, tpl_meta["image_assets"])
         for img_key in ("image", "image_url", "url", "vector_url"):
             if isinstance(norm_props.get(img_key), str) and norm_props[img_key].strip():
+                if norm_props[img_key].strip().startswith("/reels/api/motion/templates/"):
+                    continue
                 resolved_ref = _normalize_broll_asset_ref(norm_props[img_key], reel_dir=reel_dir)
                 norm_props[img_key] = resolved_ref
         if norm_props.get("image") and not norm_props.get("image_url"):
