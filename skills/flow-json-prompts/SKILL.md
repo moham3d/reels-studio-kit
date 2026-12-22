@@ -107,3 +107,35 @@ Rejections name the defect:
 ## Template
 
 `flow_json_plate_template.json` in this directory (with `{{placeholders}}`).
+
+## Bulk generation (up to 24 images per prompt) & exact sequence downloads
+
+Google Flow strips `scene_id` / `filename_hint` from downloaded `.jpg` filenames
+and instead uses an AI-generated summary truncated with `…` + an 8-char hex hash
+(e.g. `Aerial_photograph_of_desert_sink…_91a9a6e7.jpg`). However, Flow **does**
+preserve the leading prompt JSON inside each tile's DOM `<img>` `alt` attribute.
+
+`reels-studio-kit` handles this automatically in `flow_media.generate_flow_scenes()`
+via `flow_bulk_matcher.py`:
+
+1. **Unique-lead reorder (`prepare_bulk_prompts`):** auto-chunks `2+` image
+   scenes into batches of up to `24` (e.g. `27 -> 24 + 3`), puts `scene_id`,
+   `filename_hint`, and `subject_anchor` at the top of each JSON object, keeps
+   `elements[]` back-to-front (Rule 7), moves shared boilerplate (`task`,
+   `aspect_ratio`, `coordinate_system`, `style`, `negative_prompt`) to the end,
+   and appends `"scene id or filename hint rendered in image"` to `negative_prompt`.
+2. **One-shot submit & DOM `alt` download (`generate_flow_images_bulk`):**
+   submits each batch one-shot to Flow over CDP `9223`, waits for all new tiles,
+   pairs each tile's `Download` button with its longest DOM `alt` (`T0_DOM_ALT`),
+   and saves directly to `scenes/<scene_id>.jpg` in exact sequence.
+3. **Fallbacks:** if `alt` lacks an ID, uses `flow_bulk_matcher.match_bulk_downloads()`
+   (IDF keyword weighting + `…`-truncation prefix matching + 1-to-1 elimination),
+   then falls back to sequential `generate_flow_image()` only for any missing scene.
+
+Standalone CLI:
+
+```bash
+.venv/bin/python flow_bulk_matcher.py prepare --input prompts.json --out-dir out/ --batch-size 24
+.venv/bin/python flow_bulk_matcher.py download-cdp --manifest out/manifest.json --out-dir sorted/ --name-mode hint
+.venv/bin/python flow_bulk_matcher.py match --manifest out/manifest.json --downloads ~/Downloads/flow/ --out-dir sorted/ --apply
+```

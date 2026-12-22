@@ -18,6 +18,7 @@ import sys
 import urllib.request
 from typing import Any, Optional, Tuple
 
+import flow_bulk_matcher
 import job_queue
 import plate_prompt
 
@@ -213,30 +214,32 @@ async def _check_auth_gate(page) -> None:
 
 
 UNIFIED_VISUAL_IDENTITY = {
-    "linework_and_medium": (
-        "Detailed pen-and-ink line art featuring fine hatching and cross-hatching for shading, "
-        "layered over soft watercolor washes on an aged, parchment-textured background."
+    "medium": (
+        "hand-cut documentary paper collage on aged newsprint and archival map surfaces, "
+        "black and white halftone photograph cutouts with rough scissor-cut edges and offset accent strokes, "
+        "torn paper edges, masking tape fragments, typewriter caption strips, rubber stamp marks, "
+        "red string and brass pins where the story calls for connections"
     ),
-    "color_palette": (
-        "A warm, muted vintage palette of sepia, cream, burnt ochre, and deep indigo shadows, "
-        "contrasted by a single vibrant pop of glowing red-orange on the key focal subject to anchor the viewer's eye."
+    "palette": (
+        "desaturated archival palette of tan, ink black, and halftone gray "
+        "with ONE hot red signal accent and a restrained mustard yellow secondary"
     ),
-    "framing_and_motifs": (
-        "Full-bleed edge-to-edge composition with no outer border, no decorative frame, and no tarot-card styling; "
-        "use clean, minimal ink callout boxes or frames only around specific in-scene text or diagram highlights when needed for clarity."
+    "lighting": (
+        "matte, flat even documentary lighting with soft cutout drop shadows, "
+        "visible print grain and paper fiber, no dark vignettes or black overlays"
     ),
-    "celestial_and_atmospheric_details": (
-        "Stylized, swirling wind currents, puffy vintage clouds, tiny hand-drawn stars, "
-        "and dotted aroma/energy lines that give the scene a slightly mystical, magical-realism feel."
+    "framing": (
+        "full-bleed edge-to-edge aged newsprint and archival map surface, "
+        "no outer border, no decorative frame, no tarot-card styling"
     ),
 }
 
 UNIFIED_STYLE_SUFFIX = (
     "STRICT VISUAL STYLE: "
-    f"{UNIFIED_VISUAL_IDENTITY['linework_and_medium']} "
-    f"{UNIFIED_VISUAL_IDENTITY['color_palette']} "
-    f"{UNIFIED_VISUAL_IDENTITY['framing_and_motifs']} "
-    f"{UNIFIED_VISUAL_IDENTITY['celestial_and_atmospheric_details']}"
+    f"{UNIFIED_VISUAL_IDENTITY['medium']}. "
+    f"{UNIFIED_VISUAL_IDENTITY['palette']}. "
+    f"{UNIFIED_VISUAL_IDENTITY['lighting']}. "
+    f"{UNIFIED_VISUAL_IDENTITY['framing']}."
 )
 
 
@@ -276,12 +279,16 @@ def _declares_own_style(text: str) -> bool:
 
 
 def apply_unified_visual_style(prompt: str) -> str:
-    """Enforce the strict unified pen-and-ink parchment/watercolor visual identity on every Flow prompt."""
+    """Enforce the strict unified hand-cut documentary paper collage visual identity on every Flow prompt."""
     obj = plate_prompt.parse_plate_prompt(prompt)
     if obj is not None:
-        if not str(obj.get("style") or "").strip():
+        if not obj.get("style"):
             obj = dict(obj)
-            obj["style"] = UNIFIED_STYLE_SUFFIX
+            obj["style"] = {
+                "medium": UNIFIED_VISUAL_IDENTITY["medium"],
+                "palette": UNIFIED_VISUAL_IDENTITY["palette"],
+                "lighting": UNIFIED_VISUAL_IDENTITY["lighting"],
+            }
         return json.dumps(obj, ensure_ascii=False, indent=2)
     base = str(prompt or "").strip()
     if not base:
@@ -289,7 +296,7 @@ def apply_unified_visual_style(prompt: str) -> str:
     if _declares_own_style(base):
         return base
     lower = base.lower()
-    if "pen-and-ink line art" in lower and "parchment-textured background" in lower:
+    if "hand-cut documentary paper collage" in lower and "aged newsprint" in lower:
         return base
     return f"{base.rstrip('. ')}. {UNIFIED_STYLE_SUFFIX}"
 
@@ -714,13 +721,234 @@ def resolve_scene_media_type(
     return resolved_type, None
 
 
+async def generate_flow_images_bulk(
+    image_jobs: list[dict],
+    aspect_ratio: str = "9:16",
+    *,
+    batch_size: int = flow_bulk_matcher.DEFAULT_BATCH_SIZE,
+    timeout_sec: int = 240,
+    enforce_style: bool = True,
+) -> dict[str, dict]:
+    """Generate up to 24 Flow images per one-shot batch and save each by exact scene_id.
+
+    Uses ``flow_bulk_matcher.prepare_bulk_prompts`` to place ``scene_id``,
+    ``filename_hint``, and ``subject_anchor`` at the top of each JSON prompt,
+    submits each batch one-shot to the Flow agent chat box over CDP 9223, waits
+    for all new tiles, pairs each tile's ``Download`` button with its DOM
+    ``<img>`` ``alt`` metadata (``T0_DOM_ALT``), and falls back to keyword
+    matching (including ``…``-truncation prefixes) only if ``alt`` lacks an ID.
+
+    Returns ``{scene_id: {out_path, size_bytes, filename_hint, match_tier, flow_filename}}``.
+    """
+    if not image_jobs:
+        return {}
+
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:
+        raise FlowGenerationError("Playwright is not installed in this environment.") from exc
+
+    prepared_inputs: list[dict] = []
+    job_by_id: dict[str, dict] = {}
+    for idx, job in enumerate(image_jobs, start=1):
+        raw_sid = str(job["scene_id"]).strip()
+        parsed = plate_prompt.parse_plate_prompt(job["prompt"])
+        if parsed is None:
+            styled = apply_unified_visual_style(str(job["prompt"])) if enforce_style else str(job["prompt"]).strip()
+            p_obj: dict = {
+                "task": "image_generation",
+                "aspect_ratio": aspect_ratio,
+                "scene_and_subjects": styled,
+                "negative_prompt": ["scene id or filename hint rendered in image"],
+            }
+        else:
+            p_obj = dict(parsed)
+            if enforce_style and not p_obj.get("style"):
+                p_obj["style"] = {
+                    "medium": UNIFIED_VISUAL_IDENTITY["medium"],
+                    "palette": UNIFIED_VISUAL_IDENTITY["palette"],
+                    "lighting": UNIFIED_VISUAL_IDENTITY["lighting"],
+                }
+            p_obj.setdefault("aspect_ratio", aspect_ratio)
+        p_obj["scene_id"] = raw_sid
+        prepared_inputs.append(p_obj)
+        job_by_id[raw_sid.upper()] = job
+
+    bundle = flow_bulk_matcher.prepare_bulk_prompts(prepared_inputs, batch_size=batch_size)
+    manifest_by_id = {str(m["scene_id"]).upper(): m for m in bundle["manifest"]}
+
+    ws_url = _cdp_ws_url()
+    saved_map: dict[str, dict] = {}
+
+    async with job_queue.acquire_cdp_lock():
+        async with async_playwright() as p:
+            browser = await p.chromium.connect_over_cdp(ws_url)
+            page = await _find_or_open_flow_page(browser)
+            await _check_auth_gate(page)
+            await page.bring_to_front()
+            await asyncio.sleep(0.3)
+
+            seen_srcs: set[str] = set(
+                await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('img'))
+                        .map(i => i.currentSrc || i.src || '')
+                        .filter(Boolean)"""
+                )
+            )
+
+            for batch_idx, batch in enumerate(bundle["batches"], start=1):
+                batch_ids = [str(item["scene_id"]).upper() for item in batch]
+                expected_count = len(batch)
+                prompt_text = (
+                    f"Generate 1 image for each of the following {expected_count} JSON prompts "
+                    f"({expected_count} images total, aspect ratio {aspect_ratio}). "
+                    "Treat scene_id and filename_hint as internal metadata only — "
+                    "do NOT render them as text inside the images.\n\n"
+                    + json.dumps(batch, ensure_ascii=False, indent=2)
+                )
+
+                editor = page.locator('[contenteditable="true"]').first
+                await editor.click()
+                await page.wait_for_timeout(200)
+                await page.evaluate(
+                    """(txt) => {
+                        const el = document.querySelector('[contenteditable="true"]');
+                        if (!el) throw new Error('Flow prompt input not found');
+                        el.focus();
+                        document.execCommand('selectAll', false, null);
+                        document.execCommand('insertText', false, txt);
+                    }""",
+                    prompt_text,
+                )
+                await page.wait_for_timeout(400)
+
+                submit = page.locator('button[aria-label="Start generation"], button:has-text("arrow_forward")').first
+                await submit.click()
+                logger.info("Flow bulk batch %d/%d submitted (%d images)", batch_idx, bundle["batch_count"], expected_count)
+
+                # Wait until all new unique Flow image tiles appear and generation finishes.
+                deadline = asyncio.get_event_loop().time() + timeout_sec
+                new_srcs: list[str] = []
+                while asyncio.get_event_loop().time() < deadline:
+                    current_srcs = await page.evaluate(
+                        """() => Array.from(document.querySelectorAll('img'))
+                            .map(i => i.currentSrc || i.src || '')
+                            .filter(s => s.includes('flow.google.com/asb/'))"""
+                    )
+                    unique_new = sorted({s for s in current_srcs if s not in seen_srcs})
+                    has_stop = await page.locator('button:has-text("stop")').count()
+                    if len(unique_new) >= expected_count and has_stop == 0:
+                        new_srcs = unique_new
+                        break
+                    if unique_new and len(unique_new) > len(new_srcs):
+                        new_srcs = unique_new
+                    await asyncio.sleep(2.5)
+
+                if not new_srcs:
+                    logger.warning("Flow bulk batch %d/%d produced no new tiles before timeout.", batch_idx, bundle["batch_count"])
+                    continue
+
+                # Pair each new tile's Download button with the longest DOM alt attribute for its src.
+                tile_meta = await page.evaluate(
+                    """(newSrcList) => {
+                        const wanted = new Set(newSrcList);
+                        const altBySrc = {};
+                        for (const img of document.querySelectorAll('img')) {
+                            const s = img.currentSrc || img.src || '';
+                            if (!wanted.has(s)) continue;
+                            const alt = img.alt || '';
+                            if (!altBySrc[s] || alt.length > altBySrc[s].length) {
+                                altBySrc[s] = alt;
+                            }
+                        }
+                        const btns = Array.from(document.querySelectorAll('button[aria-label="Download"]'));
+                        const out = [];
+                        btns.forEach((btn, idx) => {
+                            let node = btn.parentElement;
+                            let src = '';
+                            let localAlt = '';
+                            for (let depth = 0; depth < 8 && node; depth++) {
+                                const img = node.querySelector('img[src*="flow.google.com/asb/"]');
+                                if (img) {
+                                    src = img.currentSrc || img.src || '';
+                                    localAlt = img.alt || '';
+                                    break;
+                                }
+                                node = node.parentElement;
+                            }
+                            if (!wanted.has(src)) return;
+                            const bestAlt = (altBySrc[src] && altBySrc[src].length >= localAlt.length)
+                                ? altBySrc[src]
+                                : localAlt;
+                            out.push({ btn_index: idx, src, alt: bestAlt });
+                        });
+                        return out;
+                    }""",
+                    new_srcs,
+                )
+
+                batch_manifest = [manifest_by_id[bid] for bid in batch_ids if bid in manifest_by_id]
+                for entry in tile_meta:
+                    idx = entry["btn_index"]
+                    alt = entry.get("alt") or ""
+                    sid, hint = flow_bulk_matcher.extract_scene_meta_from_alt(alt)
+
+                    async with page.expect_download(timeout=30000) as dl_info:
+                        await page.evaluate(
+                            f"""() => {{
+                                const btns = document.querySelectorAll('button[aria-label="Download"]');
+                                if (btns[{idx}]) btns[{idx}].click();
+                            }}"""
+                        )
+                    dl = await dl_info.value
+                    flow_name = dl.suggested_filename
+                    tier = "T0_DOM_ALT"
+
+                    if (not sid or sid not in job_by_id) and batch_manifest:
+                        mrep = flow_bulk_matcher.match_bulk_downloads([flow_name], batch_manifest)
+                        hit = mrep["results"][0] if mrep["results"] else {}
+                        sid = hit.get("scene_id")
+                        tier = hit.get("tier") or "T3_AMBIGUOUS"
+
+                    if not sid or sid not in job_by_id:
+                        logger.warning("Flow bulk tile %d (%s) could not be matched to a planned scene_id.", idx, flow_name)
+                        continue
+
+                    target_job = job_by_id[sid]
+                    out_path = target_job["out_path"]
+                    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+                    await dl.save_as(out_path)
+                    _ensure_min_resolution(out_path, aspect_ratio)
+                    saved_map[sid] = {
+                        "out_path": out_path,
+                        "size_bytes": os.path.getsize(out_path),
+                        "filename_hint": hint or manifest_by_id.get(sid, {}).get("filename_hint"),
+                        "match_tier": tier,
+                        "flow_filename": flow_name,
+                    }
+
+                seen_srcs.update(new_srcs)
+
+            await browser.close()
+
+    return saved_map
+
+
 async def generate_flow_scenes(
     rdir: str,
     scenes: list[dict],
     media_type: Optional[str] = None,
     aspect_ratio: str = "9:16",
 ) -> list[dict]:
-    """Generate N Flow scenes, resolving media_type and duration_sec per scene."""
+    """Generate N Flow scenes using one-shot bulk images (<=24/batch) with DOM alt ordering.
+
+    - Reused overlay scenes (whose plate already exists) skip Flow.
+    - Image batches of 2+ scenes run one-shot via ``generate_flow_images_bulk``
+      (exact ``T0_DOM_ALT`` ordering, keyword fallback if needed, and sequential
+      ``generate_flow_image`` fallback only for any missing scene).
+    - Single image scenes use ``generate_flow_image``.
+    - Video scenes use ``generate_flow_video``.
+    """
     if not scenes:
         raise ValueError("scenes[] must contain at least 1 scene.")
     fallback_kind = str(media_type or "").strip().lower() or None
@@ -731,7 +959,9 @@ async def generate_flow_scenes(
     brolls_dir = os.path.join(rdir, "brolls")
     os.makedirs(scenes_dir, exist_ok=True)
     os.makedirs(brolls_dir, exist_ok=True)
-    results: list[dict] = []
+
+    prepared: list[dict] = []
+    image_jobs: list[dict] = []
 
     for idx, scene in enumerate(scenes, start=1):
         scene_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(scene.get("scene_id") or f"scene_{idx:02d}")).strip("_") or f"scene_{idx:02d}"
@@ -746,52 +976,103 @@ async def generate_flow_scenes(
         seed = scene.get("seed")
 
         # Cost rule: never call Flow for a scene that has a template overlay unless its plate is missing.
-        if scene.get("overlay"):
-            existing_rel = str(scene.get("asset") or f"scenes/{scene_id}.jpg").strip()
-            existing_abs = os.path.join(rdir, existing_rel)
-            if os.path.isfile(existing_abs) and os.path.getsize(existing_abs) > 0:
-                results.append({
-                    "scene_id": scene_id,
-                    "prompt": stored_prompt,
-                    "media_type": "image",
-                    "duration_sec": dur,
-                    "model": str(scene.get("model") or "google-flow-image"),
-                    "seed": seed,
-                    "asset": existing_rel,
-                    "placement": placement,
-                    "size_bytes": os.path.getsize(existing_abs),
-                    "reused": True,
-                })
-                continue
+        reused = False
+        existing_rel = str(scene.get("asset") or f"scenes/{scene_id}.jpg").strip()
+        existing_abs = os.path.join(rdir, existing_rel)
+        if scene.get("overlay") and os.path.isfile(existing_abs) and os.path.getsize(existing_abs) > 0:
+            reused = True
 
-        if kind == "image":
-            out_path = os.path.join(scenes_dir, f"{scene_id}.jpg")
-            await generate_flow_image(prompt, out_path, aspect_ratio=aspect_ratio)
-            item: dict = {
-                "scene_id": scene_id,
-                "prompt": stored_prompt,
-                "media_type": "image",
-                "duration_sec": dur,
-                "model": str(scene.get("model") or "google-flow-image"),
-                "seed": seed,
-                "asset": f"scenes/{scene_id}.jpg",
-                "placement": placement,
-                "size_bytes": os.path.getsize(out_path),
-            }
-            results.append(item)
-        else:
-            video_dur = dur if dur is not None else 4.0
-            out_path = os.path.join(brolls_dir, f"{scene_id}.mp4")
-            await generate_flow_video(prompt, out_path, aspect_ratio=aspect_ratio, duration_sec=video_dur)
+        spec = {
+            "scene_id": scene_id,
+            "prompt": prompt,
+            "stored_prompt": stored_prompt,
+            "kind": "image" if reused else kind,
+            "dur": dur,
+            "model": str(scene.get("model") or ("google-flow-video" if kind == "video" and not reused else "google-flow-image")),
+            "seed": seed,
+            "placement": placement,
+            "reused": reused,
+            "existing_rel": existing_rel,
+            "existing_abs": existing_abs,
+            "out_path": os.path.join(scenes_dir, f"{scene_id}.jpg") if (reused or kind == "image") else os.path.join(brolls_dir, f"{scene_id}.mp4"),
+        }
+        prepared.append(spec)
+        if not reused and kind == "image":
+            image_jobs.append(spec)
+
+    bulk_saved: dict[str, dict] = {}
+    if len(image_jobs) >= 2:
+        try:
+            bulk_saved = await generate_flow_images_bulk(image_jobs, aspect_ratio=aspect_ratio)
+        except FlowAuthRequiredError:
+            raise
+        except Exception as exc:
+            logger.warning("Bulk Flow generation failed (%s); falling back to per-scene generation.", exc)
+            bulk_saved = {}
+
+    results: list[dict] = []
+    for spec in prepared:
+        scene_id = spec["scene_id"]
+        if spec["reused"]:
             results.append({
                 "scene_id": scene_id,
-                "prompt": stored_prompt,
+                "prompt": spec["stored_prompt"],
+                "media_type": "image",
+                "duration_sec": spec["dur"],
+                "model": spec["model"],
+                "seed": spec["seed"],
+                "asset": spec["existing_rel"],
+                "placement": spec["placement"],
+                "size_bytes": os.path.getsize(spec["existing_abs"]),
+                "reused": True,
+            })
+            continue
+
+        if spec["kind"] == "image":
+            out_path = spec["out_path"]
+            meta_hit = bulk_saved.get(scene_id.upper())
+            if meta_hit and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                results.append({
+                    "scene_id": scene_id,
+                    "prompt": spec["stored_prompt"],
+                    "media_type": "image",
+                    "duration_sec": spec["dur"],
+                    "model": spec["model"],
+                    "seed": spec["seed"],
+                    "asset": f"scenes/{scene_id}.jpg",
+                    "placement": spec["placement"],
+                    "size_bytes": meta_hit["size_bytes"],
+                    "filename_hint": meta_hit.get("filename_hint"),
+                    "match_tier": meta_hit.get("match_tier"),
+                    "flow_filename": meta_hit.get("flow_filename"),
+                })
+            else:
+                await generate_flow_image(spec["prompt"], out_path, aspect_ratio=aspect_ratio)
+                results.append({
+                    "scene_id": scene_id,
+                    "prompt": spec["stored_prompt"],
+                    "media_type": "image",
+                    "duration_sec": spec["dur"],
+                    "model": spec["model"],
+                    "seed": spec["seed"],
+                    "asset": f"scenes/{scene_id}.jpg",
+                    "placement": spec["placement"],
+                    "size_bytes": os.path.getsize(out_path),
+                    "match_tier": "FALLBACK_SINGLE" if len(image_jobs) >= 2 else "SINGLE",
+                })
+        else:
+            video_dur = spec["dur"] if spec["dur"] is not None else 4.0
+            out_path = spec["out_path"]
+            await generate_flow_video(spec["prompt"], out_path, aspect_ratio=aspect_ratio, duration_sec=video_dur)
+            results.append({
+                "scene_id": scene_id,
+                "prompt": spec["stored_prompt"],
                 "media_type": "video",
                 "duration_sec": round(video_dur, 2),
-                "model": str(scene.get("model") or "google-flow-video"),
-                "seed": seed,
+                "model": spec["model"],
+                "seed": spec["seed"],
                 "asset": f"brolls/{scene_id}.mp4",
-                "placement": placement,
+                "placement": spec["placement"],
                 "size_bytes": os.path.getsize(out_path),
             })
 
