@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 from collections import Counter
@@ -42,6 +43,21 @@ import flow_json_prompt as _fj
 
 DEFAULT_BATCH_SIZE = 24
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+DEFAULT_FLOW_IMAGES_URL = "https://flow.google.com/project/bb76c748-12e9-4ab6-9ee6-34e63f514357"
+_FLOW_PROJECT_ID_RE = re.compile(r"/project/([^/?#]+)", re.IGNORECASE)
+
+
+def _match_flow_tab_url(page_url: str, target: str) -> bool:
+    """Match a Flow browser tab by canonical project ID when target has /project/<id>, else substring."""
+    url = str(page_url or "").strip()
+    want = str(target or "").strip()
+    if not url or not want:
+        return False
+    m_want = _FLOW_PROJECT_ID_RE.search(want)
+    if m_want:
+        m_url = _FLOW_PROJECT_ID_RE.search(url)
+        return bool(m_url and m_url.group(1).lower() == m_want.group(1).lower())
+    return want.lower() in url.lower()
 
 # Generic English / collage / photography filler words that should never anchor
 # a scene slug or inflate keyword match scores.
@@ -445,7 +461,7 @@ async def download_flow_tiles_in_sequence(
     out_dir: Path,
     *,
     cdp_url: str = "http://127.0.0.1:9223",
-    url_contains: str = "flow.google.com",
+    url_contains: Optional[str] = None,
     manifest: Optional[Sequence[Dict[str, Any]]] = None,
     name_mode: str = "hint",
     timeout_ms: int = 20000,
@@ -459,6 +475,11 @@ async def download_flow_tiles_in_sequence(
     """
     from playwright.async_api import async_playwright
 
+    target_url = (
+        str(url_contains).strip()
+        if url_contains is not None and str(url_contains).strip()
+        else (os.environ.get("REELS_FLOW_IMAGES_URL") or "").strip() or DEFAULT_FLOW_IMAGES_URL
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     by_id = {str(e["scene_id"]).upper(): e for e in (manifest or [])}
 
@@ -467,14 +488,14 @@ async def download_flow_tiles_in_sequence(
         page = None
         for ctx in browser.contexts:
             for pg in ctx.pages:
-                if url_contains in pg.url:
+                if _match_flow_tab_url(pg.url, target_url):
                     page = pg
                     break
             if page:
                 break
         if page is None:
             await browser.close()
-            raise RuntimeError(f"No open tab matching {url_contains!r} at {cdp_url}")
+            raise RuntimeError(f"No open tab matching {target_url!r} at {cdp_url}")
 
         # Build a src -> longest alt map (Flow renders each image in both the grid
         # and the chat panel; the chat panel copy carries the leading JSON prompt).
@@ -588,6 +609,7 @@ def _cli() -> int:
     p_dl = sub.add_parser("download-cdp", help="Download already-generated Flow tiles in sequence via Chrome CDP alt metadata.")
     p_dl.add_argument("--out-dir", required=True, help="Destination directory for renamed JPEGs.")
     p_dl.add_argument("--cdp-url", default="http://127.0.0.1:9223")
+    p_dl.add_argument("--url", dest="url_contains", default="", help="Flow Images project URL or substring (defaults to REELS_FLOW_IMAGES_URL).")
     p_dl.add_argument("--manifest", default="", help="Optional manifest.json from prepare.")
     p_dl.add_argument("--name-mode", choices=("hint", "scene", "id", "both"), default="hint")
 
@@ -598,6 +620,7 @@ def _cli() -> int:
         result = asyncio.run(download_flow_tiles_in_sequence(
             Path(args.out_dir),
             cdp_url=args.cdp_url,
+            url_contains=args.url_contains or None,
             manifest=manifest,
             name_mode=args.name_mode,
         ))

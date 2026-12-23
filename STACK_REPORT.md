@@ -213,7 +213,7 @@ Every render (`POST /reels/api/{reel_id}/render`) passes through a 0-token deter
 
 ### Key Environment Variables (`.env` / `.env.template`)
 - **Server & Paths:** `REELS_HOST`, `REELS_PORT` (`8090`), `REELS_API_KEY`, `REELS_PUBLIC_BASE_URL`, `REELS_DATA_DIR`, `VIEDIT_PROJECTS_DIR`, `VIEDIT_CLI`, `REELS_UPLOADS_BASE`, `YOUTUBE_SCRIPT_DIR`
-- **Google Flow CDP:** `REELS_CDP_URL` (default `http://127.0.0.1:9223`), `REELS_FLOW_URL`
+- **Google Flow CDP:** `REELS_CDP_URL` (default `http://127.0.0.1:9223`), `REELS_FLOW_IMAGES_URL` (default `https://flow.google.com/project/bb76c748-12e9-4ab6-9ee6-34e63f514357`), `REELS_FLOW_VIDEOS_URL` (default `https://flow.google.com/project/7c03c310-bac0-45c3-aac7-9310c5d42ab7`)
 - **Local CUDA Whisper (`caption_asr.py`):**
   - `REELS_WHISPER_PYTHON` (default `/home/mohamed/vram-gateway/.venv/bin/python`)
   - `REELS_WHISPER_MODEL` (default `/media/data/models/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-F16.gguf`)
