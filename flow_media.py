@@ -283,6 +283,165 @@ async def _assert_flow_project(
         )
 
 
+def _normalize_media_key(url: str) -> str:
+    """Normalize a Flow media URL to a stable identity key across <img>/<video> and size suffixes."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    base = raw.split("#", 1)[0].split("?", 1)[0]
+    return _CDN_SIZE_SUFFIX_RE.sub("", base)
+
+
+async def _ensure_prompt_box_ready(page, media_type: str):
+    """Ensure the Flow Agent chat prompt textbox is visible, backing out of drawers if needed."""
+    box = page.locator("[contenteditable='true'][role='textbox']").first
+    for _ in range(2):
+        try:
+            if await box.count() > 0 and await box.is_visible():
+                return box
+        except Exception:
+            pass
+        # If Agent settings or Session history drawer is open, click its Back button first.
+        try:
+            back = page.locator("button[aria-label='Back']").first
+            if await back.count() > 0 and await back.is_visible():
+                await back.click()
+                await asyncio.sleep(0.5)
+                continue
+        except Exception:
+            pass
+        break
+
+    try:
+        if await box.count() > 0 and await box.is_visible():
+            return box
+    except Exception:
+        pass
+
+    await page.reload(wait_until="domcontentloaded", timeout=30000)
+    await asyncio.sleep(2.5)
+    box = page.locator("[contenteditable='true'][role='textbox']").first
+    try:
+        await box.wait_for(state="visible", timeout=15000)
+        return box
+    except Exception as exc:
+        await _check_auth_gate(page)
+        raise FlowGenerationError(
+            f"Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the {media_type} workspace."
+        ) from exc
+
+
+async def _fill_prompt_box(page, box, prompt: str) -> None:
+    """Clear any leftover text in Flow's contenteditable prompt box and insert ``prompt``."""
+    try:
+        clear_btn = page.locator("button[aria-label='Clear prompt']").first
+        if await clear_btn.count() > 0 and await clear_btn.is_visible():
+            await clear_btn.click()
+            await asyncio.sleep(0.2)
+    except Exception:
+        pass
+
+    await box.click()
+    await page.keyboard.press("Control+A")
+    await page.keyboard.press("Backspace")
+    await box.fill(prompt)
+    await asyncio.sleep(0.35)
+    try:
+        filled_txt = (await box.inner_text() or "").strip()
+        if len(filled_txt) < min(20, len(prompt.strip())):
+            await page.keyboard.press("Control+A")
+            await page.keyboard.press("Backspace")
+            await page.keyboard.insert_text(prompt)
+            await asyncio.sleep(0.35)
+    except Exception:
+        pass
+
+
+_SUBMIT_PRIORITY_SELECTORS = (
+    "button[aria-label='Start generation']",
+    "button[type='submit']",
+)
+
+
+async def _find_submit_button(page):
+    """Locate Flow's actual submit button in strict priority order.
+
+    Avoids comma-joined `.first` selectors that match earlier chat buttons in DOM
+    order such as 'Show thinking arrow_forward_ios', 'Create new session', or
+    'Create a few versions of an image'.
+    """
+    for sel in _SUBMIT_PRIORITY_SELECTORS:
+        loc = page.locator(sel)
+        cnt = await loc.count()
+        for idx in range(cnt):
+            cand = loc.nth(idx)
+            try:
+                if await cand.is_visible():
+                    return cand
+            except Exception:
+                continue
+
+    # Last-resort exact-text scan (only exact icon/label buttons, never suggestion/history chips)
+    btns = page.locator("button")
+    cnt = await btns.count()
+    for idx in range(cnt - 1, -1, -1):
+        cand = btns.nth(idx)
+        try:
+            if not await cand.is_visible():
+                continue
+            txt = re.sub(r"\s+", " ", (await cand.inner_text() or "")).strip().lower()
+            if txt in ("arrow_forward", "generate", "create"):
+                return cand
+        except Exception:
+            continue
+    return None
+
+
+async def _click_submit_button(page, box) -> str:
+    """Click Flow's submit button once enabled, or fall back to pressing Enter."""
+    submit = await _find_submit_button(page)
+    if submit is not None:
+        for _ in range(15):
+            try:
+                if not await submit.is_disabled():
+                    break
+            except Exception:
+                break
+            await asyncio.sleep(0.2)
+        if await submit.is_disabled():
+            raise FlowGenerationError(
+                "Google Flow 'Start generation' button remained disabled after filling the prompt."
+            )
+        await submit.click()
+        return (await submit.get_attribute("aria-label")) or "submit"
+    await box.press("Enter")
+    return "Enter"
+
+
+async def _maybe_approve_flow_generation(page) -> bool:
+    """Click an active Flow credit-confirmation 'Approve' button if prompted for this job."""
+    btns = page.locator("button")
+    try:
+        cnt = await btns.count()
+    except Exception:
+        return False
+    for idx in range(cnt - 1, -1, -1):
+        cand = btns.nth(idx)
+        try:
+            if not await cand.is_visible() or await cand.is_disabled():
+                continue
+            txt = re.sub(r"\s+", " ", (await cand.inner_text() or "")).strip().lower()
+            # Match ONLY exact single-generation "Approve" (with optional Material icon "check")
+            if txt in ("approve", "check approve"):
+                logger.info("Flow credit confirmation detected; clicking 'Approve' for requested generation.")
+                await cand.click()
+                await asyncio.sleep(0.5)
+                return True
+        except Exception:
+            continue
+    return False
+
+
 async def _check_auth_gate(page) -> None:
     url = (page.url or "").lower()
     if "accounts.google.com" in url or "/signin" in url:
@@ -409,15 +568,6 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             page = await _find_or_open_flow_page(browser, media_type="image")
             await _assert_flow_project(page, "image")
 
-            # Snapshot ALL existing image srcs (including lazy/offscreen) so we only detect newly generated output
-            existing_srcs = set(
-                await page.evaluate(
-                    """() => Array.from(document.querySelectorAll('img'))
-                        .filter(i => i.src)
-                        .map(i => i.src)"""
-                )
-            )
-
             await page.bring_to_front()
             await asyncio.sleep(0.4)
 
@@ -430,53 +580,23 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             except Exception:
                 pass
 
-            # Locate visible prompt input (Flow uses contenteditable role=textbox)
-            box = page.locator("[contenteditable='true'][role='textbox']").first
-            if not await box.is_visible():
-                # Reload current project view if a filter/drawer hid the floating prompt bar
-                await page.reload(wait_until="domcontentloaded", timeout=30000)
-                await asyncio.sleep(2.5)
-            try:
-                await box.wait_for(state="visible", timeout=15000)
-            except Exception as exc:
-                await _check_auth_gate(page)
-                raise FlowGenerationError(
-                    "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the image workspace."
-                ) from exc
+            box = await _ensure_prompt_box_ready(page, "image")
 
-            # Clear any leftover prompt and type new prompt
-            try:
-                clear_btn = page.locator("button[aria-label='Clear prompt']").first
-                if await clear_btn.count() > 0 and await clear_btn.is_visible():
-                    await clear_btn.click()
-                    await asyncio.sleep(0.2)
-            except Exception:
-                pass
+            # Snapshot ALL existing image keys (normalized across size suffixes) right before submit
+            existing_keys = {
+                _normalize_media_key(s)
+                for s in await page.evaluate(
+                    """() => Array.from(document.querySelectorAll('img'))
+                        .map(i => i.currentSrc || i.src || '')
+                        .filter(Boolean)"""
+                )
+            }
 
-            await box.click()
-            await page.keyboard.press("Control+A")
-            await page.keyboard.press("Backspace")
-            await box.fill(prompt)
-            await asyncio.sleep(0.35)
-            try:
-                filled_txt = (await box.inner_text() or "").strip()
-                if len(filled_txt) < min(20, len(prompt.strip())):
-                    await page.keyboard.press("Control+A")
-                    await page.keyboard.press("Backspace")
-                    await page.keyboard.insert_text(prompt)
-                    await asyncio.sleep(0.35)
-            except Exception:
-                pass
+            await _fill_prompt_box(page, box, prompt)
 
-            # Click Flow's Start generation button (or fallback submit)
+            # Click Flow's Start generation button in strict priority order
             await _assert_flow_project(page, "image")
-            submit = page.locator(
-                "button[aria-label='Start generation'], button:has-text('arrow_forward'), button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
-            ).first
-            if await submit.count() > 0 and await submit.is_visible():
-                await submit.click()
-            else:
-                await box.press("Enter")
+            await _click_submit_button(page, box)
 
             # Wait up to 120s for a new image to finish rendering (Flow prepends newest at top -> index 0)
             target_src: Optional[str] = None
@@ -484,20 +604,21 @@ async def generate_flow_image(prompt: str, out_path: str, aspect_ratio: str = "9
             for _ in range(58):
                 await asyncio.sleep(2.0)
                 await _check_auth_gate(page)
+                await _maybe_approve_flow_generation(page)
                 srcs = await page.evaluate(
                     """() => Array.from(document.querySelectorAll('img'))
-                        .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
-                        .map(i => i.src)"""
+                        .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && (i.currentSrc || i.src))
+                        .map(i => i.currentSrc || i.src)"""
                 )
-                new_srcs = [s for s in srcs if s not in existing_srcs]
+                new_srcs = [s for s in srcs if _normalize_media_key(s) not in existing_keys]
                 if new_srcs:
                     await asyncio.sleep(0.8)
                     srcs2 = await page.evaluate(
                         """() => Array.from(document.querySelectorAll('img'))
-                            .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && i.src)
-                            .map(i => i.src)"""
+                            .filter(i => i.complete && Math.max(i.naturalWidth, i.naturalHeight) >= 400 && i.naturalWidth >= 200 && (i.currentSrc || i.src))
+                            .map(i => i.currentSrc || i.src)"""
                     )
-                    new_srcs2 = [s for s in srcs2 if s not in existing_srcs]
+                    new_srcs2 = [s for s in srcs2 if _normalize_media_key(s) not in existing_keys]
                     target_src = (new_srcs2 or new_srcs)[0]
                     break
 
@@ -635,22 +756,6 @@ async def generate_flow_video(
             page = await _find_or_open_flow_page(browser, media_type="video")
             await _assert_flow_project(page, "video")
 
-            # Snapshot existing video elements AND video tiles (new Flow Agent UI renders play_circle cards)
-            existing_vids = set(
-                await page.evaluate(
-                    """() => Array.from(document.querySelectorAll('video'))
-                        .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
-                        .filter(Boolean)"""
-                )
-            )
-            existing_tile_srcs = set(
-                await page.evaluate(
-                    """() => Array.from(document.querySelectorAll('img'))
-                        .map(i => i.currentSrc || i.src || '')
-                        .filter(s => s.includes('flow.google.com/asb/'))"""
-                )
-            )
-
             await page.bring_to_front()
             await asyncio.sleep(0.4)
 
@@ -663,121 +768,164 @@ async def generate_flow_video(
             except Exception:
                 pass
 
-            box = page.locator("[contenteditable='true'][role='textbox']").first
-            if not await box.is_visible():
-                await page.reload(wait_until="domcontentloaded", timeout=30000)
-                await asyncio.sleep(2.5)
-            try:
-                await box.wait_for(state="visible", timeout=15000)
-            except Exception as exc:
-                await _check_auth_gate(page)
-                raise FlowGenerationError(
-                    "Could not find the Google Flow prompt box. Open Google Flow in Chrome over VNC and enter the video workspace."
-                ) from exc
+            box = await _ensure_prompt_box_ready(page, "video")
 
-            try:
-                clear_btn = page.locator("button[aria-label='Clear prompt']").first
-                if await clear_btn.count() > 0 and await clear_btn.is_visible():
-                    await clear_btn.click()
-                    await asyncio.sleep(0.2)
-            except Exception:
-                pass
+            # Snapshot ALL existing <video> AND <img> flow.google.com/asb/ keys so an old tile
+            # hydrating between thumbnail <img> and <video> is never mistaken for a new video.
+            existing_media_keys = {
+                _normalize_media_key(s)
+                for s in await page.evaluate(
+                    """() => {
+                        const out = [];
+                        for (const v of document.querySelectorAll('video')) {
+                            const s = v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '';
+                            if (s) out.push(s);
+                        }
+                        for (const i of document.querySelectorAll('img')) {
+                            const s = i.currentSrc || i.src || '';
+                            if (s && s.includes('flow.google.com/asb/')) out.push(s);
+                        }
+                        return out;
+                    }"""
+                )
+                if s
+            }
 
-            await box.click()
-            await page.keyboard.press("Control+A")
-            await page.keyboard.press("Backspace")
-            await box.fill(prompt)
-            await asyncio.sleep(0.35)
-            try:
-                filled_txt = (await box.inner_text() or "").strip()
-                if len(filled_txt) < min(20, len(prompt.strip())):
-                    await page.keyboard.press("Control+A")
-                    await page.keyboard.press("Backspace")
-                    await page.keyboard.insert_text(prompt)
-                    await asyncio.sleep(0.35)
-            except Exception:
-                pass
-
+            await _fill_prompt_box(page, box, prompt)
             await _assert_flow_project(page, "video")
-            submit = page.locator(
-                "button[aria-label='Start generation'], button:has-text('arrow_forward'), button[type='submit'], button:has-text('Create'), button:has-text('Generate')"
-            ).first
-            if await submit.count() > 0 and await submit.is_visible():
-                await submit.click()
-            else:
-                await box.press("Enter")
+            clicked_label = await _click_submit_button(page, box)
+            logger.info("Flow video prompt submitted via %s (%d existing media keys)", clicked_label, len(existing_media_keys))
 
-            # Video generation takes longer than images; poll up to 240s for either a <video> src
-            # (legacy UI) or a newly generated video tile with a Download button (Agent UI).
+            # Video generation takes ~45-120s; poll up to 240s for a new <video> or play_circle tile.
             target_src: Optional[str] = None
             target_dl_idx: Optional[int] = None
             await asyncio.sleep(4.0)
             for _ in range(118):
                 await asyncio.sleep(2.0)
                 await _check_auth_gate(page)
-                srcs = await page.evaluate(
-                    """() => Array.from(document.querySelectorAll('video'))
-                        .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
-                        .filter(Boolean)"""
+                await _maybe_approve_flow_generation(page)
+
+                probe = await page.evaluate(
+                    """() => {
+                        const videos = Array.from(document.querySelectorAll('video'))
+                            .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
+                            .filter(Boolean);
+                        const tiles = [];
+                        const btns = Array.from(document.querySelectorAll('button[aria-label="Download"]'));
+                        btns.forEach((btn, idx) => {
+                            let node = btn.parentElement;
+                            for (let depth = 0; depth < 8 && node; depth++) {
+                                const v = node.querySelector('video');
+                                const img = node.querySelector('img[src*="flow.google.com/asb/"]');
+                                if (v) {
+                                    const s = v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '';
+                                    if (s) {
+                                        tiles.push({ idx, src: s, kind: 'video' });
+                                        break;
+                                    }
+                                }
+                                if (img) {
+                                    const s = img.currentSrc || img.src || '';
+                                    const isVidTile = (
+                                        (img.alt || '').toLowerCase().includes('video')
+                                        || (node.innerText || '').includes('play_circle')
+                                    );
+                                    if (s && isVidTile) {
+                                        tiles.push({ idx, src: s, kind: 'video_thumb' });
+                                        break;
+                                    }
+                                }
+                                node = node.parentElement;
+                            }
+                        });
+                        return { videos, tiles };
+                    }"""
                 )
-                for s in srcs:
-                    if s not in existing_vids:
+
+                # Prefer a new tile with a Download button (gives full-quality original MP4 vs preview stream).
+                for tile in probe.get("tiles") or []:
+                    s = tile.get("src") or ""
+                    if s and _normalize_media_key(s) not in existing_media_keys:
+                        target_dl_idx = int(tile["idx"])
+                        target_src = s
+                        break
+                if target_dl_idx is not None:
+                    await asyncio.sleep(1.0)
+                    break
+
+                # Fallback: bare <video> element without an enclosing Download button
+                for s in probe.get("videos") or []:
+                    if s and _normalize_media_key(s) not in existing_media_keys:
                         target_src = s
                         break
                 if target_src:
+                    # Wait briefly to see if its Download button mounts, then proceed
+                    await asyncio.sleep(1.5)
                     break
 
-                has_stop = await page.locator('button:has-text("stop")').count()
-                if has_stop == 0:
-                    dl_idx = await page.evaluate(
-                        """(existingList) => {
-                            const seen = new Set(existingList);
+            downloaded = False
+            target_key = _normalize_media_key(target_src or "")
+            if target_dl_idx is not None or target_key:
+                try:
+                    # Re-resolve the Download button by canonical media key right before clicking
+                    resolved_idx = await page.evaluate(
+                        """({targetKey, fallbackIdx}) => {
+                            const norm = (u) => (u || '').split('#')[0].split('?')[0].replace(/=s\\d+(?:-[^/?#]*)?$/, '');
                             const btns = Array.from(document.querySelectorAll('button[aria-label="Download"]'));
-                            for (let idx = 0; idx < btns.length; idx++) {
-                                let node = btns[idx].parentElement;
-                                for (let depth = 0; depth < 8 && node; depth++) {
-                                    const img = node.querySelector('img[src*="flow.google.com/asb/"]');
-                                    if (img) {
-                                        const s = img.currentSrc || img.src || '';
-                                        const isVidTile = (
-                                            (img.alt || '').toLowerCase().includes('video')
-                                            || (node.innerText || '').includes('play_circle')
-                                        );
-                                        if (s && !seen.has(s) && isVidTile) {
+                            if (targetKey) {
+                                for (let idx = 0; idx < btns.length; idx++) {
+                                    let node = btns[idx].parentElement;
+                                    for (let depth = 0; depth < 8 && node; depth++) {
+                                        const v = node.querySelector('video');
+                                        const img = node.querySelector('img[src*="flow.google.com/asb/"]');
+                                        const vs = v ? (v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '') : '';
+                                        const isrc = img ? (img.currentSrc || img.src || '') : '';
+                                        if ((vs && norm(vs) === targetKey) || (isrc && norm(isrc) === targetKey)) {
                                             return idx;
                                         }
-                                        break;
+                                        node = node.parentElement;
                                     }
-                                    node = node.parentElement;
                                 }
                             }
-                            return -1;
+                            return (typeof fallbackIdx === 'number' && fallbackIdx >= 0 && fallbackIdx < btns.length)
+                                ? fallbackIdx
+                                : -1;
                         }""",
-                        list(existing_tile_srcs),
+                        {"targetKey": target_key, "fallbackIdx": target_dl_idx},
                     )
-                    if isinstance(dl_idx, int) and dl_idx >= 0:
-                        target_dl_idx = dl_idx
-                        break
+                    if isinstance(resolved_idx, int) and resolved_idx >= 0:
+                        async with page.expect_download(timeout=60000) as dl_info:
+                            await page.evaluate(
+                                f"""() => {{
+                                    const btns = document.querySelectorAll('button[aria-label="Download"]');
+                                    if (btns[{resolved_idx}]) btns[{resolved_idx}].click();
+                                }}"""
+                            )
+                        dl = await dl_info.value
+                        await dl.save_as(raw_tmp)
+                        if os.path.isfile(raw_tmp) and os.path.getsize(raw_tmp) > 0:
+                            logger.info(
+                                "Flow video downloaded via Download button: %s (%d bytes)",
+                                dl.suggested_filename,
+                                os.path.getsize(raw_tmp),
+                            )
+                            downloaded = True
+                except Exception as exc:
+                    logger.warning("Flow video Download button failed (%s); trying direct fetch fallback.", exc)
 
-            if target_dl_idx is not None:
-                async with page.expect_download(timeout=60000) as dl_info:
-                    await page.evaluate(
-                        f"""() => {{
-                            const btns = document.querySelectorAll('button[aria-label="Download"]');
-                            if (btns[{target_dl_idx}]) btns[{target_dl_idx}].click();
-                        }}"""
-                    )
-                dl = await dl_info.value
-                await dl.save_as(raw_tmp)
-            elif target_src:
+            if not downloaded and target_src:
                 raw_bytes: Optional[bytes] = await _download_media_bytes(
                     page, target_src, ("video/", "application/octet-stream"), timeout_ms=60000
                 )
-                if not raw_bytes:
+                if raw_bytes:
+                    with open(raw_tmp, "wb") as f:
+                        f.write(raw_bytes)
+                    logger.info("Flow video downloaded via direct fetch (%d bytes)", len(raw_bytes))
+                    downloaded = True
+
+            if not downloaded:
+                if target_src or target_dl_idx is not None:
                     raise FlowGenerationError("Generated video appeared in Flow but could not be downloaded.")
-                with open(raw_tmp, "wb") as f:
-                    f.write(raw_bytes)
-            else:
                 raise FlowGenerationError("Timed out waiting for Google Flow to generate the video.")
 
     # Normalize to 30fps and clamp duration strictly to [3.0, 4.0] seconds
@@ -925,14 +1073,16 @@ async def generate_flow_images_bulk(
             await _assert_flow_project(page, "image")
             await page.bring_to_front()
             await asyncio.sleep(0.3)
+            editor = await _ensure_prompt_box_ready(page, "image")
 
-            seen_srcs: set[str] = set(
-                await page.evaluate(
+            seen_keys: set[str] = {
+                _normalize_media_key(s)
+                for s in await page.evaluate(
                     """() => Array.from(document.querySelectorAll('img'))
                         .map(i => i.currentSrc || i.src || '')
                         .filter(Boolean)"""
                 )
-            )
+            }
 
             for batch_idx, batch in enumerate(bundle["batches"], start=1):
                 batch_ids = [str(item["scene_id"]).upper() for item in batch]
@@ -945,12 +1095,13 @@ async def generate_flow_images_bulk(
                     + json.dumps(batch, ensure_ascii=False, indent=2)
                 )
 
-                editor = page.locator('[contenteditable="true"]').first
+                editor = await _ensure_prompt_box_ready(page, "image")
                 await editor.click()
                 await page.wait_for_timeout(200)
                 await page.evaluate(
                     """(txt) => {
-                        const el = document.querySelector('[contenteditable="true"]');
+                        const el = document.querySelector('[contenteditable="true"][role="textbox"]')
+                            || document.querySelector('[contenteditable="true"]');
                         if (!el) throw new Error('Flow prompt input not found');
                         el.focus();
                         document.execCommand('selectAll', false, null);
@@ -961,20 +1112,21 @@ async def generate_flow_images_bulk(
                 await page.wait_for_timeout(400)
 
                 await _assert_flow_project(page, "image")
-                submit = page.locator('button[aria-label="Start generation"], button:has-text("arrow_forward")').first
-                await submit.click()
+                await _click_submit_button(page, editor)
                 logger.info("Flow bulk batch %d/%d submitted (%d images)", batch_idx, bundle["batch_count"], expected_count)
 
                 # Wait until all new unique Flow image tiles appear and generation finishes.
                 deadline = asyncio.get_event_loop().time() + timeout_sec
                 new_srcs: list[str] = []
                 while asyncio.get_event_loop().time() < deadline:
+                    await _check_auth_gate(page)
+                    await _maybe_approve_flow_generation(page)
                     current_srcs = await page.evaluate(
                         """() => Array.from(document.querySelectorAll('img'))
                             .map(i => i.currentSrc || i.src || '')
                             .filter(s => s.includes('flow.google.com/asb/'))"""
                     )
-                    unique_new = sorted({s for s in current_srcs if s not in seen_srcs})
+                    unique_new = sorted({s for s in current_srcs if _normalize_media_key(s) not in seen_keys})
                     has_stop = await page.locator('button:has-text("stop")').count()
                     if len(unique_new) >= expected_count and has_stop == 0:
                         new_srcs = unique_new
@@ -1066,7 +1218,7 @@ async def generate_flow_images_bulk(
                         "flow_filename": flow_name,
                     }
 
-                seen_srcs.update(new_srcs)
+                seen_keys.update(_normalize_media_key(s) for s in new_srcs)
 
             await browser.close()
 

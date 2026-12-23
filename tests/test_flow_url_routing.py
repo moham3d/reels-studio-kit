@@ -185,3 +185,113 @@ def test_bulk_matcher_tab_matching_targets_images_project_not_videos():
     assert fbm._match_flow_tab_url(VIDEOS_URL, fbm.DEFAULT_FLOW_IMAGES_URL) is False
     assert fbm._match_flow_tab_url(VIDEOS_URL, VIDEOS_URL) is True
     assert fbm._match_flow_tab_url(IMAGES_URL, "flow.google.com") is True
+
+
+def test_normalize_media_key_deduplicates_img_thumb_and_video_src():
+    base = "https://flow.google.com/asb/AEOJRHfu1PecFbj8rPHTKLYUs3FCd3hd"
+    assert flow_media._normalize_media_key(f"{base}=s512-rw") == base
+    assert flow_media._normalize_media_key(f"{base}=s0") == base
+    assert flow_media._normalize_media_key(f"{base}?token=abc#frag") == base
+    assert flow_media._normalize_media_key(base) == base
+
+
+class FakeElement:
+    def __init__(self, text: str = "", aria: str | None = None, visible: bool = True, disabled: bool = False):
+        self._text = text
+        self._aria = aria
+        self._visible = visible
+        self._disabled = disabled
+        self.clicks = 0
+        self.pressed: list[str] = []
+
+    async def is_visible(self) -> bool:
+        return self._visible
+
+    async def is_disabled(self) -> bool:
+        return self._disabled
+
+    async def inner_text(self) -> str:
+        return self._text
+
+    async def get_attribute(self, name: str):
+        if name == "aria-label":
+            return self._aria
+        return None
+
+    async def click(self):
+        self.clicks += 1
+
+    async def press(self, key: str):
+        self.pressed.append(key)
+
+
+class FakeLocator:
+    def __init__(self, elements: list[FakeElement]):
+        self._elements = elements
+
+    @property
+    def first(self) -> FakeElement:
+        return self._elements[0] if self._elements else FakeElement(visible=False)
+
+    async def count(self) -> int:
+        return len(self._elements)
+
+    def nth(self, idx: int) -> FakeElement:
+        return self._elements[idx]
+
+
+class FakeDomPage(FakePage):
+    def __init__(self, url: str, selectors: dict[str, list[FakeElement]]):
+        super().__init__(url=url)
+        self._selectors = selectors
+
+    def locator(self, selector: str) -> FakeLocator:
+        return FakeLocator(self._selectors.get(selector, []))
+
+
+def test_click_submit_button_ignores_show_thinking_and_suggestion_chips():
+    show_thinking = FakeElement(text="Show thinking\narrow_forward_ios", aria=None, visible=True, disabled=False)
+    create_chip = FakeElement(text="Create a few versions of an image", aria=None, visible=True, disabled=False)
+    create_session = FakeElement(text="edit_square\nCreate new session", aria=None, visible=True, disabled=False)
+    real_submit = FakeElement(text="arrow_forward", aria="Start generation", visible=True, disabled=False)
+
+    page = FakeDomPage(
+        VIDEOS_URL,
+        {
+            "button[aria-label='Start generation']": [real_submit],
+            "button[type='submit']": [real_submit],
+            "button": [show_thinking, create_chip, create_session, real_submit],
+        },
+    )
+    box = FakeElement(visible=True)
+
+    clicked = asyncio.run(flow_media._click_submit_button(page, box))
+    assert clicked == "Start generation"
+    assert real_submit.clicks == 1
+    assert show_thinking.clicks == 0
+    assert create_chip.clicks == 0
+    assert create_session.clicks == 0
+
+
+def test_maybe_approve_flow_generation_clicks_exact_approve_only(monkeypatch):
+    async def _fast_sleep(_sec):
+        return None
+
+    monkeypatch.setattr(flow_media.asyncio, "sleep", _fast_sleep)
+
+    approve = FakeElement(text="check\nApprove", visible=True, disabled=False)
+    always_approve = FakeElement(text="check\nAlways approve in project", visible=True, disabled=False)
+    reject = FakeElement(text="close\nReject", visible=True, disabled=False)
+    disabled_approve = FakeElement(text="Approve", visible=True, disabled=True)
+
+    page = FakeDomPage(
+        VIDEOS_URL,
+        {"button": [disabled_approve, approve, always_approve, reject]},
+    )
+
+    assert asyncio.run(flow_media._maybe_approve_flow_generation(page)) is True
+    assert approve.clicks == 1
+    assert always_approve.clicks == 0
+    assert reject.clicks == 0
+    assert disabled_approve.clicks == 0
+
