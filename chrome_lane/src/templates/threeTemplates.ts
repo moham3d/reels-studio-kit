@@ -1,10 +1,60 @@
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { numProp, strProp, type OverlayController, type OverlayInitOptions } from "./types.js";
 
+function boolProp(props: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const v = props[key];
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    if (s === "true" || s === "1" || s === "yes") return true;
+    if (s === "false" || s === "0" || s === "no") return false;
+  }
+  return fallback;
+}
+
+function addInkOutlines(root: THREE.Object3D, colorHex: string, thresholdAngle: number, opacity: number): void {
+  const lineMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(colorHex),
+    transparent: opacity < 1,
+    opacity,
+  });
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.geometry) {
+      meshes.push(obj);
+    }
+  });
+  for (const mesh of meshes) {
+    const edges = new THREE.EdgesGeometry(mesh.geometry, thresholdAngle);
+    const lines = new THREE.LineSegments(edges, lineMat);
+    lines.name = "__ink_outline__";
+    mesh.add(lines);
+  }
+}
+
+function disposeSceneResources(scene: THREE.Scene): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  scene.traverse((obj) => {
+    const geo = (obj as { geometry?: THREE.BufferGeometry }).geometry;
+    if (geo) geometries.add(geo);
+    const mat = (obj as { material?: THREE.Material | THREE.Material[] }).material;
+    if (Array.isArray(mat)) {
+      mat.forEach((m) => m && materials.add(m));
+    } else if (mat) {
+      materials.add(mat);
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+}
+
 /**
  * 4. three-artifact-spin: Rotating 3D glTF artifact (or procedural gilded pyramid/obelisk
- * when no `modelUrl` is supplied) rendered with transparent RGBA alpha.
+ * when no `modelUrl` is supplied) rendered with transparent RGBA alpha, studio IBL for
+ * realistic metallic materials, and optional pen-and-ink edge outlines.
  */
 export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise<OverlayController> {
   const { container, width, height, props } = opts;
@@ -17,28 +67,53 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
   renderer.setSize(width, height, false);
   renderer.setPixelRatio(1);
   renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = numProp(props, "exposure", 1.15);
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-  camera.position.set(0, 1.35, 5.2);
-  camera.lookAt(0, 0.2, 0);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+  scene.environment = envTarget.texture;
+  scene.environmentIntensity = numProp(props, "envIntensity", 0.9);
+  pmrem.dispose();
 
-  // Warm parchment studio lighting
-  const ambient = new THREE.AmbientLight(0xfff4e0, 1.15);
-  scene.add(ambient);
-  const key = new THREE.DirectionalLight(0xffd28a, 2.2);
-  key.position.set(4, 6, 5);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0x38bdf8, 1.1);
-  rim.position.set(-4, 2, -3);
-  scene.add(rim);
+  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+  camera.position.set(0, 0.55, 5.1);
+  camera.lookAt(0, 0, 0);
+
+  const styleMode = strProp(props, "style", "").trim().toLowerCase();
+  const isPaperCollage = styleMode === "paper-collage-3d";
+  const cameraPreset = strProp(props, "cameraPreset", "turntable").trim().toLowerCase();
+
+  // Lighting: flat matte documentary lighting for paper-collage-3d, warm studio IBL otherwise
+  if (isPaperCollage) {
+    scene.environmentIntensity = 0.25;
+    const amb = new THREE.AmbientLight(0xe8dec8, 1.45);
+    scene.add(amb);
+    const key = new THREE.DirectionalLight(0xfff5e4, 1.15);
+    key.position.set(3.5, 5.5, 4.5);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xd9d2c5, 0.65);
+    fill.position.set(-4.0, 2.0, -2.5);
+    scene.add(fill);
+  } else {
+    const ambient = new THREE.AmbientLight(0xfff4e0, 0.55);
+    scene.add(ambient);
+    const key = new THREE.DirectionalLight(0xffd28a, 2.1);
+    key.position.set(4, 6, 5);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x60a5fa, 0.95);
+    rim.position.set(-4, 2, -3);
+    scene.add(rim);
+  }
 
   const pivot = new THREE.Group();
   scene.add(pivot);
 
   const modelUrl = strProp(props, "modelUrl", "");
-  const accentHex = strProp(props, "color", "#D97706");
+  const accentHex = strProp(props, "color", isPaperCollage ? "#D93829" : "#D97706");
+  const targetSize = numProp(props, "targetSize", 2.35);
 
   if (modelUrl) {
     const loader = new GLTFLoader();
@@ -46,17 +121,30 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
     const box = new THREE.Box3().setFromObject(gltf.scene);
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
-    const scale = 2.4 / maxDim;
+    const scale = targetSize / maxDim;
     gltf.scene.scale.setScalar(scale);
     const center = box.getCenter(new THREE.Vector3());
     gltf.scene.position.sub(center.multiplyScalar(scale));
+    if (isPaperCollage) {
+      gltf.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.roughness = Math.max(m.roughness, 0.88);
+              m.metalness = Math.min(m.metalness, 0.12);
+            }
+          }
+        }
+      });
+    }
     pivot.add(gltf.scene);
   } else {
     // Procedural gilded Egyptian stepped pyramid + glowing capstone
     const stoneMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(accentHex),
-      roughness: 0.42,
-      metalness: 0.28,
+      color: new THREE.Color(isPaperCollage ? "#E8DEC8" : accentHex),
+      roughness: isPaperCollage ? 0.94 : 0.42,
+      metalness: isPaperCollage ? 0.02 : 0.28,
     });
     const pyrGeo = new THREE.ConeGeometry(1.45, 1.9, 4);
     const pyr = new THREE.Mesh(pyrGeo, stoneMat);
@@ -65,11 +153,11 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
     pivot.add(pyr);
 
     const capMat = new THREE.MeshStandardMaterial({
-      color: 0xfde68a,
-      emissive: 0xb45309,
-      emissiveIntensity: 0.45,
-      roughness: 0.2,
-      metalness: 0.85,
+      color: isPaperCollage ? 0xd93829 : 0xfde68a,
+      emissive: isPaperCollage ? 0x000000 : 0xb45309,
+      emissiveIntensity: isPaperCollage ? 0.0 : 0.45,
+      roughness: isPaperCollage ? 0.9 : 0.2,
+      metalness: isPaperCollage ? 0.05 : 0.85,
     });
     const capGeo = new THREE.ConeGeometry(0.38, 0.5, 4);
     const cap = new THREE.Mesh(capGeo, capMat);
@@ -79,9 +167,9 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
 
     const ringGeo = new THREE.TorusGeometry(1.85, 0.03, 12, 64);
     const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x1e3a5f,
-      metalness: 0.6,
-      roughness: 0.3,
+      color: isPaperCollage ? 0xd49e2a : 0x1e3a5f,
+      metalness: isPaperCollage ? 0.08 : 0.6,
+      roughness: isPaperCollage ? 0.9 : 0.3,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2;
@@ -89,16 +177,51 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
     pivot.add(ring);
   }
 
+  const inkOutline = boolProp(props, "inkOutline", isPaperCollage);
+  if (inkOutline) {
+    const outlineColor = strProp(props, "outlineColor", isPaperCollage ? "#1A1816" : "#2B1810");
+    const outlineThreshold = numProp(props, "outlineThreshold", isPaperCollage ? 24 : 28);
+    const outlineOpacity = Math.max(0.05, Math.min(1, numProp(props, "outlineOpacity", isPaperCollage ? 0.92 : 0.72)));
+    addInkOutlines(pivot, outlineColor, outlineThreshold, outlineOpacity);
+  }
+
   const rotations = numProp(props, "rotations", 1.0);
+  const tiltXRad = (numProp(props, "tiltX", 0) * Math.PI) / 180;
+  const floatAmp = numProp(props, "floatAmp", isPaperCollage ? 0.06 : 0.14);
 
   return {
     seekFrame(_frame, timeSec, durationSec) {
       const p = Math.min(1, timeSec / Math.max(0.1, durationSec));
-      pivot.rotation.y = p * Math.PI * 2 * rotations;
-      pivot.position.y = Math.sin(p * Math.PI * 2) * 0.14;
+      if (cameraPreset === "push-in") {
+        pivot.rotation.y = (p - 0.5) * 0.45 + tiltXRad * 0.1;
+        pivot.rotation.x = tiltXRad;
+        camera.position.set(0.35 * (1 - p), 0.55 - 0.2 * p, 5.4 - 1.55 * p);
+        camera.lookAt(0, 0, 0);
+      } else if (cameraPreset === "cutaway-reveal") {
+        pivot.rotation.y = (p - 0.35) * Math.PI * 0.65;
+        pivot.rotation.x = tiltXRad + 0.18 * (1 - p * 2);
+        camera.position.set(Math.sin(p * 1.1 - 0.4) * 0.9, 0.95 - p * 1.15, 4.9);
+        camera.lookAt(0, 0, 0);
+      } else if (cameraPreset === "orbit") {
+        const ang = p * Math.PI * 1.25 - Math.PI * 0.45;
+        pivot.rotation.y = ang;
+        pivot.rotation.x = tiltXRad + Math.sin(p * Math.PI) * 0.14;
+        camera.position.set(0, 0.55 + Math.sin(p * Math.PI) * 0.35, 5.05);
+        camera.lookAt(0, 0, 0);
+      } else {
+        // turntable
+        pivot.rotation.y = p * Math.PI * 2 * rotations;
+        pivot.rotation.x = tiltXRad;
+        camera.position.set(0, 0.55, 5.1);
+        camera.lookAt(0, 0, 0);
+      }
+      pivot.position.y = Math.sin(p * Math.PI * 2) * floatAmp;
       renderer.render(scene, camera);
     },
     destroy() {
+      scene.environment = null;
+      envTarget.dispose();
+      disposeSceneResources(scene);
       renderer.dispose();
     },
   };

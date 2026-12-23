@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.13"
+STUDIO_VERSION = "4.14"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -307,6 +307,16 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.14",
+            "date": "2026-12-23",
+            "items": [
+                "3D Creations Lane (60 fps default, paper-collage-3d identity): two-tier pipeline with fast Sculta -> .glb -> chrome_lane Three.js alpha overlays (render lane) and hero Blender 5.x headless EEVEE/CYCLES renders (gpu lane with gpu_vram_lock, loud structured Blender3DError codes).",
+                "Added blender_3d_renderer.py, blender_workers/render_scene.py (multi-object objects[], custom camera_keyframes[], object_anim[] location/rotation/scale/spin/explode, and full custom bpy blender_script), manifest-backed libraries/models/<slug>/ registry (backwards compatible with flat *.glb), and native Sculta CLI compilation (build_sculta_model / inline sculta_code).",
+                "Added 6 REST endpoints (/reels/api/3d/guide, /assets GET/POST, /validate, /sculta, /render — registered ahead of /reels/api/{reel_id}/* to prevent route shadowing, async job_id by default using UPLOADS_BASE) and 6 MCP tools (get_3d_guide, list_3d_assets, register_3d_asset, build_sculta_model, validate_3d_spec, render_3d_scene), enabled for scoped agent keys. Total MCP tools: 98.",
+                "Extended chrome_lane/src/templates/threeTemplates.ts with paper-collage-3d matte lighting, ink-edge outlines, and 4 named camera presets (turntable, orbit, push-in, cutaway-reveal), published docs in templates/docs.html, added archival_obelisk smoke asset, and added tests/test_3d_lane.py.",
+            ],
+        },
         {
             "version": "4.13",
             "date": "2026-12-21",
@@ -514,7 +524,7 @@ SERVER_CAPABILITIES = {
             "pixi-old-film": {"color": "#5C4D3A", "seed": "int (default 1337)", "use": "Archival parchment dust specks & vertical film scratches"},
             "pixi-ember-burst": {"color": "#F97316", "sparkColor": "#FDE047", "count": "24..180 (default 80)", "seed": "int", "use": "Warm rising fire embers & breathing torchlight glow"},
             "pixi-water-caustics": {"color": "#BAE6FD", "accentColor": "#38BDF8", "speed": "number (default 1.0)", "use": "Shimmering translucent water caustic ripples (Nile / ancient sea)"},
-            "three-artifact-spin": {"modelUrl": "optional glTF URL (procedural gilded pyramid fallback)", "color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D artifact with transparent RGBA alpha"},
+            "three-artifact-spin": {"modelUrl": "optional glTF URL, libraries/models/ name (e.g. 'brass_astrolabe'), or local .glb/.gltf path under libraries/models/ or data/ (procedural gilded pyramid fallback)", "color": "#D97706", "rotations": "number (default 1.0)", "tiltX": "degrees (default 0)", "floatAmp": "number (default 0.14)", "targetSize": "number (default 2.35)", "inkOutline": "bool (default false, adds pen-and-ink EdgesGeometry outlines)", "outlineColor": "hex (default '#2B1810')", "outlineThreshold": "degrees (default 28)", "outlineOpacity": "0.05..1.0 (default 0.72)", "use": "Rotating 3D artifact with studio IBL metals, optional ink outlines, and transparent RGBA alpha"},
             "three-compass-rose": {"color": "#D97706", "rotations": "number (default 1.0)", "use": "Rotating 3D gilded brass cartography compass / astrolabe"},
             "ogl-paper-fold": {"speed": "number (default 1.0)", "use": "WebGL GLSL generative ink-wash & parchment-fold wave"},
             "ogl-heat-shimmer": {"speed": "number (default 1.0)", "use": "WebGL GLSL desert solar shimmer & warm heat haze"},
@@ -544,6 +554,25 @@ SERVER_CAPABILITIES = {
             "built_in_lucide": "2,500+ Lucide icons addressable as 'lucide:<name>' (e.g. 'lucide:compass')",
             "job_input": "Pass vector_assets: ['lucide:compass', 'my_icon.svg'] or [{name, color?}] into craft_animated_element or render_overlay(engine='artcraft').",
         },
+    },
+    "three_d_lane": {
+        "guide": "GET /reels/api/3d/guide (MCP: get_3d_guide)",
+        "endpoints": {
+            "guide": "GET /reels/api/3d/guide",
+            "assets": "GET/POST /reels/api/3d/assets",
+            "validate": "POST /reels/api/3d/validate",
+            "render": "POST /reels/api/3d/render",
+        },
+        "mcp_tools": ["get_3d_guide", "list_3d_assets", "register_3d_asset", "validate_3d_spec", "render_3d_scene"],
+        "default_fps": 60,
+        "styles": ["paper-collage-3d", "raw"],
+        "camera_presets": ["turntable", "orbit", "push-in", "cutaway-reveal"],
+        "engines": {
+            "three": "Default fast path: Sculta .glb -> chrome_lane Three.js (60fps transparent ProRes 4444 .mov or VP9 .webm alpha overlay, no GPU VRAM lock).",
+            "blender": "Hero opt-in path: Sculta .glb/.blend -> Blender 5.x headless (EEVEE default, CYCLES CUDA/OptiX opt-in), queued on existing 'gpu' lane holding gpu_vram_lock.",
+        },
+        "asset_library": "libraries/models/<slug>/{manifest.json, <slug>.glb, optional <slug>.sculta/.blend/preview.png} (legacy flat libraries/models/*.glb also supported).",
+        "note": "Call get_3d_guide / GET /reels/api/3d/guide first for the Sculta-Pipe workflow, working example, paper-collage-3d RGB palette, and structured Blender error codes.",
     },
     "bgm_library": {
         "endpoints": {

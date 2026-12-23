@@ -1,0 +1,15 @@
+# Archival Obelisk (paper-collage-3d documentary smoke test prop)
+plinth = box(0.95, 0.95, 0.16) | bevel("top_rim", 0.025, 2) | align_z0(0.0) | mat("newsprint_stone", color=(0.91, 0.87, 0.78), roughness=0.94)
+step = box(0.72, 0.72, 0.12) | bevel("top_rim", 0.02, 2) | align_z0(0.16) | mat("halftone_base", color=(0.56, 0.54, 0.51), roughness=0.92)
+shaft = loft([(0.28, [(-0.24,-0.24),(0.24,-0.24),(0.24,0.24),(-0.24,0.24)]), (1.85, [(-0.15,-0.15),(0.15,-0.15),(0.15,0.15),(-0.15,0.15)])]) | bevel("all", 0.012, 1) | mat("newsprint_shaft", color=(0.91, 0.87, 0.78), roughness=0.94)
+collar_low = box(0.51, 0.51, 0.045) | bevel("all", 0.008, 1) | align_z0(0.52) | mat("mustard_band", color=(0.83, 0.62, 0.16), roughness=0.88)
+collar_high = box(0.36, 0.36, 0.045) | bevel("all", 0.008, 1) | align_z0(1.56) | mat("mustard_band", color=(0.83, 0.62, 0.16), roughness=0.88)
+capstone = loft([(1.85, [(-0.155,-0.155),(0.155,-0.155),(0.155,0.155),(-0.155,0.155)]), (2.18, [(-0.004,-0.004),(0.004,-0.004),(0.004,0.004),(-0.004,0.004)])]) | mat("hot_red_apex", color=(0.85, 0.22, 0.16), roughness=0.88)
+obelisk_ring = torus(0.62, 0.018, segs=48, rings=12) | move(0, 0, 0.28) | mat("ink_ring", color=(0.10, 0.09, 0.09), roughness=0.90)
+plinth
+step
+shaft
+collar_low
+collar_high
+capstone
+obelisk_ring

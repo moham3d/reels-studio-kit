@@ -505,6 +505,18 @@ curl -s -X POST -H "X-Api-Key: $REELS_API_KEY" \
         <div class="callout"><strong>Transport note.</strong> The endpoint is POST-only. A client that probes the optional server-to-client SSE stream receives <code>405 Allow: POST</code>; that is the intended spec-compliant behavior, not a failure.</div>
       </section>
 
+      <section id="three-d-lane" data-doc-section>
+        <h2>3D Creations Lane (Sculta + Three.js + Blender)</h2>
+        <p>The 3D lane uses a two-tier pipeline at <strong>60 fps</strong> default: fast <code>chrome_lane</code> Three.js renders (<code>engine="three"</code>) for transparent ProRes 4444 <code>.mov</code> overlays, and hero headless Blender 5.x renders (<code>engine="blender"</code>, <code>EEVEE</code> default or <code>CYCLES</code> CUDA/OptiX opt-in) queued on the existing <code>gpu</code> lane holding <code>gpu_vram_lock</code>. Blender errors fail loudly with structured codes (<code>BLENDER_NOT_FOUND</code>, <code>BLENDER_VRAM_OOM</code>, <code>BLENDER_TIMEOUT</code>, <code>BLENDER_RENDER_FAILED</code>).</p>
+        <ul>
+          <li><strong>REST endpoints:</strong> <code>GET /reels/api/3d/guide</code>, <code>GET /reels/api/3d/assets</code>, <code>POST /reels/api/3d/assets</code>, <code>POST /reels/api/3d/validate</code>, <code>POST /reels/api/3d/render</code></li>
+          <li><strong>MCP tools:</strong> <code>get_3d_guide</code>, <code>list_3d_assets</code>, <code>register_3d_asset</code>, <code>validate_3d_spec</code>, <code>render_3d_scene</code></li>
+          <li><strong>Asset library:</strong> <code>libraries/models/&lt;slug&gt;/</code> (<code>manifest.json</code>, <code>&lt;slug&gt;.glb</code>, optional <code>.sculta</code>/<code>.blend</code>/<code>preview.png</code>). Legacy flat <code>libraries/models/*.glb</code> files remain supported.</li>
+          <li><strong>Style &amp; camera presets:</strong> <code>paper-collage-3d</code> (newsprint <code>#E8DEC8</code>, ink <code>#1A1816</code>, halftone <code>#8E8A82</code>, hot red <code>#D93829</code>, mustard <code>#D49E2A</code>, matte roughness 0.88–0.94, ink-edge outline) or <code>raw</code>; cameras: <code>turntable</code>, <code>orbit</code>, <code>push-in</code>, <code>cutaway-reveal</code>.</li>
+          <li><strong>Sculta workflow:</strong> Author parametric Z-up geometry in Sculta MCP <code>eval</code> with <code>scene=true</code> and <code>out=[...glb, ...preview.png]</code>, run <code>inspect(lint=true)</code>, save <code>&lt;slug&gt;.sculta</code>, register with <code>register_3d_asset</code>, validate with <code>validate_3d_spec</code>, then render with <code>render_3d_scene</code>.</li>
+        </ul>
+      </section>
+
       <section id="playbook" data-doc-section>
         <h2>Playbook</h2>
         <p>The production playbook is the authoritative guide for scene generation, silence tightening, caption sync, cover rendering, and publishing. Read these files in the repository:</p>

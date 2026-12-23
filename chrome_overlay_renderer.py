@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import base64
 import functools
+import hashlib
 import http.server
 import os
 import shutil
 import subprocess
 import threading
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from playwright.sync_api import sync_playwright
 
@@ -24,6 +25,10 @@ import overlay_renderer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CHROME_LANE_DIR = os.path.join(BASE_DIR, "chrome_lane")
+MODELS_LIB_DIR = os.path.join(BASE_DIR, "libraries", "models")
+DATA_DIR = os.path.join(BASE_DIR, "data")
+_ALLOWED_MODEL_EXTS = (".glb", ".gltf")
+_MODEL_ROUTE_PREFIX = "/__models__/"
 
 CHROME_TEMPLATES = (
     "pixi-god-rays",
@@ -76,14 +81,123 @@ def _ensure_bundle_built() -> None:
         raise ChromeOverlayError(f"Failed to build chrome_lane bundle: {(proc.stderr or proc.stdout)[-400:]}")
 
 
+def _is_within_dir(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([os.path.realpath(path), os.path.realpath(root)]) == os.path.realpath(root)
+    except ValueError:
+        return False
+
+
+def resolve_local_model(raw_ref: str) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve a `modelUrl` reference.
+
+    Returns `(local_abs_path, sha256_hex)` for local `.glb`/`.gltf` files in
+    `libraries/models/` or `data/`, or `(None, None)` for remote/data URLs.
+    Raises `ChromeOverlayError` on missing files or disallowed paths.
+    """
+    ref = str(raw_ref or "").strip()
+    if not ref:
+        return None, None
+    lower = ref.lower()
+    if lower.startswith(("http://", "https://", "data:", "blob:")):
+        return None, None
+
+    if os.path.isabs(ref):
+        cand = os.path.realpath(ref)
+        allowed_roots = (MODELS_LIB_DIR, DATA_DIR)
+        if not any(_is_within_dir(cand, root) for root in allowed_roots):
+            raise ChromeOverlayError(
+                f"MODEL_PATH_FORBIDDEN: local model path '{ref}' must reside under libraries/models/ or data/."
+            )
+    else:
+        rel_candidates = [ref]
+        if not lower.endswith(_ALLOWED_MODEL_EXTS):
+            rel_candidates.append(f"{ref}.glb")
+            rel_candidates.append(os.path.join(ref, f"{ref}.glb"))
+            rel_candidates.append(os.path.join(ref, f"{ref}.gltf"))
+        cand = ""
+        for rel in rel_candidates:
+            attempt = os.path.realpath(os.path.join(MODELS_LIB_DIR, rel))
+            if not _is_within_dir(attempt, MODELS_LIB_DIR):
+                raise ChromeOverlayError(
+                    f"MODEL_PATH_FORBIDDEN: model reference '{ref}' escapes libraries/models/."
+                )
+            if os.path.isfile(attempt):
+                cand = attempt
+                break
+        if not cand:
+            # Check manifest.json files.glb mapping for libraries/models/<slug>/
+            manifest_path = os.path.realpath(os.path.join(MODELS_LIB_DIR, ref, "manifest.json"))
+            if _is_within_dir(manifest_path, MODELS_LIB_DIR) and os.path.isfile(manifest_path):
+                try:
+                    import json as _json
+                    with open(manifest_path, "r", encoding="utf-8") as _fh:
+                        _meta = _json.load(_fh)
+                    _files = _meta.get("files") if isinstance(_meta, dict) else {}
+                    for _k in ("glb", "gltf"):
+                        _rel = _files.get(_k) if isinstance(_files, dict) else None
+                        if _rel:
+                            _attempt = os.path.realpath(os.path.join(MODELS_LIB_DIR, _rel))
+                            if _is_within_dir(_attempt, MODELS_LIB_DIR) and os.path.isfile(_attempt):
+                                cand = _attempt
+                                break
+                except Exception:
+                    pass
+        if not cand:
+            raise ChromeOverlayError(
+                f"MODEL_NOT_FOUND: model '{ref}' not found in libraries/models/."
+            )
+
+    if not os.path.isfile(cand):
+        raise ChromeOverlayError(f"MODEL_NOT_FOUND: local model file '{cand}' does not exist.")
+    if not cand.lower().endswith(_ALLOWED_MODEL_EXTS):
+        raise ChromeOverlayError(
+            f"INVALID_MODEL_EXT: model '{cand}' must have extension {', '.join(_ALLOWED_MODEL_EXTS)}."
+        )
+
+    h = hashlib.sha256()
+    with open(cand, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return cand, h.hexdigest()
+
+
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    model_files: Dict[str, str] = {}
+
+    def do_GET(self) -> None:
+        if self.path.startswith(_MODEL_ROUTE_PREFIX):
+            route_key = self.path.split("?", 1)[0]
+            file_path = self.model_files.get(route_key)
+            if file_path and os.path.isfile(file_path):
+                ctype = "model/gltf-binary" if file_path.lower().endswith(".glb") else "model/gltf+json"
+                with open(file_path, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.send_error(404, "Model not found")
+            return
+        super().do_GET()
+
     def log_message(self, format: str, *args: Any) -> None:
         return
 
 
-def _start_static_server(root_dir: str):
+def _start_static_server(root_dir: str, model_files: Optional[Dict[str, str]] = None):
     handler = functools.partial(_QuietHandler, directory=root_dir)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    # Attach per-server mounted model map via subclass so concurrent renders stay isolated.
+    if model_files:
+        mount_map = dict(model_files)
+
+        class _MountedHandler(_QuietHandler):
+            model_files = mount_map
+
+        server.RequestHandlerClass = functools.partial(_MountedHandler, directory=root_dir)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -124,16 +238,31 @@ def render_chrome_overlay(
     out_abs = os.path.abspath(out_path)
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
     ext = ".webm" if fmt == "webm" else ".mov"
-    cache_key = overlay_renderer.overlay_cache_key({
+    render_values: Dict[str, Any] = dict(values or {})
+    mounted_models: Dict[str, str] = {}
+    model_route_key: Optional[str] = None
+    model_sha256: Optional[str] = None
+    raw_model_ref = render_values.get("modelUrl")
+    if isinstance(raw_model_ref, str) and raw_model_ref.strip():
+        local_model_path, model_sha256 = resolve_local_model(raw_model_ref)
+        if local_model_path and model_sha256:
+            safe_name = os.path.basename(local_model_path).replace(" ", "_")
+            model_route_key = f"{_MODEL_ROUTE_PREFIX}{model_sha256[:12]}_{safe_name}"
+            mounted_models[model_route_key] = local_model_path
+
+    cache_payload: Dict[str, Any] = {
         "renderer": "chrome-lane",
         "template": tpl,
-        "values": values or {},
+        "values": render_values,
         "duration_sec": round(dur, 4),
         "width": int(width),
         "height": int(height),
         "fps": fps_i,
         "output_format": fmt,
-    })
+    }
+    if model_sha256:
+        cache_payload["model_sha256"] = model_sha256
+    cache_key = overlay_renderer.overlay_cache_key(cache_payload)
     cached = overlay_renderer.lookup_overlay_cache(cache_key, ext, out_abs)
     if cached is not None:
         return cached
@@ -173,7 +302,9 @@ def render_chrome_overlay(
             tmp_out,
         ]
 
-    server, port = _start_static_server(CHROME_LANE_DIR)
+    server, port = _start_static_server(CHROME_LANE_DIR, mounted_models)
+    if model_route_key:
+        render_values["modelUrl"] = f"http://127.0.0.1:{port}{model_route_key}"
     ff_proc: Optional[subprocess.Popen] = None
     try:
         ff_proc = subprocess.Popen(
@@ -212,7 +343,7 @@ def render_chrome_overlay(
                 page.wait_for_function("() => window.__chromeLaneReady === true", timeout=15000)
                 page.evaluate(
                     "([tpl, props, w, h, f, d]) => window.__initOverlay(tpl, props, w, h, f, d)",
-                    [tpl, dict(values or {}), int(width), int(height), fps_i, dur],
+                    [tpl, render_values, int(width), int(height), fps_i, dur],
                 )
 
                 assert ff_proc.stdin is not None

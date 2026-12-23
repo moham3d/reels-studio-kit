@@ -1,0 +1,32 @@
+{
+  "slug": "archival_obelisk",
+  "name": "Archival Obelisk",
+  "tags": [
+    "archival",
+    "documentary",
+    "obelisk",
+    "smoke-test"
+  ],
+  "dimensions": {
+    "width": 1.28,
+    "depth": 1.28,
+    "height": 2.18,
+    "units": "m"
+  },
+  "palette": {
+    "newsprint": "#E8DEC8",
+    "ink_black": "#1A1816",
+    "halftone": "#8E8A82",
+    "hot_red": "#D93829",
+    "mustard": "#D49E2A"
+  },
+  "default_style": "paper-collage-3d",
+  "license": "studio-internal",
+  "files": {
+    "glb": "archival_obelisk/archival_obelisk.glb",
+    "source": "archival_obelisk/archival_obelisk.sculta",
+    "preview": "archival_obelisk/preview.png"
+  },
+  "updated_at": "2026-12-23T23:10:47+00:00",
+  "created_at": "2026-12-23T23:10:47+00:00"
+}

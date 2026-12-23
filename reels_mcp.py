@@ -1366,6 +1366,88 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "get_3d_guide",
+        "description": "Return the full guide for the 3D Creations Lane: Sculta-Pipe modeling workflow & example, paper-collage-3d palette, camera presets, two-tier Three.js/Blender policy, endpoints, and error codes.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_3d_assets",
+        "description": "List all manifest-backed and legacy flat 3D assets under libraries/models/, plus Blender availability, paper-collage-3d palette, and camera presets.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "register_3d_asset",
+        "description": "Register or update a manifest-backed 3D asset folder under libraries/models/<slug>/ (with .glb, optional .blend, source .sculta/.py, preview.png, and manifest.json).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "name": {"type": "string"},
+                "glb_path": {"type": "string"},
+                "blend_path": {"type": "string"},
+                "source_path": {"type": "string"},
+                "preview_path": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "dimensions": {"type": "object"},
+                "palette": {"type": "object"},
+                "default_style": {"type": "string", "enum": ["paper-collage-3d", "raw"]},
+            },
+            "required": ["slug"],
+        },
+    },
+    {
+        "name": "validate_3d_spec",
+        "description": "Validate a 3D creations lane render spec (engine, blender_engine, style, camera_preset, output_mode, fps, model) without rendering.",
+        "inputSchema": {"type": "object", "properties": {"spec": {"type": "object"}}, "required": ["spec"]},
+    },
+    {
+        "name": "build_sculta_model",
+        "description": "Compile Sculta-Pipe 3D code via the native sculta CLI into .glb + preview.png (with --critique lint) and register the manifest under libraries/models/<slug>/.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "Sculta-Pipe source code (Z-up, watertight, meters)."},
+                "slug": {"type": "string", "description": "Asset slug for libraries/models/<slug>/."},
+                "name": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "view": {"type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"], "default": "iso"},
+                "size": {"type": "integer", "default": 512},
+                "strict": {"type": "boolean", "default": True},
+                "register": {"type": "boolean", "default": True},
+            },
+            "required": ["code", "slug"],
+        },
+    },
+    {
+        "name": "render_3d_scene",
+        "description": "Render a 3D scene via fast Three.js chrome_lane (default) or hero Blender 5.x on the gpu lane (60fps default, paper-collage-3d style). Supports model, multi-object objects[], inline sculta_code, custom camera_keyframes[], object_anim[] (location/rotation/scale/spin/explode), and full custom blender_script (bpy). Async by default returning job_id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "Asset slug in libraries/models/ or absolute path to .glb/.blend."},
+                "objects": {"type": "array", "items": {"type": "object"}, "description": "Multi-object scene composition (engine='blender'): [{model, name?, location?, rotation?, scale?}]."},
+                "sculta_code": {"type": "string", "description": "Optional inline Sculta-Pipe code compiled to .glb before rendering."},
+                "sculta_slug": {"type": "string"},
+                "engine": {"type": "string", "enum": ["three", "blender"], "default": "three"},
+                "blender_engine": {"type": "string", "enum": ["eevee", "cycles"], "default": "eevee"},
+                "style": {"type": "string", "enum": ["paper-collage-3d", "raw"], "default": "paper-collage-3d"},
+                "camera_preset": {"type": "string", "enum": ["turntable", "orbit", "push-in", "cutaway-reveal"], "default": "turntable"},
+                "camera_keyframes": {"type": "array", "items": {"type": "object"}, "description": "Custom camera keyframes (engine='blender'): [{t:0..1 | frame, location:[x,y,z], target:[x,y,z], lens?}]."},
+                "object_anim": {"type": "array", "items": {"type": "object"}, "description": "Object/part animation (engine='blender'): [{part?, action:'location'|'rotation'|'scale'|'spin'|'explode', t?, value?, axis?, turns?, factor?}]."},
+                "blender_script": {"type": "string", "description": "Full custom Python bpy script executed inside Blender 5.x (engine='blender')."},
+                "output_mode": {"type": "string", "enum": ["overlay", "broll"], "default": "overlay"},
+                "format": {"type": "string", "enum": ["reel", "long"], "default": "reel"},
+                "fps": {"type": "integer", "default": 60},
+                "duration_sec": {"type": "number", "default": 3.0},
+                "samples": {"type": "integer"},
+                "reel_id": {"type": "string"},
+                "output_name": {"type": "string"},
+                "out_path": {"type": "string"},
+                "wait": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
         "name": "list_channels",
         "description": "List all configured Studio channels, languages, audience summaries, enabled publishing platforms (On/Off), and YouTube auth lock status.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -2206,6 +2288,13 @@ async def _dispatch_mcp_tool(
             "mark_agent_messages_read",
             "list_channels",
             "get_channel",
+            "get_3d_guide",
+            "list_3d_assets",
+            "register_3d_asset",
+            "build_sculta_model",
+            "validate_3d_spec",
+            "render_3d_scene",
+            "get_queue",
         }
         if agent_role == "gemini":
             _allowed_scoped_tools.update({"list_tester_reviews", "save_tester_review"})
@@ -2298,6 +2387,54 @@ async def _dispatch_mcp_tool(
             channel_id=args.get("channel_id") or scoped_channel_id,
             include_archived=bool(args.get("include_archived", False)),
         )
+    if name == "get_3d_guide":
+        import blender_3d_renderer as _b3d
+        return _b3d.get_3d_guide()
+    if name == "list_3d_assets":
+        import blender_3d_renderer as _b3d
+        return {
+            "assets": _b3d.list_3d_assets(),
+            "blender_bin": _b3d.resolve_blender_bin(),
+            "palette": _b3d.PAPER_COLLAGE_PALETTE,
+            "camera_presets": list(_b3d.VALID_CAMERA_PRESETS),
+            "default_fps": _b3d.DEFAULT_FPS,
+        }
+    if name == "register_3d_asset":
+        _mcp_require(args, "slug")
+        import blender_3d_renderer as _b3d
+        return await asyncio.to_thread(
+            _b3d.register_3d_asset,
+            str(args["slug"]),
+            name=args.get("name"),
+            glb_path=args.get("glb_path"),
+            blend_path=args.get("blend_path"),
+            source_path=args.get("source_path"),
+            preview_path=args.get("preview_path"),
+            tags=args.get("tags"),
+            dimensions=args.get("dimensions"),
+            palette=args.get("palette"),
+            default_style=str(args.get("default_style") or "paper-collage-3d"),
+        )
+    if name == "validate_3d_spec":
+        _mcp_require(args, "spec")
+        import blender_3d_renderer as _b3d
+        return _b3d.validate_3d_spec(args["spec"])
+    if name == "build_sculta_model":
+        _mcp_require(args, "code", "slug")
+        import blender_3d_renderer as _b3d
+        return await asyncio.to_thread(
+            _b3d.build_sculta_model,
+            str(args["code"]),
+            str(args["slug"]),
+            name=args.get("name"),
+            tags=args.get("tags"),
+            view=str(args.get("view") or "iso"),
+            size=int(args.get("size") or 512),
+            strict=bool(args.get("strict", True)),
+            register=bool(args.get("register", True)),
+        )
+    if name == "render_3d_scene":
+        return await _rr._render_3d_scene_impl(dict(args))
     if name == "list_channels":
         import channels as _ch
         import youtube_upload as _yt

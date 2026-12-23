@@ -2937,6 +2937,284 @@ async def api_cancel_agent_task(task_id: str, request: Request):
         return _agent_err_response(exc)
 
 
+# ---------- 3D Creations Lane (Sculta -> Three.js fast path & Blender hero path) ----------
+# Placed before /reels/api/{reel_id}/* so static /3d/* routes are never shadowed.
+
+
+async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Queue (default async with job_id) or execute a 3D render on chrome_lane (three) or gpu lane (blender)."""
+    import blender_3d_renderer as _b3d
+    import chrome_overlay_renderer as _cor
+    from job_queue import acquire_gpu_vram_lock
+
+    validation = _b3d.validate_3d_spec(body)
+    if not validation.get("ok"):
+        first = validation["errors"][0]
+        raise _b3d.Blender3DError(first["code"], first["message"])
+
+    res = validation["resolved"]
+    engine = res["engine"]
+    style = res["style"]
+    camera_preset = res["camera_preset"]
+    output_mode = res["output_mode"]
+    fps = int(body.get("fps") or _b3d.DEFAULT_FPS)
+    duration_sec = float(body.get("duration_sec") or 3.0)
+    fmt = str(body.get("format") or "reel").strip().lower()
+    width = int(body.get("width") or (1920 if fmt == "long" else 1080))
+    height = int(body.get("height") or (1080 if fmt == "long" else 1920))
+    model_ref = str(body.get("model") or body.get("modelUrl") or "").strip()
+    sculta_code = str(body.get("sculta_code") or "").strip()
+    objects_raw = body.get("objects") if isinstance(body.get("objects"), list) else []
+    camera_keyframes = body.get("camera_keyframes") if isinstance(body.get("camera_keyframes"), list) else None
+    object_anim = body.get("object_anim") if isinstance(body.get("object_anim"), list) else []
+    blender_script = str(body.get("blender_script") or "")
+
+    if sculta_code and not model_ref and not objects_raw:
+        build_slug = re.sub(r"[^a-z0-9_-]+", "_", str(body.get("sculta_slug") or f"sculta_{int(time.time())}").lower())[:48]
+        built = await asyncio.to_thread(
+            _b3d.build_sculta_model,
+            sculta_code,
+            build_slug,
+            name=body.get("name"),
+            tags=body.get("tags") or ["sculta", "inline"],
+            register=bool(body.get("register_sculta", True)),
+        )
+        model_ref = built["slug"]
+
+    reel_id = str(body.get("reel_id") or "").strip()
+    ext = ".mov" if output_mode == "overlay" else ".mp4"
+    slug = _sanitize_reel_id(reel_id) if reel_id else "shared"
+    out_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "3d") if reel_id else os.path.join(UPLOADS_BASE, "3d_renders")
+    os.makedirs(out_dir, exist_ok=True)
+    stem_src = os.path.basename(model_ref).split('.')[0] if model_ref else "scene"
+    name_stem = str(body.get("output_name") or f"{stem_src}_{engine}_{camera_preset}").strip()
+    name_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", name_stem)[:64] or "scene3d"
+    out_path = str(body.get("out_path") or os.path.join(out_dir, f"{name_stem}{ext}"))
+    wait = bool(body.get("wait", False))
+
+    if engine == "three":
+        if output_mode != "overlay":
+            raise _b3d.Blender3DError(
+                "INVALID_3D_SPEC",
+                "engine='three' produces transparent overlay output_mode='overlay' (.mov/.webm). Use engine='blender' for fullscreen broll .mp4.",
+            )
+        values = dict(body.get("values") or {})
+        values.setdefault("modelUrl", model_ref)
+        values.setdefault("style", style)
+        values.setdefault("cameraPreset", camera_preset)
+        values.setdefault("inkOutline", style == "paper-collage-3d")
+        tpl_name = str(body.get("template") or "three-artifact-spin")
+        out_fmt = str(body.get("output_format") or ("webm" if out_path.lower().endswith(".webm") else "prores"))
+
+        if wait:
+            return await asyncio.to_thread(
+                _cor.render_chrome_overlay,
+                tpl_name,
+                values,
+                out_path,
+                duration_sec=duration_sec,
+                width=width,
+                height=height,
+                fps=fps,
+                output_format=out_fmt,
+            )
+
+        async def _run_three_job(job: Dict[str, Any]) -> Optional[str]:
+            result = await asyncio.to_thread(
+                _cor.render_chrome_overlay,
+                tpl_name,
+                values,
+                out_path,
+                duration_sec=duration_sec,
+                width=width,
+                height=height,
+                fps=fps,
+                output_format=out_fmt,
+                on_progress=lambda pct, stage, msg: job_queue.update_progress(job["id"], pct, stage, msg),
+            )
+            job["result"] = result
+            return out_path
+
+        enq = job_queue.enqueue(
+            lane="render",
+            job_type="three_3d_render",
+            reel_id=slug,
+            title=f"3D Three.js: {model_ref} ({camera_preset}, {fps}fps)",
+            runner=_run_three_job,
+            deduplicate=False,
+        )
+        return {"ok": True, "queued": True, "job_id": enq["job"]["id"], "lane": "render", "engine": "three", "out_path": out_path}
+
+    # Hero Blender path -> serialized on existing `gpu` queue lane holding gpu_vram_lock
+    blender_engine = res["blender_engine"]
+    samples = int(body["samples"]) if body.get("samples") is not None else None
+    accent = str(body.get("accent") or "hot_red")
+    timeout_sec = int(body.get("timeout_sec") or 300)
+
+    if wait:
+        async with acquire_gpu_vram_lock():
+            return await asyncio.to_thread(
+                _b3d.render_blender_scene,
+                model_ref,
+                out_path,
+                blender_engine=blender_engine,
+                style=style,
+                camera_preset=camera_preset,
+                camera_keyframes=camera_keyframes,
+                object_anim=object_anim,
+                objects=objects_raw,
+                blender_script=blender_script,
+                output_mode=output_mode,
+                width=width,
+                height=height,
+                fps=fps,
+                duration_sec=duration_sec,
+                samples=samples,
+                accent=accent,
+                timeout_sec=timeout_sec,
+            )
+
+    async def _run_blender_job(job: Dict[str, Any]) -> Optional[str]:
+        async with acquire_gpu_vram_lock():
+            result = await asyncio.to_thread(
+                _b3d.render_blender_scene,
+                model_ref,
+                out_path,
+                blender_engine=blender_engine,
+                style=style,
+                camera_preset=camera_preset,
+                camera_keyframes=camera_keyframes,
+                object_anim=object_anim,
+                objects=objects_raw,
+                blender_script=blender_script,
+                output_mode=output_mode,
+                width=width,
+                height=height,
+                fps=fps,
+                duration_sec=duration_sec,
+                samples=samples,
+                accent=accent,
+                timeout_sec=timeout_sec,
+                on_progress=lambda pct, stage, msg: job_queue.update_progress(job["id"], pct, stage, msg),
+            )
+            job["result"] = result
+            return out_path
+
+    enq = job_queue.enqueue(
+        lane="gpu",
+        job_type="blender_3d_render",
+        reel_id=slug,
+        title=f"3D Blender ({blender_engine}): {model_ref} ({camera_preset}, {fps}fps)",
+        runner=_run_blender_job,
+        deduplicate=False,
+    )
+    return {"ok": True, "queued": True, "job_id": enq["job"]["id"], "lane": "gpu", "engine": "blender", "out_path": out_path}
+
+
+@router.post("/reels/api/3d/sculta")
+async def api_build_sculta_model(request: Request):
+    """Compile Sculta-Pipe code via native sculta CLI into .glb + preview.png and register manifest."""
+    import blender_3d_renderer as _b3d
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_3D_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        res = await asyncio.to_thread(
+            _b3d.build_sculta_model,
+            str(body.get("code") or ""),
+            str(body.get("slug") or ""),
+            name=body.get("name"),
+            tags=body.get("tags"),
+            view=str(body.get("view") or "iso"),
+            size=int(body.get("size") or 512),
+            strict=bool(body.get("strict", True)),
+            register=bool(body.get("register", True)),
+            timeout_sec=int(body.get("timeout_sec") or 60),
+        )
+        return JSONResponse(res)
+    except _b3d.Blender3DError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "code": "SCULTA_BUILD_FAILED", "error": str(exc)}, status_code=500)
+
+
+@router.get("/reels/api/3d/guide")
+async def api_get_3d_guide(request: Request):
+    """Return the full guide for the 3D Creations Lane (Sculta-Pipe + Three.js + Blender)."""
+    import blender_3d_renderer as _b3d
+    return _b3d.get_3d_guide()
+
+
+@router.get("/reels/api/3d/assets")
+async def api_list_3d_assets(request: Request):
+    """List manifest-backed and legacy flat 3D assets under libraries/models/."""
+    import blender_3d_renderer as _b3d
+    return {
+        "assets": _b3d.list_3d_assets(),
+        "blender_bin": _b3d.resolve_blender_bin(),
+        "palette": _b3d.PAPER_COLLAGE_PALETTE,
+        "camera_presets": list(_b3d.VALID_CAMERA_PRESETS),
+        "default_fps": _b3d.DEFAULT_FPS,
+    }
+
+
+@router.post("/reels/api/3d/assets")
+async def api_register_3d_asset(request: Request):
+    """Register or update a manifest-backed 3D asset under libraries/models/<slug>/."""
+    import blender_3d_renderer as _b3d
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_3D_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        asset = await asyncio.to_thread(
+            _b3d.register_3d_asset,
+            str(body.get("slug") or ""),
+            name=body.get("name"),
+            glb_path=body.get("glb_path"),
+            blend_path=body.get("blend_path"),
+            source_path=body.get("source_path"),
+            preview_path=body.get("preview_path"),
+            tags=body.get("tags"),
+            dimensions=body.get("dimensions"),
+            palette=body.get("palette"),
+            license_str=str(body.get("license") or "studio-internal"),
+            default_style=str(body.get("default_style") or "paper-collage-3d"),
+        )
+        return {"ok": True, "asset": asset}
+    except _b3d.Blender3DError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=400)
+
+
+@router.post("/reels/api/3d/validate")
+async def api_validate_3d_spec(request: Request):
+    """Validate a 3D scene render request spec."""
+    import blender_3d_renderer as _b3d
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    return _b3d.validate_3d_spec(body)
+
+
+@router.post("/reels/api/3d/render")
+async def api_render_3d_scene(request: Request):
+    """Render a 3D scene via fast Three.js (chrome_lane) or hero Blender (gpu lane)."""
+    import blender_3d_renderer as _b3d
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_3D_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        res = await _render_3d_scene_impl(body)
+        return JSONResponse(res)
+    except _b3d.Blender3DError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "code": "RENDER_3D_FAILED", "error": str(exc)}, status_code=500)
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str, request: Request = None):
     slug = _sanitize_reel_id(reel_id)
@@ -8316,7 +8594,7 @@ async def api_cancel_social_item(reel_id: str, item_id: str, request: Request):
 
 
 from reels_mcp import (
-    MCP_TOOLS_SPEC, _mcp_require, _dispatch_mcp_tool, mcp_jsonrpc_endpoint,
+    MCP_TOOLS_SPEC, _mcp_require, _dispatch_mcp_tool, _mcp_server_info_payload, mcp_jsonrpc_endpoint,
     router as _mcp_router,
 )
 
