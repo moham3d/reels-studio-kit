@@ -3030,12 +3030,12 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
                 height=height,
                 fps=fps,
                 output_format=out_fmt,
-                on_progress=lambda pct, stage, msg: job_queue.update_progress(job["id"], pct, stage, msg),
+                on_progress=lambda pct, stage, msg: job_queue.queue.update_progress(job["id"], pct, message=msg, stage=stage),
             )
             job["result"] = result
             return out_path
 
-        enq = job_queue.enqueue(
+        enq = job_queue.queue.enqueue(
             lane="render",
             job_type="three_3d_render",
             reel_id=slug,
@@ -3095,12 +3095,12 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
                 samples=samples,
                 accent=accent,
                 timeout_sec=timeout_sec,
-                on_progress=lambda pct, stage, msg: job_queue.update_progress(job["id"], pct, stage, msg),
+                on_progress=lambda pct, stage, msg: job_queue.queue.update_progress(job["id"], pct, message=msg, stage=stage),
             )
             job["result"] = result
             return out_path
 
-    enq = job_queue.enqueue(
+    enq = job_queue.queue.enqueue(
         lane="gpu",
         job_type="blender_3d_render",
         reel_id=slug,
