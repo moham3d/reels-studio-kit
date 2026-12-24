@@ -148,7 +148,6 @@ def _make_matte_collage_material(name: str, rgba: tuple) -> bpy.types.Material:
 
 
 def _apply_paper_collage_style(meshes: list, max_dim: float, accent: str = "hot_red") -> None:
-    outline_mat = _ensure_ink_outline_material()
     accent_rgba = PAPER_COLLAGE_PALETTE.get(accent, PAPER_COLLAGE_PALETTE["hot_red"])
     palette_cycle = [
         PAPER_COLLAGE_PALETTE["newsprint"],
@@ -156,7 +155,6 @@ def _apply_paper_collage_style(meshes: list, max_dim: float, accent: str = "hot_
         PAPER_COLLAGE_PALETTE["mustard"],
         accent_rgba,
     ]
-    thickness = max(0.002, max_dim * 0.008)
 
     for idx, obj in enumerate(meshes):
         if obj.name.startswith("__"):
@@ -170,19 +168,67 @@ def _apply_paper_collage_style(meshes: list, max_dim: float, accent: str = "hot_
                 elif mat.use_nodes and mat.node_tree:
                     for node in mat.node_tree.nodes:
                         if node.type == "BSDF_PRINCIPLED":
-                            node.inputs["Roughness"].default_value = max(float(node.inputs["Roughness"].default_value), 0.85)
-                            node.inputs["Metallic"].default_value = min(float(node.inputs["Metallic"].default_value), 0.15)
+                            node.inputs["Roughness"].default_value = max(float(node.inputs["Roughness"].default_value), 0.88)
+                            node.inputs["Metallic"].default_value = min(float(node.inputs["Metallic"].default_value), 0.12)
                             if "Specular IOR Level" in node.inputs:
-                                node.inputs["Specular IOR Level"].default_value = 0.10
+                                node.inputs["Specular IOR Level"].default_value = 0.08
 
-        if outline_mat.name not in [m.name for m in obj.data.materials if m]:
-            obj.data.materials.append(outline_mat)
-            outline_slot_idx = len(obj.data.materials) - 1
-            mod = obj.modifiers.new(name="__InkOutline__", type="SOLIDIFY")
-            mod.thickness = thickness
-            mod.offset = 1.0
-            mod.use_flip_normals = True
-            mod.material_offset = outline_slot_idx
+
+def _enable_freestyle_ink_edges(width: int) -> None:
+    scene = bpy.context.scene
+    scene.render.use_freestyle = True
+    scene.render.line_thickness_mode = "ABSOLUTE"
+    thickness = max(2.0, round(float(width) * 0.0032, 2))
+    scene.render.line_thickness = thickness
+    for vl in scene.view_layers:
+        vl.use_freestyle = True
+        fs = vl.freestyle_settings
+        fs.crease_angle = math.radians(130.0)
+        if not fs.linesets:
+            ls = fs.linesets.new("ReelsInkLines")
+        else:
+            ls = fs.linesets[0]
+        ls.select_silhouette = True
+        ls.select_border = True
+        ls.select_crease = True
+        ls.select_external_contour = True
+        ls.select_edge_mark = False
+        ls.visibility = "VISIBLE"
+        # Keep the ground shadow plane free of horizon ink lines
+        ink_col = bpy.data.collections.get("__ReelsInkSubject__")
+        if ink_col is None:
+            ink_col = bpy.data.collections.new("__ReelsInkSubject__")
+            scene.collection.children.link(ink_col)
+        for obj in scene.objects:
+            if obj.type == "MESH" and not obj.name.startswith("__ReelsGround"):
+                if obj.name not in ink_col.objects:
+                    ink_col.objects.link(obj)
+        ls.select_by_collection = True
+        ls.collection = ink_col
+        ls.collection_negation = "INCLUSIVE"
+        if ls.linestyle is None:
+            ls.linestyle = bpy.data.linestyles.new("ReelsInkStyle")
+        lst = ls.linestyle
+        lst.color = PAPER_COLLAGE_PALETTE["ink_black"][:3]
+        lst.thickness = thickness
+        lst.alpha = 0.96
+
+
+def _add_ground_plane(center: Vector, size: Vector, max_dim: float, transparent: bool, style: str) -> None:
+    scene = bpy.context.scene
+    ground_z = center.z - size.z * 0.5 - 0.001
+    plane_size = max(10.0, max_dim * 14.0)
+    bpy.ops.mesh.primitive_plane_add(size=plane_size, location=(center.x, center.y, ground_z))
+    plane = bpy.context.active_object
+    plane.name = "__ReelsGroundShadow__"
+    if transparent:
+        plane.is_shadow_catcher = True
+        mat = _make_matte_collage_material("__GroundShadowMat__", PAPER_COLLAGE_PALETTE["newsprint"])
+    elif style == "paper-collage-3d":
+        mat = _make_matte_collage_material("__GroundNewsprintMat__", PAPER_COLLAGE_PALETTE["newsprint"])
+    else:
+        mat = _make_matte_collage_material("__GroundNeutralMat__", (0.14, 0.14, 0.15, 1.0))
+    plane.data.materials.append(mat)
 
 
 def _setup_lighting_and_world(transparent: bool, style: str, center: Vector, max_dim: float) -> None:
@@ -190,11 +236,24 @@ def _setup_lighting_and_world(transparent: bool, style: str, center: Vector, max
     world = bpy.data.worlds.get("ReelsWorld") or bpy.data.worlds.new("ReelsWorld")
     scene.world = world
     world.use_nodes = True
-    bg = world.node_tree.nodes.get("Background")
+    nt = world.node_tree
+    bg = nt.nodes.get("Background")
     if bg:
         if style == "paper-collage-3d":
-            bg.inputs["Color"].default_value = PAPER_COLLAGE_PALETTE["newsprint"]
-            bg.inputs["Strength"].default_value = 0.85
+            # Procedural warm newsprint backdrop with subtle archival grain variation
+            tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+            noise = nt.nodes.new("ShaderNodeTexNoise")
+            noise.inputs["Scale"].default_value = 18.0
+            noise.inputs["Detail"].default_value = 6.0
+            ramp = nt.nodes.new("ShaderNodeValToRGB")
+            ramp.color_ramp.elements[0].position = 0.25
+            ramp.color_ramp.elements[0].color = (0.878, 0.831, 0.733, 1.0)
+            ramp.color_ramp.elements[1].position = 0.85
+            ramp.color_ramp.elements[1].color = (0.933, 0.898, 0.820, 1.0)
+            nt.links.new(tex_coord.outputs["Generated"], noise.inputs["Vector"])
+            nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+            bg.inputs["Strength"].default_value = 0.45
         else:
             bg.inputs["Color"].default_value = (0.12, 0.12, 0.13, 1.0)
             bg.inputs["Strength"].default_value = 0.65
@@ -202,22 +261,24 @@ def _setup_lighting_and_world(transparent: bool, style: str, center: Vector, max
     scene.render.film_transparent = bool(transparent)
 
     dist = max(2.5, max_dim * 2.5)
+    # Strong raking key light from the side for sculptural relief and crisp ground shadow
     key_data = bpy.data.lights.new("KeyLight", type="AREA")
-    key_data.energy = 140.0 * (dist / 2.5) ** 2
-    key_data.size = dist * 0.9
-    key_data.color = (1.0, 0.96, 0.88)
+    key_data.energy = 380.0 * (dist / 2.5) ** 2
+    key_data.size = dist * 0.22
+    key_data.color = (1.0, 0.95, 0.85)
     key_obj = bpy.data.objects.new("KeyLight", key_data)
     scene.collection.objects.link(key_obj)
-    key_obj.location = center + Vector((dist * 0.85, -dist * 0.9, dist * 0.95))
+    key_obj.location = center + Vector((dist * 1.45, -dist * 0.28, dist * 0.52))
     key_obj.rotation_euler = (center - key_obj.location).to_track_quat("-Z", "Y").to_euler()
 
+    # Soft opposite fill so shaded planes stay legible like ink/paper illustration
     fill_data = bpy.data.lights.new("FillLight", type="AREA")
-    fill_data.energy = 80.0 * (dist / 2.5) ** 2
-    fill_data.size = dist * 1.4
+    fill_data.energy = 32.0 * (dist / 2.5) ** 2
+    fill_data.size = dist * 1.5
     fill_data.color = (0.92, 0.94, 0.98)
     fill_obj = bpy.data.objects.new("FillLight", fill_data)
     scene.collection.objects.link(fill_obj)
-    fill_obj.location = center + Vector((-dist * 1.0, -dist * 0.4, dist * 0.5))
+    fill_obj.location = center + Vector((-dist * 1.2, -dist * 0.45, dist * 0.55))
     fill_obj.rotation_euler = (center - fill_obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
@@ -359,13 +420,14 @@ def _animate_camera(
 ) -> bpy.types.Object:
     scene = bpy.context.scene
     cam_data = bpy.data.cameras.new("ReelsCamera")
-    cam_data.lens = 42.0
+    cam_data.lens = 50.0
     cam_obj = bpy.data.objects.new("ReelsCamera", cam_data)
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
     aspect = scene.render.resolution_x / max(1, scene.render.resolution_y)
-    base_dist = max_dim * (2.65 if aspect < 1.0 else 2.25)
+    # Tighter hero framing so the subject fills the vertical 9:16 or 16:9 frame boldly
+    base_dist = max_dim * (1.85 if aspect < 1.0 else 1.55)
     preset = (camera_preset or "turntable").strip().lower()
 
     def _set_cam(frame: int, loc: Vector, target: Vector, lens: float | None = None) -> None:
@@ -457,6 +519,10 @@ def main() -> None:
 
     if style == "paper-collage-3d" and meshes:
         _apply_paper_collage_style(meshes, max_dim, accent=accent)
+        _enable_freestyle_ink_edges(width)
+
+    if meshes:
+        _add_ground_plane(center, size, max_dim, transparent=transparent, style=style)
 
     _setup_lighting_and_world(transparent, style, center, max_dim)
     _configure_engine(engine, samples, width, height, fps, total_frames)
