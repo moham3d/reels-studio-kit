@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import uuid
@@ -2139,6 +2140,99 @@ async def api_cancel_queue_job(job_id: str):
 async def api_clear_queue_history():
     cleared = job_queue.queue.clear_history()
     return {"status": "ok", "cleared": cleared, "queue": job_queue.queue.snapshot()}
+
+
+# ---------- Service Control (master key only) ----------
+
+RESTART_DELAY_SECONDS = 0.5
+_restart_lock = threading.Lock()
+_restart_scheduled = False
+
+
+def _get_boot_info() -> Dict[str, str]:
+    srv = sys.modules.get("server")
+    return {
+        "boot_id": str(getattr(srv, "BOOT_ID", "") or ""),
+        "started_at": str(getattr(srv, "STARTED_AT", "") or ""),
+    }
+
+
+def _schedule_self_sigterm(delay_seconds: float = RESTART_DELAY_SECONDS) -> None:
+    def _terminate() -> None:
+        time.sleep(delay_seconds)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=_terminate, name="service-restart-sigterm", daemon=True).start()
+
+
+@router.post("/reels/api/service/restart")
+async def api_restart_service(request: Request):
+    global _restart_scheduled
+    agent_role = getattr(request.state, "agent_role", None)
+    scoped_channel_id = getattr(request.state, "scoped_channel_id", None)
+    if agent_role != "mohamed" or scoped_channel_id is not None:
+        return JSONResponse(
+            {
+                "error": "MASTER_KEY_REQUIRED: only the master API key may restart reels-studio.service.",
+                "error_code": "MASTER_KEY_REQUIRED",
+            },
+            status_code=403,
+        )
+
+    force = False
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            force = bool(body.get("force", False))
+    except Exception:
+        force = False
+
+    snap = job_queue.queue.snapshot()
+    running = snap.get("running") or []
+    queued = snap.get("queued") or []
+    if running and not force:
+        summary = [
+            {
+                "id": j.get("id"),
+                "type": j.get("type"),
+                "reel_id": j.get("reel_id"),
+                "status": j.get("status"),
+                "message": j.get("message"),
+            }
+            for j in running
+        ]
+        return JSONResponse(
+            {
+                "error": f"{len(summary)} background job(s) are currently running. Pass force=true to interrupt and restart.",
+                "error_code": "ACTIVE_JOBS",
+                "running_jobs": summary,
+                "queued_count": len(queued),
+            },
+            status_code=409,
+        )
+
+    with _restart_lock:
+        if _restart_scheduled:
+            return JSONResponse(
+                {
+                    "error": "A restart of reels-studio.service is already in progress.",
+                    "error_code": "RESTART_IN_PROGRESS",
+                },
+                status_code=409,
+            )
+        _restart_scheduled = True
+
+    boot = _get_boot_info()
+    _schedule_self_sigterm(RESTART_DELAY_SECONDS)
+    return JSONResponse(
+        {
+            "status": "restarting",
+            "boot_id": boot["boot_id"],
+            "started_at": boot["started_at"],
+            "delay_seconds": RESTART_DELAY_SECONDS,
+        },
+        status_code=202,
+    )
 
 
 # ---------- Web Push Notifications ----------

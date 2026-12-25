@@ -282,7 +282,8 @@
     var form = $("reelForm");
     var previewPanel = $("previewPanel");
 
-    // 1. Cover card (top)
+    // 1 & 2. Cover + Video side by side in a 2-column row
+    var mediaRow = el("div", "cr-ov-media-row");
     var coverWrap = el("div", "cr-ro-card cr-ov-media");
     coverWrap.id = "crCoverCard";
     coverWrap.appendChild(el("div", "cr-ro-kicker", "Cover"));
@@ -292,9 +293,8 @@
     var heroSlot = el("div", "cr-ov-hero-slot");
     heroSlot.id = "crHeroSlot";
     coverWrap.appendChild(heroSlot);
-    ovGrid.appendChild(coverWrap);
+    mediaRow.appendChild(coverWrap);
 
-    // 2. Video + VO card
     var videoWrap = el("div", "cr-ro-card cr-ov-media");
     videoWrap.id = "crVideoCard";
     videoWrap.appendChild(el("div", "cr-ro-kicker", "Video"));
@@ -302,7 +302,9 @@
     var voBox = $("voBox");
     if (videoBox) videoWrap.appendChild(videoBox);
     if (voBox) videoWrap.appendChild(voBox);
-    ovGrid.appendChild(videoWrap);
+    mediaRow.appendChild(videoWrap);
+
+    ovGrid.appendChild(mediaRow);
 
     // 3. Editable thumb/cover prompt field + Generate cover button (moved directly, no duplicate IDs)
     var thumbPromptInput = $("f_thumb_prompt");

@@ -600,10 +600,24 @@ a.dash-gate:hover {
 
 /* --------------------------------------------------- overview read-only cards */
 
+.cr-ov-media-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+.cr-ov-media-row > * {
+  min-width: 0;
+}
 .cr-ov-media {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+@media (max-width: 980px) {
+  .cr-ov-media-row {
+    grid-template-columns: 1fr;
+  }
 }
 .cr-ov-hero-slot {
   display: flex;

@@ -319,6 +319,23 @@
     </div>
     <p class="form-note ch-mb-0" id="pushDeviceCount"></p>
   </section>
+
+  <section class="card ch-card" id="serviceControlCard">
+    <div class="ch-card__head">
+      <div>
+        <h2 class="ch-card__title">Service Control</h2>
+        <p class="form-note ch-mt-1" id="serviceStatusText">
+          Restart <code>reels-studio.service</code> safely. Requires the master API key.
+        </p>
+      </div>
+      <div class="ch-actions-row">
+        <button class="btn btn--danger" type="button" id="restartServiceBtn">Restart Reels Studio</button>
+      </div>
+    </div>
+    <p class="form-note ch-mb-0">
+      Checks for active queue jobs before restarting and waits for a new server boot ID on <code>/health</code> to confirm the restart succeeded.
+    </p>
+  </section>
 </main>
 
 <dialog class="dialog" id="addChannelDialog" aria-labelledby="addChannelTitle">
@@ -911,6 +928,115 @@
   $("pushTestBtn").addEventListener("click", async function () {
     if (App.push) await App.push.sendTest();
   });
+
+  async function pollForNewBoot(oldBootId, timeoutMs) {
+    var deadline = Date.now() + (timeoutMs || 30000);
+    while (Date.now() < deadline) {
+      await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+      try {
+        var r = await fetch("/health", { cache: "no-store" });
+        if (r.ok) {
+          var h = await r.json();
+          if (h && h.boot_id && h.boot_id !== oldBootId) {
+            return true;
+          }
+        }
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  async function sendRestartRequest(force) {
+    return App.apiFetch("/reels/api/service/restart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: !!force })
+    });
+  }
+
+  async function requestServiceRestart() {
+    var btn = $("restartServiceBtn");
+    var statusEl = $("serviceStatusText");
+    if (!App.getKey()) {
+      if (App.openLogin) App.openLogin();
+      else App.toast("Connect with the master API key first", "error");
+      return;
+    }
+    var ok = await App.confirm(
+      "Restart reels-studio.service? The studio will be briefly unavailable for a few seconds.",
+      "Restart"
+    );
+    if (!ok) return;
+
+    btn.disabled = true;
+    statusEl.textContent = "Checking active jobs and requesting restart…";
+    try {
+      var res = await sendRestartRequest(false);
+      var data = {};
+      try { data = await res.json(); } catch (e) {}
+
+      if (res.status === 403) {
+        statusEl.textContent = "Only the master API key can restart reels-studio.service.";
+        App.toast("Master API key required", "error");
+        btn.disabled = false;
+        return;
+      }
+
+      if (res.status === 409 && data.error_code === "ACTIVE_JOBS") {
+        var running = Array.isArray(data.running_jobs) ? data.running_jobs : [];
+        var details = running.slice(0, 5).map(function (j) {
+          return (j.type || "job") + (j.reel_id ? " (" + j.reel_id + ")" : "");
+        }).join(", ");
+        var more = running.length > 5 ? " and " + (running.length - 5) + " more" : "";
+        var forceOk = await App.confirm(
+          running.length + " background job(s) are currently running: " + details + more +
+          ". Force restart now and interrupt them?",
+          "Force restart"
+        );
+        if (!forceOk) {
+          statusEl.textContent = "Restart cancelled because background jobs are running.";
+          btn.disabled = false;
+          return;
+        }
+        statusEl.textContent = "Forcing restart of reels-studio.service…";
+        res = await sendRestartRequest(true);
+        data = {};
+        try { data = await res.json(); } catch (e) {}
+      }
+
+      if (res.status === 409 && data.error_code === "RESTART_IN_PROGRESS") {
+        statusEl.textContent = "A restart is already in progress…";
+        App.toast("Restart already in progress", "info");
+        btn.disabled = false;
+        return;
+      }
+
+      if (res.status === 202) {
+        var oldBootId = data.boot_id || "";
+        statusEl.textContent = "Restarting reels-studio.service… waiting for the new process.";
+        var cameBack = await pollForNewBoot(oldBootId, 30000);
+        if (cameBack) {
+          statusEl.textContent = "Service restarted and online.";
+          App.toast("Reels Studio restarted", "ok");
+        } else {
+          statusEl.textContent = "Restart timed out — check service status on the host.";
+          App.toast("Restart timed out", "error");
+        }
+        btn.disabled = false;
+        return;
+      }
+
+      statusEl.textContent = data.error || "Could not restart reels-studio.service.";
+      App.toast(data.error || "Restart failed", "error");
+      btn.disabled = false;
+    } catch (e) {
+      statusEl.textContent = "Network error while requesting restart.";
+      App.toast("Restart request failed", "error");
+      btn.disabled = false;
+    }
+  }
+
+  $("restartServiceBtn").addEventListener("click", requestServiceRestart);
   window.addEventListener("studio:push-update", syncPushCardState);
   window.addEventListener("studio:channel-change", function (ev) {
     var cid = ev && ev.detail && ev.detail.channel_id;

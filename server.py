@@ -9,6 +9,8 @@ import logging
 import re
 import secrets
 import sys
+import uuid
+from datetime import datetime, timezone
 
 # PM2 injects NODE_CHANNEL_FD / NODE_CHANNEL_SERIALIZATION_MODE when spawning
 # Python; child Node processes (e.g. viedit CLI) inherit it with FD closed and
@@ -58,6 +60,9 @@ if API_KEY in INSECURE_API_KEYS:
     sys.exit(1)
 if len(API_KEY) < 24:
     print("[security] REELS_API_KEY is short; use at least 24 random characters.", file=sys.stderr)
+
+BOOT_ID = uuid.uuid4().hex
+STARTED_AT = datetime.now(timezone.utc).isoformat()
 
 app = FastAPI(title="Reels & Shorts Studio")
 
@@ -137,7 +142,7 @@ async def auth_middleware(request: Request, call_next):
             request.state.scoped_channel_id = scoped_cid
             if (
                 (path == "/reels/api/channels" and request.method != "GET")
-                or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate"))
+                or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate", "/reels/api/service/"))
                 or path == "/reels/api/queue/clear"
                 or path.startswith("/reels/api/settings/prompts")
             ):
@@ -276,6 +281,8 @@ async def health():
     return {
         "status": "ok",
         "service": "reels-studio",
+        "boot_id": BOOT_ID,
+        "started_at": STARTED_AT,
         "capabilities_version": _rr.STUDIO_VERSION,
         "mcp_tool_count": len(_rr.MCP_TOOLS_SPEC),
         "skia_snippet_count": len(snippet_catalog.SKIA_SNIPPETS),
