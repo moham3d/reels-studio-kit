@@ -13,7 +13,7 @@ import time
 from typing import Optional, Tuple
 
 COOKIE_NAME = "reels_session"
-COOKIE_PATH = "/reels"
+COOKIE_PATH = "/"
 TTL = int(os.environ.get("REELS_SESSION_TTL_SECONDS", str(7 * 24 * 3600)))
 
 
@@ -81,3 +81,4 @@ def set_cookie(response, request, api_key: str) -> None:
 
 def clear_cookie(response) -> None:
     response.delete_cookie(COOKIE_NAME, path=COOKIE_PATH)
+    response.delete_cookie(COOKIE_NAME, path="/reels")

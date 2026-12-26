@@ -12,46 +12,86 @@ import job_queue
 
 
 class GpuLaneTests(unittest.TestCase):
-    def test_gpu_lane_fifo_and_serialization(self) -> None:
+    def test_gpu_lane_concurrency_two_and_fifo(self) -> None:
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
-                q = job_queue.DualLaneQueue(persist_path=os.path.join(tmp, "queue.json"))
-                events: list[str] = []
+                q = job_queue.DualLaneQueue(
+                    persist_path=os.path.join(tmp, "queue.json"),
+                    gpu_concurrency=2,
+                )
+                active = 0
+                peak = 0
+                started: list[str] = []
 
                 async def make_runner(tag: str):
                     async def _runner(_job):
-                        events.append(f"start:{tag}")
-                        await asyncio.sleep(0.05)
-                        events.append(f"end:{tag}")
+                        nonlocal active, peak
+                        started.append(tag)
+                        active += 1
+                        peak = max(peak, active)
+                        await asyncio.sleep(0.08)
+                        active -= 1
                         return f"done:{tag}"
                     return _runner
 
                 j1 = q.enqueue("gpu", "gpu_parallax:s1", "demo", "s1", await make_runner("s1"))
                 j2 = q.enqueue("gpu", "gpu_parallax:s2", "demo", "s2", await make_runner("s2"))
+                j3 = q.enqueue("gpu", "gpu_parallax:s3", "demo", "s3", await make_runner("s3"))
                 r1 = await q.wait_for(j1["job"]["id"], timeout=5.0)
                 r2 = await q.wait_for(j2["job"]["id"], timeout=5.0)
+                r3 = await q.wait_for(j3["job"]["id"], timeout=5.0)
 
                 self.assertEqual(r1["status"], "done")
                 self.assertEqual(r2["status"], "done")
-                self.assertEqual(events, ["start:s1", "end:s1", "start:s2", "end:s2"])
+                self.assertEqual(r3["status"], "done")
+                self.assertEqual(peak, 2)
+                self.assertEqual(started, ["s1", "s2", "s3"])
 
         asyncio.run(_run())
 
-    def test_gpu_vram_lock_mutual_exclusion(self) -> None:
+    def test_gpu_vram_lock_shared_pool_and_exclusive(self) -> None:
         async def _run() -> None:
             active = 0
             peak = 0
 
-            async def worker():
+            async def shared_worker():
                 nonlocal active, peak
                 async with job_queue.acquire_gpu_vram_lock():
                     active += 1
                     peak = max(peak, active)
-                    await asyncio.sleep(0.05)
+                    await asyncio.sleep(0.08)
                     active -= 1
 
-            await asyncio.gather(worker(), worker(), worker())
-            self.assertEqual(peak, 1)
+            await asyncio.gather(shared_worker(), shared_worker(), shared_worker())
+            self.assertEqual(peak, job_queue.GPU_CONCURRENCY)
+            self.assertFalse(job_queue.gpu_vram_lock.locked())
+
+            # Exclusive lock (Blender) must never overlap with shared workers.
+            overlap = False
+            excl_active = False
+
+            async def excl_worker():
+                nonlocal excl_active, overlap
+                await asyncio.sleep(0.02)
+                async with job_queue.acquire_gpu_vram_lock(exclusive=True):
+                    if active > 0:
+                        overlap = True
+                    excl_active = True
+                    await asyncio.sleep(0.06)
+                    excl_active = False
+
+            async def shared_check():
+                nonlocal active, overlap
+                async with job_queue.acquire_gpu_vram_lock():
+                    if excl_active:
+                        overlap = True
+                    active += 1
+                    await asyncio.sleep(0.06)
+                    active -= 1
+
+            await asyncio.gather(shared_check(), shared_check(), excl_worker(), shared_check())
+            self.assertFalse(overlap)
+            self.assertFalse(job_queue.gpu_vram_lock.locked())
 
         asyncio.run(_run())
 

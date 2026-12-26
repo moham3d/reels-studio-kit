@@ -42,6 +42,7 @@ if os.path.isfile(ENV_PATH):
 os.environ.setdefault("YOUTUBE_PYTHON", sys.executable)
 
 from reels_routes import router as reels_router, UploadTooLarge
+from uploads_routes import router as uploads_router
 from reels_oauth import (
     router as oauth_router,
     validate_access_token,
@@ -112,7 +113,11 @@ async def auth_middleware(request: Request, call_next):
         and path.rstrip("/") != "/reels/mcp"
         and request.method in ("GET", "HEAD")
     )
-    if is_reels_html:
+    is_uploads_html = (
+        path in ("/uploads", "/uploads/", "/upload", "/upload/")
+        and request.method in ("GET", "HEAD")
+    )
+    if is_reels_html or is_uploads_html:
         return await call_next(request)
 
     auth_header = (request.headers.get("Authorization") or "").strip()
@@ -141,7 +146,9 @@ async def auth_middleware(request: Request, call_next):
             request.state.agent_role = f"channel:{scoped_cid}"
             request.state.scoped_channel_id = scoped_cid
             if (
-                (path == "/reels/api/channels" and request.method != "GET")
+                path in ("/uploads", "/uploads/")
+                or path.startswith("/uploads/")
+                or (path == "/reels/api/channels" and request.method != "GET")
                 or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate", "/reels/api/service/"))
                 or path == "/reels/api/queue/clear"
                 or path.startswith("/reels/api/settings/prompts")
@@ -234,7 +241,7 @@ async def auth_middleware(request: Request, call_next):
     # Browser media tags use an HttpOnly signed session cookie instead of an
     # API key in the URL. The cookie is accepted only for reading protected
     # media, never for API/MCP calls.
-    if path.startswith("/reels/files/") and request.method in ("GET", "HEAD"):
+    if (path.startswith("/reels/files/") or path.startswith("/uploads/files/")) and request.method in ("GET", "HEAD"):
         session_cookie = request.cookies.get(reels_session.COOKIE_NAME)
         if reels_session.valid(API_KEY, session_cookie):
             return await call_next(request)
@@ -297,6 +304,7 @@ async def root():
 
 app.include_router(oauth_router)
 app.include_router(reels_router)
+app.include_router(uploads_router)
 
 
 @app.on_event("startup")

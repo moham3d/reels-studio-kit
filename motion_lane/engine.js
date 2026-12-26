@@ -276,6 +276,152 @@
   }
 
   /**
+   * Render full-line word-lit (karaoke) captions synced strictly to ASR word onsets.
+   * - Full line visible in RTL order as whole-word spans (never per-letter).
+   * - Active word (start <= t < end): gold #F5B301 + subtle scale/glow, opacity 1.
+   * - Already-spoken words (t >= end): white #FFFFFF, opacity 1.
+   * - Upcoming words (t < start): white #FFFFFF, opacity 0.55. NEVER lights before onset.
+   * - Optional static English translation underneath (55% scale, ~50px min at 1080w, 85% opacity).
+   */
+  const _wordLitWarnedBeats = new Set();
+  function renderWordLitCaption(container, words, tSec, beat, dir, stageWidth, stageHeight) {
+    if (!container) return;
+    const bStart = Number(beat.start_sec) || 0;
+    const bEnd = Number(beat.end_sec) || (bStart + 3.0);
+    const beatId = String(beat.id || `${bStart}-${bEnd}`);
+    const wScale = (Number(stageWidth) || 1080) / 1080;
+
+    // 1. Prefer pre-aligned/explicit beat.words (from verified script_text).
+    //    NEVER display raw ASR text — ASR supplies timing ONLY.
+    const explicitWords = Array.isArray(beat.words)
+      ? beat.words.filter((w) => w && String(w.text || w.word || '').trim())
+      : [];
+    let displayWords = [];
+    if (explicitWords.length) {
+      displayWords = explicitWords.map((w) => ({
+        text: String(w.text || w.word || '').trim(),
+        start: Number(w.start),
+        end: Number(w.end),
+      }));
+    } else {
+      // Partition ASR words strictly by midpoint so boundary words never bleed across beats.
+      const asrTimings = (Array.isArray(words) ? words : [])
+        .filter((w) => {
+          if (!w) return false;
+          const ws = Number(w.start);
+          const we = Number(w.end);
+          const mid = (ws + we) * 0.5;
+          return mid >= bStart && mid < bEnd;
+        })
+        .map((w) => ({ start: Number(w.start), end: Math.max(Number(w.start), Number(w.end)) }))
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+
+      const scriptTokens = String(beat.text || '').trim().split(/\s+/).filter(Boolean);
+      const m = scriptTokens.length;
+      const n = asrTimings.length;
+      if (!m) {
+        if (!_wordLitWarnedBeats.has(beatId)) {
+          _wordLitWarnedBeats.add(beatId);
+          console.warn('WORD_LIT_NO_SCRIPT', `beat=${beatId} has empty beat.text; ASR display text is never used`);
+        }
+        displayWords = [];
+      } else if (!n) {
+        const span = Math.max(0.2, bEnd - bStart);
+        if (!_wordLitWarnedBeats.has(beatId)) {
+          _wordLitWarnedBeats.add(beatId);
+          console.warn('WORD_LIT_NO_ASR', `beat=${beatId} missing ASR word timings; falling back to even division`);
+        }
+        displayWords = scriptTokens.map((tok, idx) => ({
+          text: tok,
+          start: bStart + (span * idx) / m,
+          end: bStart + (span * (idx + 1)) / m,
+        }));
+      } else if (m === n) {
+        displayWords = scriptTokens.map((tok, idx) => ({
+          text: tok,
+          start: asrTimings[idx].start,
+          end: asrTimings[idx].end,
+        }));
+      } else {
+        if (!_wordLitWarnedBeats.has(beatId)) {
+          _wordLitWarnedBeats.add(beatId);
+          console.warn('WORD_LIT_COUNT_MISMATCH', `beat=${beatId} script=${m} asr=${n}; sequence-aligned using verified script text`);
+        }
+        const boundaries = [asrTimings[0].start].concat(asrTimings.map((w) => w.end));
+        const interp = (frac) => {
+          const pos = clamp(frac, 0, 1) * n;
+          const idx = Math.min(n - 1, Math.floor(pos));
+          const rem = pos - idx;
+          return boundaries[idx] + (boundaries[idx + 1] - boundaries[idx]) * rem;
+        };
+        displayWords = scriptTokens.map((tok, idx) => {
+          const s0 = interp(idx / m);
+          const s1 = Math.max(s0 + 0.02, interp((idx + 1) / m));
+          return { text: tok, start: s0, end: s1 };
+        });
+      }
+    }
+
+    const arFontPx = Math.max(20, Math.round(91 * wScale));
+    const enFontPx = Math.max(12, Math.round(50 * wScale)); // 50px at 1080w (~55% of 91px)
+    const gapX = Math.max(6, Math.round(22 * wScale));
+    const gapY = Math.max(6, Math.round(18 * wScale));
+    const padX = Math.max(12, Math.round(64 * wScale));
+    const lineGap = Math.max(10, Math.round(32 * wScale));
+
+    // Safe zone: top 15% and bottom 25% clear; default bottom 36% keeps sub-line above
+    // lower-third focal elements (silhouette heads, lanterns, rising sun disk ~1284px+).
+    const hStage = Number(stageHeight) || 1920;
+    const rawBottom = beat.caption_bottom != null ? Number(beat.caption_bottom) : NaN;
+    const bottomFrac = Number.isFinite(rawBottom)
+      ? (rawBottom > 1 ? rawBottom / hStage : rawBottom)
+      : 0.36;
+    const safeBottomFrac = clamp(bottomFrac, 0.25, 0.58);
+    const bottomClearPx = Math.round(hStage * safeBottomFrac);
+    const maxHeightPx = Math.round(hStage * Math.max(0.25, 0.85 - safeBottomFrac));
+    container.style.left = `${padX}px`;
+    container.style.right = `${padX}px`;
+    container.style.top = 'auto';
+    container.style.bottom = `${bottomClearPx}px`;
+    container.style.maxHeight = `${maxHeightPx}px`;
+
+    const spansHtml = displayWords
+      .map((w, idx) => {
+        const wStart = Number(w.start);
+        const wEnd = Number(w.end);
+        const isActive = tSec >= wStart && tSec < wEnd;
+        const isSpoken = tSec >= wEnd;
+        let cls = 'word-lit-item';
+        let itemStyle = 'display:inline-block;transition:none;-webkit-text-stroke:0;';
+        if (isActive) {
+          cls += ' is-active';
+          itemStyle += 'color:#F5B301;opacity:1;transform:scale(1.06);transform-origin:center;text-shadow:0 0 24px rgba(245,179,1,0.55),0 4px 18px rgba(0,0,0,0.85);';
+        } else if (isSpoken) {
+          cls += ' is-spoken';
+          itemStyle += 'color:#FFFFFF;opacity:1;text-shadow:0 3px 16px rgba(0,0,0,0.82);';
+        } else {
+          cls += ' is-upcoming';
+          itemStyle += 'color:#FFFFFF;opacity:0.55;text-shadow:0 3px 14px rgba(0,0,0,0.72);';
+        }
+        return `<span class="${cls}" data-word-idx="${idx}" data-start="${wStart.toFixed(3)}" data-end="${wEnd.toFixed(3)}" style="${itemStyle}">${escHtml(w.text)}</span>`;
+      })
+      .join(' ');
+
+    const translationText = String(beat.translation || beat.subtitle || '').trim();
+    const translationHtml = translationText
+      ? `<div class="word-lit-translation" dir="ltr" style="margin-top:${lineGap}px;font-family:'Readex Pro','Archivo',sans-serif;font-size:${enFontPx}px;font-weight:500;line-height:1.3;color:#FFFFFF;opacity:0.85;text-align:center;-webkit-text-stroke:0;text-shadow:0 3px 14px rgba(0,0,0,0.8);">${escHtml(translationText)}</div>`
+      : '';
+
+    const textDir = dir || 'rtl';
+    container.setAttribute('dir', textDir);
+    container.innerHTML =
+      `<div class="word-lit-wrap" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">` +
+      `<div class="word-lit-line" dir="${textDir}" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;column-gap:${gapX}px;row-gap:${gapY}px;font-family:'Cairo','Amiri','IBM Plex Sans Arabic',sans-serif;font-size:${arFontPx}px;font-weight:800;line-height:1.5;letter-spacing:0;-webkit-text-stroke:0;">${spansHtml}</div>` +
+      translationHtml +
+      `</div>`;
+  }
+
+  /**
    * First-class SVG draw-on beat renderer (kind='draw').
    * Progressively draws stroke via stroke-dashoffset, then fades in fill without jump,
    * and optionally pins an RTL-safe label at the path end.
@@ -411,11 +557,29 @@
     // Register any agent-submitted custom templates injected on the plan
     const customMap = currentPlan._custom_templates || {};
     const customFns = {};
+    const injectedAssetCss = [];
     for (const [tid, tdef] of Object.entries(customMap)) {
       if (tdef && typeof tdef.render_js === 'string') {
+        const assets = (tdef.assets && typeof tdef.assets === 'object') ? tdef.assets : {};
+        for (const [aname, acontent] of Object.entries(assets)) {
+          if (typeof acontent !== 'string') continue;
+          const lower = String(aname).toLowerCase();
+          if (lower.endsWith('.css')) {
+            injectedAssetCss.push(acontent);
+          } else if (lower.endsWith('.js')) {
+            // Skip re-executing vendored GSAP if global gsap is already loaded
+            if (lower === 'gsap.min.js' && window.gsap && window.gsap.version) continue;
+            try {
+              (new Function(acontent))();
+            } catch (err) {
+              console.warn(`Custom template '${tid}' asset '${aname}' failed:`, err.message);
+            }
+          }
+        }
         try {
           customFns[tid] = {
             css: String(tdef.css || ''),
+            assets,
             fn: new Function('stage', 'beat', 'localT', 'bDur', 'ctx', 'ML', tdef.render_js),
           };
         } catch (err) {
@@ -449,7 +613,7 @@
     let baseRenderer = null;
     if (styleName === 'custom') {
       const styleEl = document.createElement('style');
-      styleEl.textContent = Object.values(customFns).map((c) => c.css).join('\n');
+      styleEl.textContent = injectedAssetCss.concat(Object.values(customFns).map((c) => c.css)).join('\n');
       contentLayer.appendChild(styleEl);
       const layer = document.createElement('div');
       layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
@@ -470,7 +634,14 @@
           }
           const bStart = Number(beat.start_sec) || 0;
           const bEnd = Number(beat.end_sec) || (bStart + 3.0);
-          entry.fn(layer, beat, Math.max(0, t - bStart), Math.max(0.2, bEnd - bStart), { width, height, lang, dir }, window.MotionLane);
+          entry.fn(
+            layer,
+            beat,
+            Math.max(0, t - bStart),
+            Math.max(0.2, bEnd - bStart),
+            { width, height, lang, dir, assets: entry.assets || {}, gsap: window.gsap || null },
+            window.MotionLane
+          );
         },
       };
     } else {
@@ -526,9 +697,16 @@
           contentLayer.style.filter = 'none';
         }
 
-        // Render word-mode RTL captions on separate sharp layer when enabled
+        // Render word-mode / word-lit RTL captions on separate sharp layer when enabled
         const capMode = activeBeat ? String(activeBeat.caption_mode || currentPlan.caption_mode || 'phrase').toLowerCase() : 'phrase';
-        if (activeBeat && capMode === 'word') {
+        if (activeBeat && capMode === 'word_lit') {
+          wordCapLayer.style.display = 'block';
+          renderWordLitCaption(wordCapLayer, asrWords, t, activeBeat, dir, width, height);
+        } else if (activeBeat && capMode === 'word') {
+          wordCapLayer.style.left = '60px';
+          wordCapLayer.style.right = '60px';
+          wordCapLayer.style.bottom = '170px';
+          wordCapLayer.style.maxHeight = 'none';
           wordCapLayer.style.display = 'block';
           renderWordCaption(wordCapLayer, asrWords, t, activeBeat, dir);
         } else {

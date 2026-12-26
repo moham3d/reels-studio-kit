@@ -419,8 +419,10 @@ async def api_archive_library_item(request: Request):
             return await asyncio.to_thread(motion_lane_renderer.archive_custom_motion_template, item_id, reason)
         if kind == "motion_style":
             return await asyncio.to_thread(motion_lane_renderer.archive_motion_style, item_id, reason)
+        if kind in ("builtin_snippet", "effectcraft_template", "chrome_overlay", "motion_brick"):
+            return await asyncio.to_thread(snippet_catalog.archive_override_item, kind, item_id, reason)
         return Response(
-            content=json.dumps({"error": f"Invalid kind '{kind}'. Must be custom_snippet, custom_motion_template, or motion_style."}),
+            content=json.dumps({"error": f"Invalid kind '{kind}'."}),
             status_code=400,
             media_type="application/json",
         )
@@ -448,8 +450,10 @@ async def api_restore_library_item(request: Request):
             return await asyncio.to_thread(motion_lane_renderer.restore_custom_motion_template, item_id)
         if kind == "motion_style":
             return await asyncio.to_thread(motion_lane_renderer.restore_motion_style, item_id)
+        if kind in ("builtin_snippet", "effectcraft_template", "chrome_overlay", "motion_brick"):
+            return await asyncio.to_thread(snippet_catalog.restore_override_item, kind, item_id)
         return Response(
-            content=json.dumps({"error": f"Invalid kind '{kind}'. Must be custom_snippet, custom_motion_template, or motion_style."}),
+            content=json.dumps({"error": f"Invalid kind '{kind}'."}),
             status_code=400,
             media_type="application/json",
         )

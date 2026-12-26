@@ -160,6 +160,10 @@ _CUSTOM_SNIPPETS_PATH = os.environ.get(
     "REELS_CUSTOM_SNIPPETS_PATH",
     os.path.join(_ROOT_DIR, "data", "custom_snippets.json"),
 )
+_LIBRARY_OVERRIDES_PATH = os.environ.get(
+    "REELS_LIBRARY_OVERRIDES_PATH",
+    os.path.join(_ROOT_DIR, "data", "library_overrides.json"),
+)
 _CUSTOM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
 
 
@@ -240,9 +244,70 @@ def _find_node_bin() -> Optional[str]:
     return candidates[-1] if candidates else None
 
 
+def load_library_overrides() -> Dict[str, Dict[str, Dict[str, Any]]]:
+    if not os.path.isfile(_LIBRARY_OVERRIDES_PATH):
+        return {}
+    try:
+        with open(_LIBRARY_OVERRIDES_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_library_overrides(data: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
+    os.makedirs(os.path.dirname(_LIBRARY_OVERRIDES_PATH), exist_ok=True)
+    tmp = f"{_LIBRARY_OVERRIDES_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp, _LIBRARY_OVERRIDES_PATH)
+
+
+def archive_override_item(kind: str, item_id: str, reason: str = "") -> Dict[str, Any]:
+    k = str(kind or "").strip().lower()
+    iid = str(item_id or "").strip()
+    if not iid:
+        raise ValueError("id is required")
+    now = _utc_now_iso()
+    clean_reason = str(reason or "").strip()
+    data = load_library_overrides()
+    bucket = data.setdefault(k, {})
+    bucket[iid] = {"archived": True, "archived_at": now, "archive_reason": clean_reason}
+    save_library_overrides(data)
+    return {"kind": k, "id": iid, "archived": True, "archived_at": now, "archive_reason": clean_reason}
+
+
+def restore_override_item(kind: str, item_id: str) -> Dict[str, Any]:
+    k = str(kind or "").strip().lower()
+    iid = str(item_id or "").strip()
+    if not iid:
+        raise ValueError("id is required")
+    data = load_library_overrides()
+    bucket = data.get(k) or {}
+    was_archived = iid in bucket and _is_archived(bucket[iid])
+    if iid in bucket:
+        del bucket[iid]
+    save_library_overrides(data)
+    return {"kind": k, "id": iid, "archived": False, "was_archived": was_archived}
+
+
 def all_snippets(include_archived: bool = False) -> List[Dict[str, Any]]:
     custom = _load_custom_snippets(include_archived=include_archived)
-    return list(SKIA_SNIPPETS) + [custom[k] for k in sorted(custom.keys())]
+    builtin_ov = load_library_overrides().get("builtin_snippet") or {}
+    builtins_out: List[Dict[str, Any]] = []
+    for s in SKIA_SNIPPETS:
+        ov = builtin_ov.get(s["id"])
+        if _is_archived(ov):
+            if not include_archived:
+                continue
+            item = dict(s)
+            item["archived"] = True
+            item["archived_at"] = ov.get("archived_at")
+            item["archive_reason"] = ov.get("archive_reason") or ""
+            builtins_out.append(item)
+        else:
+            builtins_out.append(s)
+    return builtins_out + [custom[k] for k in sorted(custom.keys())]
 
 
 def _by_id_map(include_archived: bool = True) -> Dict[str, Dict[str, Any]]:
@@ -264,8 +329,9 @@ def get_snippet(snippet_id: str, include_archived: bool = True) -> Optional[Dict
 
 
 def find_archived_snippets(snippets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Return any archived custom snippet references found in a candidate edit_plan snippets[] list."""
+    """Return any archived custom or built-in snippet references found in a candidate edit_plan snippets[] list."""
     custom = _load_custom_snippets(include_archived=True)
+    builtin_ov = load_library_overrides().get("builtin_snippet") or {}
     out: List[Dict[str, Any]] = []
     seen: Set[str] = set()
     for item in snippets or []:
@@ -282,6 +348,16 @@ def find_archived_snippets(snippets: List[Dict[str, Any]]) -> List[Dict[str, Any
                 "kind": "custom_snippet",
                 "archived_at": entry.get("archived_at"),
                 "archive_reason": entry.get("archive_reason") or "",
+            })
+            continue
+        bov = builtin_ov.get(sid)
+        if sid in _BUILTIN_IDS and _is_archived(bov):
+            seen.add(sid)
+            out.append({
+                "id": sid,
+                "kind": "builtin_snippet",
+                "archived_at": bov.get("archived_at"),
+                "archive_reason": bov.get("archive_reason") or "",
             })
     return out
 

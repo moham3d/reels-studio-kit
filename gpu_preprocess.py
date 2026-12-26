@@ -21,7 +21,6 @@ import job_queue
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKERS_DIR = os.path.join(BASE_DIR, "gpu_workers")
 DEFAULT_GPU_PYTHON = os.path.join(BASE_DIR, ".venv-gpu", "bin", "python")
-FALLBACK_GPU_PYTHON = "/home/mohamed/vram-gateway/.venv/bin/python"
 
 
 class GpuPreprocessError(RuntimeError):
@@ -35,8 +34,6 @@ def resolve_gpu_python() -> str:
         return env_py
     if os.path.isfile(DEFAULT_GPU_PYTHON):
         return DEFAULT_GPU_PYTHON
-    if os.path.isfile(FALLBACK_GPU_PYTHON):
-        return FALLBACK_GPU_PYTHON
     raise GpuPreprocessError(
         f"GPU Python runtime not found at '{DEFAULT_GPU_PYTHON}'. "
         "Run `.venv-gpu` setup or set REELS_GPU_PYTHON."
@@ -95,6 +92,7 @@ def get_gpu_capabilities() -> Dict[str, Any]:
         "gpu_name": gpu_name,
         "vram_total_mib": vram_total_mib,
         "vram_free_mib": vram_free_mib,
+        "gpu_concurrency": job_queue.GPU_CONCURRENCY,
         "rife_ncnn_vulkan": bool(
             os.environ.get("RIFE_NCNN_BIN") or shutil.which("rife-ncnn-vulkan")
         ),

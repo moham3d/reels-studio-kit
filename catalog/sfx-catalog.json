@@ -1,9 +1,9 @@
 {
   "version": 1,
   "library": "reel-studio bundled SFX library",
-  "generated_on": "2026-12-15",
+  "generated_on": "2026-12-20",
   "how_measured": {
-    "t_hit": "timestamp (seconds) of the peak 20 ms RMS impact. Place in edit_plan.sfx[] at atSec = max(0, reveal_sec - t_hit).",
+    "t_hit": "decoded with ffmpeg to mono downmix (-ac 1) at 22050 Hz s16; 20 ms RMS window, 10 ms hop; t_hit = centre of the window with maximum RMS (max-energy, not onset). Place in edit_plan.sfx[] at atSec = max(0, reveal_sec - t_hit).",
     "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB).",
     "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB).",
     "level_dbfs": "full-clip RMS in dBFS.",
@@ -11,7 +11,7 @@
     "brightness": "zero crossings per second."
   },
   "placement_rule": "Use id (e.g. 'whoosh-in') in edit_plan.sfx[] as {asset: id, atSec: max(0, reveal_sec - t_hit), volume: 0.35}. Download raw WAV via url (/reels/sfx/<filename>).",
-  "count": 10,
+  "count": 8,
   "sfx": [
     {
       "id": "ding",
@@ -101,7 +101,7 @@
       "brightness": 4304,
       "url": "/reels/sfx/swoosh-soft.wav",
       "_file_size": 21212,
-      "_mtime_ns": 1796766126319930467
+      "_mtime_ns": 1797531671469002611
     },
     {
       "id": "thump",
@@ -132,36 +132,6 @@
       "url": "/reels/sfx/tick.wav",
       "_file_size": 5776,
       "_mtime_ns": 1796766126319930467
-    },
-    {
-      "id": "whoosh-in",
-      "filename": "whoosh-in.wav",
-      "duration_s": 0.38,
-      "size_kb": 32.8,
-      "level_dbfs": -23.4,
-      "peak_dbfs": -19.5,
-      "t_hit": 0.19,
-      "audible_start": 0.0,
-      "audible_end": 0.379,
-      "brightness": 4442,
-      "url": "/reels/sfx/whoosh-in.wav",
-      "_file_size": 33560,
-      "_mtime_ns": 1796766126319930467
-    },
-    {
-      "id": "whoosh-out",
-      "filename": "whoosh-out.wav",
-      "duration_s": 0.32,
-      "size_kb": 27.6,
-      "level_dbfs": -22.3,
-      "peak_dbfs": -18.3,
-      "t_hit": 0.14,
-      "audible_start": 0.0,
-      "audible_end": 0.309,
-      "brightness": 4844,
-      "url": "/reels/sfx/whoosh-out.wav",
-      "_file_size": 28268,
-      "_mtime_ns": 1796766126320930473
     }
   ]
 }

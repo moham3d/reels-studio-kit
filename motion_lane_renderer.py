@@ -41,7 +41,7 @@ _CUSTOM_TPL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,60}$")
 AUTO_SFX_DEFAULT = False
 AUTO_ALIGN_DEFAULT = True
 VALID_MOTION_FPS = (30, 60)
-VALID_CAPTION_MODES = ("phrase", "word", "none")
+VALID_CAPTION_MODES = ("phrase", "word", "word_lit", "none")
 GSAP_VENDOR_VERSION = "3.15.1"
 VALID_OVERLAY_BLENDS = ("normal", "screen")
 VALID_PARALLAX_DIRECTIONS = ("left", "right", "up", "down", "dolly-in", "dolly-out", "dolly-pan")
@@ -914,7 +914,7 @@ def list_motion_styles(include_archived: bool = False) -> Dict[str, Any]:
             "width": 1080,
             "height": 1920,
             "fps": "30 (default) or 60. Any other value fails with MOTION_FPS_UNSUPPORTED.",
-            "caption_mode": "'phrase' (default) or 'word' (word-by-word ASR highlight keeping Arabic connected).",
+            "caption_mode": "'phrase' (default), 'word' (5-word window highlight), 'word_lit' (full-line RTL karaoke lighting in gold #F5B301 synced to ASR onsets, with optional static English translation via subtitle/translation), or 'none'.",
             "auto_align": "bool (default true). When true, shifts beats to ASR words and emits MOTION_ALIGN_BEAT_MOVED warnings for moves > 0.5s.",
             "tail": {"seconds": 1.5, "fade": 2.2},
             "auto_sfx": AUTO_SFX_DEFAULT,
@@ -940,7 +940,7 @@ def list_motion_styles(include_archived: bool = False) -> Dict[str, Any]:
                     "end_sec": 3.0,
                     "anchor": "optional word/phrase in VO for Whisper auto-alignment",
                     "template": "style-specific template name (or custom template id when style='custom')",
-                    "caption_mode": "optional 'phrase'|'word' override",
+                    "caption_mode": "optional 'phrase'|'word'|'word_lit'|'none' override",
                     "text": "Short headline (1-6 words)",
                     "accent_word": "Single highlighted keyword",
                     "subtitle": "Optional secondary line",
@@ -967,6 +967,178 @@ def _normalize_word(w: str) -> str:
     w = re.sub(r"[\u064B-\u065F\u0670]", "", str(w or ""))
     w = re.sub(r"[^\w\u0600-\u06FF]+", "", w).lower().strip()
     return w
+
+
+_AR_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
+_AR_PUNCT_RE = re.compile(r"[،؛:.؟!,;?\"'«»()\[\]{}\-—–…]+")
+
+
+def _norm_script_token(tok: str) -> str:
+    s = _AR_DIACRITICS_RE.sub("", str(tok or ""))
+    s = _AR_PUNCT_RE.sub("", s)
+    s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ٱ", "ا")
+    s = s.replace("ى", "ي").replace("ة", "ه")
+    return s.strip().lower()
+
+
+def _diacritic_count(tok: str) -> int:
+    return len(_AR_DIACRITICS_RE.findall(str(tok or "")))
+
+
+def _load_script_tokens(reel_dir: Optional[str]) -> List[str]:
+    if not reel_dir:
+        return []
+    spath = os.path.join(os.path.abspath(reel_dir), "script.txt")
+    if not os.path.isfile(spath):
+        return []
+    try:
+        with open(spath, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except Exception:
+        return []
+    return [t for t in raw.split() if _norm_script_token(t)]
+
+
+def _upgrade_tokens_from_script(beat_tokens: List[str], script_tokens: List[str]) -> List[str]:
+    """If beat_tokens match a contiguous span in script_tokens ignoring tashkeel/punct,
+    prefer whichever token carries full diacritics (verified vocalized script.txt)."""
+    if not beat_tokens or not script_tokens:
+        return beat_tokens
+    b_norm = [_norm_script_token(t) for t in beat_tokens]
+    s_norm = [_norm_script_token(t) for t in script_tokens]
+    m = len(b_norm)
+    n = len(s_norm)
+    if m == 0 or n < m or not all(b_norm):
+        return beat_tokens
+    for start in range(n - m + 1):
+        if s_norm[start:start + m] == b_norm:
+            out: List[str] = []
+            for j in range(m):
+                bt = beat_tokens[j]
+                st = script_tokens[start + j]
+                out.append(st if _diacritic_count(st) > _diacritic_count(bt) else bt)
+            return out
+    return beat_tokens
+
+
+def _align_word_lit_beats(
+    norm: Dict[str, Any],
+    asr_words: List[Dict[str, Any]],
+    reel_dir: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Align vocalized beat/script text to ASR word timings for caption_mode='word_lit'.
+
+    - ASR supplies timing ONLY, never display text.
+    - Each ASR word is assigned to the SINGLE beat containing its midpoint (no bleed across beats).
+    - Emits WORD_LIT_NO_ASR when no ASR words fall in the beat.
+    - Emits WORD_LIT_COUNT_MISMATCH when script word count != ASR word count in the beat.
+    """
+    warnings: List[Dict[str, Any]] = []
+    beats = norm.get("beats") or []
+    if not beats:
+        return warnings
+    script_tokens = _load_script_tokens(reel_dir)
+
+    # Partition ASR words strictly by midpoint so boundary words never bleed into neighbor beats.
+    beat_asr_buckets: List[List[Dict[str, Any]]] = [[] for _ in beats]
+    ordered_indices = sorted(range(len(beats)), key=lambda i: (float(beats[i].get("start_sec") or 0.0), float(beats[i].get("end_sec") or 0.0)))
+    for w in asr_words or []:
+        ws = float(w.get("start", 0.0))
+        we = float(w.get("end", ws))
+        mid = (ws + we) * 0.5
+        for pos, bi in enumerate(ordered_indices):
+            b0 = float(beats[bi].get("start_sec") or 0.0)
+            b1 = float(beats[bi].get("end_sec") or (b0 + 3.0))
+            is_last = pos == len(ordered_indices) - 1
+            if (b0 <= mid < b1) or (is_last and b0 <= mid <= b1 + 1e-6):
+                beat_asr_buckets[bi].append({"start": ws, "end": max(ws, we)})
+                break
+
+    for bi, b in enumerate(beats):
+        if b.get("caption_mode") != "word_lit":
+            continue
+        # Respect explicit pre-timed beat.words if caller provided them.
+        explicit = b.get("words")
+        if isinstance(explicit, list) and len(explicit) > 0:
+            continue
+
+        b_start = float(b.get("start_sec") or 0.0)
+        b_end = float(b.get("end_sec") or (b_start + 3.0))
+        beat_id = b.get("id") or f"b{bi + 1}"
+        raw_tokens = [t for t in str(b.get("text") or "").strip().split() if t]
+        display_tokens = _upgrade_tokens_from_script(raw_tokens, script_tokens)
+        asr_slice = sorted(beat_asr_buckets[bi], key=lambda x: (x["start"], x["end"]))
+
+        if not display_tokens:
+            warnings.append({
+                "code": "WORD_LIT_NO_SCRIPT",
+                "beat_id": beat_id,
+                "message": f"Beat '{beat_id}' uses caption_mode='word_lit' with empty beat.text; ASR display text is never used.",
+            })
+            b["words"] = []
+            continue
+
+        m = len(display_tokens)
+        n = len(asr_slice)
+        if n == 0:
+            span = max(0.2, b_end - b_start)
+            b["words"] = [
+                {
+                    "text": tok,
+                    "start": round(b_start + (span * i) / m, 3),
+                    "end": round(b_start + (span * (i + 1)) / m, 3),
+                }
+                for i, tok in enumerate(display_tokens)
+            ]
+            warnings.append({
+                "code": "WORD_LIT_NO_ASR",
+                "beat_id": beat_id,
+                "script_word_count": m,
+                "asr_word_count": 0,
+                "message": f"Beat '{beat_id}' uses caption_mode='word_lit' without matching ASR word timings; falling back to even division across beat.",
+            })
+            continue
+
+        if m == n:
+            b["words"] = [
+                {
+                    "text": display_tokens[i],
+                    "start": round(asr_slice[i]["start"], 3),
+                    "end": round(asr_slice[i]["end"], 3),
+                }
+                for i in range(m)
+            ]
+        else:
+            # Sequence-proportional mapping onto the beat's ASR speech span [t0, t1].
+            # Never starts ahead of the first ASR onset, strictly monotonic.
+            t0 = asr_slice[0]["start"]
+            t1 = max(t0 + 0.05, asr_slice[-1]["end"])
+            # Interpolate piecewise linearly over ASR word boundaries for tighter rhythm.
+            boundaries = [t0] + [w["end"] for w in asr_slice]
+            def _interp(frac: float) -> float:
+                pos = max(0.0, min(1.0, frac)) * n
+                idx = min(n - 1, int(pos))
+                rem = pos - idx
+                return boundaries[idx] + (boundaries[idx + 1] - boundaries[idx]) * rem
+            b["words"] = [
+                {
+                    "text": display_tokens[i],
+                    "start": round(_interp(i / m), 3),
+                    "end": round(max(_interp(i / m) + 0.02, _interp((i + 1) / m)), 3),
+                }
+                for i in range(m)
+            ]
+            warnings.append({
+                "code": "WORD_LIT_COUNT_MISMATCH",
+                "beat_id": beat_id,
+                "script_word_count": m,
+                "asr_word_count": n,
+                "message": f"Beat '{beat_id}' script word count ({m}) differs from ASR word count ({n}); aligned by sequence using verified script text and ASR timings.",
+            })
+
+    if warnings:
+        norm.setdefault("meta", {}).setdefault("caption_warnings", []).extend(warnings)
+    return warnings
 
 
 def load_asr_words(reel_dir: str, viedit_proj_dir: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -1222,6 +1394,12 @@ def validate_and_normalize_plan(
             "caption_mode": beat_cap_mode,
             "props": norm_props,
         }
+        if b.get("translation") is not None:
+            norm_beat["translation"] = str(b.get("translation") or "").strip() or None
+        if b.get("caption_bottom") is not None:
+            norm_beat["caption_bottom"] = b.get("caption_bottom")
+        if isinstance(b.get("words"), list):
+            norm_beat["words"] = list(b["words"])
         if beat_kind:
             norm_beat["kind"] = beat_kind
         if parallax_cfg is not None:
@@ -1732,7 +1910,7 @@ def mix_motion_audio(
     n_mix = len(mix_labels)
     filter_parts.append(
         f"{''.join(mix_labels)}amix=inputs={n_mix}:duration=first:dropout_transition=0:normalize=0,"
-        f"loudnorm=I=-15:TP=-1.5:LRA=11[outa]"
+        f"loudnorm=I=-14:TP=-1.5:LRA=11[outa]"
     )
     os.makedirs(os.path.dirname(os.path.abspath(out_wav)), exist_ok=True)
     cmd = [
@@ -2026,7 +2204,10 @@ def render_motion_stills(
             for b in beats[:9]
         ]
 
-    if reel_dir and any(b.get("caption_mode") == "word" for b in norm["beats"]):
+    caption_warnings: List[Dict[str, Any]] = []
+    needs_asr = any(b.get("caption_mode") in ("word", "word_lit") for b in norm["beats"])
+    raw_words: List[Dict[str, Any]] = []
+    if reel_dir and needs_asr:
         rdir_abs = os.path.abspath(reel_dir)
         slug = os.path.basename(rdir_abs)
         proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
@@ -2041,6 +2222,8 @@ def render_motion_stills(
                 }
                 for w in raw_words
             ]
+    if needs_asr and any(b.get("caption_mode") == "word_lit" for b in norm["beats"]):
+        caption_warnings = _align_word_lit_beats(norm, norm.get("_asr_words") or [], reel_dir=reel_dir)
 
     vw = max(180, int(round(norm["width"] * scale)))
     vh = max(320, int(round(norm["height"] * scale)))
@@ -2097,6 +2280,7 @@ def render_motion_stills(
         "contact_sheet": sheet_path,
         "width": vw,
         "height": vh,
+        "warnings": caption_warnings,
     }
 
 
@@ -2111,7 +2295,9 @@ def render_motion_video(
 ) -> Dict[str, Any]:
     """Render full deterministic MP4 (H.264 High yuv420p + AAC faststart) via Playwright -> FFmpeg."""
     norm = validate_and_normalize_plan(plan, reel_dir=reel_dir)
-    if reel_dir and any(b.get("caption_mode") == "word" for b in norm["beats"]):
+    caption_warnings: List[Dict[str, Any]] = []
+    needs_asr = any(b.get("caption_mode") in ("word", "word_lit") for b in norm["beats"])
+    if reel_dir and needs_asr:
         rdir_abs = os.path.abspath(reel_dir)
         slug = os.path.basename(rdir_abs)
         proj_dir = os.path.join(BASE_DIR, "data", "viedit_projects", slug)
@@ -2126,6 +2312,8 @@ def render_motion_video(
                 }
                 for w in raw_words
             ]
+    if needs_asr and any(b.get("caption_mode") == "word_lit" for b in norm["beats"]):
+        caption_warnings = _align_word_lit_beats(norm, norm.get("_asr_words") or [], reel_dir=reel_dir)
     norm = _apply_tail_extension(norm, reel_dir)
     spec = MOTION_STYLES.get(norm["style"]) or {"dither": False}
     fps = int(norm["fps"])
@@ -2268,6 +2456,7 @@ def render_motion_video(
         "frames": total_frames,
         "size_bytes": os.path.getsize(out_abs),
         "qa": qa,
+        "warnings": caption_warnings,
     }
 
 

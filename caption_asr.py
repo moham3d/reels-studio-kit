@@ -23,7 +23,7 @@ from typing import Any, Sequence
 
 DEFAULT_WHISPER_PYTHON = os.environ.get(
     "REELS_WHISPER_PYTHON",
-    "/home/mohamed/vram-gateway/.venv/bin/python",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), ".venv-gpu", "bin", "python"),
 )
 DEFAULT_WHISPER_MODEL = os.environ.get(
     "REELS_WHISPER_MODEL",

@@ -1,0 +1,27 @@
+{
+  "slug": "bent_pyramid_v2",
+  "name": "Bent Pyramid of Dahshur (hero)",
+  "tags": [
+    "egypt",
+    "pyramid",
+    "dahshur",
+    "paper-collage"
+  ],
+  "dimensions": {},
+  "palette": {
+    "newsprint": "#E8DEC8",
+    "ink_black": "#1A1816",
+    "halftone": "#8E8A82",
+    "hot_red": "#D93829",
+    "mustard": "#D49E2A"
+  },
+  "default_style": "paper-collage-3d",
+  "license": "studio-internal",
+  "files": {
+    "glb": "bent_pyramid_v2/bent_pyramid_v2.glb",
+    "source": "bent_pyramid_v2/bent_pyramid_v2.sculta",
+    "preview": "bent_pyramid_v2/preview.png"
+  },
+  "updated_at": "2026-12-24T00:11:50+00:00",
+  "created_at": "2026-12-24T00:11:50+00:00"
+}

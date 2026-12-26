@@ -221,7 +221,7 @@ SERVER_CAPABILITIES = {
     "motion": {
         "fps_options": [30, 60],
         "fps_default": 30,
-        "caption_modes": ["phrase", "word", "none"],
+        "caption_modes": ["phrase", "word", "word_lit", "none"],
         "caption_mode_default": "phrase",
         "auto_align_default": True,
         "draw_easings": ["easeOutCubic", "easeOutExpo", "easeInOutCubic", "linear"],
@@ -565,14 +565,25 @@ SERVER_CAPABILITIES = {
         },
         "mcp_tools": ["get_3d_guide", "list_3d_assets", "register_3d_asset", "validate_3d_spec", "render_3d_scene"],
         "default_fps": 60,
-        "styles": ["paper-collage-3d", "raw"],
+        "styles": ["paper-collage-3d", "raw", "none"],
         "camera_presets": ["turntable", "orbit", "push-in", "cutaway-reveal"],
+        "render_options": {
+            "design_freedom": "Presets are optional overridable defaults. style='none' keeps GLB materials untouched, transparent background, neutral lighting, no outlines, and no grain/vignette.",
+            "background": "mode (transparent|solid|gradient|newsprint|image_asset|hdri_asset), color, color_end, gradient_direction, texture_asset_id (library ID only), environment_strength, grain (default 0.0), vignette (default 0.0)",
+            "ground": "enabled, mode (none|shadow_catcher|paper_plane|surface), color, offset_z, roughness, shadow_strength, shadow_softness, contact_shadow_strength",
+            "materials": "keep_original (default true — never silently recolor), override_palette (default false), overrides[] per part/material name (base_color, roughness, metallic, emission_color/strength, opacity, texture_asset_id, repeat, offset, bump_strength)",
+            "lighting": "preset (neutral|paper_collage_key|soft_archival|dramatic_side|flat_doc), key/fill/rim ({enabled, type: sun|point|spot|area, position, direction, intensity, color, shadow, shadow_softness}), ambient ({intensity, color}), environment_intensity",
+            "ink_edges": "enabled (bool), thickness_px (0..20, default 2.0), color (#1A1816)",
+            "post": "grain (0..1, default 0.0), vignette (0..1, default 0.0)",
+            "camera": "preset, start_angle_deg, end_angle_deg, radius, distance_scale, height, target [x,y,z], focal_length_mm, fov_deg, easing (linear|ease_in_out|bezier), fit_margin",
+            "validation": "Strict: unknown fields, out-of-range values, invalid hex colors, and unknown texture_asset_id values reject with INVALID_3D_SPEC naming the offending field.",
+        },
         "engines": {
             "three": "Default fast path: Sculta .glb -> chrome_lane Three.js (60fps transparent ProRes 4444 .mov or VP9 .webm alpha overlay, no GPU VRAM lock).",
             "blender": "Hero opt-in path: Sculta .glb/.blend -> Blender 5.x headless (EEVEE default, CYCLES CUDA/OptiX opt-in), queued on existing 'gpu' lane holding gpu_vram_lock.",
         },
-        "asset_library": "libraries/models/<slug>/{manifest.json, <slug>.glb, optional <slug>.sculta/.blend/preview.png} (legacy flat libraries/models/*.glb also supported).",
-        "note": "Call get_3d_guide / GET /reels/api/3d/guide first for the Sculta-Pipe workflow, working example, paper-collage-3d RGB palette, and structured Blender error codes.",
+        "asset_library": "libraries/models/<slug>/{manifest.json, <slug>.glb, optional <slug>.sculta/.blend/preview.png} (legacy flat libraries/models/*.glb also supported); textures in libraries/textures/<id>/manifest.json.",
+        "note": "Call get_3d_guide / GET /reels/api/3d/guide first for the Sculta-Pipe workflow, working example, paper-collage-3d RGB palette, structured background/ground/materials/lighting/ink_edges/camera options, and Blender error codes.",
     },
     "bgm_library": {
         "endpoints": {
@@ -598,7 +609,7 @@ SERVER_CAPABILITIES = {
         "description": "Full-reel deterministic HTML/CSS/SVG Playwright -> FFmpeg motion-graphic renderer reusing existing VO, Whisper ASR word-sync (-0.08s..-0.15s visual-leads-voice), BGM/bgm_segments, bundled SFX auto-mapped via measured t_hit, lock, and publishing (bypasses Flow B-roll generation).",
         "gsap_version": "3.15.1",
         "gsap_bundle": "motion_lane/vendor/gsap.min.js (/vendor/gsap.min.js, no CDN)",
-        "caption_modes": ["phrase", "word", "none"],
+        "caption_modes": ["phrase", "word", "word_lit", "none"],
         "auto_sfx": "plan.auto_sfx (default false since 4.5): when true, beats get bundled SFX auto-mapped per style (whoosh-in, pop, paper-turn, shimmer…) aligned via list_sfx t_hit; explicit plan.sfx[] always plays.",
         "built_in_styles": ["evidence-board", "glass-ui", "neon-glow", "editorial-cutout", "custom"],
         "endpoints": {

@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-20-1">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-20-1">
-  <script src="/reels/ui/app.js?v=2026-12-20-1"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-25-1">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-25-2">
+  <script src="/reels/ui/app.js?v=2026-12-25-1"></script>
 </head>
 <body class="shell" data-page="dashboard">
 <!-- @shell -->
@@ -29,6 +29,8 @@
       <a class="btn btn--ghost btn--sm" href="/reels/queue">Job queue</a>
     </div>
   </header>
+
+  <div class="ch-bar" id="dashChannelBar" role="group" aria-label="Switch channel"></div>
 
   <div id="dashAuth" class="empty" hidden>
     <h2>Connect to see the dashboard</h2>
@@ -278,7 +280,10 @@
   function renderAttention(reels, bgm, bgmError) {
     const host = qs("#dashAttention");
     const now = Date.now();
-    const byUpdatedDesc = (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    const byUpdatedDesc = (a, b) =>
+      String(b.updated_at || "").localeCompare(String(a.updated_at || "")) ||
+      String(b.created_at || "").localeCompare(String(a.created_at || "")) ||
+      String(a.reel_id || "").localeCompare(String(b.reel_id || ""));
 
     // Rendered but on no platform: publish-ready, listed read-only on purpose.
     const publishReady = reels.filter((r) => gateOf(r) === "rendered").sort(byUpdatedDesc);
@@ -286,7 +291,10 @@
       if (gateOf(reel) !== "draft") return false;
       const t = Date.parse(reel.updated_at || "");
       return Number.isFinite(t) && now - t > STALE_DAYS * 86400000;
-    }).sort((a, b) => String(a.updated_at || "").localeCompare(String(b.updated_at || "")));
+    }).sort((a, b) =>
+      String(a.updated_at || "").localeCompare(String(b.updated_at || "")) ||
+      String(a.reel_id || "").localeCompare(String(b.reel_id || ""))
+    );
     const missingEditor = reels.filter((r) => !editorOf(r)).sort(byUpdatedDesc);
 
     let html = "";
@@ -441,7 +449,11 @@
       return;
     }
     const recent = [...reels]
-      .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
+      .sort((a, b) =>
+        String(b.updated_at || "").localeCompare(String(a.updated_at || "")) ||
+        String(b.created_at || "").localeCompare(String(a.created_at || "")) ||
+        String(a.reel_id || "").localeCompare(String(b.reel_id || ""))
+      )
       .slice(0, RECENT_CAP);
     host.innerHTML = `<ul class="dash-rows">` + recent.map((reel) => {
       const badges = platformBadges(reel);
@@ -454,6 +466,7 @@
   }
 
   /* ------------------------------------------------------------------ load */
+  let lastChannelCounts = {};
   let loading = false;
   async function load() {
     if (!App.getKey() || loading) return;
@@ -473,6 +486,11 @@
       const authFailed = [list, queue, cap, bgm].some((r) => !r.ok && r.error && r.error.status === 401);
       if (authFailed) { showAuth(); return; }  // App already opened the login dialog
       showBody();
+
+      if (list.ok && list.value && list.value.stats && list.value.stats.channels) {
+        lastChannelCounts = list.value.stats.channels;
+      }
+      if (App.renderChannelBar) App.renderChannelBar(qs("#dashChannelBar"), lastChannelCounts);
 
       const visibleList = list.ok ? { ...list.value, reels: (list.value.reels || []).filter((r) => !isAllPublished(r)) } : null;
       renderStrip(list.ok ? list.value : null, queue.ok ? queue.value : null,
@@ -514,9 +532,16 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     qs("#dashRefreshBtn").addEventListener("click", load);
+    if (App.renderChannelBar) App.renderChannelBar(qs("#dashChannelBar"), lastChannelCounts);
+    window.addEventListener("studio:channels-loaded", () => {
+      if (App.renderChannelBar) App.renderChannelBar(qs("#dashChannelBar"), lastChannelCounts);
+    });
     App.onAuthChange((key) => { if (key) load(); else showAuth(); });
     if (App.getKey()) { showBody(); load(); } else { showAuth(); }
-    window.addEventListener("studio:channel-change", () => { if (App.getKey()) load(); });
+    window.addEventListener("studio:channel-change", () => {
+      if (App.renderChannelBar) App.renderChannelBar(qs("#dashChannelBar"), lastChannelCounts);
+      if (App.getKey()) load();
+    });
   });
 })();
 </script>

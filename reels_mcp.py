@@ -1285,6 +1285,18 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "delete_reel",
+        "description": "Permanently delete a reel package and all of its files (refuses locked/all-platforms-published reels). Matches reset_reel safety: returns a dry-run preview unless confirm=true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "confirm": {"type": "boolean", "description": "Set true to permanently delete the reel directory. When false/omitted, returns a dry-run summary."},
+            },
+            "required": ["reel_id"],
+        },
+    },
+    {
         "name": "delete_reel_broll",
         "description": "Delete a b-roll image or video from work/brolls/ by filename.",
         "inputSchema": {
@@ -1430,7 +1442,7 @@ MCP_TOOLS_SPEC = [
                 "sculta_slug": {"type": "string"},
                 "engine": {"type": "string", "enum": ["three", "blender"], "default": "three"},
                 "blender_engine": {"type": "string", "enum": ["eevee", "cycles"], "default": "eevee"},
-                "style": {"type": "string", "enum": ["paper-collage-3d", "raw"], "default": "paper-collage-3d"},
+                "style": {"type": "string", "enum": ["paper-collage-3d", "raw", "none"], "default": "paper-collage-3d"},
                 "camera_preset": {"type": "string", "enum": ["turntable", "orbit", "push-in", "cutaway-reveal"], "default": "turntable"},
                 "camera_keyframes": {"type": "array", "items": {"type": "object"}, "description": "Custom camera keyframes (engine='blender'): [{t:0..1 | frame, location:[x,y,z], target:[x,y,z], lens?}]."},
                 "object_anim": {"type": "array", "items": {"type": "object"}, "description": "Object/part animation (engine='blender'): [{part?, action:'location'|'rotation'|'scale'|'spin'|'explode', t?, value?, axis?, turns?, factor?}]."},
@@ -1444,6 +1456,111 @@ MCP_TOOLS_SPEC = [
                 "output_name": {"type": "string"},
                 "out_path": {"type": "string"},
                 "wait": {"type": "boolean", "default": False},
+                "background": {
+                    "type": "object",
+                    "description": "Background control: mode (transparent|solid|gradient|newsprint|image_asset|hdri_asset), color, color_end, gradient_direction, texture_asset_id, environment_strength, grain (default 0.0), vignette (default 0.0).",
+                    "properties": {
+                        "mode": {"type": "string", "enum": ["transparent", "solid", "gradient", "newsprint", "image_asset", "hdri_asset"]},
+                        "color": {"type": "string"},
+                        "color_end": {"type": "string"},
+                        "gradient_direction": {"type": "string", "enum": ["vertical", "horizontal", "radial"], "default": "vertical"},
+                        "texture_asset_id": {"type": ["string", "null"], "default": None},
+                        "environment_strength": {"type": "number", "minimum": 0, "maximum": 10},
+                        "grain": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.0},
+                        "vignette": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.0},
+                    },
+                    "additionalProperties": False,
+                },
+                "ground": {
+                    "type": "object",
+                    "description": "Ground plane & shadow catcher: enabled, mode (none|shadow_catcher|paper_plane|surface), color, offset_z, roughness, shadow_strength, shadow_softness, contact_shadow_strength.",
+                    "properties": {
+                        "enabled": {"type": "boolean", "default": True},
+                        "mode": {"type": "string", "enum": ["none", "shadow_catcher", "paper_plane", "surface"]},
+                        "color": {"type": "string"},
+                        "offset_z": {"type": "number", "minimum": -5, "maximum": 5, "default": 0.0},
+                        "roughness": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.92},
+                        "shadow_strength": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.45},
+                        "shadow_softness": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.6},
+                        "contact_shadow_strength": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.0},
+                    },
+                    "additionalProperties": False,
+                },
+                "materials": {
+                    "type": "object",
+                    "description": "Material control: keep_original (default true — never silently recolor GLB), override_palette (default false), overrides[] per part/material name, global roughness/texture_asset_id/repeat/offset/bump_strength.",
+                    "properties": {
+                        "keep_original": {"type": "boolean", "default": True},
+                        "override_palette": {"type": "boolean", "default": False},
+                        "overrides": {"type": "array", "items": {"type": "object"}},
+                        "newsprint": {"type": "string"},
+                        "ink": {"type": "string"},
+                        "halftone_gray": {"type": "string"},
+                        "hot_red": {"type": "string"},
+                        "mustard": {"type": "string"},
+                        "roughness": {"type": "number", "minimum": 0, "maximum": 1},
+                        "texture_asset_id": {"type": ["string", "null"], "default": None},
+                        "texture_scale": {"type": "number", "minimum": 0.05, "maximum": 20, "default": 1.0},
+                        "repeat": {"type": "array", "items": {"type": "number"}},
+                        "offset": {"type": "array", "items": {"type": "number"}},
+                        "bump_strength": {"type": "number", "minimum": 0, "maximum": 2, "default": 0.0},
+                    },
+                    "additionalProperties": False,
+                },
+                "lighting": {
+                    "type": "object",
+                    "description": "Lighting control: preset (neutral|paper_collage_key|soft_archival|dramatic_side|flat_doc), structured key/fill/rim ({enabled, type, position, direction, intensity, color, shadow, shadow_softness}), ambient ({intensity, color}), environment_intensity.",
+                    "properties": {
+                        "preset": {"type": "string", "enum": ["neutral", "paper_collage_key", "soft_archival", "dramatic_side", "flat_doc"]},
+                        "key_angle_deg": {"type": "number", "minimum": -180, "maximum": 180, "default": 35},
+                        "key_strength": {"type": "number", "minimum": 0, "maximum": 10, "default": 1.0},
+                        "fill_strength": {"type": "number", "minimum": 0, "maximum": 10},
+                        "ambient_strength": {"type": "number", "minimum": 0, "maximum": 10},
+                        "environment_intensity": {"type": "number", "minimum": 0, "maximum": 10},
+                        "key": {"type": "object"},
+                        "fill": {"type": "object"},
+                        "ambient": {"type": "object"},
+                        "rim": {"type": "object"},
+                    },
+                    "additionalProperties": False,
+                },
+                "ink_edges": {
+                    "type": "object",
+                    "description": "Freestyle/edge outline control: {enabled, thickness_px, color}.",
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "thickness_px": {"type": "number", "minimum": 0, "maximum": 20, "default": 2.0},
+                        "color": {"type": "string", "default": "#1A1816"},
+                    },
+                    "additionalProperties": False,
+                },
+                "post": {
+                    "type": "object",
+                    "description": "Explicit opt-in post effects (default 0.0): {grain, vignette}.",
+                    "properties": {
+                        "grain": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.0},
+                        "vignette": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.0},
+                    },
+                    "additionalProperties": False,
+                },
+                "camera": {
+                    "type": "object",
+                    "description": "Camera framing & orbit params: preset, start_angle_deg, end_angle_deg, radius, distance_scale, height, target [x,y,z], focal_length_mm, fov_deg, easing (linear|ease_in_out|bezier), fit_margin.",
+                    "properties": {
+                        "preset": {"type": "string", "enum": ["turntable", "orbit", "push-in", "cutaway-reveal"]},
+                        "start_angle_deg": {"type": "number", "minimum": -720, "maximum": 720},
+                        "end_angle_deg": {"type": "number", "minimum": -720, "maximum": 720},
+                        "radius": {"type": "number", "minimum": 0.1, "maximum": 50},
+                        "distance_scale": {"type": "number", "minimum": 0.15, "maximum": 5.0, "default": 1.0},
+                        "height": {"type": "number", "minimum": -10, "maximum": 10},
+                        "target": {"type": "array", "items": {"type": "number"}},
+                        "focal_length_mm": {"type": "number", "minimum": 12, "maximum": 200, "default": 50},
+                        "fov_deg": {"type": "number", "minimum": 5, "maximum": 120},
+                        "easing": {"type": "string", "enum": ["linear", "ease_in_out", "bezier"]},
+                        "fit_margin": {"type": "number", "minimum": 0, "maximum": 1.5},
+                    },
+                    "additionalProperties": False,
+                },
             },
         },
     },
@@ -3258,6 +3375,30 @@ async def _dispatch_mcp_tool(
         slug = _sanitize_reel_id(args["reel_id"])
         items = await asyncio.to_thread(_list_reel_brolls, slug)
         return {"status": "ok", "reel_id": slug, "count": len(items), "brolls": items}
+    if name == "delete_reel":
+        _mcp_require(args, "reel_id")
+        slug = _sanitize_reel_id(args["reel_id"])
+        rdir = _rr._reel_dir(slug)
+        if not os.path.isdir(rdir):
+            raise ValueError(f"Reel '{slug}' not found.")
+        if _rr._is_reel_locked(slug):
+            raise ValueError(f"Reel '{slug}' is locked (all enabled platforms published) and cannot be deleted.")
+        meta = _rr._load_meta(slug)
+        if scoped_channel_id and meta.get("channel_id") and meta.get("channel_id") != scoped_channel_id:
+            raise ValueError(f"Scoped key for channel '{scoped_channel_id}' cannot delete reel in channel '{meta.get('channel_id')}'.")
+        if args.get("confirm") is not True:
+            return {
+                "dry_run": True,
+                "confirm_required": True,
+                "reel_id": slug,
+                "title": meta.get("title", slug),
+                "channel_id": meta.get("channel_id", ""),
+                "status": meta.get("status", ""),
+                "error": "Confirmation required: resend with confirm=true to permanently delete this reel.",
+            }
+        import shutil as _shutil
+        await asyncio.to_thread(_shutil.rmtree, rdir)
+        return {"status": "deleted", "reel_id": slug, "channel_id": meta.get("channel_id", "")}
     if name == "delete_reel_broll":
         _mcp_require(args, "reel_id", "filename")
         slug = _sanitize_reel_id(args["reel_id"])

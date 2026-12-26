@@ -14,6 +14,112 @@ function boolProp(props: Record<string, unknown>, key: string, fallback: boolean
   return fallback;
 }
 
+function objProp(props: Record<string, unknown>, key: string): Record<string, unknown> {
+  const v = props[key];
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function makeNewsprintTexture(colorHex: string, grain: number, vignette: number, w: number, h: number): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(512, Math.max(128, Math.round(w / 2)));
+  canvas.height = Math.min(512, Math.max(128, Math.round(h / 2)));
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = colorHex;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (grain > 0.005) {
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = img.data;
+    const amp = Math.round(22 * grain);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296 - 0.5;
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      const n = Math.round(rand() * amp);
+      data[i] = Math.max(0, Math.min(255, data[i] + n));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  if (vignette > 0.005) {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const r = Math.max(cx, cy);
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r * 1.15);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(1, `rgba(26,24,22,${(0.45 * vignette).toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeGradientTexture(
+  colorStart: string,
+  colorEnd: string,
+  direction: string,
+  grain: number,
+  vignette: number,
+  w: number,
+  h: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(512, Math.max(128, Math.round(w / 2)));
+  canvas.height = Math.min(512, Math.max(128, Math.round(h / 2)));
+  const ctx = canvas.getContext("2d")!;
+  let grad: CanvasGradient;
+  if (direction === "horizontal") {
+    grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  } else if (direction === "radial") {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(cx, cy));
+  } else {
+    grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  }
+  grad.addColorStop(0, colorStart);
+  grad.addColorStop(1, colorEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (grain > 0.005) {
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = img.data;
+    const amp = Math.round(22 * grain);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296 - 0.5;
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      const n = Math.round(rand() * amp);
+      data[i] = Math.max(0, Math.min(255, data[i] + n));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  if (vignette > 0.005) {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const r = Math.max(cx, cy);
+    const vg = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r * 1.15);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, `rgba(0,0,0,${(0.45 * vignette).toFixed(3)})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function addInkOutlines(root: THREE.Object3D, colorHex: string, thresholdAngle: number, opacity: number): void {
   const lineMat = new THREE.LineBasicMaterial({
     color: new THREE.Color(colorHex),
@@ -59,52 +165,102 @@ function disposeSceneResources(scene: THREE.Scene): void {
 export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise<OverlayController> {
   const { container, width, height, props } = opts;
 
+  const styleMode = strProp(props, "style", "").trim().toLowerCase();
+  const isPaperCollage = styleMode === "paper-collage-3d";
+  const bgCfg = objProp(props, "background");
+  const matCfg = objProp(props, "materials");
+  const litCfg = objProp(props, "lighting");
+  const camCfg = objProp(props, "camera");
+
+  const bgMode = String(bgCfg.mode ?? "transparent").trim().toLowerCase();
+  const bgColorHex = String(bgCfg.color ?? (isPaperCollage ? "#E8DEC8" : "#121418"));
+  const bgColorEndHex = String(bgCfg.color_end ?? "#1A1816");
+  const bgGradDir = String(bgCfg.gradient_direction ?? "vertical").trim().toLowerCase();
+  const bgGrain = typeof bgCfg.grain === "number" ? bgCfg.grain : 0.0;
+  const bgVignette = typeof bgCfg.vignette === "number" ? bgCfg.vignette : 0.0;
+  const distScale = typeof camCfg.distance_scale === "number" ? Math.max(0.15, Math.min(5, camCfg.distance_scale)) : 1.0;
+  const focalMm = typeof camCfg.focal_length_mm === "number" ? Math.max(12, Math.min(200, camCfg.focal_length_mm)) : 50;
+  const explicitFov = typeof camCfg.fov_deg === "number" ? Math.max(5, Math.min(120, camCfg.fov_deg)) : null;
+  const cameraFov = explicitFov ?? (2 * Math.atan(24 / (2 * focalMm)) * 180) / Math.PI;
+  const fitMargin = typeof camCfg.fit_margin === "number" ? Math.max(0, Math.min(1.5, camCfg.fit_margin)) : null;
+  const cameraPreset = String(camCfg.preset ?? strProp(props, "cameraPreset", "turntable")).trim().toLowerCase();
+  const startAngleDeg = typeof camCfg.start_angle_deg === "number" ? camCfg.start_angle_deg : null;
+  const endAngleDeg = typeof camCfg.end_angle_deg === "number" ? camCfg.end_angle_deg : null;
+  const explicitRadius = typeof camCfg.radius === "number" ? Math.max(0.1, camCfg.radius) : null;
+  const explicitHeight = typeof camCfg.height === "number" ? camCfg.height : null;
+
   const renderer = new THREE.WebGLRenderer({
-    alpha: true,
+    alpha: bgMode === "transparent",
     antialias: true,
     preserveDrawingBuffer: true,
   });
   renderer.setSize(width, height, false);
   renderer.setPixelRatio(1);
-  renderer.setClearColor(0x000000, 0);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = numProp(props, "exposure", 1.15);
+  if (bgMode === "transparent") {
+    renderer.setClearColor(0x000000, 0);
+  } else {
+    renderer.setClearColor(new THREE.Color(bgColorHex), 1);
+  }
+  renderer.toneMapping = bgMode === "transparent" || isPaperCollage ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = numProp(props, "exposure", 1.0);
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  if (bgMode === "gradient") {
+    scene.background = makeGradientTexture(bgColorHex, bgColorEndHex, bgGradDir, bgGrain, bgVignette, width, height);
+  } else if (bgMode === "newsprint") {
+    scene.background = makeNewsprintTexture(bgColorHex, bgGrain, bgVignette, width, height);
+  } else if (bgMode === "solid") {
+    scene.background = bgGrain > 0.005 || bgVignette > 0.005
+      ? makeNewsprintTexture(bgColorHex, bgGrain, bgVignette, width, height)
+      : new THREE.Color(bgColorHex);
+  }
+
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
   scene.environment = envTarget.texture;
-  scene.environmentIntensity = numProp(props, "envIntensity", 0.9);
+  const envIntensity = typeof litCfg.environment_intensity === "number" ? litCfg.environment_intensity : (typeof bgCfg.environment_strength === "number" ? bgCfg.environment_strength : (isPaperCollage ? 0.18 : 0.35));
+  scene.environmentIntensity = numProp(props, "envIntensity", envIntensity);
   pmrem.dispose();
 
-  const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-  camera.position.set(0, 0.55, 5.1);
+  const camera = new THREE.PerspectiveCamera(cameraFov, width / height, 0.1, 100);
+  const baseZ = explicitRadius ?? (fitMargin !== null ? ((2.35 * 0.5 * (1 + fitMargin)) / Math.max(0.05, Math.tan((cameraFov * Math.PI) / 360))) * distScale : 5.1 * distScale);
+  const camY = explicitHeight !== null ? explicitHeight : 0.55 * distScale;
+  camera.position.set(0, camY, baseZ);
   camera.lookAt(0, 0, 0);
 
-  const styleMode = strProp(props, "style", "").trim().toLowerCase();
-  const isPaperCollage = styleMode === "paper-collage-3d";
-  const cameraPreset = strProp(props, "cameraPreset", "turntable").trim().toLowerCase();
+  const keyCfg = objProp(litCfg, "key");
+  const fillCfg = objProp(litCfg, "fill");
+  const rimCfg = objProp(litCfg, "rim");
+  const ambCfg = objProp(litCfg, "ambient");
+  const keyStrength = typeof keyCfg.intensity === "number" ? keyCfg.intensity : (typeof litCfg.key_strength === "number" ? litCfg.key_strength : 1.0);
+  const fillStrength = typeof fillCfg.intensity === "number" ? fillCfg.intensity : (typeof litCfg.fill_strength === "number" ? litCfg.fill_strength : 0.35);
+  const ambientStrength = typeof ambCfg.intensity === "number" ? ambCfg.intensity : (typeof litCfg.ambient_strength === "number" ? litCfg.ambient_strength : 0.25);
+  const keyColor = new THREE.Color(String(keyCfg.color ?? (isPaperCollage ? "#FFF5E4" : "#FFFFFF")));
+  const fillColor = new THREE.Color(String(fillCfg.color ?? "#D8E0F0"));
+  const ambColor = new THREE.Color(String(ambCfg.color ?? "#FFFFFF"));
+  const keyAngleRad = ((typeof litCfg.key_angle_deg === "number" ? litCfg.key_angle_deg : 35) * Math.PI) / 180;
 
-  // Lighting: flat matte documentary lighting for paper-collage-3d, warm studio IBL otherwise
-  if (isPaperCollage) {
-    scene.environmentIntensity = 0.25;
-    const amb = new THREE.AmbientLight(0xe8dec8, 1.45);
-    scene.add(amb);
-    const key = new THREE.DirectionalLight(0xfff5e4, 1.15);
-    key.position.set(3.5, 5.5, 4.5);
+  if (ambientStrength > 0) {
+    scene.add(new THREE.AmbientLight(ambColor, Math.max(0, 0.4 + ambientStrength * 1.4)));
+  }
+  if (keyCfg.enabled !== false && keyStrength > 0) {
+    const key = new THREE.DirectionalLight(keyColor, (isPaperCollage ? 1.15 : 1.6) * keyStrength);
+    if (Array.isArray(keyCfg.position) && keyCfg.position.length === 3) {
+      key.position.set(Number(keyCfg.position[0]), Number(keyCfg.position[1]), Number(keyCfg.position[2]));
+    } else {
+      key.position.set(Math.sin(keyAngleRad) * 6.0, 5.5, Math.cos(keyAngleRad) * 6.0);
+    }
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xd9d2c5, 0.65);
-    fill.position.set(-4.0, 2.0, -2.5);
+  }
+  if (fillCfg.enabled !== false && fillStrength > 0) {
+    const fill = new THREE.DirectionalLight(fillColor, 0.9 * fillStrength);
+    fill.position.set(-Math.sin(keyAngleRad) * 4.5, 2.0, -2.5);
     scene.add(fill);
-  } else {
-    const ambient = new THREE.AmbientLight(0xfff4e0, 0.55);
-    scene.add(ambient);
-    const key = new THREE.DirectionalLight(0xffd28a, 2.1);
-    key.position.set(4, 6, 5);
-    scene.add(key);
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.95);
-    rim.position.set(-4, 2, -3);
+  }
+  if (rimCfg.enabled === true) {
+    const rim = new THREE.DirectionalLight(new THREE.Color(String(rimCfg.color ?? "#FFFFFF")), Number(rimCfg.intensity ?? 0.6));
+    rim.position.set(0, 3.0, -5.0);
     scene.add(rim);
   }
 
@@ -112,7 +268,15 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
   scene.add(pivot);
 
   const modelUrl = strProp(props, "modelUrl", "");
-  const accentHex = strProp(props, "color", isPaperCollage ? "#D93829" : "#D97706");
+  const newsprintHex = String(matCfg.newsprint ?? "#E8DEC8");
+  const hotRedHex = String(matCfg.hot_red ?? "#D93829");
+  const mustardHex = String(matCfg.mustard ?? "#D49E2A");
+  const halftoneHex = String(matCfg.halftone_gray ?? "#8E8A82");
+  const keepOriginal = typeof matCfg.keep_original === "boolean" ? matCfg.keep_original : true;
+  const overridePalette = typeof matCfg.override_palette === "boolean" ? matCfg.override_palette : false;
+  const targetRoughness = typeof matCfg.roughness === "number" ? Math.max(0, Math.min(1, matCfg.roughness)) : null;
+  const overrides = Array.isArray(matCfg.overrides) ? (matCfg.overrides as Array<Record<string, unknown>>) : [];
+  const accentHex = strProp(props, "color", isPaperCollage ? hotRedHex : "#D97706");
   const targetSize = numProp(props, "targetSize", 2.35);
 
   if (modelUrl) {
@@ -125,25 +289,51 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
     gltf.scene.scale.setScalar(scale);
     const center = box.getCenter(new THREE.Vector3());
     gltf.scene.position.sub(center.multiplyScalar(scale));
-    if (isPaperCollage) {
-      gltf.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m instanceof THREE.MeshStandardMaterial) {
-              m.roughness = Math.max(m.roughness, 0.88);
-              m.metalness = Math.min(m.metalness, 0.12);
+
+    // Only modify GLB materials if explicitly requested (never silently recolor!)
+    gltf.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+          if (targetRoughness !== null) m.roughness = targetRoughness;
+          if (overridePalette && !keepOriginal && !m.map) {
+            const hsl = { h: 0, s: 0, l: 0 };
+            m.color.getHSL(hsl);
+            if (hsl.s > 0.25 && (hsl.h < 0.08 || hsl.h > 0.92)) {
+              m.color.set(hotRedHex);
+            } else if (hsl.s > 0.25 && hsl.h >= 0.08 && hsl.h < 0.18) {
+              m.color.set(mustardHex);
+            } else if (hsl.l > 0.45) {
+              m.color.set(newsprintHex);
+            } else {
+              m.color.set(halftoneHex);
+            }
+          }
+          for (const ov of overrides) {
+            const tgt = String(ov.target ?? "").trim().toLowerCase();
+            if (!tgt) continue;
+            if (obj.name.toLowerCase().includes(tgt) || m.name.toLowerCase().includes(tgt)) {
+              if (typeof ov.base_color === "string") m.color.set(ov.base_color);
+              if (typeof ov.roughness === "number") m.roughness = ov.roughness;
+              if (typeof ov.metallic === "number") m.metalness = ov.metallic;
+              if (typeof ov.emission_color === "string") m.emissive.set(ov.emission_color);
+              if (typeof ov.emission_strength === "number") m.emissiveIntensity = ov.emission_strength;
+              if (typeof ov.opacity === "number") {
+                m.opacity = ov.opacity;
+                m.transparent = ov.opacity < 1.0;
+              }
             }
           }
         }
-      });
-    }
+      }
+    });
     pivot.add(gltf.scene);
   } else {
-    // Procedural gilded Egyptian stepped pyramid + glowing capstone
+    // Procedural fallback when no modelUrl is supplied
     const stoneMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(isPaperCollage ? "#E8DEC8" : accentHex),
-      roughness: isPaperCollage ? 0.94 : 0.42,
+      color: new THREE.Color(isPaperCollage ? newsprintHex : accentHex),
+      roughness: targetRoughness ?? (isPaperCollage ? 0.92 : 0.42),
       metalness: isPaperCollage ? 0.02 : 0.28,
     });
     const pyrGeo = new THREE.ConeGeometry(1.45, 1.9, 4);
@@ -153,10 +343,10 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
     pivot.add(pyr);
 
     const capMat = new THREE.MeshStandardMaterial({
-      color: isPaperCollage ? 0xd93829 : 0xfde68a,
+      color: isPaperCollage ? new THREE.Color(hotRedHex) : 0xfde68a,
       emissive: isPaperCollage ? 0x000000 : 0xb45309,
       emissiveIntensity: isPaperCollage ? 0.0 : 0.45,
-      roughness: isPaperCollage ? 0.9 : 0.2,
+      roughness: targetRoughness ?? (isPaperCollage ? 0.9 : 0.2),
       metalness: isPaperCollage ? 0.05 : 0.85,
     });
     const capGeo = new THREE.ConeGeometry(0.38, 0.5, 4);
@@ -167,9 +357,9 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
 
     const ringGeo = new THREE.TorusGeometry(1.85, 0.03, 12, 64);
     const ringMat = new THREE.MeshStandardMaterial({
-      color: isPaperCollage ? 0xd49e2a : 0x1e3a5f,
+      color: isPaperCollage ? new THREE.Color(mustardHex) : 0x1e3a5f,
       metalness: isPaperCollage ? 0.08 : 0.6,
-      roughness: isPaperCollage ? 0.9 : 0.3,
+      roughness: targetRoughness ?? (isPaperCollage ? 0.9 : 0.3),
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2;
@@ -179,7 +369,7 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
 
   const inkOutline = boolProp(props, "inkOutline", isPaperCollage);
   if (inkOutline) {
-    const outlineColor = strProp(props, "outlineColor", isPaperCollage ? "#1A1816" : "#2B1810");
+    const outlineColor = strProp(props, "outlineColor", isPaperCollage ? String(matCfg.ink ?? "#1A1816") : "#2B1810");
     const outlineThreshold = numProp(props, "outlineThreshold", isPaperCollage ? 24 : 28);
     const outlineOpacity = Math.max(0.05, Math.min(1, numProp(props, "outlineOpacity", isPaperCollage ? 0.92 : 0.72)));
     addInkOutlines(pivot, outlineColor, outlineThreshold, outlineOpacity);
@@ -187,7 +377,7 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
 
   const rotations = numProp(props, "rotations", 1.0);
   const tiltXRad = (numProp(props, "tiltX", 0) * Math.PI) / 180;
-  const floatAmp = numProp(props, "floatAmp", isPaperCollage ? 0.06 : 0.14);
+  const floatAmp = numProp(props, "floatAmp", isPaperCollage ? 0.06 : 0.0);
 
   return {
     seekFrame(_frame, timeSec, durationSec) {
@@ -195,27 +385,29 @@ export async function createThreeArtifactSpin(opts: OverlayInitOptions): Promise
       if (cameraPreset === "push-in") {
         pivot.rotation.y = (p - 0.5) * 0.45 + tiltXRad * 0.1;
         pivot.rotation.x = tiltXRad;
-        camera.position.set(0.35 * (1 - p), 0.55 - 0.2 * p, 5.4 - 1.55 * p);
+        camera.position.set(0.35 * (1 - p) * distScale, camY - 0.2 * p, baseZ * (1.06 - 0.28 * p));
         camera.lookAt(0, 0, 0);
       } else if (cameraPreset === "cutaway-reveal") {
         pivot.rotation.y = (p - 0.35) * Math.PI * 0.65;
         pivot.rotation.x = tiltXRad + 0.18 * (1 - p * 2);
-        camera.position.set(Math.sin(p * 1.1 - 0.4) * 0.9, 0.95 - p * 1.15, 4.9);
+        camera.position.set(Math.sin(p * 1.1 - 0.4) * 0.9 * distScale, camY + 0.4 - p * 1.15, baseZ * 0.96);
         camera.lookAt(0, 0, 0);
       } else if (cameraPreset === "orbit") {
-        const ang = p * Math.PI * 1.25 - Math.PI * 0.45;
-        pivot.rotation.y = ang;
+        const a0 = startAngleDeg !== null ? (startAngleDeg * Math.PI) / 180 : -Math.PI * 0.45;
+        const a1 = endAngleDeg !== null ? (endAngleDeg * Math.PI) / 180 : a0 + Math.PI * 1.25;
+        pivot.rotation.y = a0 + p * (a1 - a0);
         pivot.rotation.x = tiltXRad + Math.sin(p * Math.PI) * 0.14;
-        camera.position.set(0, 0.55 + Math.sin(p * Math.PI) * 0.35, 5.05);
+        camera.position.set(0, camY + Math.sin(p * Math.PI) * 0.35, baseZ);
         camera.lookAt(0, 0, 0);
       } else {
-        // turntable
-        pivot.rotation.y = p * Math.PI * 2 * rotations;
+        const a0 = startAngleDeg !== null ? (startAngleDeg * Math.PI) / 180 : 0;
+        const a1 = endAngleDeg !== null ? (endAngleDeg * Math.PI) / 180 : a0 + Math.PI * 2 * rotations;
+        pivot.rotation.y = a0 + p * (a1 - a0);
         pivot.rotation.x = tiltXRad;
-        camera.position.set(0, 0.55, 5.1);
+        camera.position.set(0, camY, baseZ);
         camera.lookAt(0, 0, 0);
       }
-      pivot.position.y = Math.sin(p * Math.PI * 2) * floatAmp;
+      if (floatAmp > 0) pivot.position.y = Math.sin(p * Math.PI * 2) * floatAmp;
       renderer.render(scene, camera);
     },
     destroy() {

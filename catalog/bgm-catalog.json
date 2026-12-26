@@ -1,7 +1,7 @@
 {
   "version": 2,
   "library": "reel-studio BGM library",
-  "generated_on": "2026-12-16",
+  "generated_on": "2026-12-19",
   "autoscan": {
     "enabled": true,
     "trigger": "watch the library directory, rebuild on add, remove or replace",
@@ -39,7 +39,7 @@
     "level_dbfs": "RMS of the first 14 s.",
     "end_level_pct": "level of the last 0.4 s as a percentage of the track's own mid level. 0 = fades to silence.",
     "loopable": "false for every track in this library: each one ends in a fade, so none loops seamlessly.",
-    "t_hit": "timestamp (seconds) of the peak 20 ms RMS window center (10 ms hop) on stings. Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec).",
+    "t_hit": "decoded with ffmpeg to mono downmix (-ac 1) at 22050 Hz s16; 20 ms RMS window, 10 ms hop; t_hit = centre of the window with maximum RMS (max-energy, not onset). Robust to window choice within +/-0.05 s for this library's stings (e.g. sweep-punchy-hit: 10 ms->1.97, 20 ms->1.99, 50 ms->2.01). Per-channel or sample-peak measurements of panned stings can differ. Place at start_sec = reveal_sec - t_hit via place_sting (which trims long builds with offset_sec).",
     "audible_start": "first timestamp (seconds) rising above max(-48 dBFS, peak_dbfs - 30 dB) (stings).",
     "audible_end": "last timestamp (seconds) above max(-48 dBFS, peak_dbfs - 30 dB), trimming trailing silence (stings).",
     "peak_dbfs": "maximum 20 ms RMS level in dBFS (stings).",
@@ -53,7 +53,7 @@
     "A bed or segment must be at least as long as its target window (end_sec - start_sec <= track.duration_s).",
     "Pick the bed by the story, not by the loudest option: lowest onsets_per_sec that still has movement, unless the reel is explicitly an action or disaster beat.",
     "Sting hit alignment: use place_sting (POST /reels/api/bgm/place-sting or MCP place_sting) or start_sec = reveal_sec - t_hit (with offset_sec trimming build when reveal_sec < t_hit or max_build_sec < t_hit) so the main hit lands exactly on the reveal.",
-    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Same-kind overlaps (bed-over-bed or sting-over-sting) and fades exceeding segment duration are rejected; stings MAY layer over beds, and gaps between beds play VO-only (silence).",
+    "bgm_segments precedence & gaps: whenever bgm_segments is non-empty, it ALWAYS overrides bgm_track (which is ignored for mixing). Fades exceeding segment duration are rejected; overlapping beds and stings are allowed and mixed natively via FFmpeg amix (use fade_out_sec / fade_in_sec for smooth crossfades), and gaps between beds play VO-only (silence).",
     "Licence check: tracks with licence=null have no verified licence metadata yet; verify or populate via PATCH /reels/api/bgm/{filename} (or update_bgm_metadata) before commercial publishing.",
     "duckDuringSpeech semantics: audioTrack.duckDuringSpeech is a global boolean for the single-track fallback (bgm_track); when bgm_segments is non-empty, segments are pre-mixed into work/brolls/vo_bgm.wav using each segment's volume/fade curves and duckDuringSpeech does not apply per-segment (set segment volume directly, e.g. 0.15-0.25 under VO)."
   ],
@@ -357,43 +357,6 @@
       "_mtime_ns": 1796766126047928984
     },
     {
-      "filename": "Relentless-Frame-Drums.mp3",
-      "name": "Relentless Frame Drums",
-      "kind": "bed",
-      "duration_s": 168.1,
-      "size_mb": 3.5,
-      "size_kb": 3577.3,
-      "level_dbfs": -21.8,
-      "onsets_per_sec": 7.71,
-      "brightness": 1140,
-      "end_level_pct": 0,
-      "loopable": false,
-      "character": "dense frame drums, bright",
-      "mood": "urgent-drums",
-      "notes": "Dense bright frame drums, 7.71 onsets/s, active from second 1. Chase/energy, not calm documentary. Volume 0.12-0.18.",
-      "tags": [
-        "drums",
-        "chase",
-        "energy",
-        "urgent"
-      ],
-      "licence": null,
-      "attribution": null,
-      "url": "/reels/bgm/Relentless-Frame-Drums.mp3",
-      "peak_window": {
-        "start_sec": 140,
-        "end_sec": 160,
-        "level_dbfs": -16.8
-      },
-      "quiet_window": {
-        "start_sec": 0,
-        "end_sec": 20,
-        "level_dbfs": -19.5
-      },
-      "_file_size": 3663205,
-      "_mtime_ns": 1796766126062929066
-    },
-    {
       "filename": "Rhythmic-Tension-Percussion.mp3",
       "name": "Rhythmic Tension Percussion",
       "kind": "bed",
@@ -506,9 +469,9 @@
       "duration_s": 8.6,
       "size_mb": 0.3,
       "size_kb": 268.5,
-      "level_dbfs": -24.8,
-      "onsets_per_sec": 5.94,
-      "brightness": 443,
+      "level_dbfs": -18.4,
+      "onsets_per_sec": 15.13,
+      "brightness": 548,
       "end_level_pct": 0,
       "loopable": false,
       "character": "panned sweep hit",
@@ -529,7 +492,7 @@
       "peak_dbfs": -5.7,
       "suggested_volume": 0.19,
       "_file_size": 274944,
-      "_mtime_ns": 1797330963326983617
+      "_mtime_ns": 1797531671461002572
     },
     {
       "filename": "audiocopper-stomp-percussion-logo-633003.mp3",
@@ -626,6 +589,33 @@
       "suggested_volume": 0.26,
       "_file_size": 143778,
       "_mtime_ns": 1797332481373764916
+    },
+    {
+      "filename": "bombinsound-halloween-suspense-horror-version-5-halloween-waltz-619342.mp3",
+      "name": "Bombinsound Halloween Suspense Horror Version 5 Halloween Waltz 619342",
+      "kind": "sting",
+      "duration_s": 30.9,
+      "size_mb": 0.9,
+      "size_kb": 964.1,
+      "level_dbfs": -14.1,
+      "onsets_per_sec": 3.71,
+      "brightness": 1506,
+      "end_level_pct": 0,
+      "loopable": false,
+      "character": "bright sting (3.7 onsets/s, -14.1 dBFS)",
+      "mood": null,
+      "notes": null,
+      "tags": null,
+      "licence": "Pixabay Content License",
+      "attribution": "bombinsound (Pixabay #619342)",
+      "url": "/reels/bgm/bombinsound-halloween-suspense-horror-version-5-halloween-waltz-619342.mp3",
+      "t_hit": 0.35,
+      "audible_start": 0.03,
+      "audible_end": 27.54,
+      "peak_dbfs": -7.2,
+      "suggested_volume": 0.23,
+      "_file_size": 987219,
+      "_mtime_ns": 1797643059454031933
     },
     {
       "filename": "cloudsystem-get-out-thriller-horror-21s-642017.mp3",
@@ -954,9 +944,36 @@
       "audible_start": 2.2,
       "audible_end": 6.46,
       "peak_dbfs": -9.1,
-      "suggested_volume": 0.29,
+      "suggested_volume": 0.28,
       "_file_size": 321024,
-      "_mtime_ns": 1797332107183354606
+      "_mtime_ns": 1797531671464002587
+    },
+    {
+      "filename": "white_records-dark-gladiator-epic-background-music-for-video-stories-37-second-490015.mp3",
+      "name": "White Records Dark Gladiator Epic Background Music For Video Stories 37 Second 490015",
+      "kind": "sting",
+      "duration_s": 37.4,
+      "size_mb": 1.1,
+      "size_kb": 1168.2,
+      "level_dbfs": -11.6,
+      "onsets_per_sec": 5.07,
+      "brightness": 842,
+      "end_level_pct": 0,
+      "loopable": false,
+      "character": "mid sting (5.1 onsets/s, -11.6 dBFS)",
+      "mood": null,
+      "notes": null,
+      "tags": null,
+      "licence": "Pixabay Content License",
+      "attribution": "white_records (Pixabay #490015)",
+      "url": "/reels/bgm/white_records-dark-gladiator-epic-background-music-for-video-stories-37-second-490015.mp3",
+      "t_hit": 2.83,
+      "audible_start": 0.51,
+      "audible_end": 32.3,
+      "peak_dbfs": -4.6,
+      "suggested_volume": 0.17,
+      "_file_size": 1196199,
+      "_mtime_ns": 1797643038210928731
     }
   ]
 }

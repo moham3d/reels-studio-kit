@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-20-1">
-  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-20-1">
-  <script src="/reels/ui/app.js?v=2026-12-20-1"></script>
+  <link rel="stylesheet" href="/reels/ui/app.css?v=2026-12-25-1">
+  <link rel="stylesheet" href="/reels/ui/studio.css?v=2026-12-25-3">
+  <script src="/reels/ui/app.js?v=2026-12-25-1"></script>
 </head>
 <body class="shell" data-page="list">
 <!-- @shell -->
@@ -34,6 +34,8 @@
     </div>
   </header>
 
+  <div class="ch-bar" id="reelsChannelBar" role="group" aria-label="Switch channel"></div>
+
   <section class="view" id="reelsView" hidden>
     <div class="filter-bar">
       <div class="chips" id="filterChips" role="group" aria-label="Filter by status"></div>
@@ -42,13 +44,22 @@
           <svg class="icon icon--sm" aria-hidden="true"><use href="/reels/ui/icons.svg#i-filter"></use></svg>
           Filters <span class="filter-count" id="filterCount" hidden></span>
         </button>
-        <label class="sr-only" for="sortSelect">Sort reels</label>
-        <select class="select" id="sortSelect" style="min-width:190px">
-          <option value="updated">Recently updated</option>
-          <option value="views">Most views</option>
-          <option value="scheduled">Scheduled soonest</option>
-          <option value="title">Title A–Z</option>
-        </select>
+        <div class="sort-group">
+          <label class="sr-only" for="sortSelect">Sort reels</label>
+          <select class="select" id="sortSelect" style="min-width:175px">
+            <option value="updated">Recently updated</option>
+            <option value="created">Date created</option>
+            <option value="views">Most views</option>
+            <option value="scheduled">Scheduled soonest</option>
+            <option value="status">Production stage</option>
+            <option value="title">Title A–Z</option>
+          </select>
+          <button class="sort-dir-btn" id="sortDirBtn" type="button" title="Toggle sort direction" aria-label="Toggle sort direction">↓</button>
+        </div>
+        <div class="view-toggle" role="group" aria-label="Layout">
+          <button type="button" id="layoutGridBtn" class="is-active" data-layout="grid" aria-pressed="true">Grid</button>
+          <button type="button" id="layoutListBtn" data-layout="list" aria-pressed="false">List</button>
+        </div>
       </div>
     </div>
 
@@ -300,6 +311,8 @@
     status: "all",
     q: "",
     sort: "updated",
+    dir: "desc",
+    layout: (function () { try { return localStorage.getItem("studio_reels_layout") || "grid"; } catch (e) { return "grid"; } })(),
     format: "",
     category: "",
     editor: "",
@@ -332,6 +345,10 @@
     state.status = params.get("status") || "all";
     state.q = params.get("q") || "";
     state.sort = params.get("sort") || "updated";
+    var defaultDir = (state.sort === "title" || state.sort === "scheduled") ? "asc" : "desc";
+    state.dir = params.get("dir") || defaultDir;
+    var urlLayout = params.get("layout");
+    if (urlLayout === "grid" || urlLayout === "list") state.layout = urlLayout;
     state.format = params.get("format") || "";
     state.category = params.get("category") || "";
     state.editor = params.get("editor") || "";
@@ -340,16 +357,32 @@
     if (state.mode === "long") state.format = "long";
     $("searchInput").value = state.q;
     $("sortSelect").value = state.sort;
+    $("sortDirBtn").textContent = state.dir === "asc" ? "↑" : "↓";
+    $("sortDirBtn").title = state.dir === "asc" ? "Ascending (click for descending)" : "Descending (click for ascending)";
+    applyLayout();
     $("fFormat").value = state.format;
     $("fPlatform").value = state.platform;
   }
 
+  function applyLayout() {
+    var grid = $("reelsGrid");
+    if (grid) grid.classList.toggle("sheet--list", state.layout === "list");
+    var gb = $("layoutGridBtn"), lb = $("layoutListBtn");
+    if (gb) { gb.classList.toggle("is-active", state.layout === "grid"); gb.setAttribute("aria-pressed", state.layout === "grid" ? "true" : "false"); }
+    if (lb) { lb.classList.toggle("is-active", state.layout === "list"); lb.setAttribute("aria-pressed", state.layout === "list" ? "true" : "false"); }
+  }
+
   function syncUrl() {
     var params = new URLSearchParams();
+    var ch = App.getActiveChannel && App.getActiveChannel();
+    if (ch) params.set("channel", ch);
     if (state.view !== "reels") params.set("view", state.view);
     if (state.status !== "all") params.set("status", state.status);
     if (state.q) params.set("q", state.q);
     if (state.sort !== "updated") params.set("sort", state.sort);
+    var defaultDir = (state.sort === "title" || state.sort === "scheduled") ? "asc" : "desc";
+    if (state.dir && state.dir !== defaultDir) params.set("dir", state.dir);
+    if (state.layout && state.layout !== "grid") params.set("layout", state.layout);
     if (state.format && state.format !== state.mode) params.set("format", state.format);
     if (state.category) params.set("category", state.category);
     if (state.editor) params.set("editor", state.editor);
@@ -508,13 +541,16 @@
   function loadReels() {
     if (!App.getKey()) return;
     var activeCid = (App.getActiveChannel && App.getActiveChannel()) || "taaraf";
-    var url = "/reels/api/list?format=" + encodeURIComponent(state.mode);
+    var url = "/reels/api/list?format=" + encodeURIComponent(state.mode)
+      + "&sort=" + encodeURIComponent(state.sort)
+      + "&dir=" + encodeURIComponent(state.dir);
     if (activeCid && activeCid !== "all") url += "&channel_id=" + encodeURIComponent(activeCid);
     App.apiFetch(url)
       .then(function (res) { return res.json(); })
       .then(function (data) {
         state.reels = data.reels || [];
         state.stats = data.stats || { total: 0, counts: {} };
+        if (App.renderChannelBar) App.renderChannelBar($("reelsChannelBar"), state.stats.channels || {});
         renderSummary();
         populateCategoryFilter();
         populateEditorFilter();
@@ -561,11 +597,29 @@
       }
       return true;
     });
+    var mult = state.dir === "asc" ? 1 : -1;
+    var statusRank = { draft: 0, ready: 1, rendered: 2, scheduled: 3, published: 4 };
     list.sort(function (a, b) {
-      if (state.sort === "views") return (Number(b.youtube_views || b.views || 0)) - (Number(a.youtube_views || a.views || 0));
-      if (state.sort === "title") return String(a.title || "").localeCompare(String(b.title || ""));
-      if (state.sort === "scheduled") return String(a.scheduled_at || "9999").localeCompare(String(b.scheduled_at || "9999"));
-      return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+      var cmp = 0;
+      if (state.sort === "views") {
+        cmp = (Number(a.youtube_views || a.views || 0)) - (Number(b.youtube_views || b.views || 0));
+      } else if (state.sort === "created") {
+        cmp = String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      } else if (state.sort === "title") {
+        cmp = String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base" });
+      } else if (state.sort === "scheduled") {
+        var sa = a.scheduled_at || (state.dir === "asc" ? "9999" : "");
+        var sb = b.scheduled_at || (state.dir === "asc" ? "9999" : "");
+        cmp = String(sa).localeCompare(String(sb));
+      } else if (state.sort === "status") {
+        cmp = (statusRank[a.status || "draft"] || 0) - (statusRank[b.status || "draft"] || 0);
+        if (cmp === 0) cmp = String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
+      } else {
+        cmp = String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
+        if (cmp === 0) cmp = String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      }
+      if (cmp !== 0) return cmp * mult;
+      return String(a.reel_id || "").localeCompare(String(b.reel_id || ""));
     });
     return list;
   }
@@ -689,9 +743,43 @@
       foot.appendChild(viewEl);
     }
     foot.appendChild(statusNode(reel.status));
+    var isLocked = !!(reel.locked || reel.all_platforms_published);
+    if (!isLocked) {
+      var delBtn = make("button", "frame__delete");
+      delBtn.type = "button";
+      delBtn.title = "Delete " + (reel.title || reel.reel_id);
+      delBtn.setAttribute("aria-label", "Delete " + (reel.title || reel.reel_id));
+      delBtn.appendChild(icon("trash"));
+      delBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        deleteReelCard(reel);
+      });
+      foot.appendChild(delBtn);
+    }
     link.appendChild(foot);
 
     return link;
+  }
+
+  async function deleteReelCard(reel) {
+    var label = (reel.title && reel.title !== reel.reel_id)
+      ? reel.title + " (" + reel.reel_id + ")"
+      : reel.reel_id;
+    var ok = await App.confirm("Delete " + label + " and all of its files? This cannot be undone.", "Delete reel");
+    if (!ok) return;
+    try {
+      var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reel.reel_id), { method: "DELETE" });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        App.toast((data && data.error) || "Could not delete reel", "error");
+        return;
+      }
+      App.toast("Deleted " + reel.reel_id, "success");
+      loadReels();
+    } catch (err) {
+      if (err && err.status !== 401) App.toast("Could not delete reel", "error");
+    }
   }
 
   function renderGrid() {
@@ -1253,6 +1341,7 @@
     state.status = "all";
     state.q = "";
     state.sort = "updated";
+    state.dir = "desc";
     state.format = state.mode;
     state.category = "";
     state.editor = "";
@@ -1260,6 +1349,7 @@
     state.template = "";
     $("searchInput").value = "";
     $("sortSelect").value = "updated";
+    $("sortDirBtn").textContent = "↓";
     $("fFormat").value = state.format;
     $("fCategory").value = "";
     $("fEditor").value = "";
@@ -1282,9 +1372,14 @@
     readUrl();
     setView(state.view);
 
+    window.addEventListener("studio:channels-loaded", function () {
+      if (App.renderChannelBar) App.renderChannelBar($("reelsChannelBar"), (state.stats && state.stats.channels) || {});
+    });
     window.addEventListener("studio:channel-change", function () {
       var obj = App.channels && App.channels.getActive ? App.channels.getActive() : null;
       document.title = (state.mode === "long" ? "Videos" : "Reels") + " — " + (obj ? obj.display_name : "Reels") + " Studio";
+      if (App.renderChannelBar) App.renderChannelBar($("reelsChannelBar"), (state.stats && state.stats.channels) || {});
+      syncUrl();
       if (App.getKey()) loadReels();
     });
 
@@ -1318,8 +1413,27 @@
     });
     $("sortSelect").addEventListener("change", function (event) {
       state.sort = event.target.value;
+      state.dir = (state.sort === "title" || state.sort === "scheduled") ? "asc" : "desc";
+      $("sortDirBtn").textContent = state.dir === "asc" ? "↑" : "↓";
+      $("sortDirBtn").title = state.dir === "asc" ? "Ascending (click for descending)" : "Descending (click for ascending)";
       renderGrid();
       syncUrl();
+    });
+    $("sortDirBtn").addEventListener("click", function () {
+      state.dir = state.dir === "asc" ? "desc" : "asc";
+      $("sortDirBtn").textContent = state.dir === "asc" ? "↑" : "↓";
+      $("sortDirBtn").title = state.dir === "asc" ? "Ascending (click for descending)" : "Descending (click for ascending)";
+      renderGrid();
+      syncUrl();
+    });
+    [$("layoutGridBtn"), $("layoutListBtn")].forEach(function (btn) {
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        state.layout = btn.dataset.layout;
+        try { localStorage.setItem("studio_reels_layout", state.layout); } catch (e) {}
+        applyLayout();
+        syncUrl();
+      });
     });
     $("filterChips").addEventListener("click", function (event) {
       var chip = event.target.closest("[data-status]");

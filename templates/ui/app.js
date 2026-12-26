@@ -648,6 +648,10 @@
   var channelState = {
     list: [],
     active: (function () {
+      try {
+        var urlCh = new URLSearchParams(location.search).get("channel");
+        if (urlCh && urlCh.trim()) return urlCh.trim().toLowerCase();
+      } catch (e) {}
       try { return localStorage.getItem(CHANNEL_STORAGE) || "taaraf"; } catch (e) { return "taaraf"; }
     })(),
     loaded: false
@@ -689,12 +693,74 @@
     var next = String(cid || "taaraf").trim().toLowerCase() || "taaraf";
     channelState.active = next;
     try { localStorage.setItem(CHANNEL_STORAGE, next); } catch (e) {}
+    try {
+      var u = new URL(location.href);
+      if (next === "all") u.searchParams.set("channel", "all");
+      else u.searchParams.set("channel", next);
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+    } catch (e) {}
     renderChannelSwitcher();
     if (!silent) {
       window.dispatchEvent(new CustomEvent("studio:channel-change", {
         detail: { channel_id: next, channel: getActiveChannelObj() }
       }));
     }
+  }
+
+  function renderChannelBar(container, countsMap, onSelect) {
+    if (!container) return;
+    var active = channelState.active || "taaraf";
+    var counts = countsMap || {};
+    var total = 0;
+    Object.keys(counts).forEach(function (k) { total += Number(counts[k] || 0); });
+    var items = channelState.list.length
+      ? channelState.list
+      : [{ channel_id: "taaraf", display_name: "Taaraf", language: "ar", accent_color: "#F59E0B" }];
+
+    container.replaceChildren();
+    function addPill(id, label, color, lang, count) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ch-pill" + (active === id ? " is-active" : "");
+      btn.setAttribute("data-channel", id);
+      btn.setAttribute("aria-pressed", active === id ? "true" : "false");
+      if (color) {
+        btn.style.setProperty("--ch-accent", color);
+        var dot = document.createElement("span");
+        dot.className = "ch-pill__dot";
+        dot.style.background = color;
+        btn.appendChild(dot);
+      }
+      var nameEl = document.createElement("span");
+      nameEl.textContent = label;
+      btn.appendChild(nameEl);
+      if (lang) {
+        var langEl = document.createElement("span");
+        langEl.className = "ch-pill__lang";
+        langEl.textContent = String(lang).toUpperCase();
+        btn.appendChild(langEl);
+      }
+      if (typeof count === "number" && Number.isFinite(count)) {
+        var cEl = document.createElement("span");
+        cEl.className = "ch-pill__count";
+        cEl.textContent = String(count);
+        btn.appendChild(cEl);
+      }
+      btn.addEventListener("click", function () {
+        if (id === active) return;
+        setActiveChannel(id, false);
+        if (typeof onSelect === "function") onSelect(id);
+      });
+      container.appendChild(btn);
+    }
+
+    if (items.length > 1 || active === "all") {
+      addPill("all", "All channels", "#94a3b8", "", Object.keys(counts).length ? total : undefined);
+    }
+    items.forEach(function (ch) {
+      var cnt = Object.prototype.hasOwnProperty.call(counts, ch.channel_id) ? Number(counts[ch.channel_id] || 0) : undefined;
+      addPill(ch.channel_id, ch.display_name || ch.channel_id, ch.accent_color || "#F59E0B", ch.language || "", cnt);
+    });
   }
 
   async function loadChannels() {
@@ -727,10 +793,12 @@
       getActiveId: function () { return channelState.active || "taaraf"; },
       getActive: getActiveChannelObj,
       setActive: setActiveChannel,
+      renderBar: renderChannelBar,
       refresh: loadChannels
     };
     App.getActiveChannel = function () { return channelState.active || "taaraf"; };
     App.setActiveChannel = setActiveChannel;
+    App.renderChannelBar = renderChannelBar;
     renderChannelSwitcher();
     var sel = document.getElementById("activeChannelSelect");
     if (sel) {

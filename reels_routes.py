@@ -689,6 +689,12 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
     any_pub = any(bool(str(meta.get(f"{p}_url") or "").strip()) for p in publish_all.ALL_REEL_PLATFORMS)
     partial_pub = bool((status == "published" or any_pub) and not all_pub)
 
+    try:
+        ref_mtime = os.path.getmtime(mpath if os.path.isfile(mpath) else rdir)
+        fallback_ts = datetime.fromtimestamp(ref_mtime).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        fallback_ts = ""
+
     return {
         "reel_id": reel_id,
         "channel_id": channel_id,
@@ -726,8 +732,8 @@ def _load_meta(reel_id: str) -> Dict[str, Any]:
         "audience_tone": meta.get("audience_tone", "curious-documentary"),
         "format": fmt_norm,
         "aspect_ratio": _derived_aspect(fmt_norm),
-        "created_at": meta.get("created_at") or _now_iso(),
-        "updated_at": meta.get("updated_at") or _now_iso(),
+        "created_at": meta.get("created_at") or fallback_ts,
+        "updated_at": meta.get("updated_at") or fallback_ts,
         "render_job": _overlay_live_job(meta.get("render_job")),
         "publish_job": _overlay_live_job(meta.get("publish_job")),
         "prompt_version": int(meta.get("prompt_version") or 1),
@@ -1107,6 +1113,8 @@ async def api_list_reels(
     status: Optional[str] = None,
     editor: Optional[str] = None,
     channel_id: Optional[str] = None,
+    sort: Optional[str] = None,
+    dir: Optional[str] = None,
 ):
     scoped_cid = _resolve_request_scoped_channel(request)
     filter_fmt = _normalize_format(format) if format and format.strip() else None
@@ -1165,7 +1173,23 @@ async def api_list_reels(
                 continue
             reels.append(meta)
 
-    reels.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
+    sort_key = (sort or "updated").strip().lower()
+    sort_dir = (dir or ("asc" if sort_key in ("title", "scheduled") else "desc")).strip().lower()
+    reverse = sort_dir != "asc"
+    _status_rank = {"draft": 0, "ready": 1, "rendered": 2, "scheduled": 3, "published": 4}
+
+    if sort_key == "created":
+        reels.sort(key=lambda x: (str(x.get("created_at") or ""), str(x.get("reel_id") or "")), reverse=reverse)
+    elif sort_key == "views":
+        reels.sort(key=lambda x: (int(x.get("youtube_views") or x.get("views") or 0), str(x.get("reel_id") or "")), reverse=reverse)
+    elif sort_key == "title":
+        reels.sort(key=lambda x: (str(x.get("title") or "").lower(), str(x.get("reel_id") or "")), reverse=reverse)
+    elif sort_key == "scheduled":
+        reels.sort(key=lambda x: (str(x.get("scheduled_at") or ("9999" if not reverse else "")), str(x.get("reel_id") or "")), reverse=reverse)
+    elif sort_key == "status":
+        reels.sort(key=lambda x: (_status_rank.get(str(x.get("status") or "draft"), 0), str(x.get("updated_at") or ""), str(x.get("reel_id") or "")), reverse=reverse)
+    else:
+        reels.sort(key=lambda x: (str(x.get("updated_at") or ""), str(x.get("created_at") or ""), str(x.get("reel_id") or "")), reverse=reverse)
     return {
         "reels": reels,
         "stats": {
@@ -3075,8 +3099,16 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
         )
         model_ref = built["slug"]
 
+    bg_cfg = res["background"]
+    ground_cfg = res["ground"]
+    materials_cfg = res["materials"]
+    lighting_cfg = res["lighting"]
+    ink_edges_cfg = res["ink_edges"]
+    camera_cfg = res["camera"]
+
     reel_id = str(body.get("reel_id") or "").strip()
-    ext = ".mov" if output_mode == "overlay" else ".mp4"
+    use_alpha_container = (output_mode == "overlay") or (bg_cfg["mode"] == "transparent")
+    ext = ".mov" if use_alpha_container else ".mp4"
     slug = _sanitize_reel_id(reel_id) if reel_id else "shared"
     out_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "3d") if reel_id else os.path.join(UPLOADS_BASE, "3d_renders")
     os.makedirs(out_dir, exist_ok=True)
@@ -3096,7 +3128,14 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
         values.setdefault("modelUrl", model_ref)
         values.setdefault("style", style)
         values.setdefault("cameraPreset", camera_preset)
-        values.setdefault("inkOutline", style == "paper-collage-3d")
+        values.setdefault("inkOutline", bool(ink_edges_cfg["enabled"]))
+        values.setdefault("outlineColor", ink_edges_cfg["color"])
+        values.setdefault("outlineThicknessPx", ink_edges_cfg["thickness_px"])
+        values.setdefault("background", {k: v for k, v in bg_cfg.items() if k != "texture_path"})
+        values.setdefault("ground", dict(ground_cfg))
+        values.setdefault("materials", {k: v for k, v in materials_cfg.items() if k != "texture_path"})
+        values.setdefault("lighting", dict(lighting_cfg))
+        values.setdefault("camera", dict(camera_cfg))
         tpl_name = str(body.get("template") or "three-artifact-spin")
         out_fmt = str(body.get("output_format") or ("webm" if out_path.lower().endswith(".webm") else "prores"))
 
@@ -3146,7 +3185,7 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
     timeout_sec = int(body.get("timeout_sec") or 300)
 
     if wait:
-        async with acquire_gpu_vram_lock():
+        async with acquire_gpu_vram_lock(exclusive=True):
             return await asyncio.to_thread(
                 _b3d.render_blender_scene,
                 model_ref,
@@ -3165,11 +3204,18 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
                 duration_sec=duration_sec,
                 samples=samples,
                 accent=accent,
+                background=body.get("background"),
+                ground=body.get("ground"),
+                materials=body.get("materials"),
+                lighting=body.get("lighting"),
+                ink_edges=body.get("ink_edges"),
+                camera=body.get("camera"),
+                post=body.get("post"),
                 timeout_sec=timeout_sec,
             )
 
     async def _run_blender_job(job: Dict[str, Any]) -> Optional[str]:
-        async with acquire_gpu_vram_lock():
+        async with acquire_gpu_vram_lock(exclusive=True):
             result = await asyncio.to_thread(
                 _b3d.render_blender_scene,
                 model_ref,
@@ -3188,6 +3234,13 @@ async def _render_3d_scene_impl(body: Dict[str, Any]) -> Dict[str, Any]:
                 duration_sec=duration_sec,
                 samples=samples,
                 accent=accent,
+                background=body.get("background"),
+                ground=body.get("ground"),
+                materials=body.get("materials"),
+                lighting=body.get("lighting"),
+                ink_edges=body.get("ink_edges"),
+                camera=body.get("camera"),
+                post=body.get("post"),
                 timeout_sec=timeout_sec,
                 on_progress=lambda pct, stage, msg: job_queue.queue.update_progress(job["id"], pct, message=msg, stage=stage),
             )
@@ -3246,6 +3299,7 @@ async def api_list_3d_assets(request: Request):
     import blender_3d_renderer as _b3d
     return {
         "assets": _b3d.list_3d_assets(),
+        "textures": _b3d.list_texture_assets(),
         "blender_bin": _b3d.resolve_blender_bin(),
         "palette": _b3d.PAPER_COLLAGE_PALETTE,
         "camera_presets": list(_b3d.VALID_CAMERA_PRESETS),

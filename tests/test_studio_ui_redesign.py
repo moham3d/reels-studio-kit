@@ -23,8 +23,8 @@ class StudioUiRedesignTests(unittest.TestCase):
         for name in ("dashboard.html", "queue.html", "libraries.html", "agents.html", "reels.html", "reel_detail.html", "not_found.html"):
             page = read("templates", name)
             self.assertIn("<!-- @shell -->", page, name)
-            self.assertIn("/reels/ui/app.js?v=2026-12-20-1", page, name)
-            self.assertIn("/reels/ui/studio.css?v=2026-12-20-1", page, name)
+            self.assertRegex(page, r"/reels/ui/app\.js\?v=\d{4}-\d{2}-\d{2}-\d+", name)
+            self.assertRegex(page, r"/reels/ui/studio\.css\?v=\d{4}-\d{2}-\d{2}-\d+", name)
             self.assertNotIn("<style>", page, f"inline <style> should be moved to studio.css: {name}")
 
     def test_routes_registered_before_reel_detail(self):
@@ -89,8 +89,8 @@ class StudioUiRedesignTests(unittest.TestCase):
 
     def test_control_room_replaces_detail_layout_by_default(self):
         detail = read("templates", "reel_detail.html")
-        self.assertIn("/reels/ui/studio.css?v=2026-12-20-1", detail)
-        self.assertIn("/reels/ui/control-room.js?v=2026-12-19-6", detail)
+        self.assertRegex(detail, r"/reels/ui/studio\.css\?v=\d{4}-\d{2}-\d{2}-\d+")
+        self.assertRegex(detail, r"/reels/ui/control-room\.js\?v=\d{4}-\d{2}-\d{2}-\d+")
         self.assertNotIn("toggleLegacyBtn", detail)
         self.assertNotIn("?legacy=1", detail)
         js = read("templates", "ui", "control-room.js")

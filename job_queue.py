@@ -1,8 +1,11 @@
-"""Dual-lane background job queue for Viedit Render and Google Flow Image tasks.
+"""Multi-lane background job queue for Viedit Render, Google Flow, Publish, and GPU tasks.
 
-Maintains two independent sequential FIFO lanes:
-  - ``render`` (concurrency = 1): CPU/RAM-heavy Viedit video renders
-  - ``flow``   (concurrency = 1): Chrome CDP 9223 Google Flow cover/post image generation
+Maintains four independent FIFO lanes:
+  - ``render``  (concurrency = 1): CPU/RAM-heavy Viedit video renders
+  - ``flow``    (concurrency = 1): Chrome CDP 9223 Google Flow cover/post image generation
+  - ``publish`` (concurrency = 1): Platform uploads
+  - ``gpu``     (concurrency = REELS_GPU_CONCURRENCY, default 2): CUDA/VRAM workers
+    (shared 1-slot Whisper/Cutout/Depth/LaMa/RIFE; exclusive all-slots Blender 3D)
 
 Supports inspecting active/queued/recent jobs, deduplicating active (type, reel_id)
 requests, and cancelling either queued or currently running jobs (including
@@ -24,9 +27,95 @@ QUEUE_PATH = os.path.abspath(
     os.environ.get("REELS_QUEUE_PATH") or os.path.join(BASE_DIR, "data", "queue.json")
 )
 MAX_RECENT = 25
+GPU_CONCURRENCY = max(1, int(os.environ.get("REELS_GPU_CONCURRENCY", "2")))
+
+
+class _GpuVramPool:
+    """Thread-safe GPU VRAM slot pool with shared (1-slot) and exclusive (all-slots) modes."""
+
+    def __init__(self, max_slots: int) -> None:
+        self._max_slots = max(1, int(max_slots))
+        self._in_use = 0
+        self._exclusive_waiting = 0
+        self._mu = threading.Lock()
+        self._cond = threading.Condition(self._mu)
+
+    @property
+    def max_slots(self) -> int:
+        return self._max_slots
+
+    def in_use(self) -> int:
+        with self._mu:
+            return self._in_use
+
+    def locked(self) -> bool:
+        with self._mu:
+            return self._in_use > 0
+
+    def _mark_exclusive_wait(self, delta: int) -> None:
+        with self._cond:
+            self._exclusive_waiting = max(0, self._exclusive_waiting + delta)
+            if self._exclusive_waiting == 0:
+                self._cond.notify_all()
+
+    def try_acquire(self, exclusive: bool = False) -> bool:
+        with self._mu:
+            if exclusive:
+                if self._in_use == 0:
+                    self._in_use = self._max_slots
+                    return True
+                return False
+            if self._exclusive_waiting == 0 and self._in_use < self._max_slots:
+                self._in_use += 1
+                return True
+            return False
+
+    def acquire(self, blocking: bool = True, exclusive: bool = False) -> bool:
+        with self._cond:
+            if exclusive:
+                if not blocking:
+                    if self._in_use == 0:
+                        self._in_use = self._max_slots
+                        return True
+                    return False
+                self._exclusive_waiting += 1
+                try:
+                    while self._in_use > 0:
+                        self._cond.wait()
+                    self._in_use = self._max_slots
+                    return True
+                finally:
+                    self._exclusive_waiting -= 1
+                    if self._exclusive_waiting == 0:
+                        self._cond.notify_all()
+            if not blocking:
+                if self._exclusive_waiting == 0 and self._in_use < self._max_slots:
+                    self._in_use += 1
+                    return True
+                return False
+            while self._exclusive_waiting > 0 or self._in_use >= self._max_slots:
+                self._cond.wait()
+            self._in_use += 1
+            return True
+
+    def release(self, exclusive: bool = False) -> None:
+        with self._cond:
+            slots = self._max_slots if exclusive else 1
+            if self._in_use < slots:
+                raise RuntimeError("release unlocked gpu_vram_lock")
+            self._in_use -= slots
+            self._cond.notify_all()
+
+    def __enter__(self) -> "_GpuVramPool":
+        self.acquire(blocking=True, exclusive=False)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release(exclusive=False)
+
 
 cdp_lock = threading.Lock()
-gpu_vram_lock = threading.Lock()
+gpu_vram_lock = _GpuVramPool(GPU_CONCURRENCY)
 
 
 @asynccontextmanager
@@ -41,14 +130,34 @@ async def acquire_cdp_lock():
 
 
 @asynccontextmanager
-async def acquire_gpu_vram_lock():
-    """Serialize heavy CUDA VRAM jobs (Depth/Cutout/LaMa/RIFE/Whisper) on the RTX 3060."""
-    while not gpu_vram_lock.acquire(blocking=False):
-        await asyncio.sleep(0.25)
-    try:
-        yield
-    finally:
-        gpu_vram_lock.release()
+async def acquire_gpu_vram_lock(*, exclusive: bool = False):
+    """Acquire GPU VRAM slot(s) on the RTX 3060.
+
+    - ``exclusive=False`` (default): 1 slot (up to ``GPU_CONCURRENCY`` shared jobs:
+      Whisper, Depth, Cutout, LaMa, RIFE).
+    - ``exclusive=True``: all slots (exclusive GPU access for heavy Blender renders).
+    """
+    if exclusive:
+        gpu_vram_lock._mark_exclusive_wait(+1)
+        acquired = False
+        try:
+            while not gpu_vram_lock.try_acquire(exclusive=True):
+                await asyncio.sleep(0.25)
+            acquired = True
+        finally:
+            gpu_vram_lock._mark_exclusive_wait(-1)
+        try:
+            yield
+        finally:
+            if acquired:
+                gpu_vram_lock.release(exclusive=True)
+    else:
+        while not gpu_vram_lock.try_acquire(exclusive=False):
+            await asyncio.sleep(0.25)
+        try:
+            yield
+        finally:
+            gpu_vram_lock.release(exclusive=False)
 
 
 def _now_iso() -> str:
@@ -56,13 +165,23 @@ def _now_iso() -> str:
 
 
 class DualLaneQueue:
-    def __init__(self, persist_path: str = QUEUE_PATH) -> None:
+    def __init__(
+        self,
+        persist_path: str = QUEUE_PATH,
+        gpu_concurrency: Optional[int] = None,
+    ) -> None:
         self._persist_path = persist_path
         self._lock = threading.RLock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._order: List[str] = []  # chronological job IDs
         self._lanes: Dict[str, List[str]] = {"render": [], "flow": [], "publish": [], "gpu": []}
-        self._workers: Dict[str, Optional[asyncio.Task]] = {"render": None, "flow": None, "publish": None, "gpu": None}
+        self._lane_concurrency: Dict[str, int] = {
+            "render": 1,
+            "flow": 1,
+            "publish": 1,
+            "gpu": GPU_CONCURRENCY if gpu_concurrency is None else max(1, int(gpu_concurrency)),
+        }
+        self._workers: Dict[str, List[asyncio.Task]] = {lane: [] for lane in self._lanes}
         self._runners: Dict[str, Callable[[Dict[str, Any]], Awaitable[Optional[str]]]] = {}
         self._on_cancels: Dict[str, Callable[[Dict[str, Any]], None]] = {}
         self._procs: Dict[str, Any] = {}  # job_id -> asyncio.subprocess.Process
@@ -285,9 +404,14 @@ class DualLaneQueue:
                 self._events.pop(jid, None)
 
     def _ensure_worker(self, lane: str) -> None:
-        w = self._workers.get(lane)
-        if w is None or w.done():
-            self._workers[lane] = asyncio.create_task(self._lane_loop(lane))
+        alive = [w for w in self._workers.get(lane, []) if w is not None and not w.done()]
+        max_w = self._lane_concurrency.get(lane, 1)
+        with self._lock:
+            pending = len(self._lanes.get(lane, []))
+        needed = min(max_w - len(alive), pending)
+        for _ in range(max(0, needed)):
+            alive.append(asyncio.create_task(self._lane_loop(lane)))
+        self._workers[lane] = alive
 
     async def _lane_loop(self, lane: str) -> None:
         while True:
