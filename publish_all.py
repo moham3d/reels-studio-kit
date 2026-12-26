@@ -11,12 +11,13 @@ Skips platforms that already have a URL in metadata.json unless --force is set.
 
 import argparse
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import subprocess
 import tempfile
 import urllib.request
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import channels
 import job_queue
@@ -51,6 +52,42 @@ PLATFORM_URL_FIELD = {
     "instagram": "instagram_url",
     "tiktok": "tiktok_url",
 }
+VALID_PUBLISH_MODES = ("render_only", "schedule", "publish_now")
+SCHEDULE_SUPPORTED_PLATFORMS = ("youtube", "facebook")
+
+
+def normalize_publish_mode(mode: Optional[str]) -> str:
+    val = str(mode or "").strip().lower()
+    if not val:
+        return "render_only"
+    if val not in VALID_PUBLISH_MODES:
+        raise ValueError(
+            f"Invalid publish_mode '{mode}'. Allowed values: {', '.join(VALID_PUBLISH_MODES)}."
+        )
+    return val
+
+
+def parse_scheduled_at(raw: Optional[str], *, require_future: bool = True) -> Tuple[datetime, str, int]:
+    """Validate an ISO-8601 scheduled_at timestamp with timezone and return (dt_utc, rfc3339_utc, unix_ts)."""
+    text = str(raw or "").strip()
+    if not text:
+        raise ValueError("scheduled_at is required and must be a valid ISO-8601 timestamp with timezone.")
+    iso_norm = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        dt = datetime.fromisoformat(iso_norm)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid scheduled_at '{text}'. Use ISO-8601 with timezone, e.g. '2026-12-27T14:00:00+02:00' or '2026-12-27T12:00:00Z'."
+        ) from exc
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(
+            f"scheduled_at '{text}' must include a timezone offset (e.g. '+02:00' or 'Z')."
+        )
+    dt_utc = dt.astimezone(timezone.utc)
+    if require_future and dt_utc <= datetime.now(timezone.utc):
+        raise ValueError(f"scheduled_at '{text}' must be in the future.")
+    rfc3339_utc = dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt_utc, rfc3339_utc, int(dt_utc.timestamp())
 
 
 def normalize_platforms(
@@ -637,6 +674,7 @@ def publish_unified(
     force: bool = False,
     on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     expected_channel_id: Optional[str] = None,
+    scheduled_at: Optional[str] = None,
 ) -> Dict[str, dict]:
     rdir = os.path.join(REELS_DIR, reel_id)
     mpath = os.path.join(rdir, "metadata.json")
@@ -645,6 +683,12 @@ def publish_unified(
         raise FileNotFoundError(f"Missing {mpath}")
     if not os.path.isfile(mp4):
         raise FileNotFoundError(f"Missing {mp4}")
+
+    sched_raw = str(scheduled_at or "").strip() or None
+    sched_rfc3339: Optional[str] = None
+    sched_ts: Optional[int] = None
+    if sched_raw:
+        _, sched_rfc3339, sched_ts = parse_scheduled_at(sched_raw, require_future=True)
 
     meta = json.load(open(mpath, "r", encoding="utf-8"))
     channel_id = str(meta.get("channel_id") or channels.DEFAULT_CHANNEL_ID).strip().lower() or channels.DEFAULT_CHANNEL_ID
@@ -699,6 +743,11 @@ def publish_unified(
         cur_meta = json.load(open(mpath, "r", encoding="utf-8"))
         cur_meta[field_name] = url_val
         cur_meta["status"] = "published"
+        if sched_raw:
+            cur_meta["scheduled_at"] = sched_raw
+            cur_meta["publish_mode"] = "schedule"
+        else:
+            cur_meta["publish_mode"] = "publish_now"
         tmp_path = f"{mpath}.tmp-{os.getpid()}"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(cur_meta, f, ensure_ascii=False, indent=2)
@@ -708,6 +757,8 @@ def publish_unified(
     upload_mp4 = mp4
     transcode_enabled = (os.environ.get("REELS_PUBLISH_TRANSCODE") or "1").strip().lower() not in ("0", "false", "no", "off")
     enabled_targets = [p for p in target_platforms if enabled_map.get(p, False)]
+    if sched_raw:
+        enabled_targets = [p for p in enabled_targets if p in SCHEDULE_SUPPORTED_PLATFORMS]
     if transcode_enabled and enabled_targets:
         cur_snapshot = json.load(open(mpath, "r", encoding="utf-8"))
         needs_any = force or any(not cur_snapshot.get(PLATFORM_URL_FIELD[p]) for p in enabled_targets)
@@ -728,7 +779,8 @@ def publish_unified(
         label = PLATFORM_LABELS.get(plat, plat)
         url_field = PLATFORM_URL_FIELD[plat]
         cur_meta = json.load(open(mpath, "r", encoding="utf-8"))
-        _emit(int((idx / total) * 100), plat, f"Publishing {idx + 1}/{total}: {label}…")
+        action_verb = "Scheduling" if sched_raw else "Publishing"
+        _emit(int((idx / total) * 100), plat, f"{action_verb} {idx + 1}/{total}: {label}…")
 
         # Hard-block platforms turned OFF in Settings for this channel.
         if not enabled_map.get(plat, False):
@@ -772,8 +824,17 @@ def publish_unified(
                         "made_for_kids": bool(yt_defaults.get("made_for_kids", False)),
                         "default_language": yt_defaults.get("default_language") or ch.get("language") or "",
                     }
-                    res = youtube_upload.upload_video(upload_mp4, yt_meta, thumbnail=yt_thumb, channel_id=channel_id)
+                    res = youtube_upload.upload_video(
+                        upload_mp4,
+                        yt_meta,
+                        thumbnail=yt_thumb,
+                        channel_id=channel_id,
+                        publish_at=sched_rfc3339,
+                    )
                     res["via"] = "api"
+                    if sched_raw:
+                        res["scheduled_at"] = sched_raw
+                        res["scheduled_at_utc"] = sched_rfc3339
                     res = verify_publish_receipt(reel_id, "youtube", res)
                     if res.get("url") and res.get("verified", True):
                         _persist_platform_url("youtube_url", res["url"])
@@ -788,16 +849,24 @@ def publish_unified(
         elif plat == "facebook":
             try:
                 if fmt == "long":
-                    res = meta_upload.upload_facebook_video(upload_mp4, title, full_caption, channel_id=channel_id)
+                    res = meta_upload.upload_facebook_video(
+                        upload_mp4, title, full_caption, scheduled_ts=sched_ts, channel_id=channel_id
+                    )
                 else:
-                    res = meta_upload.upload_facebook_reel(upload_mp4, full_caption, channel_id=channel_id)
+                    res = meta_upload.upload_facebook_reel(
+                        upload_mp4, full_caption, scheduled_ts=sched_ts, channel_id=channel_id
+                    )
                 res["via"] = "api"
+                if sched_raw:
+                    res["scheduled_at"] = sched_raw
+                    res["scheduled_at_utc"] = sched_rfc3339
                 res = verify_publish_receipt(reel_id, "facebook", res)
                 if res.get("url") and res.get("verified", True):
                     _persist_platform_url("facebook_url", res["url"])
                 results["facebook"] = res
             except Exception as e:
-                if cdp_allowed and fmt != "long" and _should_meta_cdp_fallback(e):
+                # Never fall back to immediate CDP publish when scheduling — that would publish now.
+                if (not sched_raw) and cdp_allowed and fmt != "long" and _should_meta_cdp_fallback(e):
                     try:
                         res = _publish_facebook_cdp(upload_mp4, full_caption)
                         res = verify_publish_receipt(reel_id, "facebook", res)
@@ -810,28 +879,45 @@ def publish_unified(
                     results["facebook"] = {"error": str(e)}
 
         elif plat == "instagram":
-            try:
-                res = meta_upload.upload_instagram_reel(upload_mp4, full_caption, channel_id=channel_id)
-                res["via"] = "api"
-                res = verify_publish_receipt(reel_id, "instagram", res)
-                if res.get("url") and res.get("verified", True):
-                    _persist_platform_url("instagram_url", res["url"])
-                results["instagram"] = res
-            except Exception as e:
-                if cdp_allowed and _should_meta_cdp_fallback(e):
-                    try:
-                        res = _publish_instagram_cdp(upload_mp4, full_caption, fmt=fmt)
-                        res = verify_publish_receipt(reel_id, "instagram", res)
-                        if res.get("url") and res.get("verified", True):
-                            _persist_platform_url("instagram_url", res["url"])
-                        results["instagram"] = res
-                    except Exception as cdp_e:
-                        results["instagram"] = {"error": f"{e} | CDP fallback failed: {cdp_e}"}
-                else:
-                    results["instagram"] = {"error": str(e)}
+            if sched_raw:
+                results["instagram"] = {
+                    "code": "SCHEDULE_UNSUPPORTED",
+                    "error": (
+                        "Instagram does not support native API scheduling via Graph API; "
+                        "refusing immediate publish."
+                    ),
+                }
+            else:
+                try:
+                    res = meta_upload.upload_instagram_reel(upload_mp4, full_caption, channel_id=channel_id)
+                    res["via"] = "api"
+                    res = verify_publish_receipt(reel_id, "instagram", res)
+                    if res.get("url") and res.get("verified", True):
+                        _persist_platform_url("instagram_url", res["url"])
+                    results["instagram"] = res
+                except Exception as e:
+                    if cdp_allowed and _should_meta_cdp_fallback(e):
+                        try:
+                            res = _publish_instagram_cdp(upload_mp4, full_caption, fmt=fmt)
+                            res = verify_publish_receipt(reel_id, "instagram", res)
+                            if res.get("url") and res.get("verified", True):
+                                _persist_platform_url("instagram_url", res["url"])
+                            results["instagram"] = res
+                        except Exception as cdp_e:
+                            results["instagram"] = {"error": f"{e} | CDP fallback failed: {cdp_e}"}
+                    else:
+                        results["instagram"] = {"error": str(e)}
 
         elif plat == "tiktok":
-            if not cdp_allowed:
+            if sched_raw:
+                results["tiktok"] = {
+                    "code": "SCHEDULE_UNSUPPORTED",
+                    "error": (
+                        "TikTok CDP uploader does not support scheduling; "
+                        "refusing immediate publish."
+                    ),
+                }
+            elif not cdp_allowed:
                 results["tiktok"] = {
                     "code": "TIKTOK_UNCONFIGURED_FOR_CHANNEL",
                     "error": (
@@ -860,9 +946,16 @@ if __name__ == "__main__":
     ap.add_argument("--reel-id", required=True)
     ap.add_argument("--platforms", default="", help="Comma-separated: youtube,facebook,instagram,tiktok")
     ap.add_argument("--privacy", default="public")
+    ap.add_argument("--scheduled-at", default="", help="ISO-8601 timestamp with timezone for native scheduling")
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
 
     plist = [p.strip().lower() for p in args.platforms.split(",") if p.strip()] or None
-    out = publish_unified(args.reel_id, platforms=plist, privacy=args.privacy, force=args.force)
+    out = publish_unified(
+        args.reel_id,
+        platforms=plist,
+        privacy=args.privacy,
+        force=args.force,
+        scheduled_at=args.scheduled_at or None,
+    )
     print(json.dumps(out, ensure_ascii=False, indent=2))

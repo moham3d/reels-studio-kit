@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.14"
+STUDIO_VERSION = "4.15"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -307,6 +307,16 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.15",
+            "date": "2026-12-26",
+            "items": [
+                "Added native scheduling command for agents: schedule_reel MCP tool and POST /reels/api/{reel_id}/schedule mirroring publish_reel, accepting required future ISO-8601 scheduled_at (with timezone) and setting reel status to 'published' with publish_mode='schedule' on success.",
+                "Added native YouTube Data API v3 scheduling (privacyStatus='private' + publishAt RFC 3339 UTC) in youtube_upload.upload_video() and wired Facebook scheduled_ts in publish_all.publish_unified() (immediate CDP fallback disabled when scheduling).",
+                "Refused immediate publish on platforms without native API/CDP scheduling (Instagram and TikTok return SCHEDULE_UNSUPPORTED) and added publish_mode enum validation (render_only, schedule, publish_now) across REST, MCP create_reel, and PUT metadata.",
+                "Added tests/test_schedule_reel.py covering helpers, YouTube publishAt, publish_unified native scheduling, CDP fallback guard, and MCP schema.",
+            ],
+        },
         {
             "version": "4.14",
             "date": "2026-12-23",

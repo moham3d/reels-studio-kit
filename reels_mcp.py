@@ -1149,7 +1149,7 @@ MCP_TOOLS_SPEC = [
                 "cover_mode": {"type": "string"},
                 "hook_line1": {"type": "string"},
                 "hook_line2": {"type": "string"},
-                "publish_mode": {"type": "string"},
+                "publish_mode": {"type": "string", "enum": ["render_only", "schedule", "publish_now"], "description": "Post-render action mode"},
                 "publish_platforms": {"type": "string"},
                 "scheduled_at": {"type": "string"},
                 "channel_id": {"type": "string", "description": "Target Studio channel_id (required for new reels unless X-Reel-Channel header or channel-scoped API key is set). Call list_channels first."},
@@ -1360,7 +1360,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "publish_reel",
-        "description": "Publish rendered final.mp4 to all platforms (YouTube, Facebook, Instagram, TikTok) or selected platforms.",
+        "description": "Publish rendered final.mp4 immediately to all platforms (YouTube, Facebook, Instagram, TikTok) or selected platforms. Sets status to 'published' on success.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1375,6 +1375,34 @@ MCP_TOOLS_SPEC = [
                 "expected_channel_id": {"type": "string", "description": "Optional safety assertion confirming the reel belongs to this channel_id."},
             },
             "required": ["reel_id"],
+        },
+    },
+    {
+        "name": "schedule_reel",
+        "description": (
+            "Upload and natively schedule rendered final.mp4 at the exact ISO-8601 timestamp (with timezone) "
+            "on platforms supporting native scheduling (YouTube via publishAt, Facebook via scheduled_publish_time). "
+            "Refuses immediate publish on unsupported platforms (Instagram/TikTok return SCHEDULE_UNSUPPORTED). "
+            "Sets status to 'published' on success (same as publish_reel) and stores scheduled_at."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "scheduled_at": {
+                    "type": "string",
+                    "description": "Required future ISO-8601 timestamp with timezone offset (e.g. '2026-12-27T14:00:00+02:00' or '2026-12-27T12:00:00Z').",
+                },
+                "platforms": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["youtube", "facebook", "instagram", "tiktok"]},
+                    "description": "Optional list of platforms (YouTube and Facebook support native scheduling; Instagram and TikTok return SCHEDULE_UNSUPPORTED).",
+                },
+                "force": {"type": "boolean", "description": "Re-schedule even if a URL already exists"},
+                "async": {"type": "boolean", "description": "Run asynchronously via queue (default true)"},
+                "expected_channel_id": {"type": "string", "description": "Optional safety assertion confirming the reel belongs to this channel_id."},
+            },
+            "required": ["reel_id", "scheduled_at"],
         },
     },
     {
@@ -2105,12 +2133,15 @@ def _mcp_create_reel(
             existing[key] = val
     for pkey in (
         "template_id", "bgm_offset_sec", "cover_mode",
-        "hook_line1", "hook_line2", "publish_mode", "publish_platforms", "scheduled_at",
+        "hook_line1", "hook_line2", "publish_platforms", "scheduled_at",
         "cover_prompt", "post_prompt", "bg_prompt", "art_style", "caption_style", "audience_tone",
     ):
         pval = args.get(pkey)
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
+    if args.get("publish_mode") is not None and str(args.get("publish_mode")).strip() != "":
+        import publish_all
+        existing["publish_mode"] = publish_all.normalize_publish_mode(args.get("publish_mode"))
     if "bgm_track" in args:
         existing["bgm_track"] = validated_bgm_track
     if "bgm_segments" in args:
@@ -3442,6 +3473,22 @@ async def _dispatch_mcp_tool(
             force=bool(args.get("force", False)),
             async_mode=bool(args.get("async", True)),
             expected_channel_id=args.get("expected_channel_id") or scoped_channel_id,
+        )
+    if name == "schedule_reel":
+        _mcp_require(args, "reel_id", "scheduled_at")
+        raw_p = args.get("platforms")
+        plist = None
+        if isinstance(raw_p, list) and raw_p:
+            plist = [str(x).strip().lower() for x in raw_p if str(x).strip()]
+        elif isinstance(raw_p, str) and raw_p.strip() and raw_p.strip().lower() != "all":
+            plist = [x.strip().lower() for x in raw_p.split(",") if x.strip()]
+        return await _publish_reel_impl(
+            args["reel_id"],
+            plist,
+            force=bool(args.get("force", False)),
+            async_mode=bool(args.get("async", True)),
+            expected_channel_id=args.get("expected_channel_id") or scoped_channel_id,
+            scheduled_at=str(args.get("scheduled_at") or "").strip(),
         )
     if name == "reset_reel":
         _mcp_require(args, "reel_id")

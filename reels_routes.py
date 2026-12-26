@@ -1372,7 +1372,6 @@ async def api_create_reel(
         ("cover_mode", cover_mode),
         ("hook_line1", hook_line1),
         ("hook_line2", hook_line2),
-        ("publish_mode", publish_mode),
         ("publish_platforms", publish_platforms),
         ("scheduled_at", scheduled_at),
         ("post_prompt", post_prompt),
@@ -1383,6 +1382,11 @@ async def api_create_reel(
     ):
         if pval is not None and str(pval).strip() != "":
             existing[pkey] = str(pval).strip()
+    if publish_mode is not None and str(publish_mode).strip() != "":
+        try:
+            existing["publish_mode"] = publish_all.normalize_publish_mode(publish_mode)
+        except ValueError as exc:
+            return Response(content=json.dumps({"error": str(exc), "code": "INVALID_PUBLISH_MODE"}), status_code=400, media_type="application/json")
     if bgm_track is not None and bgm_track.strip() != "":
         try:
             existing["bgm_track"] = bgm_catalog.validate_bgm_track(bgm_track)
@@ -3514,12 +3518,14 @@ async def api_update_reel(reel_id: str, request: Request):
             "title", "category", "description", "hashtags", "status",
             "scheduled_at", "youtube_url", "facebook_url", "instagram_url", "tiktok_url",
             "template_id", "bgm_offset_sec", "cover_mode",
-            "hook_line1", "hook_line2", "publish_mode", "publish_platforms",
+            "hook_line1", "hook_line2", "publish_platforms",
             "cover_prompt", "post_prompt",
             "art_style", "caption_style", "audience_tone", "bg_prompt",
         ):
             if key in body and body[key] is not None:
                 meta[key] = str(body[key])
+        if "publish_mode" in body and body["publish_mode"] is not None:
+            meta["publish_mode"] = publish_all.normalize_publish_mode(body["publish_mode"])
         if "bgm_track" in body:
             meta["bgm_track"] = bgm_catalog.validate_bgm_track(body["bgm_track"])
         if "bgm_segments" in body:
@@ -8040,6 +8046,7 @@ async def _publish_reel_impl(
     privacy: str = "public",
     async_mode: bool = False,
     expected_channel_id: Optional[str] = None,
+    scheduled_at: Optional[str] = None,
 ):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
@@ -8051,6 +8058,20 @@ async def _publish_reel_impl(
         return _channel_forbidden_response(
             f"Reel '{slug}' belongs to channel '{reel_cid}', not '{expected_channel_id}'."
         )
+    sched_raw = str(scheduled_at or "").strip() or None
+    if sched_raw:
+        try:
+            publish_all.parse_scheduled_at(sched_raw, require_future=True)
+        except ValueError as exc:
+            return Response(
+                content=json.dumps({"error": str(exc), "code": "INVALID_SCHEDULED_AT"}),
+                status_code=400,
+                media_type="application/json",
+            )
+    is_schedule = bool(sched_raw)
+    action_gerund = "Scheduling" if is_schedule else "Publishing"
+    action_noun = "Schedule" if is_schedule else "Publish"
+    job_prefix = "schedule" if is_schedule else "publish"
     if not os.path.isfile(os.path.join(rdir, "final.mp4")):
         return Response(
             content=json.dumps({"error": "No final.mp4 found. Render the video first."}),
@@ -8110,9 +8131,14 @@ async def _publish_reel_impl(
         job_queue.queue.update_progress(
             jid,
             0,
-            message=f"Publishing to {', '.join(target_platforms)}…",
+            message=f"{action_gerund} to {', '.join(target_platforms)}…",
             stage=target_platforms[0],
-            extra={"platforms": target_platforms, "current_platform": target_platforms[0], "results": {}},
+            extra={
+                "platforms": target_platforms,
+                "current_platform": target_platforms[0],
+                "results": {},
+                **({"scheduled_at": sched_raw} if sched_raw else {}),
+            },
         )
 
         def _on_pub_progress(info: Dict[str, Any]) -> None:
@@ -8125,6 +8151,7 @@ async def _publish_reel_impl(
                     "platforms": info.get("platforms") or target_platforms,
                     "current_platform": str(info.get("current_platform") or ""),
                     "results": info.get("results") or {},
+                    **({"scheduled_at": sched_raw} if sched_raw else {}),
                 },
             )
 
@@ -8136,18 +8163,19 @@ async def _publish_reel_impl(
             force,
             _on_pub_progress,
             reel_cid,
+            sched_raw,
         )
         ok_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("url") and not v.get("skipped"))
         skip_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("skipped"))
         err_count = sum(1 for v in results.values() if isinstance(v, dict) and v.get("error"))
         parts = []
         if ok_count:
-            parts.append(f"{ok_count} published")
+            parts.append(f"{ok_count} {'scheduled' if is_schedule else 'published'}")
         if skip_count:
             parts.append(f"{skip_count} skipped")
         if err_count:
             parts.append(f"{err_count} failed")
-        summary_msg = ", ".join(parts) or "Publish complete"
+        summary_msg = ", ".join(parts) or f"{action_noun} complete"
         all_failed = bool(err_count and ok_count == 0 and skip_count == 0)
 
         disk_cleanup: Optional[Dict[str, Any]] = None
@@ -8184,7 +8212,7 @@ async def _publish_reel_impl(
 
     enq = job_queue.queue.enqueue(
         lane="publish",
-        job_type=f"publish:{','.join(target_platforms)}",
+        job_type=f"{job_prefix}:{','.join(target_platforms)}",
         reel_id=slug,
         title=meta.get("title") or slug,
         runner=_run_publish_job,
@@ -8197,10 +8225,11 @@ async def _publish_reel_impl(
             "job_id": qjob["id"],
             "progress": 0,
             "platforms": target_platforms,
+            **({"scheduled_at": sched_raw} if sched_raw else {}),
             "message": (
                 f"Queued (#{qjob['position']}) for {', '.join(target_platforms)}"
                 if qjob["position"]
-                else f"Publishing to {', '.join(target_platforms)}…"
+                else f"{action_gerund} to {', '.join(target_platforms)}…"
             ),
         }
         _save_meta(slug, meta)
@@ -8211,6 +8240,7 @@ async def _publish_reel_impl(
             "deduplicated": enq["deduplicated"],
             "job": qjob,
             "platforms": target_platforms,
+            **({"scheduled_at": sched_raw} if sched_raw else {}),
             "reel": _load_meta(slug),
         }
 
@@ -8275,6 +8305,50 @@ async def api_publish_all(reel_id: str, request: Request):
         privacy=privacy,
         async_mode=async_mode,
         expected_channel_id=_resolve_request_scoped_channel(request),
+    )
+
+
+@router.post("/reels/api/{reel_id}/schedule")
+async def api_schedule_reel(reel_id: str, request: Request):
+    """Native multi-platform schedule (YouTube publishAt + Facebook scheduled_publish_time) at exact scheduled_at."""
+    limited = _rate_limited(request, "publish", 60)
+    if limited:
+        return limited
+    platforms = None
+    force = False
+    privacy = "public"
+    async_mode = False
+    scheduled_at = ""
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            if isinstance(body.get("platforms"), list) and body["platforms"]:
+                platforms = [str(x).strip().lower() for x in body["platforms"] if str(x).strip()]
+            elif isinstance(body.get("platforms"), str) and body["platforms"].strip():
+                platforms = [x.strip().lower() for x in body["platforms"].split(",") if x.strip()]
+            force = bool(body.get("force", False))
+            privacy = str(body.get("privacy") or "public").strip() or "public"
+            async_mode = bool(body.get("async", False))
+            scheduled_at = str(body.get("scheduled_at") or "").strip()
+    except Exception:
+        pass
+    if not scheduled_at:
+        return Response(
+            content=json.dumps({
+                "error": "scheduled_at is required (ISO-8601 with timezone, e.g. '2026-12-27T14:00:00+02:00').",
+                "code": "INVALID_SCHEDULED_AT",
+            }),
+            status_code=400,
+            media_type="application/json",
+        )
+    return await _publish_reel_impl(
+        reel_id,
+        platforms,
+        force=force,
+        privacy=privacy,
+        async_mode=async_mode,
+        expected_channel_id=_resolve_request_scoped_channel(request),
+        scheduled_at=scheduled_at,
     )
 
 

@@ -459,6 +459,7 @@ def upload_video(
     meta: dict,
     thumbnail: str = None,
     channel_id: str = channels.DEFAULT_CHANNEL_ID,
+    publish_at: Optional[str] = None,
 ) -> dict:
     """Resumable upload bound strictly to channel_id's verified YouTube Brand Account."""
     cid = _normalize_cid(channel_id)
@@ -494,12 +495,17 @@ def upload_video(
         snippet["defaultLanguage"] = default_lang
         snippet["defaultAudioLanguage"] = default_lang
 
+    effective_publish_at = str(publish_at or meta.get("publish_at") or "").strip() or None
+    status_body: Dict[str, Any] = {
+        "privacyStatus": "private" if effective_publish_at else privacy,
+        "selfDeclaredMadeForKids": made_for_kids,
+    }
+    if effective_publish_at:
+        status_body["publishAt"] = effective_publish_at
+
     body = {
         "snippet": snippet,
-        "status": {
-            "privacyStatus": privacy,
-            "selfDeclaredMadeForKids": made_for_kids,
-        },
+        "status": status_body,
     }
     media = MediaFileUpload(mp4, chunksize=8 * 1024 * 1024, resumable=True, mimetype="video/mp4")
     req = yt.videos().insert(body=body, media_body=media, part="snippet,status")
@@ -510,7 +516,8 @@ def upload_video(
             print(f"[youtube:{cid}] upload {int(status.progress() * 100)}%")
     vid = res.get("id")
     url = f"https://youtube.com/watch?v={vid}" if vid else None
-    print(f"[youtube:{cid}] uploaded: {url or '(no video id in response)'}")
+    action_word = f"scheduled ({effective_publish_at})" if effective_publish_at else "uploaded"
+    print(f"[youtube:{cid}] {action_word}: {url or '(no video id in response)'}")
 
     if thumbnail and os.path.isfile(thumbnail):
         try:
@@ -519,7 +526,11 @@ def upload_video(
             print(f"[youtube:{cid}] thumbnail set")
         except Exception as e:
             print(f"[youtube:{cid}] thumbnail skipped: {e}")
-    return {"id": vid, "url": url, "channel_id": cid, "youtube_channel_id": info["id"]}
+    out = {"id": vid, "url": url, "channel_id": cid, "youtube_channel_id": info["id"]}
+    if effective_publish_at:
+        out["scheduled_at"] = effective_publish_at
+        out["status"] = "scheduled"
+    return out
 
 
 def extract_youtube_video_id(url: str) -> Optional[str]:
