@@ -1,0 +1,482 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+os.environ.setdefault("REELS_API_KEY", "test-master-key-for-montage-routes-1234567890")
+
+import agent_tasks
+import job_queue
+import montage_analysis
+import montage_render
+import montage_store
+import reels_session
+import server
+
+
+def _make_synthetic_mp4(path: Path, *, duration_sec: float = 1.2) -> Path:
+    cmd = [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", f"color=c=navy:s=320x240:r=30:d={duration_sec}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={duration_sec}",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest",
+        str(path),
+    ]
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=60)
+    return path
+
+
+def _valid_edl(in_sec: float = 0.0, out_sec: float = 0.8, aspects: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "edl_version": 1,
+        "aspect_outputs": aspects or ["9:16"],
+        "audio": {
+            "normalize_lufs": -14.0,
+            "true_peak_db": -1.5,
+            "crossfade_ms": 20,
+        },
+        "clips": [
+            {
+                "clip_id": "c1",
+                "take_id": "t1",
+                "in_sec": in_sec,
+                "out_sec": out_sec,
+                "crop_9_16": {"x": 0.5, "y": 0.5},
+                "crop_16_9": {"x": 0.5, "y": 0.5},
+            }
+        ],
+        "dropped": [],
+        "captions": [
+            {
+                "word": "مرحبا",
+                "take_id": "t1",
+                "src_start": in_sec,
+                "src_end": min(out_sec, in_sec + 0.4),
+                "verified_text": "مرحبا",
+                "confidence": 0.95,
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def montage_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    montage_root = tmp_path / "montage"
+    montage_root.mkdir()
+    tasks_path = tmp_path / "agent_tasks.json"
+    keys_path = tmp_path / "agent_keys.json"
+    queue_path = tmp_path / "queue.json"
+    isolated_queue = job_queue.DualLaneQueue(persist_path=str(queue_path), gpu_concurrency=1)
+
+    monkeypatch.setattr(montage_store, "DEFAULT_MONTAGE_ROOT", str(montage_root))
+    monkeypatch.setattr(agent_tasks, "DEFAULT_TASKS_PATH", str(tasks_path))
+    monkeypatch.setattr(agent_tasks, "DEFAULT_KEYS_PATH", str(keys_path))
+    monkeypatch.setattr(job_queue, "queue", isolated_queue)
+
+    def _fake_whisper(wav_path: str, language: str = "ar", timestamps: str = "word", **kwargs: Any) -> dict[str, Any]:
+        return {
+            "text": "مرحبا بكم",
+            "timestamp_kind": "word",
+            "words": [
+                {"text": "مرحبا", "start": 0.05, "end": 0.4, "confidence": 0.96},
+                {"text": "بكم", "start": 0.45, "end": 0.8, "confidence": 0.92},
+            ],
+        }
+
+    monkeypatch.setattr(montage_analysis.caption_asr, "transcribe_local_whisper", _fake_whisper)
+    headers = {"X-Api-Key": server.API_KEY}
+
+    with TestClient(server.app) as client:
+        yield {
+            "client": client,
+            "headers": headers,
+            "root": montage_root,
+            "tasks_path": tasks_path,
+            "keys_path": keys_path,
+            "queue": isolated_queue,
+            "tmp_path": tmp_path,
+        }
+
+
+def test_final_render_blocked_without_proxy_approval_and_after_edl_edit(
+    montage_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    q: job_queue.DualLaneQueue = montage_env["queue"]
+
+    # Create job
+    r_create = client.post(
+        "/montage/api/jobs",
+        json={"title": "Gate test job", "channel_id": "taaraf", "language": "ar"},
+        headers=headers,
+    )
+    assert r_create.status_code == 201, r_create.text
+    job = r_create.json()
+    job_id = job["job_id"]
+    assert job_id.startswith("mt_")
+
+    # Upload synthetic take
+    take_path = _make_synthetic_mp4(montage_env["tmp_path"] / "take1.mp4", duration_sec=1.2)
+    with take_path.open("rb") as f:
+        r_up = client.post(
+            f"/montage/api/jobs/{job_id}/takes",
+            files=[("files", ("take1.mp4", f, "video/mp4"))],
+            headers=headers,
+        )
+    assert r_up.status_code == 201, r_up.text
+    assert len(r_up.json()["takes"]) == 1
+
+    # Analyze to probe duration_sec and produce analysis.json
+    r_an = client.post(f"/montage/api/jobs/{job_id}/analyze", headers=headers)
+    assert r_an.status_code == 202, r_an.text
+    qjob_an = r_an.json()["queue_job"]["id"]
+    done_an = client.portal.call(q.wait_for, qjob_an, 30.0)
+    assert done_an and done_an["status"] == "done", done_an
+
+    r_analysis = client.get(f"/montage/api/jobs/{job_id}/analysis", headers=headers)
+    assert r_analysis.status_code == 200
+    assert r_analysis.json()["timestamp_kind"] == "word"
+
+    # PUT EDL v1
+    r_edl1 = client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 0.9), headers=headers)
+    assert r_edl1.status_code == 200, r_edl1.text
+    rev1 = r_edl1.json()["edl_revision"]
+    assert rev1 >= 1
+
+    # Final render blocked before proxy approval
+    r_render_blocked = client.post(f"/montage/api/jobs/{job_id}/render", headers=headers)
+    assert r_render_blocked.status_code == 409
+    assert r_render_blocked.json()["error_code"] == "PROXY_APPROVAL_REQUIRED"
+
+    # Approve blocked before proxy exists
+    r_approve_missing = client.post(f"/montage/api/jobs/{job_id}/approve", json={"notes": "nope"}, headers=headers)
+    assert r_approve_missing.status_code == 409
+    assert r_approve_missing.json()["error_code"] == "PROXY_STALE_OR_MISSING"
+
+    # Render proxy v1
+    r_proxy = client.post(f"/montage/api/jobs/{job_id}/proxy", headers=headers)
+    assert r_proxy.status_code == 202, r_proxy.text
+    qjob_proxy = r_proxy.json()["queue_job"]["id"]
+    done_proxy = client.portal.call(q.wait_for, qjob_proxy, 60.0)
+    assert done_proxy and done_proxy["status"] == "done", done_proxy
+
+    # Proxy file is served safely
+    r_proxy_file = client.get(f"/montage/api/jobs/{job_id}/files/proxy/proxy_9x16.mp4", headers=headers)
+    assert r_proxy_file.status_code == 200
+    assert len(r_proxy_file.content) > 100
+
+    # Approve proxy v1 succeeds
+    r_approve = client.post(f"/montage/api/jobs/{job_id}/approve", json={"notes": "looks great"}, headers=headers)
+    assert r_approve.status_code == 200, r_approve.text
+    assert r_approve.json()["approved_edl_revision"] == rev1
+
+    # Edit EDL to v2 -> invalidates approval
+    r_edl2 = client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.1, 0.8), headers=headers)
+    assert r_edl2.status_code == 200, r_edl2.text
+    rev2 = r_edl2.json()["edl_revision"]
+    assert rev2 == rev1 + 1
+    assert r_edl2.json()["approved_edl_revision"] is None
+
+    # Approving stale proxy returns 409 PROXY_STALE_OR_MISSING
+    r_approve_stale = client.post(f"/montage/api/jobs/{job_id}/approve", headers=headers)
+    assert r_approve_stale.status_code == 409
+    assert r_approve_stale.json()["error_code"] == "PROXY_STALE_OR_MISSING"
+
+    # Final render blocked again after EDL edit!
+    r_render_blocked_2 = client.post(f"/montage/api/jobs/{job_id}/render", headers=headers)
+    assert r_render_blocked_2.status_code == 409
+    assert r_render_blocked_2.json()["error_code"] == "PROXY_APPROVAL_REQUIRED"
+
+    # After proxy v2 + approval, final render enqueues (stubbed final renderer to keep test fast)
+    r_proxy2 = client.post(f"/montage/api/jobs/{job_id}/proxy", headers=headers)
+    assert r_proxy2.status_code == 202
+    done_proxy2 = client.portal.call(q.wait_for, r_proxy2.json()["queue_job"]["id"], 60.0)
+    assert done_proxy2 and done_proxy2["status"] == "done", done_proxy2
+
+    r_approve2 = client.post(f"/montage/api/jobs/{job_id}/approve", headers=headers)
+    assert r_approve2.status_code == 200
+    assert r_approve2.json()["approved_edl_revision"] == rev2
+
+    calls: list[str] = []
+
+    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None):
+        calls.append(mode)
+        return {"job_id": jid, "mode": mode, "status": "rendered"}
+
+    monkeypatch.setattr(montage_render, "render_montage", _stub_render)
+    r_final = client.post(f"/montage/api/jobs/{job_id}/render", headers=headers)
+    assert r_final.status_code == 202, r_final.text
+    done_final = client.portal.call(q.wait_for, r_final.json()["queue_job"]["id"], 30.0)
+    assert done_final and done_final["status"] == "done", done_final
+    assert calls == ["final"]
+
+
+def test_request_agent_specs_creates_montage_task(montage_env: dict[str, Any]) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    tasks_path: Path = montage_env["tasks_path"]
+    keys_path: Path = montage_env["keys_path"]
+
+    assert "montage" in agent_tasks.VALID_KINDS
+
+    r_create = client.post("/montage/api/jobs", json={"title": "Specs job"}, headers=headers)
+    assert r_create.status_code == 201
+    job_id = r_create.json()["job_id"]
+
+    # Seed probed take and analysis so scoped agent can exercise GET /analysis + PUT /edl
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+    montage_store.add_take(job_id, "take1.mp4", b"fake-bytes", storage=storage)
+    montage_store.update_job(
+        job_id,
+        lambda d: d["takes"][0].__setitem__("duration_sec", 2.0),
+        storage=storage,
+    )
+    storage.put_bytes(
+        f"{job_id}/analysis/analysis.json",
+        json.dumps({"job_id": job_id, "timestamp_kind": "word", "takes": []}).encode("utf-8"),
+    )
+
+    r_req = client.post(
+        f"/montage/api/jobs/{job_id}/request-agent-specs",
+        json={"assignee_role": "gemini", "notes": "Cut dead air"},
+        headers=headers,
+    )
+    assert r_req.status_code == 201, r_req.text
+    body = r_req.json()
+    task_id = body["task_id"]
+    assert task_id
+
+    saved = agent_tasks.get_task(task_id, tasks_path=str(tasks_path))
+    assert saved["kind"] == "montage"
+    assert saved["assignee_role"] == "gemini"
+    assert f"/montage/api/jobs/{job_id}/analysis" in saved["topic"]
+    assert f"/montage/api/jobs/{job_id}/edl" in saved["topic"]
+
+    # Scoped agent key can read analysis and update EDL, but cannot approve/render/delete
+    g_key = agent_tasks.issue_agent_key("gemini", label="g-montage", keys_path=str(keys_path))
+    agent_headers = {"Authorization": f"Bearer {g_key['api_key']}"}
+    assert client.get(f"/montage/api/jobs/{job_id}/analysis", headers=agent_headers).status_code == 200
+    assert client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 1.0), headers=agent_headers).status_code == 200
+    assert client.post(f"/montage/api/jobs/{job_id}/approve", headers=agent_headers).status_code == 403
+    assert client.post(f"/montage/api/jobs/{job_id}/render", headers=agent_headers).status_code == 403
+    assert client.delete(f"/montage/api/jobs/{job_id}", headers=agent_headers).status_code == 403
+
+    # Channel-scoped agent key cannot read/write a job outside its channel
+    scoped_key = agent_tasks.issue_agent_key("gemini", label="g-other", channel_id="otherch", keys_path=str(keys_path))
+    scoped_headers = {"Authorization": f"Bearer {scoped_key['api_key']}"}
+    assert client.get(f"/montage/api/jobs/{job_id}/analysis", headers=scoped_headers).status_code == 403
+    assert client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 1.0), headers=scoped_headers).status_code == 403
+
+    delivered = agent_tasks.deliver_task(
+        task_id,
+        actor_role="gemini",
+        note="EDL submitted",
+        tasks_path=str(tasks_path),
+    )
+    assert delivered["status"] == "delivered"
+
+
+def test_no_publish_endpoint_exists(montage_env: dict[str, Any]) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+
+    r_create = client.post("/montage/api/jobs", json={"title": "No publish"}, headers=headers)
+    job_id = r_create.json()["job_id"]
+
+    r_pub = client.post(f"/montage/api/jobs/{job_id}/publish", headers=headers)
+    assert r_pub.status_code in (404, 405)
+
+    for route in server.app.routes:
+        path = getattr(route, "path", "")
+        if path.startswith("/montage"):
+            assert "publish" not in path.lower(), f"Forbidden publish route found under /montage: {path}"
+
+
+def test_files_route_blocks_traversal(montage_env: dict[str, Any]) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    root: Path = montage_env["root"]
+
+    outside = montage_env["tmp_path"] / "secret.txt"
+    outside.write_text("TOP_SECRET_DO_NOT_LEAK", encoding="utf-8")
+
+    r_create = client.post("/montage/api/jobs", json={"title": "Traversal"}, headers=headers)
+    job_id = r_create.json()["job_id"]
+    job_dir = root / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    os.symlink(str(outside), str(job_dir / "link_escape"))
+    os.symlink(str(job_dir / "job.json"), str(job_dir / "internal_link"))
+
+    bad_paths = [
+        "../../etc/passwd",
+        "%2e%2e%2f%2e%2e%2fetc%2fpasswd",
+        "%2e%2e/%2e%2e/secret.txt",
+        "..%5c..%5csecret.txt",
+        "%2fetc%2fpasswd",
+        "%20/etc/passwd",
+        "link_escape",
+        "internal_link",
+    ]
+    for rel in bad_paths:
+        resp = client.get(f"/montage/api/jobs/{job_id}/files/{rel}", headers=headers)
+        assert resp.status_code in (400, 403, 404), f"Traversal path {rel!r} returned {resp.status_code}"
+        assert "TOP_SECRET_DO_NOT_LEAK" not in resp.text
+
+
+def test_edl_validation_returns_422_with_field(montage_env: dict[str, Any]) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+
+    job_id = client.post("/montage/api/jobs", json={"title": "Validate"}, headers=headers).json()["job_id"]
+    montage_store.add_take(job_id, "take1.mp4", b"fake", storage=storage)
+    montage_store.update_job(
+        job_id,
+        lambda d: d["takes"][0].__setitem__("duration_sec", 1.0),
+        storage=storage,
+    )
+
+    bad_edl = _valid_edl(0.0, 5.0)
+    resp = client.put(f"/montage/api/jobs/{job_id}/edl", json=bad_edl, headers=headers)
+    assert resp.status_code == 422, resp.text
+    payload = resp.json()
+    assert payload["error_code"] == "EDL_VALIDATION_ERROR"
+    assert "clips[0].out_sec" in payload["field"]
+
+
+def test_auth_html_cookie_review_and_delete(montage_env: dict[str, Any]) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+
+    # HTML page is public; API requires auth
+    r_html = client.get("/montage")
+    assert r_html.status_code == 200
+    assert "text/html" in r_html.headers.get("content-type", "")
+    assert client.get("/montage/api/jobs").status_code == 401
+
+    # Create job and add a file to test signed media cookie access
+    job_id = client.post("/montage/api/jobs", json={"title": "Auth & review"}, headers=headers).json()["job_id"]
+    storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"media-bytes")
+
+    cookie_val, _ = reels_session.make(server.API_KEY)
+    client.cookies.set(reels_session.COOKIE_NAME, cookie_val)
+    try:
+        assert client.get(f"/montage/api/jobs/{job_id}/files/proxy/proxy_9x16.mp4").status_code == 200
+        assert client.get("/montage/api/jobs").status_code == 401
+    finally:
+        client.cookies.clear()
+
+    # Upload rejects unsupported extension
+    r_bad_up = client.post(
+        f"/montage/api/jobs/{job_id}/takes",
+        files=[("files", ("bad.mkv", b"nope", "video/x-matroska"))],
+        headers=headers,
+    )
+    assert r_bad_up.status_code == 400
+
+    # Review endpoint validates bool and saves review.json
+    r_bad_rev = client.post(
+        f"/montage/api/jobs/{job_id}/review",
+        json={"publish_ready": "yes", "notes": "bad type"},
+        headers=headers,
+    )
+    assert r_bad_rev.status_code == 422
+
+    r_rev = client.post(
+        f"/montage/api/jobs/{job_id}/review",
+        json={"publish_ready": True, "notes": "clean cut"},
+        headers=headers,
+    )
+    assert r_rev.status_code == 200
+    assert r_rev.json()["review"]["publish_ready"] is True
+    assert storage.exists(f"{job_id}/output/review.json")
+
+    # Delete removes job folder
+    r_del = client.delete(f"/montage/api/jobs/{job_id}", headers=headers)
+    assert r_del.status_code == 200
+    assert not (montage_env["root"] / job_id).exists()
+    assert client.get(f"/montage/api/jobs/{job_id}", headers=headers).status_code == 404
+
+
+def test_queued_final_render_rechecks_approval(
+    montage_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+    q: job_queue.DualLaneQueue = montage_env["queue"]
+
+    job_id = client.post("/montage/api/jobs", json={"title": "Race test"}, headers=headers).json()["job_id"]
+    montage_store.add_take(job_id, "take1.mp4", b"fake", storage=storage)
+    montage_store.update_job(
+        job_id,
+        lambda d: d["takes"][0].__setitem__("duration_sec", 2.0),
+        storage=storage,
+    )
+    assert client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 1.0), headers=headers).status_code == 200
+    proxy_meta = storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy-v1")
+    montage_store.record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=1,
+        files={"9:16": {"rel_path": "proxy/proxy_9x16.mp4", **proxy_meta}},
+        storage=storage,
+    )
+    assert client.post(f"/montage/api/jobs/{job_id}/approve", headers=headers).status_code == 200
+
+    # Block the render lane briefly so the EDL can be edited before the queued final runner starts
+    gate_started = False
+    calls: list[str] = []
+
+    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None):
+        calls.append(mode)
+        return {"job_id": jid, "mode": mode}
+
+    monkeypatch.setattr(montage_render, "render_montage", _stub_render)
+
+    import asyncio
+
+    blocker_release = asyncio.Event()
+
+    async def _hold_lane(_job: dict[str, Any]) -> str:
+        nonlocal gate_started
+        gate_started = True
+        await blocker_release.wait()
+        return "released"
+
+    async def _start_blocker() -> None:
+        q.enqueue("render", "test_hold", "hold", "hold", _hold_lane)
+        await asyncio.sleep(0.05)
+
+    async def _release_blocker() -> None:
+        blocker_release.set()
+
+    client.portal.call(_start_blocker)
+    r_final = client.post(f"/montage/api/jobs/{job_id}/render", headers=headers)
+    assert r_final.status_code == 202
+    final_qid = r_final.json()["queue_job"]["id"]
+    # Edit EDL while final render is queued
+    r_edit = client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.2, 1.0), headers=headers)
+    assert r_edit.status_code == 200
+    client.portal.call(_release_blocker)
+    r_done = client.portal.call(q.wait_for, final_qid, 15.0) or {}
+    assert gate_started
+    assert r_done.get("status") == "error"
+    assert "PROXY_APPROVAL_REQUIRED" in r_done.get("message", "")
+    assert calls == []

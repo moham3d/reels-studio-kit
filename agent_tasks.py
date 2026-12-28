@@ -30,7 +30,7 @@ DEFAULT_ASSETS_DIR = os.path.join(BASE_DIR, "data", "agent_task_assets")
 
 VALID_ROLES = ("muse", "instinct", "gemini", "mohamed")
 VALID_ASSIGNEE_ROLES = ("instinct", "gemini", "muse")
-VALID_KINDS = ("voice", "review", "research", "cover", "visual")
+VALID_KINDS = ("voice", "review", "research", "cover", "visual", "montage")
 
 
 def normalize_role(role: Optional[str]) -> str:
@@ -613,6 +613,8 @@ def deliver_task(
             assert_role(actor_role, ("muse", "mohamed"), f"deliver {kind} task")
         elif kind in ("review", "research"):
             assert_role(actor_role, ("gemini", "muse", "mohamed"), f"deliver {kind} task")
+        elif kind == "montage":
+            assert_role(actor_role, ("muse", "instinct", "gemini", "mohamed"), "deliver montage task")
 
         old_status = task["status"]
         if script_text is not None:

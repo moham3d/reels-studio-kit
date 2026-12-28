@@ -43,6 +43,7 @@ os.environ.setdefault("YOUTUBE_PYTHON", sys.executable)
 
 from reels_routes import router as reels_router, UploadTooLarge
 from uploads_routes import router as uploads_router
+from montage_routes import router as montage_router
 from reels_oauth import (
     router as oauth_router,
     validate_access_token,
@@ -96,6 +97,11 @@ async def upload_too_large_handler(request: Request, exc: UploadTooLarge):
     return JSONResponse({"error": str(exc)}, status_code=413)
 
 
+_MONTAGE_AGENT_ANALYSIS_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/analysis$")
+_MONTAGE_AGENT_EDL_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/edl$")
+_MONTAGE_MEDIA_PATH_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/files/")
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
@@ -117,7 +123,11 @@ async def auth_middleware(request: Request, call_next):
         path in ("/uploads", "/uploads/", "/upload", "/upload/")
         and request.method in ("GET", "HEAD")
     )
-    if is_reels_html or is_uploads_html:
+    is_montage_html = (
+        path in ("/montage", "/montage/")
+        and request.method in ("GET", "HEAD")
+    )
+    if is_reels_html or is_uploads_html or is_montage_html:
         return await call_next(request)
 
     auth_header = (request.headers.get("Authorization") or "").strip()
@@ -254,7 +264,7 @@ async def auth_middleware(request: Request, call_next):
         if not candidate:
             continue
         import agent_tasks as _at
-        key_info = _at.resolve_key_info(candidate, master_key=API_KEY)
+        key_info = _at.resolve_key_info(candidate, master_key=API_KEY, keys_path=_at.DEFAULT_KEYS_PATH)
         if key_info:
             scoped_role = key_info["role"]
             request.state.agent_role = scoped_role
@@ -272,6 +282,10 @@ async def auth_middleware(request: Request, call_next):
                 or path.rstrip("/") == "/reels/mcp"
             ):
                 return await call_next(request)
+            if _MONTAGE_AGENT_ANALYSIS_RE.match(path) and request.method in ("GET", "HEAD"):
+                return await call_next(request)
+            if _MONTAGE_AGENT_EDL_RE.match(path) and request.method in ("GET", "HEAD", "PUT"):
+                return await call_next(request)
             if scoped_role == "gemini" and "/tester-reviews" in path:
                 return await call_next(request)
             return JSONResponse(
@@ -285,7 +299,14 @@ async def auth_middleware(request: Request, call_next):
     # Browser media tags use an HttpOnly signed session cookie instead of an
     # API key in the URL. The cookie is accepted only for reading protected
     # media, never for API/MCP calls.
-    if (path.startswith("/reels/files/") or path.startswith("/uploads/files/")) and request.method in ("GET", "HEAD"):
+    if (
+        (
+            path.startswith("/reels/files/")
+            or path.startswith("/uploads/files/")
+            or bool(_MONTAGE_MEDIA_PATH_RE.match(path))
+        )
+        and request.method in ("GET", "HEAD")
+    ):
         session_cookie = request.cookies.get(reels_session.COOKIE_NAME)
         if reels_session.valid(API_KEY, session_cookie):
             return await call_next(request)
@@ -349,6 +370,7 @@ async def root():
 app.include_router(oauth_router)
 app.include_router(reels_router)
 app.include_router(uploads_router)
+app.include_router(montage_router)
 
 
 @app.on_event("startup")
