@@ -195,6 +195,14 @@ Rules:
 - **`GET /reels/api/coder-inbox`** — list messages (`?type=`, `?unread=1`, `?sender=`, `?limit=`).
 - **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message read.
 - **`POST /reels/api/coder-inbox/{message_id}/reply`** — append a reply. Defaults omitted `from` to the authenticated role (`_agent_role(request)`), records `auth_role` on every reply, and rejects non-master keys passing `from: "Coder"` (`403 SENDER_FORBIDDEN`).
+
+---
+
+## Per-Channel Identity Document
+- **`GET|PUT /reels/api/channels/{channel_id}/identity`** (aliases: **`GET|PUT /channels/{channel_id}/identity`**) — stored separately under `data/channel_identities/<channel_id>.json` (`0600`), leaving `data/channels.json` untouched.
+- Server owns `channel_id`, `version` (incremented on every valid PUT), and `updated_at`. Invalid bodies return `422 INVALID_IDENTITY` with `field`. `GET` returns `ETag` + `Cache-Control: private, max-age=60` with `304` support.
+- Scoped channel keys (`chk_<channel>_...`) may `GET` and `PUT` their **own** channel's `/identity` only (`403 CHANNEL_FORBIDDEN` for other channels, and channel settings/credentials remain forbidden).
+- Missing identity never blocks render (adds `IDENTITY_MISSING` warning to render response). `publishing: "manual"` adds an advisory `PUBLISHING_MANUAL_ADVISORY` warning on `schedule_reel`.
 - Accessible with master `REELS_API_KEY` or any scoped agent key (`X-Api-Key`).
 
 ---

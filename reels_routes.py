@@ -1912,6 +1912,96 @@ async def api_get_channel(channel_id: str, request: Request = None):
         return _channel_err_response(exc)
 
 
+def _channel_identity_warnings(meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    cid = _reel_channel_id_from_meta(meta)
+    try:
+        doc = channels.get_channel_identity(cid)
+        channels.validate_channel_identity(doc, cid)
+        return []
+    except channels.ChannelError as exc:
+        if exc.code == "IDENTITY_NOT_FOUND":
+            return [{
+                "code": "IDENTITY_MISSING",
+                "channel_id": cid,
+                "message": f"No identity document registered for channel '{cid}' (GET /reels/api/channels/{cid}/identity). Render proceeded.",
+            }]
+        return [{
+            "code": "IDENTITY_INVALID",
+            "channel_id": cid,
+            "message": f"Identity document for channel '{cid}' is invalid ({exc.message}). Render proceeded.",
+        }]
+    except Exception as exc:
+        return [{
+            "code": "IDENTITY_INVALID",
+            "channel_id": cid,
+            "message": f"Identity document for channel '{cid}' could not be checked ({exc}). Render proceeded.",
+        }]
+
+
+def _channel_publishing_warnings(channel_id: str, is_schedule: bool) -> List[Dict[str, Any]]:
+    if not is_schedule:
+        return []
+    try:
+        doc = channels.get_channel_identity(channel_id)
+    except Exception:
+        return []
+    if str(doc.get("publishing") or "").strip().lower() == "manual":
+        return [{
+            "code": "PUBLISHING_MANUAL_ADVISORY",
+            "channel_id": channel_id,
+            "message": f"Channel '{channel_id}' identity sets publishing='manual' — confirm explicit per-reel user approval before the scheduled publish time.",
+        }]
+    return []
+
+
+def _identity_err_response(exc: Exception) -> Response:
+    if isinstance(exc, channels.ChannelError):
+        body = {"error": exc.message, "error_code": exc.code, **exc.extra}
+        return Response(content=json.dumps(body, ensure_ascii=False), status_code=exc.status_code, media_type="application/json")
+    return _channel_err_response(exc)
+
+
+@router.get("/reels/api/channels/{channel_id}/identity")
+@router.get("/channels/{channel_id}/identity")
+async def api_get_channel_identity(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        if scoped_cid and cid != scoped_cid:
+            return _channel_forbidden_response(f"Scoped key for '{scoped_cid}' cannot access channel '{cid}' identity.")
+        doc = channels.get_channel_identity(cid)
+        raw = json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+        headers = {"ETag": etag, "Cache-Control": "private, max-age=60"}
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and (inm == etag or inm.strip('"') == etag.strip('"')):
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(doc, status_code=200, headers=headers)
+    except Exception as exc:
+        return _identity_err_response(exc)
+
+
+@router.put("/reels/api/channels/{channel_id}/identity")
+@router.put("/channels/{channel_id}/identity")
+async def api_put_channel_identity(channel_id: str, request: Request):
+    scoped_cid = _resolve_request_scoped_channel(request)
+    try:
+        cid = channels.sanitize_channel_id(channel_id)
+        if scoped_cid and cid != scoped_cid:
+            return _channel_forbidden_response(f"Scoped key for '{scoped_cid}' cannot modify channel '{cid}' identity.")
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                {"error": "Invalid JSON body.", "error_code": "INVALID_IDENTITY", "field": "body"},
+                status_code=422,
+            )
+        doc = channels.put_channel_identity(cid, body)
+        return JSONResponse(doc, status_code=200)
+    except Exception as exc:
+        return _identity_err_response(exc)
+
+
 @router.put("/reels/api/channels/{channel_id}")
 async def api_update_channel(channel_id: str, request: Request):
     scoped_cid = _resolve_request_scoped_channel(request)
@@ -6071,6 +6161,7 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
             "message": f"Queued motion_lane ({norm_plan['style']}) at {_now_iso()}",
         }
         _save_meta(slug, meta)
+    id_warnings = _channel_identity_warnings(meta)
     return {
         "status": qjob["status"],
         "job_id": qjob["id"],
@@ -6078,6 +6169,7 @@ async def _render_motion_reel_impl(slug: str, motion_plan_path: str, rdir: str, 
         "render_lane": "motion",
         "motion_style": norm_plan["style"],
         "deduplicated": enq["deduplicated"],
+        **({"warnings": id_warnings} if id_warnings else {}),
     }
 
 
@@ -6420,12 +6512,14 @@ async def _render_reel_impl(slug: str, review_mode: str = "require", force: bool
             ),
         }
         _save_meta(slug, meta)
+    id_warnings = _channel_identity_warnings(meta)
     return {
         "status": "started" if qjob["status"] == "running" else "queued",
         "deduplicated": enq["deduplicated"],
         "job": qjob,
         "review": review,
         "reel": _load_meta(slug),
+        **({"warnings": id_warnings} if id_warnings else {}),
     }
 
 
@@ -8746,6 +8840,7 @@ async def _publish_reel_impl(
         }
         _save_meta(slug, meta)
 
+    pub_warnings = _channel_publishing_warnings(reel_cid, is_schedule)
     if async_mode:
         return {
             "status": "started" if qjob["status"] == "running" else "queued",
@@ -8753,6 +8848,7 @@ async def _publish_reel_impl(
             "job": qjob,
             "platforms": target_platforms,
             **({"scheduled_at": sched_raw} if sched_raw else {}),
+            **({"warnings": pub_warnings} if pub_warnings else {}),
             "reel": _load_meta(slug),
         }
 
@@ -8772,6 +8868,7 @@ async def _publish_reel_impl(
         "facebook_url": updated_meta.get("facebook_url", ""),
         "instagram_url": updated_meta.get("instagram_url", ""),
         "tiktok_url": updated_meta.get("tiktok_url", ""),
+        **({"warnings": pub_warnings} if pub_warnings else {}),
         "reel": updated_meta,
     }
     if has_errors and not any_ok:

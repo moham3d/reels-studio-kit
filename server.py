@@ -161,8 +161,8 @@ async def auth_middleware(request: Request, call_next):
                     status_code=403,
                 )
             if path.startswith("/reels/api/channels/"):
-                rest = path[len("/reels/api/channels/"):].split("/")
-                target_cid = rest[0].strip().lower() if rest else ""
+                parts = [p.strip().lower() for p in path[len("/reels/api/channels/"):].split("/") if p]
+                target_cid = parts[0] if parts else ""
                 if target_cid != scoped_cid:
                     return JSONResponse(
                         {
@@ -171,12 +171,35 @@ async def auth_middleware(request: Request, call_next):
                         },
                         status_code=403,
                     )
-                if request.method in ("PUT", "PATCH", "DELETE") or any(
-                    seg in path for seg in ("/youtube/oauth/", "/youtube/token", "/keys")
+                is_own_identity = (
+                    len(parts) == 2
+                    and parts[1] == "identity"
+                    and request.method in ("GET", "HEAD", "PUT")
+                )
+                if not is_own_identity and (
+                    request.method in ("PUT", "PATCH", "DELETE")
+                    or any(seg in path for seg in ("/youtube/oauth/", "/youtube/token", "/keys"))
                 ):
                     return JSONResponse(
                         {
                             "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key cannot modify channel settings or credentials.",
+                            "error_code": "CHANNEL_FORBIDDEN",
+                        },
+                        status_code=403,
+                    )
+            if path.startswith("/channels/"):
+                parts = [p.strip().lower() for p in path[len("/channels/"):].split("/") if p]
+                target_cid = parts[0] if parts else ""
+                is_own_identity = (
+                    target_cid == scoped_cid
+                    and len(parts) == 2
+                    and parts[1] == "identity"
+                    and request.method in ("GET", "HEAD", "PUT")
+                )
+                if not is_own_identity:
+                    return JSONResponse(
+                        {
+                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access '{path}'.",
                             "error_code": "CHANNEL_FORBIDDEN",
                         },
                         status_code=403,

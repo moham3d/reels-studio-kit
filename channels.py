@@ -32,6 +32,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 CHANNELS_PATH = os.path.join(DATA_DIR, "channels.json")
 CHANNEL_KEYS_PATH = os.path.join(DATA_DIR, "channel_keys.json")
+CHANNEL_IDENTITIES_DIR = os.path.join(DATA_DIR, "channel_identities")
 PROMPT_SETTINGS_PATH = os.path.join(DATA_DIR, "prompt_settings.json")
 CREDS_DIR = os.environ.get("YOUTUBE_SCRIPT_DIR", os.path.join(BASE_DIR, "credentials"))
 CHANNELS_CREDS_DIR = os.path.join(CREDS_DIR, "channels")
@@ -806,6 +807,251 @@ def _cli() -> None:
         if not ok:
             raise SystemExit(f"Key not found: {args.key_id}")
         print(f"Revoked {args.key_id}")
+
+
+_HEX6_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_BCP47_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_REQUIRED_PALETTE_ROLES = ("paper", "ink", "accent", "highlight")
+_REQUIRED_TYPO_ROLES = ("headline", "subhead", "caption")
+_VALID_CAPTION_POSITIONS = ("bottom", "top", "center")
+_VALID_PUBLISHING_MODES = ("auto", "manual")
+
+
+def _identity_path(channel_id: str) -> str:
+    cid = sanitize_channel_id(channel_id)
+    return os.path.join(CHANNEL_IDENTITIES_DIR, f"{cid}.json")
+
+
+def _id_err(field: str, msg: str) -> ChannelError:
+    return ChannelError(
+        "INVALID_IDENTITY",
+        f"Invalid identity field '{field}': {msg}",
+        status_code=422,
+        extra={"field": field},
+    )
+
+
+def _require_hex6(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _HEX6_RE.match(value.strip()):
+        raise _id_err(field, f"must be a 6-digit hex color matching ^#[0-9A-Fa-f]{{6}}$ (got {value!r}).")
+    return value.strip().upper()
+
+
+def _require_nonempty_str(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _id_err(field, "must be a non-empty string.")
+    return value.strip()
+
+
+def validate_channel_identity(payload: Any, channel_id: str) -> Dict[str, Any]:
+    """Validate a per-channel identity document (ci_0c3ab07db27a schema).
+
+    Preserves extra additive keys while enforcing all required fields, strict
+    6-digit hex colors, valid caption position, placeholders, timezone, and
+    publishing mode. Server-owned fields (channel_id, version, updated_at) are
+    stripped here and assigned by put_channel_identity().
+    """
+    if not isinstance(payload, dict):
+        raise _id_err("body", "must be a JSON object.")
+    doc = dict(payload)
+
+    # palette
+    palette = doc.get("palette")
+    if not isinstance(palette, dict):
+        raise _id_err("palette", "must be an object of hex color strings.")
+    clean_palette: Dict[str, str] = {}
+    for role in _REQUIRED_PALETTE_ROLES:
+        if role not in palette:
+            raise _id_err(f"palette.{role}", "is required.")
+    for role, val in palette.items():
+        rkey = _require_nonempty_str(role, "palette")
+        clean_palette[rkey] = _require_hex6(val, f"palette.{rkey}")
+    doc["palette"] = clean_palette
+
+    # typography
+    typo = doc.get("typography")
+    if not isinstance(typo, dict):
+        raise _id_err("typography", "must be an object with headline, subhead, and caption.")
+    clean_typo: Dict[str, Any] = dict(typo)
+    for role in _REQUIRED_TYPO_ROLES:
+        if role not in typo:
+            raise _id_err(f"typography.{role}", "is required.")
+        entry = typo[role]
+        if not isinstance(entry, dict):
+            raise _id_err(f"typography.{role}", "must be an object with family and size_px.")
+        family = _require_nonempty_str(entry.get("family"), f"typography.{role}.family")
+        size_px = entry.get("size_px")
+        if size_px is not None:
+            if isinstance(size_px, bool) or not isinstance(size_px, (int, float)) or size_px <= 0:
+                raise _id_err(f"typography.{role}.size_px", "must be a positive number or null.")
+        clean_entry = dict(entry)
+        clean_entry["family"] = family
+        clean_entry["size_px"] = size_px
+        clean_typo[role] = clean_entry
+    doc["typography"] = clean_typo
+
+    # layer_order
+    layer_order = doc.get("layer_order")
+    if not isinstance(layer_order, list) or not layer_order:
+        raise _id_err("layer_order", "must be a non-empty array of strings.")
+    doc["layer_order"] = [
+        _require_nonempty_str(item, f"layer_order[{i}]")
+        for i, item in enumerate(layer_order)
+    ]
+
+    # caption
+    caption = doc.get("caption")
+    if not isinstance(caption, dict):
+        raise _id_err("caption", "must be an object with size_px, highlight_color, and position.")
+    cap_size = caption.get("size_px")
+    if isinstance(cap_size, bool) or not isinstance(cap_size, int) or cap_size <= 0:
+        raise _id_err("caption.size_px", "must be a positive integer.")
+    cap_hl = _require_hex6(caption.get("highlight_color"), "caption.highlight_color")
+    cap_pos = caption.get("position")
+    if not isinstance(cap_pos, str) or cap_pos.strip().lower() not in _VALID_CAPTION_POSITIONS:
+        raise _id_err("caption.position", f"must be one of {list(_VALID_CAPTION_POSITIONS)}.")
+    clean_cap = dict(caption)
+    clean_cap["size_px"] = cap_size
+    clean_cap["highlight_color"] = cap_hl
+    clean_cap["position"] = cap_pos.strip().lower()
+    if "text_color" in caption and caption["text_color"] is not None:
+        clean_cap["text_color"] = _require_hex6(caption["text_color"], "caption.text_color")
+    for k, v in list(caption.items()):
+        if k.endswith("_color") and k not in ("highlight_color", "text_color") and v is not None:
+            clean_cap[k] = _require_hex6(v, f"caption.{k}")
+    doc["caption"] = clean_cap
+
+    # thread
+    thread = doc.get("thread")
+    if not isinstance(thread, dict):
+        raise _id_err("thread", "must be an object with color, from, to, and angle_deg.")
+    clean_thread = dict(thread)
+    clean_thread["color"] = _require_hex6(thread.get("color"), "thread.color")
+    clean_thread["from"] = _require_nonempty_str(thread.get("from"), "thread.from")
+    clean_thread["to"] = _require_nonempty_str(thread.get("to"), "thread.to")
+    angle = thread.get("angle_deg")
+    if isinstance(angle, bool) or not isinstance(angle, (int, float)):
+        raise _id_err("thread.angle_deg", "must be a number.")
+    clean_thread["angle_deg"] = angle
+    doc["thread"] = clean_thread
+
+    # background_prompt
+    bg_prompt = _require_nonempty_str(doc.get("background_prompt"), "background_prompt")
+    if "{headline}" not in bg_prompt or "{subhead}" not in bg_prompt:
+        raise _id_err("background_prompt", "must contain '{headline}' and '{subhead}' placeholders.")
+    doc["background_prompt"] = bg_prompt
+
+    # voice
+    voice = doc.get("voice")
+    if not isinstance(voice, dict):
+        raise _id_err("voice", "must be an object with name and pace_wps.")
+    clean_voice = dict(voice)
+    clean_voice["name"] = _require_nonempty_str(voice.get("name"), "voice.name")
+    pace = voice.get("pace_wps")
+    if pace is not None:
+        if isinstance(pace, bool) or not isinstance(pace, (int, float)) or pace <= 0:
+            raise _id_err("voice.pace_wps", "must be a positive number or null.")
+    clean_voice["pace_wps"] = pace
+    doc["voice"] = clean_voice
+
+    # language
+    lang = _require_nonempty_str(doc.get("language"), "language")
+    if not _BCP47_RE.match(lang):
+        raise _id_err("language", f"must be a valid BCP-47 language tag (got {lang!r}).")
+    doc["language"] = lang
+
+    # cadence
+    cadence = doc.get("cadence")
+    if not isinstance(cadence, dict):
+        raise _id_err("cadence", "must be an object with days, time, and timezone.")
+    days = cadence.get("days")
+    if not isinstance(days, list) or not days:
+        raise _id_err("cadence.days", "must be a non-empty array of strings.")
+    clean_days = [_require_nonempty_str(d, f"cadence.days[{i}]") for i, d in enumerate(days)]
+    ctime = _require_nonempty_str(cadence.get("time"), "cadence.time")
+    if not _HHMM_RE.match(ctime):
+        raise _id_err("cadence.time", f"must match HH:MM (got {ctime!r}).")
+    tz_name = _require_nonempty_str(cadence.get("timezone"), "cadence.timezone")
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(tz_name)
+    except Exception:
+        raise _id_err("cadence.timezone", f"unknown IANA timezone '{tz_name}'.")
+    clean_cad = dict(cadence)
+    clean_cad["days"] = clean_days
+    clean_cad["time"] = ctime
+    clean_cad["timezone"] = tz_name
+    doc["cadence"] = clean_cad
+
+    # publishing
+    pub = doc.get("publishing")
+    if not isinstance(pub, str) or pub.strip().lower() not in _VALID_PUBLISHING_MODES:
+        raise _id_err("publishing", f"must be one of {list(_VALID_PUBLISHING_MODES)}.")
+    doc["publishing"] = pub.strip().lower()
+
+    # Strip server-owned fields; put_channel_identity() assigns them.
+    doc["channel_id"] = channel_id
+    doc.pop("version", None)
+    doc.pop("updated_at", None)
+    return doc
+
+
+def has_channel_identity(channel_id: str) -> bool:
+    try:
+        return os.path.isfile(_identity_path(channel_id))
+    except ChannelError:
+        return False
+
+
+def get_channel_identity(channel_id: str) -> Dict[str, Any]:
+    cid = sanitize_channel_id(channel_id)
+    if not channel_exists(cid):
+        raise ChannelError("CHANNEL_NOT_FOUND", f"Channel '{cid}' not found.", status_code=404)
+    path = _identity_path(cid)
+    if not os.path.isfile(path):
+        raise ChannelError(
+            "IDENTITY_NOT_FOUND",
+            f"No identity document registered for channel '{cid}'.",
+            status_code=404,
+        )
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception as exc:
+        raise ChannelError(
+            "IDENTITY_CORRUPT",
+            f"Identity document for channel '{cid}' could not be read: {exc}",
+            status_code=500,
+        ) from exc
+    if not isinstance(doc, dict):
+        raise ChannelError(
+            "IDENTITY_CORRUPT",
+            f"Identity document for channel '{cid}' is not a JSON object.",
+            status_code=500,
+        )
+    return doc
+
+
+def put_channel_identity(channel_id: str, payload: Any) -> Dict[str, Any]:
+    cid = sanitize_channel_id(channel_id)
+    if not channel_exists(cid):
+        raise ChannelError("CHANNEL_NOT_FOUND", f"Channel '{cid}' not found.", status_code=404)
+    clean_doc = validate_channel_identity(payload, cid)
+    with _LOCK:
+        os.makedirs(CHANNEL_IDENTITIES_DIR, exist_ok=True)
+        _chmod_safe(CHANNEL_IDENTITIES_DIR, 0o700)
+        path = _identity_path(cid)
+        prev_version = 0
+        if os.path.isfile(path):
+            prev = _read_json(path, {})
+            if isinstance(prev, dict) and isinstance(prev.get("version"), int) and prev["version"] > 0:
+                prev_version = prev["version"]
+        clean_doc["channel_id"] = cid
+        clean_doc["version"] = prev_version + 1
+        clean_doc["updated_at"] = _now_iso()
+        _write_json_0600(path, clean_doc)
+    return clean_doc
 
 
 if __name__ == "__main__":
