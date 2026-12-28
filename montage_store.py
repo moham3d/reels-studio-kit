@@ -16,7 +16,7 @@ import shutil
 import tempfile
 import threading
 from datetime import datetime, timezone
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 from urllib.parse import quote
 
 DEFAULT_MONTAGE_ROOT = os.environ.get("MONTAGE_STORAGE_ROOT", "/media/data/montage")
@@ -359,6 +359,21 @@ def save_job(
         return _write_job_unlocked(store, job_id, dict(doc))
 
 
+def update_job(
+    job_id: str,
+    updater: Callable[[dict[str, Any]], dict[str, Any] | None],
+    *,
+    storage: MontageStorage | None = None,
+) -> dict[str, Any]:
+    """Atomically load, transform, and save job.json under the store lock."""
+    validate_job_id(job_id)
+    store = _resolve_storage(storage)
+    with _LOCK:
+        doc = _load_job_unlocked(store, job_id)
+        updated = updater(doc)
+        return _write_job_unlocked(store, job_id, doc if updated is None else updated)
+
+
 def list_jobs(storage: MontageStorage | None = None) -> list[dict[str, Any]]:
     store = _resolve_storage(storage)
     with _LOCK:
@@ -494,6 +509,8 @@ def record_proxy_rendered(
     *,
     proxy_edl_revision: int,
     files: dict[str, Any],
+    status: str | None = None,
+    metrics: dict[str, Any] | None = None,
     storage: MontageStorage | None = None,
 ) -> dict[str, Any]:
     validate_job_id(job_id)
@@ -508,6 +525,13 @@ def record_proxy_rendered(
         doc["proxy_files"] = dict(files)
         doc["approved_edl_revision"] = None
         doc["proxy_approval"] = None
+        if status is not None:
+            doc["status"] = status
+        if metrics is not None:
+            existing_metrics = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
+            merged_metrics = dict(existing_metrics)
+            merged_metrics["proxy"] = metrics
+            doc["metrics"] = merged_metrics
         return _write_job_unlocked(store, job_id, doc)
 
 

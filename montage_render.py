@@ -527,15 +527,10 @@ def render_montage(
                 job_id,
                 proxy_edl_revision=edl_revision,
                 files=rendered_files,
+                status="proxy_ready",
+                metrics=metrics,
                 storage=store,
             )
-            latest = montage_store.load_job(job_id, storage=store)
-            existing_metrics = latest.get("metrics") if isinstance(latest.get("metrics"), dict) else {}
-            merged_metrics = dict(existing_metrics)
-            merged_metrics["proxy"] = metrics
-            latest["status"] = "proxy_ready"
-            latest["metrics"] = merged_metrics
-            montage_store.save_job(job_id, latest, storage=store)
             _emit_progress(on_progress, 100, "done", "Proxy render complete")
             return {
                 "job_id": job_id,
@@ -557,6 +552,19 @@ def render_montage(
         srt_ref = store.put_bytes(f"{job_id}/output/captions.srt", srt_text.encode("utf-8"))
         vtt_ref = store.put_bytes(f"{job_id}/output/captions.vtt", vtt_text.encode("utf-8"))
         ass_ref = store.put_bytes(f"{job_id}/output/captions.ass", ass_text.encode("utf-8"))
+        per_aspect_ass_refs: dict[str, dict[str, Any]] = {}
+        if len(aspect_outputs) > 1:
+            for aspect in aspect_outputs:
+                aspect_key, _ = _ASPECT_META[aspect]
+                aw, ah = _FINAL_SIZES[aspect]
+                aspect_ass_text = (
+                    ass_text
+                    if aspect == primary_aspect
+                    else montage_edl.export_ass(caption_lines, width=aw, height=ah)
+                )
+                aspect_rel = f"output/captions_{aspect_key}.ass"
+                stored_aspect_ass = store.put_bytes(f"{job_id}/{aspect_rel}", aspect_ass_text.encode("utf-8"))
+                per_aspect_ass_refs[f"captions_{aspect_key}_ass"] = _job_rel_ref(aspect_rel, stored_aspect_ass)
 
         assert first_out_local is not None
         sync_wav = os.path.join(tmp_dir, "rendered_sync.wav")
@@ -585,17 +593,20 @@ def render_montage(
         final_files["captions_srt"] = _job_rel_ref("output/captions.srt", srt_ref)
         final_files["captions_vtt"] = _job_rel_ref("output/captions.vtt", vtt_ref)
         final_files["captions_ass"] = _job_rel_ref("output/captions.ass", ass_ref)
+        final_files.update(per_aspect_ass_refs)
         final_files["metrics"] = _job_rel_ref("output/metrics.json", metrics_ref)
 
-        latest = montage_store.load_job(job_id, storage=store)
-        prev_metrics = latest.get("metrics") if isinstance(latest.get("metrics"), dict) else {}
-        merged_metrics = dict(metrics)
-        if "proxy" in prev_metrics:
-            merged_metrics["proxy"] = prev_metrics["proxy"]
-        latest["status"] = "rendered"
-        latest["final_files"] = final_files
-        latest["metrics"] = merged_metrics
-        montage_store.save_job(job_id, latest, storage=store)
+        def _apply_final(doc: dict[str, Any]) -> dict[str, Any]:
+            prev_metrics = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
+            merged_metrics = dict(metrics)
+            if "proxy" in prev_metrics:
+                merged_metrics["proxy"] = prev_metrics["proxy"]
+            doc["status"] = "rendered"
+            doc["final_files"] = final_files
+            doc["metrics"] = merged_metrics
+            return doc
+
+        montage_store.update_job(job_id, _apply_final, storage=store)
 
         _emit_progress(on_progress, 100, "done", "Final render complete")
         return {

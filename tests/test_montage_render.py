@@ -254,10 +254,17 @@ def test_render_proxy_and_final_dual_aspect_with_metrics_and_sidecars(tmp_path):
     srt_text = open(storage.get_local_path(f"{job_id}/output/captions.srt"), encoding="utf-8").read()
     vtt_text = open(storage.get_local_path(f"{job_id}/output/captions.vtt"), encoding="utf-8").read()
     ass_text = open(storage.get_local_path(f"{job_id}/output/captions.ass"), encoding="utf-8").read()
+    ass_9x16_text = open(storage.get_local_path(f"{job_id}/output/captions_9x16.ass"), encoding="utf-8").read()
+    ass_16x9_text = open(storage.get_local_path(f"{job_id}/output/captions_16x9.ass"), encoding="utf-8").read()
+    assert "PlayResX: 1080" in ass_text and "PlayResY: 1920" in ass_text
+    assert "PlayResX: 1080" in ass_9x16_text and "PlayResY: 1920" in ass_9x16_text
+    assert "PlayResX: 1920" in ass_16x9_text and "PlayResY: 1080" in ass_16x9_text
     for word in ("ازيكم", "عاملين", "ايه", "النهاردة"):
         assert word.encode("utf-8") in srt_text.encode("utf-8")
         assert word.encode("utf-8") in vtt_text.encode("utf-8")
         assert word.encode("utf-8") in ass_text.encode("utf-8")
+        assert word.encode("utf-8") in ass_9x16_text.encode("utf-8")
+        assert word.encode("utf-8") in ass_16x9_text.encode("utf-8")
     assert "غلط" not in srt_text
     assert "غلط" not in vtt_text
     assert vtt_text.startswith("WEBVTT\n")
@@ -279,6 +286,10 @@ def test_render_proxy_and_final_dual_aspect_with_metrics_and_sidecars(tmp_path):
     assert job_after_final["status"] != "published"
     assert "9:16" in job_after_final["final_files"]
     assert "16:9" in job_after_final["final_files"]
+    assert "captions_9x16_ass" in job_after_final["final_files"]
+    assert "captions_16x9_ass" in job_after_final["final_files"]
+    assert job_after_final["final_files"]["captions_9x16_ass"]["rel_path"] == "output/captions_9x16.ass"
+    assert job_after_final["final_files"]["captions_16x9_ass"]["rel_path"] == "output/captions_16x9.ass"
     assert job_after_final["metrics"]["render_sec_per_output_min"] > 0
     assert job_after_final["metrics"]["proxy"]["render_sec_per_output_min"] > 0
 
@@ -446,3 +457,58 @@ def test_render_rejects_invalid_mode_and_empty_clips(tmp_path):
     )
     with pytest.raises(ValueError, match="NO_CLIPS_IN_EDL"):
         montage_render.render_montage(job_id, mode="proxy", storage=storage)
+
+
+def test_atomic_job_updates_preserve_concurrent_edl_and_approval(tmp_path):
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Atomic Update", storage=storage)
+    job_id = job["job_id"]
+
+    # Simulate a concurrent EDL revision bump and approval before update_job runs.
+    storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"fake")
+    montage_store.record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=1,
+        files={"9:16": {"rel_path": "proxy/proxy_9x16.mp4"}},
+        status="proxy_ready",
+        metrics={"encode_sec": 0.5, "render_sec_per_output_min": 5.0},
+        storage=storage,
+    )
+    updated_proxy = montage_store.load_job(job_id, storage=storage)
+    assert updated_proxy["status"] == "proxy_ready"
+    assert updated_proxy["metrics"]["proxy"]["encode_sec"] == 0.5
+    assert updated_proxy["approved_edl_revision"] is None
+
+    # Record EDL v1 + approve, then bump to v2 via update_job path preservation check.
+    def _simulate_final_write(doc: dict) -> dict:
+        prev_metrics = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
+        doc["status"] = "rendered"
+        doc["metrics"] = {"encode_sec": 1.2, "proxy": prev_metrics["proxy"]}
+        return doc
+
+    montage_store.update_job(
+        job_id,
+        lambda d: {**d, "edl_revision": 2, "approved_edl_revision": 2},
+        storage=storage,
+    )
+    after_final = montage_store.update_job(job_id, _simulate_final_write, storage=storage)
+    assert after_final["edl_revision"] == 2
+    assert after_final["approved_edl_revision"] == 2
+    assert after_final["status"] == "rendered"
+    assert after_final["metrics"]["proxy"]["encode_sec"] == 0.5
+
+    # Concurrent EDL bump to rev 3 before record_proxy_rendered(rev=2) must NOT be clobbered.
+    montage_store.update_job(job_id, lambda d: {**d, "edl_revision": 3}, storage=storage)
+    after_stale_proxy = montage_store.record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=2,
+        files={"9:16": {"rel_path": "proxy/proxy_9x16.mp4"}},
+        status="proxy_ready",
+        metrics={"encode_sec": 0.7, "render_sec_per_output_min": 7.0},
+        storage=storage,
+    )
+    assert after_stale_proxy["edl_revision"] == 3
+    assert after_stale_proxy["proxy_edl_revision"] == 2
+    assert after_stale_proxy["approved_edl_revision"] is None
+    assert after_stale_proxy["status"] == "proxy_ready"
+    assert after_stale_proxy["metrics"]["proxy"]["encode_sec"] == 0.7
