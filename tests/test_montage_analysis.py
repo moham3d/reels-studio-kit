@@ -488,3 +488,36 @@ def test_analyze_job_preserves_concurrent_take_and_edl_fields(tmp_path):
     assert loaded["edl_revision"] == 4
     assert loaded["approved_edl_revision"] == 4
     assert loaded["review"]["notes"] == "hold"
+
+
+def test_analyze_job_uses_speech_segment_whisper_when_default_asr(tmp_path, monkeypatch):
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "montage"))
+    job = montage_store.create_job("Segment Whisper Test", storage=storage)
+    job_id = job["job_id"]
+
+    raw_mp4 = tmp_path / "burst.mp4"
+    _make_tone_silence_tone_mp4(str(raw_mp4))
+    montage_store.add_take(job_id, "burst.mp4", str(raw_mp4), storage=storage)
+
+    seen: dict = {}
+
+    def fake_seg_whisper(wav_path, segments, **kwargs):
+        seen["count"] = len(segments)
+        seen["segments"] = segments
+        return {
+            "engine": "transcribe_cpp",
+            "language": kwargs.get("language", "ar"),
+            "requested_timestamps": "word",
+            "effective_timestamps": "speech_segment",
+            "timestamp_kind": "segment",
+            "text": "كلمة",
+            "segments": [{"index": 0, "start": segments[0]["start"], "end": segments[0]["end"], "text": "كلمة"}],
+            "words": [{"text": "كلمة", "start": segments[0]["start"], "end": segments[0]["end"], "confidence": 0.85}],
+        }
+
+    monkeypatch.setattr(caption_asr, "transcribe_segments_local_whisper", fake_seg_whisper)
+    analysis = montage_analysis.analyze_job(job_id, storage=storage)
+    assert seen["count"] >= 1
+    assert analysis["timestamp_kind"] == "segment"
+    assert "ASR_TIMESTAMPS_NOT_WORD_LEVEL" in analysis["warnings"]
+    assert len(analysis["takes"][0]["words"]) == 1

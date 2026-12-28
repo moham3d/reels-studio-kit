@@ -360,6 +360,14 @@ def analyze_job(
 
                 if asr_fn is not None:
                     asr_data = asr_fn(wav_local, language=language, timestamps="word")
+                elif speech_dicts:
+                    asr_data = caption_asr.transcribe_segments_local_whisper(
+                        wav_local,
+                        speech_dicts,
+                        language=language,
+                        use_vram_lock=(job_id_queue is None),
+                        job_id=job_id_queue,
+                    )
                 else:
                     asr_data = caption_asr.transcribe_local_whisper(
                         wav_local,

@@ -96,6 +96,11 @@ def montage_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         }
 
     monkeypatch.setattr(montage_analysis.caption_asr, "transcribe_local_whisper", _fake_whisper)
+    monkeypatch.setattr(
+        montage_analysis.caption_asr,
+        "transcribe_segments_local_whisper",
+        lambda wav_path, segments, language="ar", **kwargs: _fake_whisper(wav_path, language=language, **kwargs),
+    )
     headers = {"X-Api-Key": server.API_KEY}
 
     with TestClient(server.app) as client:

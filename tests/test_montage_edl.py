@@ -340,3 +340,24 @@ def test_evaluate_caption_sync_passes_aligned_and_fails_shifted(tmp_path):
     assert res_bad["passed"] is False
     assert res_bad["on_speech_ratio"] < 0.90
     assert res_bad["max_drift_sec"] > 0.20
+
+
+def test_project_captions_preserves_clip_order_across_crossfade():
+    edl = {
+        "edl_version": 1,
+        "aspect_outputs": ["9:16"],
+        "audio": {"normalize_lufs": -14.0, "true_peak_db": -1.5, "crossfade_ms": 25},
+        "clips": [
+            {"clip_id": "c1", "take_id": "t1", "in_sec": 2.0, "out_sec": 6.0},
+            {"clip_id": "c2", "take_id": "t1", "in_sec": 9.0, "out_sec": 11.0},
+        ],
+        "dropped": [],
+        "captions": [
+            {"word": "نهاية", "take_id": "t1", "src_start": 5.99, "src_end": 6.0, "verified_text": "نهاية", "confidence": 0.9},
+            {"word": "بداية", "take_id": "t1", "src_start": 9.0, "src_end": 9.3, "verified_text": "بداية", "confidence": 0.9},
+        ],
+    }
+    projected = montage_edl.project_captions(edl)
+    assert [w["word"] for w in projected] == ["نهاية", "بداية"]
+    assert projected[0]["clip_id"] == "c1"
+    assert projected[1]["clip_id"] == "c2"

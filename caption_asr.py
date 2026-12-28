@@ -293,6 +293,191 @@ def transcribe_local_whisper(
     return data
 
 
+_TRANSCRIBE_SEGMENTS_SNIPPET = r"""
+import json, sys, numpy as np, transcribe_cpp
+
+model_path = sys.argv[1]
+backend = sys.argv[2]
+language = sys.argv[3] or None
+meta = json.loads(sys.argv[4])
+pad_sec = float(meta.get("pad_sec", 0.08))
+segs_in = meta.get("segments") or []
+
+raw = sys.stdin.buffer.read()
+pcm = np.frombuffer(raw, dtype=np.float32)
+sr = 16000
+duration_sec = round(float(len(pcm)) / sr, 3)
+
+try:
+    model = transcribe_cpp.Model(model_path, backend=backend)
+    used_backend = backend
+except Exception:
+    if backend != "auto":
+        model = transcribe_cpp.Model(model_path, backend="auto")
+        used_backend = "auto"
+    else:
+        raise
+
+out_segments = []
+out_words = []
+texts = []
+for idx, seg in enumerate(segs_in):
+    s0 = max(0.0, min(duration_sec, float(seg["start"])))
+    s1 = max(s0, min(duration_sec, float(seg["end"])))
+    if s1 <= s0:
+        continue
+    p0 = max(0.0, s0 - pad_sec)
+    p1 = min(duration_sec, s1 + pad_sec)
+    clip_pcm = pcm[int(p0 * sr):int(p1 * sr)]
+    if len(clip_pcm) < int(0.10 * sr):
+        continue
+    kwargs = {}
+    if language:
+        kwargs["language"] = language
+    res = transcribe_cpp.transcribe(model, clip_pcm, **kwargs)
+    txt = str(getattr(res, "text", "") or "").strip()
+    if not txt:
+        continue
+    texts.append(txt)
+    out_segments.append({
+        "index": len(out_segments),
+        "start": round(s0, 3),
+        "end": round(s1, 3),
+        "t0_ms": int(round(s0 * 1000.0)),
+        "t1_ms": int(round(s1 * 1000.0)),
+        "text": txt,
+    })
+    toks = txt.split()
+    if toks:
+        weights = [max(1, len(w)) for w in toks]
+        total_w = float(sum(weights))
+        span = max(0.02, s1 - s0)
+        cursor = s0
+        for w_i, (tok, weight) in enumerate(zip(toks, weights)):
+            w_end = s1 if w_i == len(toks) - 1 else min(s1, cursor + span * (weight / total_w))
+            out_words.append({
+                "text": tok,
+                "start": round(cursor, 3),
+                "end": round(max(cursor, w_end), 3),
+                "seg_index": len(out_segments) - 1,
+                "confidence": 0.85,
+            })
+            cursor = max(cursor, w_end)
+
+payload = {
+    "engine": "transcribe_cpp",
+    "model": model_path,
+    "backend": used_backend,
+    "language": language or "",
+    "duration_sec": duration_sec,
+    "requested_timestamps": "word",
+    "effective_timestamps": "speech_segment",
+    "timestamp_kind": "segment",
+    "text": " ".join(texts).strip(),
+    "segments": out_segments,
+    "words": out_words,
+}
+sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+"""
+
+
+def transcribe_segments_local_whisper(
+    audio_path: str,
+    segments: Sequence[dict[str, float]],
+    *,
+    language: str = "ar",
+    pad_sec: float = 0.08,
+    model_path: str | None = None,
+    backend: str | None = None,
+    python_bin: str | None = None,
+    timeout_sec: int = 240,
+    use_vram_lock: bool = True,
+    job_id: str | None = None,
+) -> dict[str, Any]:
+    """Transcribe pre-detected speech bursts locally with one shared transcribe_cpp model load.
+
+    Prevents dead-air blending in multi-take raw recordings and anchors every burst's
+    text/words strictly inside the measured silencedetect speech boundaries.
+    """
+    if not audio_path or not os.path.isfile(audio_path):
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
+
+    py_bin = python_bin or DEFAULT_WHISPER_PYTHON
+    mdl = model_path or DEFAULT_WHISPER_MODEL
+    bck = backend or DEFAULT_WHISPER_BACKEND
+    if not os.path.isfile(py_bin):
+        raise FileNotFoundError(f"Whisper Python interpreter not found: {py_bin}")
+    if not os.path.isfile(mdl):
+        raise FileNotFoundError(f"Whisper GGUF model not found: {mdl}")
+
+    ff = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-i", audio_path,
+            "-f", "f32le", "-acodec", "pcm_f32le",
+            "-ac", "1", "-ar", "16000", "pipe:1",
+        ],
+        capture_output=True,
+        timeout=timeout_sec,
+    )
+    if ff.returncode != 0 or not ff.stdout:
+        err = ff.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg PCM extraction failed: {err or 'empty output'}")
+
+    _jq = None
+    _vram_lock = None
+    try:
+        import job_queue as _jq_mod
+        _jq = _jq_mod
+        if use_vram_lock:
+            _vram_lock = _jq_mod.gpu_vram_lock
+    except Exception:
+        _jq = None
+        _vram_lock = None
+
+    meta_json = json.dumps({"pad_sec": float(pad_sec), "segments": list(segments)})
+
+    def _run_proc() -> tuple[int, bytes, bytes]:
+        proc = subprocess.Popen(
+            [py_bin, "-c", _TRANSCRIBE_SEGMENTS_SNIPPET, mdl, bck, language or "", meta_json],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        if job_id and _jq is not None:
+            _jq.queue.attach_process(job_id, proc)
+        try:
+            out_b, err_b = proc.communicate(input=ff.stdout, timeout=timeout_sec)
+            return proc.returncode, out_b or b"", err_b or b""
+        except subprocess.TimeoutExpired:
+            _terminate_proc_group(proc)
+            raise RuntimeError(f"transcribe_cpp segment pass timed out after {timeout_sec}s")
+        except BaseException:
+            if proc.poll() is None:
+                _terminate_proc_group(proc)
+            raise
+        finally:
+            if job_id and _jq is not None:
+                _jq.queue.detach_process(job_id)
+
+    if _vram_lock is not None:
+        with _vram_lock:
+            rc, stdout_b, stderr_b = _run_proc()
+    else:
+        rc, stdout_b, stderr_b = _run_proc()
+
+    if rc != 0:
+        err = stderr_b.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"transcribe_cpp segment pass failed (rc={rc}): {err[-600:]}")
+
+    stdout_txt = stdout_b.decode("utf-8", errors="replace").strip()
+    start_idx = stdout_txt.find("{")
+    if start_idx > 0:
+        stdout_txt = stdout_txt[start_idx:]
+    return json.loads(stdout_txt)
+
+
 def _extract_words_from_asr_dict(data: dict[str, Any], max_time: float | None = None) -> list[dict[str, Any]]:
     """Build monotonic non-overlapping word-level timings [{text, start, end, confidence}]."""
     words: list[dict[str, Any]] = []

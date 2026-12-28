@@ -326,7 +326,7 @@ def project_captions(edl: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "timeline_end": tl_end,
                 "confidence": float(cap.get("confidence", 1.0)),
             }
-            projected.append(((tl_start, tl_end, clip_idx, word_idx), entry))
+            projected.append(((clip_idx, tl_start, tl_end, word_idx), entry))
 
     projected.sort(key=lambda item: item[0])
     return [entry for _, entry in projected]
