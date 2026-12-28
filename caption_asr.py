@@ -37,23 +37,38 @@ import json, sys, numpy as np, transcribe_cpp
 model_path = sys.argv[1]
 backend = sys.argv[2]
 language = sys.argv[3] or None
+timestamps = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "auto"
 
 raw = sys.stdin.buffer.read()
 pcm = np.frombuffer(raw, dtype=np.float32)
 duration_sec = round(float(len(pcm)) / 16000.0, 3)
 
-kwargs = {"backend": backend}
+kwargs = {"backend": backend, "timestamps": timestamps}
 if language:
     kwargs["language"] = language
 
-try:
-    res = transcribe_cpp.transcribe(model_path, pcm, **kwargs)
-except Exception:
-    if backend != "auto":
-        kwargs["backend"] = "auto"
+def _is_unsupported_ts(exc):
+    return (
+        type(exc).__name__ == "UnsupportedRequest"
+        and "timestamp granularity" in str(exc).lower()
+    )
+
+tried_auto_backend = backend == "auto"
+tried_auto_ts = kwargs["timestamps"] not in ("word", "token")
+while True:
+    try:
         res = transcribe_cpp.transcribe(model_path, pcm, **kwargs)
-        backend = "auto"
-    else:
+        break
+    except Exception as exc:
+        if _is_unsupported_ts(exc) and not tried_auto_ts:
+            tried_auto_ts = True
+            kwargs["timestamps"] = "auto"
+            continue
+        if not tried_auto_backend and type(exc).__name__ != "UnsupportedRequest":
+            tried_auto_backend = True
+            backend = "auto"
+            kwargs["backend"] = "auto"
+            continue
         raise
 
 segments = []
@@ -71,14 +86,75 @@ for idx, seg in enumerate(getattr(res, "segments", None) or []):
             "text": txt,
         })
 
+tokens = []
+for idx, tok in enumerate(getattr(res, "tokens", None) or []):
+    t0 = int(getattr(tok, "t0_ms", 0) or 0)
+    t1 = int(getattr(tok, "t1_ms", 0) or 0)
+    p_raw = getattr(tok, "p", None)
+    p_val = None if p_raw is None else round(max(0.0, min(1.0, float(p_raw))), 4)
+    seg_i = getattr(tok, "seg_index", None)
+    word_i = getattr(tok, "word_index", None)
+    tokens.append({
+        "index": idx,
+        "text": str(getattr(tok, "text", "") or ""),
+        "id": int(getattr(tok, "id", 0) or 0),
+        "p": p_val,
+        "t0_ms": t0,
+        "t1_ms": t1,
+        "start": round(t0 / 1000.0, 3),
+        "end": round(t1 / 1000.0, 3),
+        "seg_index": int(seg_i) if seg_i is not None else -1,
+        "word_index": int(word_i) if word_i is not None else -1,
+    })
+
+words = []
+for idx, w in enumerate(getattr(res, "words", None) or []):
+    t0 = int(getattr(w, "t0_ms", 0) or 0)
+    t1 = int(getattr(w, "t1_ms", 0) or 0)
+    txt = str(getattr(w, "text", "") or "").strip()
+    if not txt:
+        continue
+    seg_i = getattr(w, "seg_index", None)
+    first_tok_raw = getattr(w, "first_token", None)
+    n_tok_raw = getattr(w, "n_tokens", None)
+    first_tok = int(first_tok_raw) if first_tok_raw is not None else -1
+    n_tok = int(n_tok_raw) if n_tok_raw is not None else 0
+    member_probs = []
+    if first_tok >= 0 and n_tok > 0:
+        end_tok = min(len(tokens), first_tok + n_tok)
+        for tok_dict in tokens[first_tok:end_tok]:
+            if tok_dict["p"] is not None:
+                member_probs.append(float(tok_dict["p"]))
+    if not member_probs:
+        for tok_dict in tokens:
+            if tok_dict["word_index"] == idx and tok_dict["p"] is not None:
+                member_probs.append(float(tok_dict["p"]))
+    avg_p = (sum(member_probs) / len(member_probs)) if member_probs else 1.0
+    words.append({
+        "text": txt,
+        "start": round(t0 / 1000.0, 3),
+        "end": round(t1 / 1000.0, 3),
+        "t0_ms": t0,
+        "t1_ms": t1,
+        "seg_index": int(seg_i) if seg_i is not None else 0,
+        "first_token": first_tok,
+        "n_tokens": n_tok,
+        "confidence": round(max(0.0, min(1.0, avg_p)), 3),
+    })
+
 payload = {
     "engine": "transcribe_cpp",
     "model": model_path,
     "backend": backend,
     "language": getattr(res, "language", None) or language or "",
     "duration_sec": duration_sec,
+    "requested_timestamps": timestamps,
+    "effective_timestamps": kwargs["timestamps"],
+    "timestamp_kind": str(getattr(res, "timestamp_kind", "") or ""),
     "text": str(getattr(res, "text", "") or "").strip(),
     "segments": segments,
+    "words": words,
+    "tokens": tokens,
 }
 sys.stdout.write(json.dumps(payload, ensure_ascii=False))
 """
@@ -112,6 +188,7 @@ def transcribe_local_whisper(
     audio_path: str,
     *,
     language: str = "ar",
+    timestamps: str = "auto",
     model_path: str | None = None,
     backend: str | None = None,
     python_bin: str | None = None,
@@ -160,7 +237,7 @@ def transcribe_local_whisper(
 
     def _run_whisper_proc() -> tuple[int, bytes, bytes]:
         proc = subprocess.Popen(
-            [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or ""],
+            [py_bin, "-c", _TRANSCRIBE_SNIPPET, mdl, bck, language or "", timestamps or "auto"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -202,8 +279,9 @@ def transcribe_local_whisper(
         stdout_txt = stdout_txt[start_idx:]
     data = json.loads(stdout_txt)
 
-    if isinstance(raw_words := _extract_words_from_asr_dict(data, max_time=None), list):
-        data["words"] = raw_words
+    if not (isinstance(data.get("words"), list) and data["words"]):
+        if isinstance(raw_words := _extract_words_from_asr_dict(data, max_time=None), list):
+            data["words"] = raw_words
 
     if out_json_path:
         os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)
