@@ -410,3 +410,31 @@ def test_analyze_job_word_level_omits_timestamp_warning(tmp_path):
     analysis = montage_analysis.analyze_job(job["job_id"], storage=storage, asr_fn=stub_word_asr)
     assert analysis["timestamp_kind"] == "word"
     assert "ASR_TIMESTAMPS_NOT_WORD_LEVEL" not in analysis["warnings"]
+
+
+def test_analyze_job_mixed_none_and_word_reports_none_and_warns(tmp_path):
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Mixed Timestamp Test", storage=storage)
+    clip1 = _make_tone_silence_tone_mp4(str(tmp_path / "take1.mp4"), duration=3.0)
+    clip2 = _make_tone_silence_tone_mp4(str(tmp_path / "take2.mp4"), duration=3.0)
+    montage_store.add_take(job["job_id"], "take1.mp4", clip1, storage=storage)
+    montage_store.add_take(job["job_id"], "take2.mp4", clip2, storage=storage)
+
+    kinds = iter(["none", "word"])
+
+    def stub_mixed_asr(wav_path: str, *, language: str = "ar", timestamps: str = "word") -> dict:
+        kind = next(kinds)
+        return {
+            "engine": "stub",
+            "language": language,
+            "timestamp_kind": kind,
+            "text": "أهلا",
+            "segments": [{"index": 0, "start": 0.0, "end": 0.5, "text": "أهلا"}],
+            "words": [{"text": "أهلا", "start": 0.0, "end": 0.5, "confidence": 0.99}],
+        }
+
+    analysis = montage_analysis.analyze_job(job["job_id"], storage=storage, asr_fn=stub_mixed_asr)
+    assert montage_analysis._overall_timestamp_kind(["none", "word"]) == "none"
+    assert montage_analysis._overall_timestamp_kind([]) == "none"
+    assert analysis["timestamp_kind"] == "none"
+    assert "ASR_TIMESTAMPS_NOT_WORD_LEVEL" in analysis["warnings"]

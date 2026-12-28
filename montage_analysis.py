@@ -231,7 +231,7 @@ def _normalize_words_for_edl(
 
 
 def _overall_timestamp_kind(kinds: Sequence[str]) -> str:
-    meaningful = [k for k in kinds if k and k != "none"]
+    meaningful = [k for k in kinds if k]
     if not meaningful:
         return "none"
     if len(set(meaningful)) == 1:
