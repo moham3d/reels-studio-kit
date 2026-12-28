@@ -482,6 +482,27 @@ def test_queued_final_render_rechecks_approval(
     assert calls == []
 
 
+def test_montage_page_html_smoke(montage_env: dict[str, Any]) -> None:
+    import re
+
+    client: TestClient = montage_env["client"]
+    resp = client.get("/montage")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    html = resp.text
+
+    assert 'class="shell"' in html
+    assert "<!-- @shell -->" not in html
+    assert 'data-nav="montage"' in html
+    assert 'href="/montage"' in html
+    assert 'id="loginDialog"' in html
+    assert "/montage/api/jobs" in html
+    assert re.search(r"\bon[a-z]+\s*=", html, re.IGNORECASE) is None
+    assert "UI template pending" not in html
+    assert re.search(r"<button\b[^>]*>[^<]*\bpublish\b[^<]*</button>", html, re.IGNORECASE) is None
+    assert "/publish" not in html.lower()
+
+
 def test_channel_scoped_key_blocked_from_montage_api(
     montage_env: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
