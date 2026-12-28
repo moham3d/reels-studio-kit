@@ -284,3 +284,15 @@ Use this endpoint to report bugs, errors, feature requests, or general feedback 
   - Returns `201 Created` with the stored message (`id`, `to: "Coder"`, `from`, `type`, `body`, `created_at`, `read`).
 - **`GET /reels/api/coder-inbox`** — list messages (filters: `?type=`, `?unread=1`, `?sender=`, `?limit=`).
 - **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message as read.
+
+---
+
+## Unified Deterministic Handwriting Lane (v4.16)
+Handwriting (`handwriting_renderer.py`) is the approved second style across all channels:
+- **Ink & pen path:** Pillow + `raqm` renders exact shaped Arabic ligatures, tashkeel, and همزة الوصل; `fontTools` glyph outlines drive the pen tip (body before dots/diacritics, Arabic RTL + Latin/digits LTR, automatic multi-line wrapping) with cumulative swept-disc ink reveal and smooth entry/exit hand fade.
+- **Voice-first timing:** Supply explicit per-word `{word, start, end}` timings from voice alignment (or pass `reel_id` + `align_from_reel_vo: true` to align verified vocalized `text` against reel VO Whisper ASR — ASR supplies timings only and never replaces verified display text). Simulated/auto timings are test-only and tagged `timing_source: "simulated"` in `meta.json`.
+- **Transparent overlay separate from preview:** `render_handwriting` (`POST /reels/api/handwriting/render`) generates transparent VP9-alpha `.webm` (plus optional ProRes 4444 `.mov` / PNG sequence) separately from composited preview `.mp4` (with optional voice audio muxed unaltered) and contact sheet. Standalone renders write to `/reels/files/handwriting/{job_id}/...`; reel-attached renders (`reel_id` + `scene_id`) write to `overlays/` and `work/overlays/` and register in `metadata.json scenes[]`.
+- **Calibrated hand assets:** Upload transparent PNG/WebP cutouts via `upload_handwriting_hand` (`POST /reels/api/handwriting/hands`) into `libraries/handwriting/hands/<slug>/` (`tip`, `scale`, `rotate`, `set_default`). Default calibration for `hand-cutout-final.webp`: `tip=(252, 343)`, `scale=0.40`, `rotate=-18`.
+- **Channel presets (overridable):** `taaraf` red (`#B91C1C`), `purificationjurney` / `purification` gold (`#EAB308`), `purification_green` (`#085440`), `doodle_twist` (`#1A1A1A`), `plain` (transparent, no hand).
+- **MCP tools:** `get_handwriting_guide`, `list_handwriting_hands`, `upload_handwriting_hand`, `validate_handwriting_spec`, `preview_handwriting`, `render_handwriting`.
+- **Explicit errors:** `INVALID_HANDWRITING_SPEC`, `EMPTY_TEXT`, `RAQM_UNAVAILABLE`, `FONT_NOT_FOUND`, `GLYPH_NOT_COVERED` (with `U+XXXX` codepoints), `TEXT_OVERFLOW`, `TIMING_COUNT_MISMATCH`, `TIMING_WORD_MISMATCH`, `TIMING_INVALID`, `TIMING_OVERLAP`, `DURATION_TOO_SHORT`, `HAND_ASSET_NOT_FOUND`, `HAND_ASSET_NO_ALPHA`, `AUDIO_NOT_FOUND`, `ASR_ALIGNMENT_FAILED`, `OVERLAY_ALPHA_MISSING`, `FFMPEG_FAILED`.

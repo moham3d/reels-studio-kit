@@ -146,9 +146,13 @@ async function buildImageMap(
         const stamp = crypto.createHash("sha1").update(key).digest("hex").slice(0, 12);
         const tmp = path.join(os.tmpdir(), `viedit_still_${stamp}.png`);
         const pixArgs = b.mode === "overlay" ? ["-pix_fmt", "rgba"] : [];
+        const decoderArgs =
+          b.mode === "overlay" && p.toLowerCase().endsWith(".webm")
+            ? ["-c:v", "libvpx-vp9"]
+            : [];
         const res = spawnSync(
           ffmpegBin,
-          ["-y", "-ss", local.toFixed(3), "-i", p, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-f", "image2", "-vcodec", "png", ...pixArgs, tmp],
+          ["-y", ...decoderArgs, "-ss", local.toFixed(3), "-i", p, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-f", "image2", "-vcodec", "png", ...pixArgs, tmp],
           { encoding: "utf8", timeout: 60000 }
         );
         if (res.status !== 0 || !fs.existsSync(tmp)) {

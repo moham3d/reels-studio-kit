@@ -62,6 +62,7 @@ UPLOADS_BASE = os.path.abspath(
 )
 REELS_BASE = os.path.abspath(os.environ.get("REELS_DATA_DIR", os.path.join(UPLOADS_BASE, "reels")))
 ARTCRAFT_DIR = os.path.join(UPLOADS_BASE, "artcraft")
+HANDWRITING_DIR = os.path.join(UPLOADS_BASE, "handwriting")
 DOCS_DIR = os.path.join(UPLOADS_BASE, "documents")
 VOICE_DIR = os.path.join(UPLOADS_BASE, "voice")
 VIDEOS_DIR = os.path.join(UPLOADS_BASE, "videos")
@@ -3367,6 +3368,484 @@ async def api_render_3d_scene(request: Request):
         return JSONResponse({"ok": False, "code": "RENDER_3D_FAILED", "error": str(exc)}, status_code=500)
 
 
+# ---------- Unified Deterministic Handwriting Lane ----------
+
+def _resolve_handwriting_reel_context(
+    body: Dict[str, Any],
+    *,
+    scoped_channel_id: Optional[str] = None,
+    require_unlocked: bool = False,
+) -> Tuple[Dict[str, Any], Optional[str], Optional[str], List[str]]:
+    """Resolve optional reel_id context (channel isolation, default preset, VO/ASR alignment)."""
+    import handwriting_renderer as _hw
+
+    spec = dict(body)
+    extra_warnings: List[str] = []
+    raw_reel = str(spec.get("reel_id") or "").strip()
+    slug: Optional[str] = None
+    eff_channel: Optional[str] = str(spec.get("channel_id") or "").strip().lower() or None
+
+    if scoped_channel_id:
+        if eff_channel and eff_channel != scoped_channel_id:
+            raise _hw.HandwritingError(
+                "CHANNEL_FORBIDDEN",
+                f"Scoped '{scoped_channel_id}' key may not use channel '{eff_channel}'.",
+                field="channel_id",
+            )
+        eff_channel = scoped_channel_id
+
+    if not raw_reel:
+        if eff_channel:
+            spec["channel_id"] = eff_channel
+        return spec, None, eff_channel, extra_warnings
+
+    slug = _sanitize_reel_id(raw_reel)
+    rdir = _reel_dir(slug)
+    if not os.path.isdir(rdir):
+        raise FileNotFoundError(f"Reel not found: {slug}")
+
+    meta = _load_meta(slug)
+    reel_cid = _reel_channel_id_from_meta(meta)
+    if scoped_channel_id and reel_cid != scoped_channel_id:
+        raise _hw.HandwritingError(
+            "CHANNEL_FORBIDDEN",
+            f"Reel '{slug}' belongs to channel '{reel_cid}', not '{scoped_channel_id}'.",
+            field="reel_id",
+        )
+    if require_unlocked and _is_reel_locked(slug):
+        raise _hw.HandwritingError(
+            "REEL_LOCKED",
+            f"Reel '{slug}' is locked; unlock before writing rendered handwriting assets.",
+            field="reel_id",
+        )
+
+    eff_channel = reel_cid
+    spec["channel_id"] = reel_cid
+
+    # Default canvas to reel aspect ratio when neither canvas nor width/height was supplied.
+    if not spec.get("canvas") and spec.get("width") is None and spec.get("height") is None:
+        spec["canvas"] = "1920x1080" if (meta.get("format") or "reel") == "long" else "1080x1920"
+
+    # Optional voice alignment from reel VO (strictly preserving caller's verified text)
+    vo_file = _find_asset(rdir, "vo", VOICE_EXTS)
+    vo_abs = os.path.join(rdir, vo_file) if vo_file else None
+    include_audio = spec.get("include_audio", True)
+    if not spec.get("audio") and include_audio and vo_abs and os.path.isfile(vo_abs):
+        spec["audio"] = vo_abs
+
+    if bool(spec.get("align_from_reel_vo", False)) and spec.get("words") is None and spec.get("timings") is None:
+        if not vo_abs or not os.path.isfile(vo_abs):
+            raise _hw.HandwritingError(
+                "REEL_VO_MISSING",
+                f"Reel '{slug}' has no voiceover file to align timings from.",
+                field="align_from_reel_vo",
+            )
+        text_val = str(spec.get("text") or "").strip()
+        if not text_val:
+            script_path = os.path.join(rdir, "script.txt")
+            if os.path.isfile(script_path):
+                text_val = open(script_path, "r", encoding="utf-8").read().strip()
+                spec["text"] = text_val
+        if not text_val:
+            raise _hw.HandwritingError(
+                "EMPTY_TEXT",
+                "Non-empty 'text' (or reel script.txt) is required when align_from_reel_vo=true.",
+                field="text",
+            )
+        import caption_asr as _casr
+        asr_path = os.path.join(rdir, "asr.json")
+        lang = str(meta.get("channel_language") or "ar").strip().lower() or "ar"
+        aligned_res = _casr.align_script_with_asr(
+            vo_abs,
+            text_val,
+            asr_json_path=asr_path,
+            language=lang,
+            use_vram_lock=True,
+        )
+        aligned_words, align_warns = _hw.align_text_to_asr_words(text_val, aligned_res.get("words") or [])
+        spec["words"] = aligned_words
+        if not spec.get("timing_source") or spec.get("timing_source") == "auto":
+            spec["timing_source"] = "voice"
+        extra_warnings.extend(align_warns)
+
+    return spec, slug, eff_channel, extra_warnings
+
+
+def _handwriting_err_response(exc: Exception) -> JSONResponse:
+    import handwriting_renderer as _hw
+    if isinstance(exc, _hw.HandwritingError):
+        status = 403 if exc.code == "CHANNEL_FORBIDDEN" else (423 if exc.code == "REEL_LOCKED" else 400)
+        return JSONResponse({"ok": False, **exc.to_dict()}, status_code=status)
+    if isinstance(exc, FileNotFoundError):
+        return JSONResponse({"ok": False, "code": "NOT_FOUND", "error": str(exc)}, status_code=404)
+    return JSONResponse({"ok": False, "code": "HANDWRITING_FAILED", "error": str(exc)}, status_code=500)
+
+
+async def _upload_handwriting_hand_impl(
+    *,
+    slug: str,
+    image_bytes: Optional[bytes] = None,
+    file_path: Optional[str] = None,
+    filename: Optional[str] = None,
+    name: Optional[str] = None,
+    tip_x: Optional[float] = None,
+    tip_y: Optional[float] = None,
+    tip: Any = None,
+    scale: Optional[float] = None,
+    rotate: Optional[float] = None,
+    set_default: bool = False,
+) -> Dict[str, Any]:
+    import handwriting_renderer as _hw
+    if tip is not None:
+        resolved_tip = _hw.parse_hand_tip(tip)
+    elif tip_x is not None or tip_y is not None:
+        resolved_tip = (
+            float(tip_x if tip_x is not None else _hw.DEFAULT_HAND_TIP[0]),
+            float(tip_y if tip_y is not None else _hw.DEFAULT_HAND_TIP[1]),
+        )
+    else:
+        resolved_tip = _hw.DEFAULT_HAND_TIP
+    manifest = await asyncio.to_thread(
+        _hw.register_hand_asset,
+        slug,
+        image_bytes=image_bytes,
+        file_path=file_path,
+        filename=filename,
+        name=name,
+        tip=resolved_tip,
+        scale=float(scale) if scale is not None else _hw.DEFAULT_HAND_SCALE,
+        rotate=float(rotate) if rotate is not None else _hw.DEFAULT_HAND_ROTATE,
+        set_default=bool(set_default),
+    )
+    return {"ok": True, "hand": manifest}
+
+
+async def _validate_handwriting_impl(
+    body: Dict[str, Any],
+    *,
+    scoped_channel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    import handwriting_renderer as _hw
+    spec, _slug, eff_channel, extra_warnings = await asyncio.to_thread(
+        _resolve_handwriting_reel_context,
+        body,
+        scoped_channel_id=scoped_channel_id,
+        require_unlocked=False,
+    )
+    res = await asyncio.to_thread(_hw.validate_handwriting_spec, spec)
+    if extra_warnings:
+        res["warnings"] = list(res.get("warnings") or []) + extra_warnings
+    if eff_channel:
+        res["channel_id"] = eff_channel
+    return res
+
+
+async def _preview_handwriting_impl(
+    body: Dict[str, Any],
+    *,
+    scoped_channel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    import handwriting_renderer as _hw
+    spec, slug, eff_channel, extra_warnings = await asyncio.to_thread(
+        _resolve_handwriting_reel_context,
+        body,
+        scoped_channel_id=scoped_channel_id,
+        require_unlocked=False,
+    )
+    job_tag = _hw.make_job_id()
+    jdir = os.path.join(HANDWRITING_DIR, job_tag)
+    os.makedirs(jdir, exist_ok=True)
+    res = await asyncio.to_thread(_hw.preview_handwriting_spec, spec, output_dir=jdir)
+    if extra_warnings:
+        res["warnings"] = list(res.get("warnings") or []) + extra_warnings
+    if eff_channel:
+        res["channel_id"] = eff_channel
+    if slug:
+        res["reel_id"] = slug
+    res["job_id"] = job_tag
+    res["contact_sheet_url"] = f"/reels/files/handwriting/{job_tag}/contact_sheet.png"
+    res["meta_url"] = f"/reels/files/handwriting/{job_tag}/meta.json"
+    # Persist updated meta.json including channel_id for scoped file-access checks
+    try:
+        with open(os.path.join(jdir, "meta.json"), "w", encoding="utf-8") as mf:
+            json.dump(res, mf, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return res
+
+
+async def _render_handwriting_impl(
+    body: Dict[str, Any],
+    *,
+    scoped_channel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    import handwriting_renderer as _hw
+
+    spec, slug, eff_channel, extra_warnings = await asyncio.to_thread(
+        _resolve_handwriting_reel_context,
+        body,
+        scoped_channel_id=scoped_channel_id,
+        require_unlocked=True,
+    )
+
+    # Preflight validate synchronously before queueing so invalid specs fail fast & loudly.
+    val = await asyncio.to_thread(_hw.validate_handwriting_spec, spec)
+    if not val.get("ok"):
+        first = val["errors"][0]
+        raise _hw.HandwritingError(
+            first.get("code") or "INVALID_HANDWRITING_SPEC",
+            first.get("message") or "Invalid handwriting spec",
+            field=first.get("field") or "",
+            details=first.get("details"),
+        )
+
+    wait = bool(body.get("wait", False))
+    job_tag = _hw.make_job_id()
+
+    if slug:
+        rdir = _reel_dir(slug)
+        raw_scene = str(body.get("scene_id") or body.get("output_name") or job_tag).strip()
+        safe_scene = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_scene).strip("_")[:64] or job_tag
+        out_dir = os.path.join(rdir, "overlays")
+        file_prefix = safe_scene
+    else:
+        safe_scene = ""
+        out_dir = os.path.join(HANDWRITING_DIR, job_tag)
+        file_prefix = ""
+
+    def _run_and_finalize(on_progress: Optional[Any] = None) -> Dict[str, Any]:
+        res = _hw.render_handwriting_spec(
+            spec,
+            output_dir=out_dir,
+            file_prefix=file_prefix,
+            on_progress=on_progress,
+        )
+        if extra_warnings:
+            res["warnings"] = list(res.get("warnings") or []) + extra_warnings
+        if eff_channel:
+            res["channel_id"] = eff_channel
+        res["job_id"] = job_tag
+
+        urls: Dict[str, str] = {}
+        if slug:
+            res["reel_id"] = slug
+            res["scene_id"] = safe_scene
+            rdir = _reel_dir(slug)
+            work_ov_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "overlays")
+            os.makedirs(work_ov_dir, exist_ok=True)
+            primary_asset = ""
+            for key, abs_p in (res.get("outputs") or {}).items():
+                if not abs_p:
+                    continue
+                fname = os.path.basename(abs_p)
+                urls[key] = f"/reels/files/{slug}/overlays/{fname}"
+                if key in ("webm", "mov") and os.path.isfile(abs_p):
+                    shutil.copy2(abs_p, os.path.join(work_ov_dir, fname))
+                    if not primary_asset:
+                        primary_asset = f"overlays/{fname}"
+                        res["work_url"] = f"/reels/files/{slug}/work/overlays/{fname}"
+            if primary_asset:
+                res["asset"] = primary_asset
+                # Register overlay in metadata.json scenes[]
+                ov_record = {
+                    "template": "handwriting",
+                    "mode": "overlay",
+                    "renderer": "handwriting",
+                    "output_format": spec.get("overlay_format") or "webm",
+                    "preset": res.get("preset") or "",
+                    "asset": primary_asset,
+                    "duration_sec": res.get("duration"),
+                    "timing_source": res.get("timing_source"),
+                    "alpha_verified": res.get("alpha_verified", False),
+                    "alpha_stats": res.get("alpha_stats"),
+                }
+                cur_meta = _load_meta(slug)
+                scenes_list = list(cur_meta.get("scenes") or []) if isinstance(cur_meta.get("scenes"), list) else []
+                found_idx = next(
+                    (i for i, sc in enumerate(scenes_list) if isinstance(sc, dict) and str(sc.get("scene_id") or sc.get("id") or "") == safe_scene),
+                    None,
+                )
+                if found_idx is not None:
+                    scenes_list[found_idx]["overlay"] = ov_record
+                else:
+                    scenes_list.append({"scene_id": safe_scene, "overlay": ov_record})
+                cur_meta["scenes"] = scenes_list
+                _save_meta(slug, cur_meta)
+        else:
+            for key, abs_p in (res.get("outputs") or {}).items():
+                if not abs_p:
+                    continue
+                fname = os.path.basename(abs_p)
+                urls[key] = f"/reels/files/handwriting/{job_tag}/{fname}"
+            # Re-write meta.json with channel_id + urls so scoped file reads verify ownership
+            meta_file = (res.get("outputs") or {}).get("meta")
+            if meta_file:
+                res["urls"] = urls
+                try:
+                    with open(meta_file, "w", encoding="utf-8") as mf:
+                        json.dump(res, mf, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+        res["urls"] = urls
+        return res
+
+    if wait:
+        return await asyncio.to_thread(_run_and_finalize)
+
+    async def _run_job(job: Dict[str, Any]) -> Optional[str]:
+        result = await asyncio.to_thread(
+            _run_and_finalize,
+            lambda pct, stage, msg: job_queue.queue.update_progress(job["id"], pct, message=msg, stage=stage),
+        )
+        job["result"] = result
+        outs = result.get("outputs") or {}
+        return outs.get("webm") or outs.get("mov") or outs.get("mp4") or outs.get("contact_sheet")
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="handwriting_render",
+        reel_id=slug or job_tag,
+        title=f"Handwriting: {safe_scene or job_tag} ({val['resolved']['preset']}, {val['resolved']['fps']}fps)",
+        runner=_run_job,
+        deduplicate=False,
+    )
+    return {
+        "ok": True,
+        "queued": True,
+        "job_id": enq["job"]["id"],
+        "handwriting_job_id": job_tag,
+        "lane": "render",
+        "reel_id": slug,
+        "scene_id": safe_scene or None,
+        "resolved": val["resolved"],
+    }
+
+
+@router.get("/reels/api/handwriting/guide")
+async def api_handwriting_guide(request: Request):
+    """Return the full guide, dependency status, presets, fonts, and registered hands for the handwriting lane."""
+    import handwriting_renderer as _hw
+    return JSONResponse(await asyncio.to_thread(_hw.get_handwriting_guide))
+
+
+@router.get("/reels/api/handwriting/hands")
+async def api_list_handwriting_hands(request: Request):
+    """List calibrated hand cutout assets under libraries/handwriting/hands/."""
+    import handwriting_renderer as _hw
+    hands = await asyncio.to_thread(_hw.list_hand_assets)
+    return JSONResponse({"ok": True, "hands": hands, "upload_dir": _hw.HANDS_LIB_DIR})
+
+
+@router.post("/reels/api/handwriting/hands")
+async def api_upload_handwriting_hand(request: Request):
+    """Upload and register a calibrated transparent PNG/WebP hand cutout asset (multipart or JSON data_base64)."""
+    import base64 as _b64
+    ctype = (request.headers.get("content-type") or "").lower()
+    try:
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            up = form.get("file")
+            if up is None or not hasattr(up, "read"):
+                return JSONResponse(
+                    {"ok": False, "code": "HAND_ASSET_INVALID", "error": "Multipart 'file' field is required."},
+                    status_code=400,
+                )
+            raw_bytes = await up.read()
+            if len(raw_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+                return JSONResponse(
+                    {"ok": False, "code": "HAND_ASSET_INVALID", "error": f"Hand asset exceeds {MAX_IMAGE_UPLOAD_MB} MB limit."},
+                    status_code=413,
+                )
+            slug = str(form.get("slug") or Path(getattr(up, "filename", "") or "hand").stem).strip().lower()
+            res = await _upload_handwriting_hand_impl(
+                slug=slug,
+                image_bytes=raw_bytes,
+                filename=getattr(up, "filename", None),
+                name=str(form.get("name") or "") or None,
+                tip_x=float(form["tip_x"]) if form.get("tip_x") not in (None, "") else None,
+                tip_y=float(form["tip_y"]) if form.get("tip_y") not in (None, "") else None,
+                tip=form.get("tip") if form.get("tip") not in (None, "") else None,
+                scale=float(form["scale"]) if form.get("scale") not in (None, "") else None,
+                rotate=float(form["rotate"]) if form.get("rotate") not in (None, "") else None,
+                set_default=str(form.get("set_default") or "").strip().lower() in ("1", "true", "yes"),
+            )
+            return JSONResponse(res)
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "code": "HAND_ASSET_INVALID", "error": "Body must be JSON object."}, status_code=400)
+        image_bytes = None
+        if body.get("data_base64"):
+            b64_str = str(body["data_base64"]).strip()
+            if "," in b64_str and b64_str.lower().startswith("data:"):
+                b64_str = b64_str.split(",", 1)[1]
+            image_bytes = _b64.b64decode(b64_str)
+            if len(image_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+                return JSONResponse(
+                    {"ok": False, "code": "HAND_ASSET_INVALID", "error": f"Hand asset exceeds {MAX_IMAGE_UPLOAD_MB} MB limit."},
+                    status_code=413,
+                )
+        slug = str(body.get("slug") or Path(str(body.get("filename") or "hand")).stem).strip().lower()
+        res = await _upload_handwriting_hand_impl(
+            slug=slug,
+            image_bytes=image_bytes,
+            file_path=str(body.get("file_path") or "") or None,
+            filename=str(body.get("filename") or "") or None,
+            name=str(body.get("name") or "") or None,
+            tip_x=float(body["tip_x"]) if body.get("tip_x") is not None else None,
+            tip_y=float(body["tip_y"]) if body.get("tip_y") is not None else None,
+            tip=body.get("tip") if body.get("tip") is not None else body.get("hand_tip"),
+            scale=float(body["scale"]) if body.get("scale") is not None else (float(body["hand_scale"]) if body.get("hand_scale") is not None else None),
+            rotate=float(body["rotate"]) if body.get("rotate") is not None else (float(body["hand_rotate"]) if body.get("hand_rotate") is not None else None),
+            set_default=bool(body.get("set_default", False)),
+        )
+        return JSONResponse(res)
+    except Exception as exc:
+        return _handwriting_err_response(exc)
+
+
+@router.post("/reels/api/handwriting/validate")
+async def api_validate_handwriting(request: Request):
+    """Zero-render preflight validation of a handwriting spec."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_HANDWRITING_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        res = await _validate_handwriting_impl(body, scoped_channel_id=_resolve_request_scoped_channel(request))
+        return JSONResponse(res)
+    except Exception as exc:
+        return _handwriting_err_response(exc)
+
+
+@router.post("/reels/api/handwriting/preview")
+async def api_preview_handwriting(request: Request):
+    """Fast candidate contact-sheet preview (zero video encoding, read-only on reels)."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_HANDWRITING_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        res = await _preview_handwriting_impl(body, scoped_channel_id=_resolve_request_scoped_channel(request))
+        return JSONResponse(res)
+    except Exception as exc:
+        return _handwriting_err_response(exc)
+
+
+@router.post("/reels/api/handwriting/render")
+async def api_render_handwriting(request: Request):
+    """Render deterministic handwriting transparent overlay + optional preview MP4, frames, contact sheet, and meta."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "code": "INVALID_HANDWRITING_SPEC", "error": "Invalid JSON body."}, status_code=400)
+    try:
+        res = await _render_handwriting_impl(body, scoped_channel_id=_resolve_request_scoped_channel(request))
+        return JSONResponse(res)
+    except Exception as exc:
+        return _handwriting_err_response(exc)
+
+
 @router.get("/reels/api/{reel_id}")
 async def api_get_reel(reel_id: str, request: Request = None):
     slug = _sanitize_reel_id(reel_id)
@@ -4979,6 +5458,25 @@ async def api_serve_artcraft_file(job_id: str, file_name: str):
     if not safe_job or not rel or ".." in rel.split("/"):
         return Response(content='{"error":"Invalid file path"}', status_code=400, media_type="application/json")
     jdir = os.path.realpath(os.path.join(ARTCRAFT_DIR, safe_job))
+    cand = os.path.realpath(os.path.join(jdir, rel))
+    if cand.startswith(jdir + os.sep) and os.path.isfile(cand):
+        mime_type, _ = mimetypes.guess_type(cand)
+        dl_name = os.path.basename(cand)
+        return FileResponse(
+            cand,
+            media_type=mime_type or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{dl_name}"'},
+        )
+    return Response(content='{"error":"File not found"}', status_code=404, media_type="application/json")
+
+
+@router.get("/reels/files/handwriting/{job_id}/{file_name:path}")
+async def api_serve_handwriting_file(job_id: str, file_name: str):
+    safe_job = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(job_id or "").strip()).strip("_")
+    rel = str(file_name or "").strip().lstrip("/").replace("\\", "/")
+    if not safe_job or not rel or ".." in rel.split("/"):
+        return Response(content='{"error":"Invalid file path"}', status_code=400, media_type="application/json")
+    jdir = os.path.realpath(os.path.join(HANDWRITING_DIR, safe_job))
     cand = os.path.realpath(os.path.join(jdir, rel))
     if cand.startswith(jdir + os.sep) and os.path.isfile(cand):
         mime_type, _ = mimetypes.guess_type(cand)

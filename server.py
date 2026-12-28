@@ -184,7 +184,28 @@ async def auth_middleware(request: Request, call_next):
             if path.startswith("/reels/files/"):
                 parts = path[len("/reels/files/"):].split("/")
                 target_reel = parts[0].strip() if parts else ""
-                if target_reel:
+                if target_reel == "handwriting":
+                    job_id = parts[1].strip() if len(parts) > 1 else ""
+                    if job_id:
+                        import json as _json
+                        import reels_routes as _rr
+                        mpath = os.path.join(_rr.HANDWRITING_DIR, job_id, "meta.json")
+                        job_cid = ""
+                        if os.path.isfile(mpath):
+                            try:
+                                with open(mpath, "r", encoding="utf-8") as _mf:
+                                    job_cid = str((_json.load(_mf) or {}).get("channel_id") or "").strip().lower()
+                            except Exception:
+                                job_cid = ""
+                        if job_cid and job_cid != scoped_cid:
+                            return JSONResponse(
+                                {
+                                    "error": f"CHANNEL_FORBIDDEN: handwriting job '{job_id}' belongs to channel '{job_cid}', not '{scoped_cid}'.",
+                                    "error_code": "CHANNEL_FORBIDDEN",
+                                },
+                                status_code=403,
+                            )
+                elif target_reel:
                     import json as _json
                     import reels_routes as _rr
                     mpath = os.path.join(_rr._reel_dir(target_reel), "metadata.json")

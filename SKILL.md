@@ -227,3 +227,12 @@ Report errors, new feature requests, or notes directly to `"Coder"`:
   - Rejects secret/token patterns (`400 SECRET_DETECTED`). Stored durably in `data/coder_inbox.json`.
 - **`GET /reels/api/coder-inbox`** — list messages (`?type=`, `?unread=1`, `?sender=`, `?limit=`).
 - **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message read.
+
+---
+
+## Unified Deterministic Handwriting Lane (v4.16)
+Approved second visual style across all channels (`handwriting_renderer.py`):
+- **Guide & hands:** `get_handwriting_guide` (`GET /reels/api/handwriting/guide`), `list_handwriting_hands` (`GET /reels/api/handwriting/hands`), `upload_handwriting_hand` (`POST /reels/api/handwriting/hands` — multipart or `data_base64`, calibrated `tip_x`/`tip_y`/`scale`/`rotate`, stores under `libraries/handwriting/hands/<slug>/`, rejects opaque cutouts with `HAND_ASSET_NO_ALPHA`).
+- **Preflight & fast preview (read-only):** `validate_handwriting_spec` (`POST /reels/api/handwriting/validate`) checks fonts/glyph codepoints, `raqm`, layout fit, timings, and hand asset; `preview_handwriting` (`POST /reels/api/handwriting/preview`) renders a fast contact sheet + `meta.json` without encoding video.
+- **Render:** `render_handwriting` (`POST /reels/api/handwriting/render`) outputs transparent VP9-alpha `.webm` (plus optional ProRes 4444 `.mov` / PNG frames) separately from composited preview `.mp4` and contact sheet. Standalone renders live under `/reels/files/handwriting/{job_id}/...`; reel-attached renders (`reel_id` + `scene_id`) write directly into `overlays/` and `work/overlays/` for `edit_plan.json` / `motion_plan.json` compositing.
+- **Channel presets:** `taaraf` (red `#B91C1C`), `purificationjurney` / `purification` (gold `#EAB308`), `purification_green` (`#085440`), `doodle_twist` (`#1A1A1A`), `plain` (no hand). Explicit `ink`, `background`, `fonts`, `canvas`, and `words[]` always override. Pass `align_from_reel_vo=true` with `reel_id` to align verified vocalized `text` against reel VO ASR timings (ASR supplies timing only, never display text). Simulated timings are always tagged `timing_source: "simulated"`.

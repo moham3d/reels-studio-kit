@@ -3,7 +3,7 @@
 **Repository:** `https://github.com/moham3d/reels-studio-kit`  
 **Host Environment:** `ome` (Ubuntu Linux, NVIDIA GeForce RTX 3060 12 GB VRAM)  
 **Primary Service:** `reels-studio.service` (systemd user unit, port `:8090`, proxied via `vram-gateway` on `:8000` / `https://co.undo.it/reels` & `https://app.digitexc.com/reels`)  
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-28 (Studio `v4.16`, 108 MCP tools)
 
 ---
 
@@ -14,7 +14,7 @@ flowchart TB
     subgraph Clients["Clients & Agents"]
         UI["Web Studio UI (/reels, /videos, /reels/catalog, /reels/settings)"]
         REST["REST API Clients (78 routes)"]
-        MCP["MCP Clients (40 tools via POST /reels/mcp + OAuth 2.1)"]
+        MCP["MCP Clients (108 tools via POST /reels/mcp + OAuth 2.1)"]
     end
 
     subgraph Server["Reels Studio Server (FastAPI · Python 3.11 · :8090)"]
@@ -76,6 +76,7 @@ flowchart TB
 | **AI Art & Video Generation** | Google Flow via Playwright + Chrome CDP (`127.0.0.1:9223`) | Managed by `flow_media.py` on persistent `chrome-vnc.service` (`DISPLAY=:99`); full-res CDN (`=s0`) download |
 | **Local GPU ASR (Speech-to-Text)** | `transcribe_cpp` (CUDA, RTX 3060) + `whisper-large-v3-turbo-F16.gguf` | Invoked via `caption_asr.py` using `/home/mohamed/vram-gateway/.venv/bin/python` (`ffmpeg` 16 kHz f32le PCM pipe → CUDA Whisper) |
 | **Motion Overlays** | EffectCraft + Isolated Headless-Chrome WebGL Lane (`overlay_renderer.py`, `chrome_overlay_renderer.py`, `chrome_lane/`) | Transparent ProRes 4444 `.mov` overlays with verified RGBA alpha (18 EffectCraft templates + 12 Chrome PixiJS v8 / Three.js / OGL GLSL / Lottie / Particle templates), decoded with full RGBA alpha in `viedit` |
+| **Handwriting Lane (`v4.16`)** | `handwriting_renderer.py` (Pillow+`raqm`, `fontTools`, `numpy`, FFmpeg `libvpx-vp9`) | Deterministic multi-language handwriting overlays (VP9-alpha `.webm`, optional ProRes 4444 `.mov`, PNG sequence) + separate preview `.mp4` & contact sheets, calibrated hand registry (`libraries/handwriting/hands/`), voice-aligned timings |
 | **GPU Preprocessing Lane** | CUDA Python workers (`gpu_preprocess.py`, `gpu_workers/`) | Serialized VRAM-locked Depth Anything V2, BiRefNet RGBA cutout (for 2.5D behind-subject `fgCutoutAsset` layering), LaMa inpainting, 2.5D parallax, and RIFE/MCI interpolation |
 | **Frontend UI** | Server-rendered HTML/CSS/JS (`templates/`, `static/`) | English studio UI with automatic RTL (`dir="auto"`) for Arabic scripts/titles/captions |
 | **Authentication** | API Key (`X-Api-Key` / `Bearer`), Session Cookies, OAuth 2.1 | Dynamic Client Registration (`/.well-known/oauth-authorization-server`, `/oauth/register`) for remote MCP clients |
@@ -88,7 +89,8 @@ flowchart TB
 
 ### Root Python Modules
 - **`server.py`** — FastAPI app bootstrap, CORS, static mounts, middleware, and Uvicorn runner (`:8090`).
-- **`reels_routes.py` / `reels_capabilities.py` / `reels_media_routes.py` / `reels_mcp.py`** — Modularized Core REST API, capabilities & template catalog (`reels_capabilities.py`), BGM/SFX/Motion/Fonts/Snippet-Catalog routes (`reels_media_routes.py`), and Streamable HTTP MCP server (`POST /reels/mcp`, 59 tools in `reels_mcp.py`).
+- **`reels_routes.py` / `reels_capabilities.py` / `reels_media_routes.py` / `reels_mcp.py`** — Modularized Core REST API, capabilities & template catalog (`reels_capabilities.py`, `STUDIO_VERSION = "4.16"`), BGM/SFX/Motion/Fonts/Snippet-Catalog routes (`reels_media_routes.py`), and Streamable HTTP MCP server (`POST /reels/mcp`, 108 tools in `reels_mcp.py`).
+- **`handwriting_renderer.py`** — Unified deterministic handwriting lane (`v4.16`): Pillow+`raqm` shaped Arabic/Latin/mixed ink, `fontTools` glyph-outline pen paths (body before dots/diacritics), calibrated hand asset registry (`libraries/handwriting/hands/`), smooth entry/exit fade, voice-driven word timing + optional ASR alignment preserving verified vocalized text, transparent VP9-alpha `.webm` / ProRes 4444 `.mov` / PNG frames separate from preview `.mp4` and contact sheets.
 - **`motion_lane_renderer.py` / `motion_lane/`** — Full-reel deterministic HTML/CSS/SVG Playwright -> FFmpeg renderer supporting 4 built-in styles (`evidence-board`, `glass-ui`, `neon-glow`, `editorial-cutout`) plus `custom` agent-submitted templates (`data/custom_motion_templates.json` with auto-rendered PNG previews in `static/templates/motion_<id>.png`), Whisper ASR alignment (`-0.08s..-0.15s`), auto-SFX (`t_hit`-aligned), fast contact-sheet previews, and automated `ffprobe` QA.
 - **`bgm_catalog.py` / `place_sting.py` / `catalog/bgm-catalog.json` / `catalog/sfx-catalog.json`** — Machine-readable BGM v2 & bundled SFX catalogues with `ffmpeg` PCM acoustic measurement (`kind: bed|sting`, `duration_s`, `level_dbfs`, `onsets_per_sec`, `brightness`, `end_level_pct`, `loopable`, sting `t_hit`/`audible_start`/`audible_end`/`suggested_volume`, bed `peak_window`/`quiet_window`), `place_sting` hit alignment (`GET|POST /reels/api/bgm/place-sting`, MCP `place_sting`, CLI `place_sting.py`), bundled SFX metadata & WAV download (`GET /reels/api/sfx`, `GET /reels/sfx/{file_name}`, MCP `list_sfx`), merge-safe directory autoscanning, `PATCH /reels/api/bgm/{file_name}` + MCP `update_bgm_metadata` / `preview_bgm_audio`, inline UI editor, strict `bgm_track` validation, and multi-track `bgm_segments[]` FFmpeg timeline mixing.
 - **`reels_oauth.py` / `reels_session.py` / `rate_limit.py`** — OAuth 2.1 server (for Gemini/Claude/Hermes MCP), browser session auth, and per-route rate limiting.
@@ -178,6 +180,11 @@ Every render (`POST /reels/api/{reel_id}/render`) passes through a 0-token deter
 - `POST /reels/api/{reel_id}/generate-cover` · `POST /reels/api/{reel_id}/generate-post` · `POST /reels/api/{reel_id}/generate-bg`
 - `POST /reels/api/{reel_id}/overlays/render`
 
+### Unified Deterministic Handwriting Lane (`v4.16`)
+- `GET /reels/api/handwriting/guide` · `GET /reels/api/handwriting/hands` · `POST /reels/api/handwriting/hands`
+- `POST /reels/api/handwriting/validate` · `POST /reels/api/handwriting/preview` · `POST /reels/api/handwriting/render`
+- `GET /reels/files/handwriting/{job_id}/{file_name}`
+
 ### Review, Rendering, Queue & Publishing
 - `GET /reels/api/{reel_id}/review` · `POST /reels/api/{reel_id}/review`
 - `POST /reels/api/{reel_id}/render` · `POST /reels/api/{reel_id}/render-all`
@@ -194,11 +201,13 @@ Every render (`POST /reels/api/{reel_id}/render`) passes through a 0-token deter
 
 ---
 
-## 7. MCP Tools Inventory (40 Tools via `POST /reels/mcp`)
+## 7. MCP Tools Inventory (108 Tools via `POST /reels/mcp`, `v4.16`)
 
 | Category | Tools |
 | :--- | :--- |
 | **System & Libraries** | `get_capabilities`, `list_templates`, `list_fonts`, `list_bgm` |
+| **Handwriting Lane (`v4.16`)** | `get_handwriting_guide`, `list_handwriting_hands`, `upload_handwriting_hand`, `validate_handwriting_spec`, `preview_handwriting`, `render_handwriting` |
+| **3D Creations Lane (`v4.14`)** | `get_3d_guide`, `list_3d_assets`, `register_3d_asset`, `validate_3d_spec`, `build_sculta_model`, `render_3d_scene` |
 | **Flow JSON Prompts** | `get_flow_json_prompt_guide`, `build_flow_json_prompt`, `validate_flow_json_prompt` |
 | **Snippet Catalog** | `browse_snippet_catalog`, `search_snippets`, `get_snippet_recipe`, `list_custom_snippets`, `register_custom_snippet`, `delete_custom_snippet` |
 | **Audio & CUDA Whisper** | `inspect_reel_audio`, `transcribe_reel_audio` |

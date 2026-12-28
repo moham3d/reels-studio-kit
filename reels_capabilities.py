@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.15"
+STUDIO_VERSION = "4.16"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -307,6 +307,16 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.16",
+            "date": "2026-12-28",
+            "items": [
+                "Unified Deterministic Handwriting Lane (second approved channel style for all channels): added handwriting_renderer.py (library + CLI) combining Pillow+raqm exact shaped Arabic ligatures/tashkeel/hamzat al-wasl with fontTools glyph-outline pen paths (body before dots/diacritics), cumulative swept-disc ink reveal, smooth entry/exit hand opacity fade, and transparent VP9-alpha WebM / ProRes 4444 MOV / PNG sequence overlays kept separate from composited MP4 and contact-sheet previews.",
+                "Added per-channel presets (taaraf red #B91C1C, purificationjurney/purification gold #EAB308, purification_green #085440, doodle_twist #1A1A1A, plain transparent no-hand) with explicit overrides for ink/background/dots/fonts/canvas/margins/hand calibration, verified voice-driven word timing (plus optional align_from_reel_vo preserving caller's verified vocalized text without ever substituting raw ASR text), and strict named error codes (GLYPH_NOT_COVERED with codepoint, TEXT_OVERFLOW, TIMING_COUNT_MISMATCH, TIMING_WORD_MISMATCH, TIMING_OVERLAP, HAND_ASSET_NOT_FOUND, HAND_ASSET_NO_ALPHA, RAQM_UNAVAILABLE, etc.).",
+                "Added calibrated hand cutout registry under libraries/handwriting/hands/<slug>/ with 6 REST endpoints (/reels/api/handwriting/guide, /hands GET/POST, /validate, /preview, /render + /reels/files/handwriting/{job_id}/{file}) and 6 MCP tools (get_handwriting_guide, list_handwriting_hands, upload_handwriting_hand, validate_handwriting_spec, preview_handwriting, render_handwriting), enforcing channel isolation and reel locks. Total MCP tools: 108.",
+                "Fixed viedit/src/skia/still.ts to decode VP9-alpha .webm overlays via `-c:v libvpx-vp9` so still previews preserve RGBA transparency, installed fonttools + numpy into .venv (and install.sh), and added tests/test_handwriting_lane.py + viedit/tests/still-webm-alpha.test.ts.",
+            ],
+        },
         {
             "version": "4.15",
             "date": "2026-12-26",
@@ -594,6 +604,38 @@ SERVER_CAPABILITIES = {
         },
         "asset_library": "libraries/models/<slug>/{manifest.json, <slug>.glb, optional <slug>.sculta/.blend/preview.png} (legacy flat libraries/models/*.glb also supported); textures in libraries/textures/<id>/manifest.json.",
         "note": "Call get_3d_guide / GET /reels/api/3d/guide first for the Sculta-Pipe workflow, working example, paper-collage-3d RGB palette, structured background/ground/materials/lighting/ink_edges/camera options, and Blender error codes.",
+    },
+    "handwriting": {
+        "description": "Unified deterministic handwriting renderer (v1) for all channels: exact Pillow+raqm shaped ink (Arabic ligatures, tashkeel, hamzat al-wasl) + fontTools glyph-outline pen paths (body before dots/diacritics) + voice-driven per-word reveal + calibrated hand asset with entry/exit fade. Transparent overlay outputs (VP9-alpha WebM, optional ProRes 4444 MOV, PNG sequence) are kept separate from composited MP4/contact-sheet previews.",
+        "guide": "GET /reels/api/handwriting/guide (MCP: get_handwriting_guide)",
+        "endpoints": {
+            "guide": "GET /reels/api/handwriting/guide",
+            "list_hands": "GET /reels/api/handwriting/hands",
+            "upload_hand": "POST /reels/api/handwriting/hands (multipart file or JSON data_base64)",
+            "validate": "POST /reels/api/handwriting/validate",
+            "preview": "POST /reels/api/handwriting/preview",
+            "render": "POST /reels/api/handwriting/render",
+            "files": "GET /reels/files/handwriting/{job_id}/{file_name}",
+        },
+        "mcp_tools": [
+            "get_handwriting_guide",
+            "list_handwriting_hands",
+            "upload_handwriting_hand",
+            "validate_handwriting_spec",
+            "preview_handwriting",
+            "render_handwriting",
+        ],
+        "presets": {
+            "taaraf": {"ink": "#B91C1C", "background": "#F7F1E4", "hand": True},
+            "purificationjurney": {"ink": "#EAB308", "background": "#121820", "hand": True},
+            "purification": {"ink": "#EAB308", "background": "#121820", "hand": True},
+            "purification_green": {"ink": "#085440", "background": "#F7F1DE", "hand": True},
+            "doodle_twist": {"ink": "#1A1A1A", "background": "#FAF9F6", "hand": True},
+            "plain": {"ink": "#141414", "background": "transparent", "hand": False},
+        },
+        "hand_library": "libraries/handwriting/hands/<slug>/{manifest.json, <slug>.webp|.png}",
+        "defaults": {"canvas": "1080x1920", "font_size": 105, "margin": 70, "fps": 30, "overlay_format": "webm"},
+        "voice_rules": "Per-word timings from voice drive pen speed; simulated/auto timings are explicitly tagged timing_source='simulated'. When reel_id + align_from_reel_vo=true are passed, ASR supplies timings only and never replaces verified vocalized text.",
     },
     "bgm_library": {
         "endpoints": {
@@ -1275,6 +1317,12 @@ async def api_system_manifest(channel_id: Optional[str] = None):
             "list_fonts": "GET /reels/api/fonts",
             "upload_font": "POST /reels/api/fonts/upload",
             "delete_font": "DELETE /reels/api/fonts/{file_name}",
+            "handwriting_guide": "GET /reels/api/handwriting/guide",
+            "handwriting_hands": "GET|POST /reels/api/handwriting/hands",
+            "handwriting_validate": "POST /reels/api/handwriting/validate",
+            "handwriting_preview": "POST /reels/api/handwriting/preview",
+            "handwriting_render": "POST /reels/api/handwriting/render",
+            "handwriting_files": "GET /reels/files/handwriting/{job_id}/{file_name}",
             "create_session": "POST /reels/api/session",
             "delete_session": "DELETE /reels/api/session",
             "get_queue": "GET /reels/api/queue",

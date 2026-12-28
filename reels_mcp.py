@@ -1593,6 +1593,129 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "get_handwriting_guide",
+        "description": "Return the full guide for the Unified Deterministic Handwriting Lane: dependency status (Pillow+raqm, fontTools, numpy, ffmpeg/libvpx-vp9), channel presets (taaraf red, purificationjurney gold, doodle_twist, plain), installed Arabic/Latin fonts, registered hand cutouts, upload path, endpoints, error codes, and known v1 limits.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_handwriting_hands",
+        "description": "List all calibrated transparent PNG/WebP hand cutout assets registered under libraries/handwriting/hands/.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "upload_handwriting_hand",
+        "description": "Upload and register a calibrated transparent PNG/WebP hand+pen cutout asset under libraries/handwriting/hands/<slug>/. Validates alpha transparency and tip coordinates. Accepts data_base64 or server file_path.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Hand asset slug (e.g. 'hand-cutout-final' or 'default')."},
+                "data_base64": {"type": "string", "description": "Base64-encoded PNG or WebP image bytes (data URI prefix allowed)."},
+                "file_path": {"type": "string", "description": "Alternative local path on the server."},
+                "filename": {"type": "string", "description": "Original filename (e.g. 'hand-cutout-final.webp')."},
+                "name": {"type": "string", "description": "Optional human-readable display name."},
+                "tip_x": {"type": "number", "description": "Pen tip X coordinate in source image pixels (default 252)."},
+                "tip_y": {"type": "number", "description": "Pen tip Y coordinate in source image pixels (default 343)."},
+                "tip": {"type": "array", "items": {"type": "number"}, "description": "Alternative [x, y] pen tip coordinates."},
+                "scale": {"type": "number", "description": "Hand scale factor (default 0.40)."},
+                "rotate": {"type": "number", "description": "Hand rotation in degrees around tip (default -18.0)."},
+                "set_default": {"type": "boolean", "default": False, "description": "Mark this hand asset as the server default."},
+            },
+            "required": ["slug"],
+        },
+    },
+    {
+        "name": "validate_handwriting_spec",
+        "description": "Zero-render preflight validation of a handwriting spec (fonts/glyph coverage with exact codepoints, raqm shaping, layout fit, timing count/match/overlap, hand asset, audio). Returns {ok, errors, warnings, resolved}.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec": {"type": "object", "description": "Handwriting render specification object."},
+            },
+            "required": ["spec"],
+        },
+    },
+    {
+        "name": "preview_handwriting",
+        "description": "Render a fast deterministic contact-sheet preview (zero video encoding, read-only on reels) for a handwriting spec. Returns contact_sheet_url, meta_url, timing_source, words[], and warnings[].",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Verified text to render (Arabic with tashkeel/hamzat al-wasl, English, digits, mixed, \\n for line breaks)."},
+                "words": {"type": "array", "items": {"type": "object"}, "description": "Explicit voice-aligned per-word timings [{word, start, end}]. Must match text words in order without overlap."},
+                "timing_source": {"type": "string", "enum": ["auto", "voice", "simulated"], "default": "auto", "description": "Honest timing label recorded in meta.json ('simulated' for test timings)."},
+                "preset": {"type": "string", "enum": ["taaraf", "purificationjurney", "purification", "purification_green", "doodle_twist", "plain"]},
+                "ink": {"type": "string", "description": "Explicit #rrggbb ink colour override."},
+                "background": {"type": "string", "description": "Preview background #rrggbb or 'transparent' (overlay is always transparent)."},
+                "dots": {"type": "string", "description": "Preview dot-grid #rrggbb or 'none'."},
+                "canvas": {"type": "string", "default": "1080x1920", "description": "Canvas WxH (default 1080x1920; defaults to reel format when reel_id is given)."},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "font_size": {"type": "integer", "default": 105},
+                "margin": {"type": "number", "default": 70},
+                "fonts": {"type": "array", "items": {"type": "string"}, "description": "Ordered font chain (filenames or absolute paths); first covering font per run wins."},
+                "hand": {"type": "string", "description": "Registered hand slug or path (defaults to registered default hand)."},
+                "no_hand": {"type": "boolean", "default": False},
+                "hand_tip": {"type": "string", "description": "Pen tip override 'x,y'."},
+                "hand_scale": {"type": "number"},
+                "hand_rotate": {"type": "number"},
+                "fps": {"type": "integer", "default": 30},
+                "duration": {"type": "number"},
+                "brush_radius": {"type": "number"},
+                "auto_speed": {"type": "number", "default": 950.0},
+                "allow_auto_timings": {"type": "boolean", "default": False},
+                "sample_times": {"type": "array", "items": {"type": "number"}, "description": "Optional explicit timestamps (seconds) for the contact sheet."},
+                "reel_id": {"type": "string", "description": "Optional reel slug for channel defaults / align_from_reel_vo (read-only)."},
+                "align_from_reel_vo": {"type": "boolean", "default": False, "description": "Align verified text words to reel VO Whisper ASR timings (ASR supplies timing only, never display text)."},
+                "channel_id": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "render_handwriting",
+        "description": "Render deterministic handwriting transparent overlay (VP9-alpha .webm, optional ProRes 4444 .mov, optional PNG frames) plus separate composited preview .mp4 (with optional voice audio), contact sheet, and meta.json. Works standalone or attached to reel_id + scene_id (writes into overlays/ and work/overlays/). Queued on the render lane unless wait=true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Verified text to render (Arabic with tashkeel/hamzat al-wasl, English, digits, mixed, \\n for line breaks)."},
+                "words": {"type": "array", "items": {"type": "object"}, "description": "Explicit voice-aligned per-word timings [{word, start, end}]. Must match text words in order without overlap."},
+                "timing_source": {"type": "string", "enum": ["auto", "voice", "simulated"], "default": "auto"},
+                "preset": {"type": "string", "enum": ["taaraf", "purificationjurney", "purification", "purification_green", "doodle_twist", "plain"]},
+                "ink": {"type": "string", "description": "Explicit #rrggbb ink colour override."},
+                "background": {"type": "string", "description": "Preview background #rrggbb or 'transparent' (overlay is always transparent)."},
+                "dots": {"type": "string", "description": "Preview dot-grid #rrggbb or 'none'."},
+                "canvas": {"type": "string", "default": "1080x1920"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "font_size": {"type": "integer", "default": 105},
+                "margin": {"type": "number", "default": 70},
+                "fonts": {"type": "array", "items": {"type": "string"}},
+                "hand": {"type": "string"},
+                "no_hand": {"type": "boolean", "default": False},
+                "hand_tip": {"type": "string"},
+                "hand_scale": {"type": "number"},
+                "hand_rotate": {"type": "number"},
+                "fps": {"type": "integer", "default": 30},
+                "duration": {"type": "number"},
+                "brush_radius": {"type": "number"},
+                "auto_speed": {"type": "number", "default": 950.0},
+                "allow_auto_timings": {"type": "boolean", "default": False},
+                "audio": {"type": "string", "description": "Optional voice file path to mux into preview.mp4 (never altered or sped up)."},
+                "include_audio": {"type": "boolean", "default": True, "description": "When reel_id has vo.*, mux VO into preview.mp4 unless false."},
+                "align_from_reel_vo": {"type": "boolean", "default": False, "description": "Align verified text words to reel VO ASR timings (never replaces vocalized text with raw ASR)."},
+                "overlay_format": {"type": "string", "enum": ["webm", "prores", "both", "none"], "default": "webm"},
+                "export_frames": {"type": "boolean", "default": False, "description": "Also export lossless transparent RGBA PNG sequence."},
+                "render_preview_mp4": {"type": "boolean", "default": True},
+                "render_contact_sheet": {"type": "boolean", "default": True},
+                "sample_times": {"type": "array", "items": {"type": "number"}},
+                "reel_id": {"type": "string", "description": "Optional reel slug to attach overlays/ + work/overlays/ assets to."},
+                "scene_id": {"type": "string", "description": "Scene basename when reel_id is provided (writes overlays/<scene_id>.webm)."},
+                "output_name": {"type": "string"},
+                "channel_id": {"type": "string"},
+                "wait": {"type": "boolean", "default": False, "description": "If true, wait for render completion synchronously; otherwise returns job_id on the render lane."},
+            },
+        },
+    },
+    {
         "name": "list_channels",
         "description": "List all configured Studio channels, languages, audience summaries, enabled publishing platforms (On/Off), and YouTube auth lock status.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -2442,6 +2565,12 @@ async def _dispatch_mcp_tool(
             "build_sculta_model",
             "validate_3d_spec",
             "render_3d_scene",
+            "get_handwriting_guide",
+            "list_handwriting_hands",
+            "upload_handwriting_hand",
+            "validate_handwriting_spec",
+            "preview_handwriting",
+            "render_handwriting",
             "get_queue",
         }
         if agent_role == "gemini":
@@ -2583,6 +2712,51 @@ async def _dispatch_mcp_tool(
         )
     if name == "render_3d_scene":
         return await _rr._render_3d_scene_impl(dict(args))
+    if name == "get_handwriting_guide":
+        import handwriting_renderer as _hw
+        return await asyncio.to_thread(_hw.get_handwriting_guide)
+    if name == "list_handwriting_hands":
+        import handwriting_renderer as _hw
+        hands = await asyncio.to_thread(_hw.list_hand_assets)
+        return {"ok": True, "hands": hands, "upload_dir": _hw.HANDS_LIB_DIR}
+    if name == "upload_handwriting_hand":
+        _mcp_require(args, "slug")
+        img_bytes = None
+        if args.get("data_base64"):
+            b64_str = str(args["data_base64"]).strip()
+            if "," in b64_str and b64_str.lower().startswith("data:"):
+                b64_str = b64_str.split(",", 1)[1]
+            img_bytes = base64.b64decode(b64_str)
+            if len(img_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+                raise ValueError(f"HAND_ASSET_INVALID: Hand asset exceeds {MAX_IMAGE_UPLOAD_MB} MB limit.")
+        return await _rr._upload_handwriting_hand_impl(
+            slug=str(args["slug"]),
+            image_bytes=img_bytes,
+            file_path=str(args.get("file_path") or "") or None,
+            filename=str(args.get("filename") or "") or None,
+            name=str(args.get("name") or "") or None,
+            tip_x=float(args["tip_x"]) if args.get("tip_x") is not None else None,
+            tip_y=float(args["tip_y"]) if args.get("tip_y") is not None else None,
+            tip=args.get("tip"),
+            scale=float(args["scale"]) if args.get("scale") is not None else None,
+            rotate=float(args["rotate"]) if args.get("rotate") is not None else None,
+            set_default=bool(args.get("set_default", False)),
+        )
+    if name == "validate_handwriting_spec":
+        spec = dict(args["spec"]) if isinstance(args.get("spec"), dict) else dict(args)
+        if header_channel and not spec.get("channel_id"):
+            spec["channel_id"] = header_channel
+        return await _rr._validate_handwriting_impl(spec, scoped_channel_id=scoped_channel_id)
+    if name == "preview_handwriting":
+        spec = dict(args)
+        if header_channel and not spec.get("channel_id"):
+            spec["channel_id"] = header_channel
+        return await _rr._preview_handwriting_impl(spec, scoped_channel_id=scoped_channel_id)
+    if name == "render_handwriting":
+        spec = dict(args)
+        if header_channel and not spec.get("channel_id"):
+            spec["channel_id"] = header_channel
+        return await _rr._render_handwriting_impl(spec, scoped_channel_id=scoped_channel_id)
     if name == "list_channels":
         import channels as _ch
         import youtube_upload as _yt
