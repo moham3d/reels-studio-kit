@@ -31,6 +31,23 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
 UI_DIR = os.path.join(TEMPLATE_DIR, "ui")
 _CHUNK_BYTES = 1024 * 1024
+
+
+def _default_max_upload_mb() -> int:
+    raw = (os.environ.get("MONTAGE_MAX_UPLOAD_MB") or "").strip()
+    if raw:
+        return max(1, int(raw))
+    reels_raw = (os.environ.get("REELS_MAX_UPLOAD_MB") or "").strip()
+    if reels_raw:
+        return max(2048, int(reels_raw))
+    return 2048
+
+
+MONTAGE_MAX_UPLOAD_MB: int | float = _default_max_upload_mb()
+
+
+def _max_upload_bytes() -> int:
+    return int(float(MONTAGE_MAX_UPLOAD_MB) * 1024 * 1024)
 _EXTRA_MIME_TYPES = {
     ".srt": "text/plain; charset=utf-8",
     ".vtt": "text/vtt; charset=utf-8",
@@ -378,17 +395,33 @@ async def upload_montage_takes(
         os.makedirs(staging_dir, exist_ok=True)
 
     added: list[dict[str, Any]] = []
+    max_bytes = _max_upload_bytes()
+    max_mb = MONTAGE_MAX_UPLOAD_MB
     for up, clean_name in validated_uploads:
         tmp_path: str | None = None
         try:
             fd, tmp_path = tempfile.mkstemp(dir=staging_dir, prefix=".upload_", suffix=".tmp")
+            total_bytes = 0
             with os.fdopen(fd, "wb") as dst:
                 while True:
                     chunk = await up.read(_CHUNK_BYTES)
                     if not chunk:
                         break
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        return _error(
+                            f"Upload {clean_name!r} exceeds the {max_mb} MB limit.",
+                            "UPLOAD_TOO_LARGE",
+                            413,
+                        )
                     dst.write(chunk)
-            take = montage_store.add_take(job_id, clean_name, tmp_path, storage=store)
+            take = await asyncio.to_thread(
+                montage_store.add_take,
+                job_id,
+                clean_name,
+                tmp_path,
+                storage=store,
+            )
             take_out = dict(take)
             stream_url = _ref_to_stream_url(job_id, take, store)
             if stream_url:
@@ -644,6 +677,7 @@ async def enqueue_montage_proxy(job_id: str, request: Request) -> JSONResponse:
             mode="proxy",
             storage=store,
             on_progress=_on_progress,
+            job_id_queue=jid,
         )
         return f"Proxy ready for EDL rev {result.get('edl_revision')}"
 
@@ -737,6 +771,7 @@ async def enqueue_montage_final_render(job_id: str, request: Request) -> JSONRes
             mode="final",
             storage=store,
             on_progress=_on_progress,
+            job_id_queue=jid,
         )
         return f"Final render ready for EDL rev {result.get('edl_revision')}"
 
@@ -825,7 +860,23 @@ async def delete_montage_job(job_id: str, request: Request) -> JSONResponse:
     if err is not None:
         return err
 
-    job_queue.queue.cancel_for_reel(job_id)
+    snap = job_queue.queue.snapshot()
+    active = [
+        j
+        for bucket in ("running", "queued")
+        for j in (snap.get(bucket) or [])
+        if isinstance(j, dict)
+        and j.get("reel_id") == job_id
+        and j.get("status") in ("queued", "running")
+    ]
+    if active:
+        return _error(
+            f"Montage job '{job_id}' has active queued or running work; cancel it before deleting.",
+            "JOB_ACTIVE",
+            409,
+            active_job_ids=[j.get("id") for j in active],
+        )
+
     try:
         deleted = montage_store.delete_job(job_id, storage=store)
     except ValueError as exc:

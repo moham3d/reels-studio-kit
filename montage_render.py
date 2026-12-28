@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal, Sequence
 
+import caption_asr
 import montage_analysis
 import montage_edl
 import montage_store
@@ -306,10 +307,15 @@ def _run_ffmpeg_render(
     mode: Literal["proxy", "final"],
     encoder: str,
     ffmpeg_bin: str = "ffmpeg",
+    job_id_queue: str | None = None,
 ) -> str:
     audio_bitrate = "128k" if mode == "proxy" else "192k"
+    _jq = None
+    if job_id_queue:
+        import job_queue as _jq_mod
+        _jq = _jq_mod
 
-    def _exec(enc: str) -> subprocess.CompletedProcess[str]:
+    def _exec(enc: str) -> tuple[int, str]:
         cmd = [
             ffmpeg_bin, "-nostdin", "-loglevel", "error", "-y",
             *input_args,
@@ -326,23 +332,39 @@ def _run_ffmpeg_render(
             "-movflags", "+faststart",
             out_path,
         ]
-        return subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=_RENDER_TIMEOUT_SEC,
+            start_new_session=True,
         )
+        if job_id_queue and _jq is not None:
+            _jq.queue.attach_process(job_id_queue, proc)
+        try:
+            _, err_s = proc.communicate(timeout=_RENDER_TIMEOUT_SEC)
+            return proc.returncode, err_s or ""
+        except subprocess.TimeoutExpired:
+            caption_asr._terminate_proc_group(proc)
+            raise RuntimeError(f"FFmpeg {mode} render timed out after {_RENDER_TIMEOUT_SEC}s")
+        except BaseException:
+            if proc.poll() is None:
+                caption_asr._terminate_proc_group(proc)
+            raise
+        finally:
+            if job_id_queue and _jq is not None:
+                _jq.queue.detach_process(job_id_queue)
 
-    proc = _exec(encoder)
-    if proc.returncode == 0 and os.path.isfile(out_path):
+    rc, stderr = _exec(encoder)
+    if rc == 0 and os.path.isfile(out_path):
         return encoder
 
-    stderr = (proc.stderr or "").strip()
+    stderr = stderr.strip()
     if encoder == "h264_nvenc" and _NVENC_ERR_RE.search(stderr):
-        fallback_proc = _exec("libx264")
-        if fallback_proc.returncode == 0 and os.path.isfile(out_path):
+        fb_rc, fb_stderr = _exec("libx264")
+        if fb_rc == 0 and os.path.isfile(out_path):
             return "libx264"
-        stderr = (fallback_proc.stderr or stderr).strip()
+        stderr = (fb_stderr or stderr).strip()
 
     raise RuntimeError(f"FFmpeg {mode} render failed ({encoder}): {stderr[-1200:] or 'no output'}")
 
@@ -383,12 +405,32 @@ def _build_render_metrics(
     return metrics
 
 
+def _apply_final_result(
+    doc: dict[str, Any],
+    *,
+    edl_revision: int,
+    final_files: dict[str, Any],
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
+    doc["final_edl_revision"] = edl_revision
+    if doc.get("edl_revision") == edl_revision:
+        prev_metrics = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
+        merged_metrics = dict(metrics)
+        if "proxy" in prev_metrics:
+            merged_metrics["proxy"] = prev_metrics["proxy"]
+        doc["status"] = "rendered"
+        doc["final_files"] = final_files
+        doc["metrics"] = merged_metrics
+    return doc
+
+
 def render_montage(
     job_id: str,
     *,
     mode: Literal["proxy", "final"],
     storage: montage_store.MontageStorage | None = None,
     on_progress: Callable[[int, str, str], None] | None = None,
+    job_id_queue: str | None = None,
 ) -> dict[str, Any]:
     """Render proxy or final MP4 outputs matching EDL aspect_outputs, sidecars, and metrics."""
     if mode not in ("proxy", "final"):
@@ -483,6 +525,7 @@ def render_montage(
                 out_local,
                 mode=mode,
                 encoder=selected_encoder,
+                job_id_queue=job_id_queue,
             )
             elapsed = time.monotonic() - t0
             total_encode_sec += elapsed
@@ -597,23 +640,22 @@ def render_montage(
         final_files["metrics"] = _job_rel_ref("output/metrics.json", metrics_ref)
 
         def _apply_final(doc: dict[str, Any]) -> dict[str, Any]:
-            prev_metrics = doc.get("metrics") if isinstance(doc.get("metrics"), dict) else {}
-            merged_metrics = dict(metrics)
-            if "proxy" in prev_metrics:
-                merged_metrics["proxy"] = prev_metrics["proxy"]
-            doc["status"] = "rendered"
-            doc["final_files"] = final_files
-            doc["metrics"] = merged_metrics
-            return doc
+            return _apply_final_result(
+                doc,
+                edl_revision=edl_revision,
+                final_files=final_files,
+                metrics=metrics,
+            )
 
-        montage_store.update_job(job_id, _apply_final, storage=store)
+        updated_job = montage_store.update_job(job_id, _apply_final, storage=store)
 
         _emit_progress(on_progress, 100, "done", "Final render complete")
         return {
             "job_id": job_id,
             "mode": "final",
-            "status": "rendered",
+            "status": updated_job.get("status", "rendered"),
             "edl_revision": edl_revision,
+            "final_edl_revision": edl_revision,
             "files": final_files,
             "metrics": metrics,
         }

@@ -2224,6 +2224,23 @@ async def api_get_session_not_allowed():
 
 @router.post("/reels/api/session")
 async def api_create_session(request: Request):
+    scoped_cid = getattr(request.state, "scoped_channel_id", None)
+    if scoped_cid is not None:
+        return JSONResponse(
+            {
+                "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not create a master session.",
+                "error_code": "CHANNEL_FORBIDDEN",
+            },
+            status_code=403,
+        )
+    if getattr(request.state, "agent_role", None) != "mohamed":
+        return JSONResponse(
+            {
+                "error": "ROLE_FORBIDDEN: only the master owner key may create a studio session.",
+                "error_code": "ROLE_FORBIDDEN",
+            },
+            status_code=403,
+        )
     api_key = (os.environ.get("REELS_API_KEY") or "").strip()
     if not api_key:
         return Response(content='{"error":"REELS_API_KEY is not configured"}', status_code=500, media_type="application/json")

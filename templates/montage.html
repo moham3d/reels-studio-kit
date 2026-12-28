@@ -1203,6 +1203,9 @@
     if (metrics.output_duration_sec != null) addMetric("Output dur", fmtSec(metrics.output_duration_sec));
     if (metrics.dead_air_removed_sec != null) addMetric("Dead air cut", fmtSec(metrics.dead_air_removed_sec));
     if (metrics.encode_sec != null) addMetric("Encode time", fmtSec(metrics.encode_sec));
+    if (metrics.render_sec_per_output_min != null && Number.isFinite(Number(metrics.render_sec_per_output_min))) {
+      addMetric("Sec / min output", Number(metrics.render_sec_per_output_min).toFixed(1) + "s");
+    }
     if (metrics.encoder) addMetric("Encoder", String(metrics.encoder));
     if (metrics.timestamp_kind) addMetric("Timestamps", String(metrics.timestamp_kind));
     const sync = metrics.caption_sync;

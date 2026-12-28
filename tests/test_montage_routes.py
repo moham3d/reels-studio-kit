@@ -211,18 +211,19 @@ def test_final_render_blocked_without_proxy_approval_and_after_edl_edit(
     assert r_approve2.status_code == 200
     assert r_approve2.json()["approved_edl_revision"] == rev2
 
-    calls: list[str] = []
+    calls: list[tuple[str, str | None]] = []
 
-    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None):
-        calls.append(mode)
+    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None, job_id_queue=None):
+        calls.append((mode, job_id_queue))
         return {"job_id": jid, "mode": mode, "status": "rendered"}
 
     monkeypatch.setattr(montage_render, "render_montage", _stub_render)
     r_final = client.post(f"/montage/api/jobs/{job_id}/render", headers=headers)
     assert r_final.status_code == 202, r_final.text
-    done_final = client.portal.call(q.wait_for, r_final.json()["queue_job"]["id"], 30.0)
+    final_qid = r_final.json()["queue_job"]["id"]
+    done_final = client.portal.call(q.wait_for, final_qid, 30.0)
     assert done_final and done_final["status"] == "done", done_final
-    assert calls == ["final"]
+    assert calls == [("final", final_qid)]
 
 
 def test_request_agent_specs_creates_montage_task(montage_env: dict[str, Any]) -> None:
@@ -444,7 +445,7 @@ def test_queued_final_render_rechecks_approval(
     gate_started = False
     calls: list[str] = []
 
-    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None):
+    def _stub_render(jid: str, *, mode: str, storage=None, on_progress=None, job_id_queue=None):
         calls.append(mode)
         return {"job_id": jid, "mode": mode}
 
@@ -503,6 +504,7 @@ def test_montage_page_html_smoke(montage_env: dict[str, Any]) -> None:
     assert "/publish" not in html.lower()
     assert "on_speech_ratio" in html
     assert "max_drift_sec" in html
+    assert "render_sec_per_output_min" in html
     assert "median_offset_ms" not in html
 
 
@@ -559,4 +561,129 @@ def test_channel_scoped_key_blocked_from_montage_api(
         assert role is None
         assert err is not None and err.status_code == 403
         assert json.loads(err.body.decode("utf-8"))["error_code"] == "ROLE_FORBIDDEN"
+
+
+def test_channel_scoped_key_blocked_from_session_cookie_minting(
+    montage_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import types
+    import channels
+    import reels_routes
+
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+
+    job_id = client.post("/montage/api/jobs", json={"title": "Session guard"}, headers=headers).json()["job_id"]
+    storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"secret-proxy")
+
+    fake_chk = "chk_taaraf_sessiontest1234567890"
+    monkeypatch.setattr(
+        channels,
+        "resolve_channel_from_key",
+        lambda tok: "taaraf" if tok == fake_chk else None,
+    )
+    client.cookies.clear()
+    r_chk_session = client.post(
+        "/reels/api/session",
+        headers={"Authorization": f"Bearer {fake_chk}"},
+    )
+    assert r_chk_session.status_code == 403, r_chk_session.text
+    assert r_chk_session.json().get("error_code") == "CHANNEL_FORBIDDEN"
+    assert reels_session.COOKIE_NAME not in r_chk_session.cookies
+    assert client.get(f"/montage/api/jobs/{job_id}/files/proxy/proxy_9x16.mp4").status_code == 401
+
+    # Defense in depth on api_create_session directly
+    req_scoped = types.SimpleNamespace(state=types.SimpleNamespace(agent_role="channel:taaraf", scoped_channel_id="taaraf"))
+    resp_scoped = asyncio.run(reels_routes.api_create_session(req_scoped))
+    assert resp_scoped.status_code == 403
+    assert json.loads(resp_scoped.body.decode("utf-8"))["error_code"] == "CHANNEL_FORBIDDEN"
+
+    req_agent = types.SimpleNamespace(state=types.SimpleNamespace(agent_role="gemini", scoped_channel_id=None))
+    resp_agent = asyncio.run(reels_routes.api_create_session(req_agent))
+    assert resp_agent.status_code == 403
+    assert json.loads(resp_agent.body.decode("utf-8"))["error_code"] == "ROLE_FORBIDDEN"
+
+    # Master key can still mint a session cookie
+    r_ok = client.post("/reels/api/session", headers=headers)
+    assert r_ok.status_code == 200
+    assert reels_session.COOKIE_NAME in r_ok.cookies
+
+
+def test_upload_exceeding_max_mb_returns_413_and_cleans_temp(
+    montage_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import montage_routes
+
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    root: Path = montage_env["root"]
+
+    job_id = client.post("/montage/api/jobs", json={"title": "Upload cap"}, headers=headers).json()["job_id"]
+    monkeypatch.setattr(montage_routes, "MONTAGE_MAX_UPLOAD_MB", 1)
+
+    oversized = b"x" * (1024 * 1024 + 1)
+    r_up = client.post(
+        f"/montage/api/jobs/{job_id}/takes",
+        files=[("files", ("big.mp4", oversized, "video/mp4"))],
+        headers=headers,
+    )
+    assert r_up.status_code == 413, r_up.text
+    assert r_up.json().get("error_code") == "UPLOAD_TOO_LARGE"
+
+    job_dir = root / job_id
+    leftovers = [p for p in job_dir.iterdir() if p.name.startswith(".upload_")]
+    assert leftovers == []
+    assert client.get(f"/montage/api/jobs/{job_id}", headers=headers).json()["takes"] == []
+
+
+def test_delete_montage_job_blocked_while_active_in_queue(montage_env: dict[str, Any]) -> None:
+    import asyncio
+
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    q: job_queue.DualLaneQueue = montage_env["queue"]
+
+    job_running = client.post("/montage/api/jobs", json={"title": "Running job"}, headers=headers).json()["job_id"]
+    job_queued = client.post("/montage/api/jobs", json={"title": "Queued job"}, headers=headers).json()["job_id"]
+
+    release = asyncio.Event()
+
+    async def _hold(_job: dict[str, Any]) -> str:
+        await release.wait()
+        return "done"
+
+    async def _noop(_job: dict[str, Any]) -> str:
+        return "done"
+
+    async def _enqueue_pair() -> tuple[str, str]:
+        enq1 = q.enqueue("render", "montage_proxy", job_running, "run", _hold)
+        await asyncio.sleep(0.05)
+        enq2 = q.enqueue("render", "montage_proxy", job_queued, "wait", _noop)
+        return enq1["job"]["id"], enq2["job"]["id"]
+
+    async def _release() -> None:
+        release.set()
+
+    qid1, qid2 = client.portal.call(_enqueue_pair)
+    try:
+        r_del_run = client.delete(f"/montage/api/jobs/{job_running}", headers=headers)
+        assert r_del_run.status_code == 409, r_del_run.text
+        assert r_del_run.json().get("error_code") == "JOB_ACTIVE"
+        assert (montage_env["root"] / job_running).is_dir()
+
+        r_del_q = client.delete(f"/montage/api/jobs/{job_queued}", headers=headers)
+        assert r_del_q.status_code == 409, r_del_q.text
+        assert r_del_q.json().get("error_code") == "JOB_ACTIVE"
+        assert (montage_env["root"] / job_queued).is_dir()
+    finally:
+        client.portal.call(_release)
+        client.portal.call(q.wait_for, qid1, 15.0)
+        client.portal.call(q.wait_for, qid2, 15.0)
+
+    assert client.delete(f"/montage/api/jobs/{job_running}", headers=headers).status_code == 200
+    assert client.delete(f"/montage/api/jobs/{job_queued}", headers=headers).status_code == 200
 

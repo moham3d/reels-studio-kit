@@ -438,3 +438,53 @@ def test_analyze_job_mixed_none_and_word_reports_none_and_warns(tmp_path):
     assert montage_analysis._overall_timestamp_kind([]) == "none"
     assert analysis["timestamp_kind"] == "none"
     assert "ASR_TIMESTAMPS_NOT_WORD_LEVEL" in analysis["warnings"]
+
+
+def test_analyze_job_preserves_concurrent_take_and_edl_fields(tmp_path):
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Concurrent Merge Test", storage=storage)
+    job_id = job["job_id"]
+    clip1 = _make_tone_silence_tone_mp4(str(tmp_path / "take1.mp4"), duration=1.5)
+    clip2 = _make_tone_silence_tone_mp4(str(tmp_path / "take2.mp4"), duration=1.5)
+    t1 = montage_store.add_take(job_id, "take1.mp4", clip1, storage=storage)
+    added_during_asr: dict[str, dict] = {}
+
+    def stub_asr_with_concurrent_write(wav_path: str, *, language: str = "ar", timestamps: str = "word") -> dict:
+        added_during_asr["t2"] = montage_store.add_take(job_id, "take2.mp4", clip2, storage=storage)
+        montage_store.update_job(
+            job_id,
+            lambda d: {
+                **d,
+                "edl_revision": 4,
+                "approved_edl_revision": 4,
+                "review": {"publish_ready": False, "reviewer": "mohamed", "notes": "hold"},
+            },
+            storage=storage,
+        )
+        return {
+            "engine": "stub",
+            "language": language,
+            "timestamp_kind": "word",
+            "text": "أهلا",
+            "segments": [{"index": 0, "start": 0.0, "end": 0.5, "text": "أهلا"}],
+            "words": [{"text": "أهلا", "start": 0.0, "end": 0.5, "confidence": 0.99}],
+        }
+
+    # Pre-seed an EDL so analyze_job does not call save_edl_version after ASR (which would clear approval).
+    montage_store.save_edl_version(
+        job_id,
+        {"edl_version": 1, "aspect_outputs": ["9:16"], "audio": {"normalize_lufs": -14.0, "true_peak_db": -1.5, "crossfade_ms": 25}, "clips": [], "dropped": [], "captions": []},
+        storage=storage,
+    )
+    montage_analysis.analyze_job(job_id, storage=storage, asr_fn=stub_asr_with_concurrent_write)
+
+    loaded = montage_store.load_job(job_id, storage=storage)
+    assert loaded["status"] == "analyzed"
+    take_ids = [t["take_id"] for t in loaded["takes"]]
+    assert take_ids == [t1["take_id"], added_during_asr["t2"]["take_id"]]
+    assert loaded["takes"][0]["duration_sec"] > 0
+    assert isinstance(loaded["takes"][0]["probe"], dict)
+    assert "probe" not in loaded["takes"][1]
+    assert loaded["edl_revision"] == 4
+    assert loaded["approved_edl_revision"] == 4
+    assert loaded["review"]["notes"] == "hold"

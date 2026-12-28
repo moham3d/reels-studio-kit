@@ -512,3 +512,83 @@ def test_atomic_job_updates_preserve_concurrent_edl_and_approval(tmp_path):
     assert after_stale_proxy["approved_edl_revision"] is None
     assert after_stale_proxy["status"] == "proxy_ready"
     assert after_stale_proxy["metrics"]["proxy"]["encode_sec"] == 0.7
+
+
+def test_apply_final_preserves_status_when_edl_advanced_mid_render(tmp_path):
+    # Direct helper check: stale revision records final_edl_revision without flipping status or clobbering files/metrics.
+    stale_doc = {
+        "job_id": "mt_000000000001",
+        "edl_revision": 2,
+        "status": "proxy_ready",
+        "final_files": {},
+        "metrics": {"proxy": {"encode_sec": 0.4}},
+    }
+    res_stale = montage_render._apply_final_result(
+        stale_doc,
+        edl_revision=1,
+        final_files={"9:16": {"rel_path": "output/final_9x16.mp4"}},
+        metrics={"encode_sec": 1.1},
+    )
+    assert res_stale["final_edl_revision"] == 1
+    assert res_stale["status"] == "proxy_ready"
+    assert res_stale["final_files"] == {}
+    assert res_stale["metrics"] == {"proxy": {"encode_sec": 0.4}}
+
+    # End-to-end render_montage check when edl_revision advances mid-render + queue attach/detach hook check.
+    import job_queue
+
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Stale Final Render", storage=storage)
+    job_id = job["job_id"]
+    vid = _make_multitone_mp4(str(tmp_path / "t.mp4"), width=640, height=360, duration=1.0)
+    t1 = montage_store.add_take(job_id, "t.mp4", vid, storage=storage)
+    edl = {
+        "edl_version": 1,
+        "aspect_outputs": ["9:16"],
+        "audio": {"normalize_lufs": -14.0, "true_peak_db": -1.5, "crossfade_ms": 25},
+        "clips": [{"clip_id": "c1", "take_id": t1["take_id"], "in_sec": 0.0, "out_sec": 1.0}],
+        "dropped": [],
+        "captions": [],
+    }
+    montage_store.save_edl_version(job_id, edl, storage=storage)
+    storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy")
+    montage_store.record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=1,
+        files={"9:16": {"rel_path": "proxy/proxy_9x16.mp4"}},
+        status="proxy_ready",
+        metrics={"encode_sec": 0.3},
+        storage=storage,
+    )
+
+    orig_eval = montage_render.montage_edl.evaluate_caption_sync
+    attached: list[str] = []
+    detached: list[str] = []
+
+    def _bump_edl_mid_render(*args, **kwargs):
+        montage_store.update_job(job_id, lambda d: {**d, "edl_revision": 2}, storage=storage)
+        return orig_eval(*args, **kwargs)
+
+    with (
+        mock.patch("montage_render._probe_nvenc_available", return_value=False),
+        mock.patch.object(montage_render.montage_edl, "evaluate_caption_sync", side_effect=_bump_edl_mid_render),
+        mock.patch.object(job_queue.queue, "attach_process", side_effect=lambda qid, _proc: attached.append(qid)),
+        mock.patch.object(job_queue.queue, "detach_process", side_effect=lambda qid: detached.append(qid)),
+    ):
+        result = montage_render.render_montage(
+            job_id,
+            mode="final",
+            storage=storage,
+            job_id_queue="q_test_render",
+        )
+
+    assert attached == ["q_test_render"]
+    assert detached == ["q_test_render"]
+    assert result["final_edl_revision"] == 1
+    assert result["status"] == "proxy_ready"
+    after = montage_store.load_job(job_id, storage=storage)
+    assert after["edl_revision"] == 2
+    assert after["final_edl_revision"] == 1
+    assert after["status"] == "proxy_ready"
+    assert after["final_files"] == {}
+    assert after["metrics"]["proxy"]["encode_sec"] == 0.3

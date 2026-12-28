@@ -426,19 +426,38 @@ def analyze_job(
         draft_edl = _build_draft_edl(analyzed_takes)
         montage_store.save_edl_version(job_id, draft_edl, storage=store)
 
-    latest_job = montage_store.load_job(job_id, storage=store)
-    preserved_warnings = [w for w in (latest_job.get("warnings") or []) if w not in _ANALYSIS_WARNING_CODES]
-    latest_job["status"] = "analyzed"
-    latest_job["takes"] = updated_takes
-    latest_job["analysis"] = {
-        "rel_path": "analysis/analysis.json",
-        "storage_ref": stored_analysis["storage_ref"],
-        "sha256": stored_analysis["sha256"],
-        "bytes": stored_analysis["bytes"],
-        "timestamp_kind": overall_ts_kind,
-        "take_count": len(analyzed_takes),
+    probed_by_id = {
+        str(t["take_id"]): {"duration_sec": t["duration_sec"], "probe": t["probe"]}
+        for t in updated_takes
     }
-    latest_job["warnings"] = _dedupe_preserve_order([*preserved_warnings, *merged_warnings])
-    montage_store.save_job(job_id, latest_job, storage=store)
+
+    def _merge_analysis(doc: dict[str, Any]) -> dict[str, Any]:
+        preserved_warnings = [
+            w for w in (doc.get("warnings") or []) if w not in _ANALYSIS_WARNING_CODES
+        ]
+        merged_takes: list[dict[str, Any]] = []
+        for existing in doc.get("takes") or []:
+            if isinstance(existing, dict) and str(existing.get("take_id") or "") in probed_by_id:
+                t_copy = dict(existing)
+                probed = probed_by_id[str(existing["take_id"])]
+                t_copy["duration_sec"] = probed["duration_sec"]
+                t_copy["probe"] = probed["probe"]
+                merged_takes.append(t_copy)
+            else:
+                merged_takes.append(existing)
+        doc["status"] = "analyzed"
+        doc["takes"] = merged_takes
+        doc["analysis"] = {
+            "rel_path": "analysis/analysis.json",
+            "storage_ref": stored_analysis["storage_ref"],
+            "sha256": stored_analysis["sha256"],
+            "bytes": stored_analysis["bytes"],
+            "timestamp_kind": overall_ts_kind,
+            "take_count": len(analyzed_takes),
+        }
+        doc["warnings"] = _dedupe_preserve_order([*preserved_warnings, *merged_warnings])
+        return doc
+
+    montage_store.update_job(job_id, _merge_analysis, storage=store)
 
     return analysis
