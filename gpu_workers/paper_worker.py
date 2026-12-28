@@ -158,11 +158,23 @@ def _render_paper_torch(
     grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
     base_grid = torch.stack((grid_x, grid_y), dim=-1).unsqueeze(0)  # [1, H, W, 2]
 
+    # Broad low-frequency fold field so sheet ridges translate visibly as paper flattens.
+    macro_h = max(8, height // 16)
+    macro_w = max(8, width // 16)
+    macro_small = F.interpolate(gray, size=(macro_h, macro_w), mode="area")
+    macro_gray = F.interpolate(macro_small, size=(height, width), mode="bilinear", align_corners=False)
+    pad_m = F.pad(macro_gray, (1, 1, 1, 1), mode="replicate")
+    mgx = F.conv2d(pad_m, sobel_x)
+    mgy = F.conv2d(pad_m, sobel_y)
+    m_scale = torch.sqrt(mgx * mgx + mgy * mgy).amax().clamp_min(1e-4)
+    wx = 0.45 * nx + 0.55 * (mgx / m_scale)
+    wy = 0.45 * ny + 0.55 * (mgy / m_scale)
+
     # Convert pixel displacement to normalized grid coordinates
     px_to_nx = 2.0 / max(1, width - 1)
     px_to_ny = 2.0 / max(1, height - 1)
-    disp_x = nx.squeeze(0).squeeze(0) * px_to_nx  # [H, W]
-    disp_y = ny.squeeze(0).squeeze(0) * px_to_ny  # [H, W]
+    disp_x = wx.squeeze(0).squeeze(0) * px_to_nx  # [H, W]
+    disp_y = wy.squeeze(0).squeeze(0) * px_to_ny  # [H, W]
     disp_grid = torch.stack((disp_x, disp_y), dim=-1).unsqueeze(0)  # [1, H, W, 2]
 
     lx, ly, lz = _light_vector(azimuth, elevation)
@@ -170,6 +182,8 @@ def _render_paper_torch(
 
     # Pre-scale paper albedo slightly around 0 so relighting adds crisp paper tooth
     crease_centered = (gray - gray.mean()).clamp(-0.35, 0.35)
+    # Pack rest-space crease normals and tooth together so they warp synchronously with the plate.
+    crease_pack = torch.cat((nx, ny, crease_centered), dim=1)  # [1, 3, H, W]
 
     proc = _open_ffmpeg(out_mp4, width, height, fps)
     try:
@@ -182,17 +196,21 @@ def _render_paper_torch(
                 else:
                     scale_px = strength * d
                     grid = base_grid + disp_grid * scale_px
-                    warped = F.grid_sample(plate, grid, mode="bilinear", padding_mode="border", align_corners=True)
+                    warped = F.grid_sample(plate, grid, mode="bilinear", padding_mode="reflection", align_corners=True)
+                    warped_crease = F.grid_sample(crease_pack, grid, mode="bilinear", padding_mode="reflection", align_corners=True)
 
-                    # Dynamic normal relaxes to (0, 0, 1) as d -> 0
-                    snx = nx * d
-                    sny = ny * d
+                    # Dynamic normals move with the warped sheet and relax to (0, 0, 1) as d -> 0.
+                    wnx = warped_crease[:, 0:1]
+                    wny = warped_crease[:, 1:2]
+                    wtooth = warped_crease[:, 2:3]
+                    snx = wnx * d
+                    sny = wny * d
                     snz = torch.ones_like(snx)
                     sl = torch.sqrt(snx * snx + sny * sny + snz * snz).clamp_min(1e-6)
                     snx, sny, snz = snx / sl, sny / sl, snz / sl
 
                     lambert = snx * lx + sny * ly + snz * lz
-                    shade = 1.0 + intensity * (lambert - base_dot) * 1.35 + (crease_centered * d * 0.25 * intensity)
+                    shade = 1.0 + intensity * (lambert - base_dot) * 1.35 + (wtooth * d * 0.25 * intensity)
                     frame = (warped * shade).clamp(0.0, 1.0)
 
                 rgb = (frame.squeeze(0).permute(1, 2, 0).contiguous().cpu().numpy() * 255.0 + 0.5).astype(np.uint8)

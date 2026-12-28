@@ -262,16 +262,17 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "upload_motion_template_asset",
-        "description": "Upload a PNG/JPEG image asset for a custom motion template so beats can reference it via 'asset:<name>' instead of inlining base64 data URIs.",
+        "description": "Upload a PNG/JPEG image asset for a custom motion template so beats can reference it via 'asset:<name>' instead of inlining base64 data URIs. Accepts either 'file_path' or 'data_base64'.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "template_id": {"type": "string"},
                 "name": {"type": "string", "description": "Asset key referenced as 'asset:<name>' in props."},
                 "file_path": {"type": "string", "description": "Local path to PNG/JPEG image file to upload."},
+                "data_base64": {"type": "string", "description": "Base64-encoded PNG/JPEG image bytes (alternative to file_path for remote MCP callers)."},
                 "content_type": {"type": "string", "enum": ["image/png", "image/jpeg"]},
             },
-            "required": ["template_id", "name", "file_path"],
+            "required": ["template_id", "name"],
         },
     },
     {
@@ -2886,10 +2887,21 @@ async def _dispatch_mcp_tool(
             wait=bool(args.get("wait", False)),
         )
     if name == "upload_motion_template_asset":
-        _mcp_require(args, "template_id", "name", "file_path")
-        fpath = str(args["file_path"])
-        with open(fpath, "rb") as f:
-            raw_bytes = f.read()
+        _mcp_require(args, "template_id", "name")
+        b64 = str(args.get("data_base64") or "").strip()
+        fpath = str(args.get("file_path") or "").strip()
+        if b64:
+            if "," in b64 and b64.lower().startswith("data:"):
+                b64 = b64.split(",", 1)[1].strip()
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise ValueError(f"Invalid data_base64 payload: {exc}") from exc
+        elif fpath:
+            with open(fpath, "rb") as f:
+                raw_bytes = f.read()
+        else:
+            raise ValueError("Either 'file_path' or 'data_base64' is required.")
         return await asyncio.to_thread(
             motion_lane_renderer.upload_custom_motion_template_asset,
             str(args["template_id"]),

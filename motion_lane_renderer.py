@@ -971,6 +971,7 @@ def _normalize_word(w: str) -> str:
 
 _AR_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 _AR_PUNCT_RE = re.compile(r"[،؛:.؟!,;?\"'«»()\[\]{}\-—–…]+")
+_ASR_CONFUSION_TABLE = str.maketrans({"ظ": "ض", "ذ": "ز", "ث": "س", "ق": "ك", "ط": "ت", "ص": "س"})
 
 
 def _norm_script_token(tok: str) -> str:
@@ -979,6 +980,10 @@ def _norm_script_token(tok: str) -> str:
     s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ٱ", "ا")
     s = s.replace("ى", "ي").replace("ة", "ه")
     return s.strip().lower()
+
+
+def _fold_asr_confusions(norm_tok: str) -> str:
+    return norm_tok.translate(_ASR_CONFUSION_TABLE)
 
 
 def _diacritic_count(tok: str) -> int:
@@ -999,17 +1004,28 @@ def _load_script_tokens(reel_dir: Optional[str]) -> List[str]:
     return [t for t in raw.split() if _norm_script_token(t)]
 
 
-def _upgrade_tokens_from_script(beat_tokens: List[str], script_tokens: List[str]) -> List[str]:
-    """If beat_tokens match a contiguous span in script_tokens ignoring tashkeel/punct,
-    prefer whichever token carries full diacritics (verified vocalized script.txt)."""
+def _upgrade_tokens_from_script(
+    beat_tokens: List[str],
+    script_tokens: List[str],
+) -> Tuple[List[str], str]:
+    """Match beat_tokens against verified vocalized script_tokens.
+
+    Returns (tokens, match_kind) where match_kind is:
+      - "none": beat_tokens or script_tokens is empty
+      - "exact": contiguous match ignoring tashkeel/punct/hamza/alef-maqsura/taa-marbuta
+      - "corrected": contiguous match after folding common Arabic ASR consonant confusions
+      - "mismatch": script_tokens is present but no matching span was found
+    """
     if not beat_tokens or not script_tokens:
-        return beat_tokens
+        return beat_tokens, "none"
     b_norm = [_norm_script_token(t) for t in beat_tokens]
     s_norm = [_norm_script_token(t) for t in script_tokens]
     m = len(b_norm)
     n = len(s_norm)
-    if m == 0 or n < m or not all(b_norm):
-        return beat_tokens
+    if m == 0 or not all(b_norm):
+        return beat_tokens, "none"
+    if n < m:
+        return beat_tokens, "mismatch"
     for start in range(n - m + 1):
         if s_norm[start:start + m] == b_norm:
             out: List[str] = []
@@ -1017,8 +1033,13 @@ def _upgrade_tokens_from_script(beat_tokens: List[str], script_tokens: List[str]
                 bt = beat_tokens[j]
                 st = script_tokens[start + j]
                 out.append(st if _diacritic_count(st) > _diacritic_count(bt) else bt)
-            return out
-    return beat_tokens
+            return out, "exact"
+    b_fold = [_fold_asr_confusions(t) for t in b_norm]
+    s_fold = [_fold_asr_confusions(t) for t in s_norm]
+    for start in range(n - m + 1):
+        if s_fold[start:start + m] == b_fold:
+            return list(script_tokens[start:start + m]), "corrected"
+    return beat_tokens, "mismatch"
 
 
 def _align_word_lit_beats(
@@ -1066,7 +1087,22 @@ def _align_word_lit_beats(
         b_end = float(b.get("end_sec") or (b_start + 3.0))
         beat_id = b.get("id") or f"b{bi + 1}"
         raw_tokens = [t for t in str(b.get("text") or "").strip().split() if t]
-        display_tokens = _upgrade_tokens_from_script(raw_tokens, script_tokens)
+        display_tokens, script_match = _upgrade_tokens_from_script(raw_tokens, script_tokens)
+        if script_match == "corrected":
+            warnings.append({
+                "code": "WORD_LIT_SCRIPT_CORRECTED",
+                "beat_id": beat_id,
+                "original_text": " ".join(raw_tokens),
+                "corrected_text": " ".join(display_tokens),
+                "message": f"Beat '{beat_id}' matched verified script.txt after folding ASR consonant confusion; using verified script text.",
+            })
+        elif script_match == "mismatch":
+            warnings.append({
+                "code": "WORD_LIT_SCRIPT_MISMATCH",
+                "beat_id": beat_id,
+                "beat_text": " ".join(raw_tokens),
+                "message": f"Beat '{beat_id}' text did not match any contiguous span in script.txt; verify text before publishing.",
+            })
         asr_slice = sorted(beat_asr_buckets[bi], key=lambda x: (x["start"], x["end"]))
 
         if not display_tokens:
@@ -1940,12 +1976,33 @@ def _start_motion_server(reel_dir: Optional[str] = None) -> Tuple[http.server.Th
             mounts.append(("/reel-assets/work/", viedit_work))
         mounts.append(("/reel-assets/", rdir_abs))
 
+    _TPL_ASSETS_PREFIX = "/reels/api/motion/templates/"
+    _TPL_ASSETS_ROOT = os.path.realpath(CUSTOM_TEMPLATE_IMAGE_ASSETS_DIR)
+
     class _MountedHandler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
 
         def translate_path(self, path: str) -> str:
+            from urllib.parse import unquote
             clean = path.split("?", 1)[0].split("#", 1)[0]
+            decoded = unquote(clean)
+            if decoded.startswith(_TPL_ASSETS_PREFIX):
+                rest = decoded[len(_TPL_ASSETS_PREFIX):]
+                parts = rest.split("/")
+                if len(parts) != 3 or parts[1] != "assets":
+                    return os.path.join(_TPL_ASSETS_ROOT, "__forbidden__")
+                raw_tid, _, raw_fname = parts
+                if not raw_tid or not raw_fname or ".." in raw_tid or ".." in raw_fname or "\\" in raw_tid or "\\" in raw_fname:
+                    return os.path.join(_TPL_ASSETS_ROOT, "__forbidden__")
+                safe_tid = re.sub(r"[^a-z0-9_-]+", "_", raw_tid.strip().lower()).strip("_")
+                safe_file = os.path.basename(raw_fname.strip())
+                if not safe_tid or not safe_file or safe_file != raw_fname.strip():
+                    return os.path.join(_TPL_ASSETS_ROOT, "__forbidden__")
+                cand = os.path.realpath(os.path.join(_TPL_ASSETS_ROOT, safe_tid, safe_file))
+                if not cand.startswith(_TPL_ASSETS_ROOT + os.sep):
+                    return os.path.join(_TPL_ASSETS_ROOT, "__forbidden__")
+                return cand
             for prefix, root in mounts:
                 if clean.startswith(prefix):
                     rel = os.path.normpath(clean[len(prefix):]).lstrip(os.sep)

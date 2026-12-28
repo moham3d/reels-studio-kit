@@ -23,8 +23,8 @@ The Python side never renders video itself: it shells out to `VIEDIT_CLI render 
 .venv/bin/python server.py
 curl -s http://127.0.0.1:8000/health
 
-# Production process (pm2)
-pm2 restart reels-studio && pm2 logs reels-studio
+# Production process (systemd user service)
+systemctl --user restart reels-studio.service && systemctl --user status reels-studio.service --no-pager -n 15
 
 # Viedit build / tests (run after editing viedit/src)
 cd viedit
@@ -171,6 +171,12 @@ Rules:
 ### Reporting
 - Report only observed file paths, symbol names, command outputs, and exact measured numbers.
 - If a test or check fails or cannot run, report the exact error and stop — never relax assertions to force a pass.
+
+### Deploy Routine ("الروتين")
+- Whenever Mohamed says **"الروتين"** (the routine), run these three steps in order:
+  1. **Test** — run build (if `viedit/src/**` changed) and full relevant test suite (`.venv/bin/pytest` / `npm test`).
+  2. **Restart** — `systemctl --user restart reels-studio.service` and confirm `curl -s http://127.0.0.1:8000/health`.
+  3. **Push** — review `git status` / `git diff`, commit intended changes, and `git push` to GitHub.
 
 
 ---
