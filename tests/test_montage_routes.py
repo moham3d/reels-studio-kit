@@ -480,3 +480,59 @@ def test_queued_final_render_rechecks_approval(
     assert r_done.get("status") == "error"
     assert "PROXY_APPROVAL_REQUIRED" in r_done.get("message", "")
     assert calls == []
+
+
+def test_channel_scoped_key_blocked_from_montage_api(
+    montage_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+    import channels
+    import montage_routes
+
+    client: TestClient = montage_env["client"]
+    headers = montage_env["headers"]
+    storage = montage_store.LocalMontageStorage(str(montage_env["root"]))
+
+    job_id = client.post(
+        "/montage/api/jobs",
+        json={"title": "Owner job", "channel_id": "otherch"},
+        headers=headers,
+    ).json()["job_id"]
+    storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy-bytes")
+
+    fake_chk = "chk_taaraf_testsecret1234567890"
+    monkeypatch.setattr(
+        channels,
+        "resolve_channel_from_key",
+        lambda tok: "taaraf" if tok == fake_chk else None,
+    )
+    chk_headers = {"Authorization": f"Bearer {fake_chk}"}
+
+    blocked_requests = [
+        ("GET", "/montage/api/jobs", None),
+        ("POST", "/montage/api/jobs", {"title": "Hijack"}),
+        ("GET", f"/montage/api/jobs/{job_id}", None),
+        ("DELETE", f"/montage/api/jobs/{job_id}", None),
+        ("POST", f"/montage/api/jobs/{job_id}/approve", {"reviewer": "mohamed"}),
+        ("POST", f"/montage/api/jobs/{job_id}/review", {"publish_ready": True, "reviewer": "mohamed"}),
+        ("POST", f"/montage/api/jobs/{job_id}/render", None),
+        ("GET", f"/montage/api/jobs/{job_id}/files/proxy/proxy_9x16.mp4", None),
+        ("POST", f"/montage/api/jobs/{job_id}/request-agent-specs", {"assignee_role": "gemini"}),
+    ]
+    for method, path, body in blocked_requests:
+        resp = client.request(method, path, json=body, headers=chk_headers)
+        assert resp.status_code == 403, f"{method} {path} returned {resp.status_code}: {resp.text}"
+        assert resp.json().get("error_code") == "CHANNEL_FORBIDDEN", f"{method} {path}: {resp.text}"
+
+    # Job remains intact after rejected DELETE
+    assert client.get(f"/montage/api/jobs/{job_id}", headers=headers).status_code == 200
+
+    # Defense in depth: _actor_role_from_request never escalates channel:* or missing/unknown roles to mohamed
+    for bad_role in ("channel:taaraf", "", None, "unknown"):
+        fake_req = types.SimpleNamespace(state=types.SimpleNamespace(agent_role=bad_role))
+        role, err = montage_routes._actor_role_from_request(fake_req)
+        assert role is None
+        assert err is not None and err.status_code == 403
+        assert json.loads(err.body.decode("utf-8"))["error_code"] == "ROLE_FORBIDDEN"
+

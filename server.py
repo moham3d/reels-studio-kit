@@ -158,6 +158,8 @@ async def auth_middleware(request: Request, call_next):
             if (
                 path in ("/uploads", "/uploads/")
                 or path.startswith("/uploads/")
+                or path == "/montage/api"
+                or path.startswith("/montage/api/")
                 or (path == "/reels/api/channels" and request.method != "GET")
                 or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate", "/reels/api/service/"))
                 or path == "/reels/api/queue/clear"

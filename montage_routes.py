@@ -190,12 +190,22 @@ def _validate_upload_filename(filename: str) -> tuple[str, str]:
     return filename, ext
 
 
-def _actor_role_from_request(request: Request) -> str:
-    raw = str(getattr(request.state, "agent_role", None) or "mohamed").strip().lower()
+def _actor_role_from_request(request: Request) -> tuple[str | None, JSONResponse | None]:
+    raw = str(getattr(request.state, "agent_role", None) or "").strip().lower()
     if not raw or raw.startswith("channel:"):
-        return "mohamed"
+        return None, _error(
+            f"Role '{raw or 'anonymous'}' may not perform this montage action.",
+            "ROLE_FORBIDDEN",
+            403,
+        )
     norm = agent_tasks.normalize_role(raw)
-    return norm if norm in agent_tasks.VALID_ROLES else "mohamed"
+    if norm not in agent_tasks.VALID_ROLES:
+        return None, _error(
+            f"Role '{raw}' may not perform this montage action.",
+            "ROLE_FORBIDDEN",
+            403,
+        )
+    return norm, None
 
 
 def _raw_files_tail(request: Request) -> str | None:
@@ -320,9 +330,9 @@ async def create_montage_job(request: Request) -> JSONResponse:
 
 
 @router.get("/montage/api/jobs/{job_id}")
-async def get_montage_job(job_id: str) -> JSONResponse:
+async def get_montage_job(job_id: str, request: Request) -> JSONResponse:
     store = _get_storage()
-    job, err = _load_job_or_error(job_id, store)
+    job, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
     assert job is not None
@@ -332,11 +342,12 @@ async def get_montage_job(job_id: str) -> JSONResponse:
 @router.post("/montage/api/jobs/{job_id}/takes")
 async def upload_montage_takes(
     job_id: str,
+    request: Request,
     files: Optional[List[UploadFile]] = File(None),
     file: Optional[UploadFile] = File(None),
 ) -> JSONResponse:
     store = _get_storage()
-    _, err = _load_job_or_error(job_id, store)
+    _, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
 
@@ -407,7 +418,7 @@ async def enqueue_montage_analyze(job_id: str, request: Request) -> JSONResponse
     assert body is not None
 
     store = _get_storage()
-    job, err = _load_job_or_error(job_id, store)
+    job, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
     assert job is not None
@@ -476,7 +487,7 @@ async def request_agent_specs(job_id: str, request: Request) -> JSONResponse:
     assert body is not None
 
     store = _get_storage()
-    job, err = _load_job_or_error(job_id, store)
+    job, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
     assert job is not None
@@ -499,7 +510,10 @@ async def request_agent_specs(job_id: str, request: Request) -> JSONResponse:
         topic = f"{topic}\n\nNotes: {extra_notes}"
 
     task_title = str(body.get("title") or "").strip() or f"Montage EDL specs: {job.get('title') or job_id}"
-    actor_role = _actor_role_from_request(request)
+    actor_role, role_err = _actor_role_from_request(request)
+    if role_err is not None:
+        return role_err
+    assert actor_role is not None
 
     try:
         task = agent_tasks.create_task(
@@ -608,9 +622,9 @@ async def put_montage_edl(job_id: str, request: Request) -> JSONResponse:
 
 
 @router.post("/montage/api/jobs/{job_id}/proxy")
-async def enqueue_montage_proxy(job_id: str) -> JSONResponse:
+async def enqueue_montage_proxy(job_id: str, request: Request) -> JSONResponse:
     store = _get_storage()
-    job, err = _load_job_or_error(job_id, store)
+    job, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
     assert job is not None
@@ -660,11 +674,16 @@ async def approve_montage_proxy(job_id: str, request: Request) -> JSONResponse:
     assert body is not None
 
     store = _get_storage()
-    _, err = _load_job_or_error(job_id, store)
+    _, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
 
-    reviewer = str(body.get("reviewer") or "").strip() or _actor_role_from_request(request)
+    actor_role, role_err = _actor_role_from_request(request)
+    if role_err is not None:
+        return role_err
+    assert actor_role is not None
+
+    reviewer = str(body.get("reviewer") or "").strip() or actor_role
     notes = str(body.get("notes") or "")
     try:
         updated = montage_store.approve_proxy(
@@ -687,9 +706,9 @@ async def approve_montage_proxy(job_id: str, request: Request) -> JSONResponse:
 
 
 @router.post("/montage/api/jobs/{job_id}/render")
-async def enqueue_montage_final_render(job_id: str) -> JSONResponse:
+async def enqueue_montage_final_render(job_id: str, request: Request) -> JSONResponse:
     store = _get_storage()
-    job, err = _load_job_or_error(job_id, store)
+    job, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
     assert job is not None
@@ -752,11 +771,16 @@ async def review_montage_job(job_id: str, request: Request) -> JSONResponse:
         return _error("publish_ready must be a boolean.", "INVALID_PUBLISH_READY", 422, field="publish_ready")
 
     store = _get_storage()
-    _, err = _load_job_or_error(job_id, store)
+    _, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
 
-    reviewer = str(body.get("reviewer") or "").strip() or _actor_role_from_request(request)
+    actor_role, role_err = _actor_role_from_request(request)
+    if role_err is not None:
+        return role_err
+    assert actor_role is not None
+
+    reviewer = str(body.get("reviewer") or "").strip() or actor_role
     notes = str(body.get("notes") or "")
     try:
         updated = montage_store.record_human_review(
@@ -775,7 +799,7 @@ async def review_montage_job(job_id: str, request: Request) -> JSONResponse:
 @router.api_route("/montage/api/jobs/{job_id}/files/{rel_path:path}", methods=["GET", "HEAD"])
 async def get_montage_file(job_id: str, rel_path: str, request: Request):
     store = _get_storage()
-    _, err = _load_job_or_error(job_id, store)
+    _, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
 
@@ -795,9 +819,9 @@ async def get_montage_file(job_id: str, rel_path: str, request: Request):
 
 
 @router.delete("/montage/api/jobs/{job_id}")
-async def delete_montage_job(job_id: str) -> JSONResponse:
+async def delete_montage_job(job_id: str, request: Request) -> JSONResponse:
     store = _get_storage()
-    _, err = _load_job_or_error(job_id, store)
+    _, err = _load_job_or_error(job_id, store, request)
     if err is not None:
         return err
 
