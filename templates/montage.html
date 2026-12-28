@@ -1193,7 +1193,6 @@
       metricsHost.hidden = true;
       return;
     }
-    metricsHost.hidden = false;
     const stats = el("div", "mt-stats");
     const addMetric = (label, val) => {
       const card = el("div", "mt-stat");
@@ -1206,9 +1205,23 @@
     if (metrics.encode_sec != null) addMetric("Encode time", fmtSec(metrics.encode_sec));
     if (metrics.encoder) addMetric("Encoder", String(metrics.encoder));
     if (metrics.timestamp_kind) addMetric("Timestamps", String(metrics.timestamp_kind));
-    if (metrics.caption_sync && metrics.caption_sync.median_offset_ms != null) {
-      addMetric("Sync median", metrics.caption_sync.median_offset_ms + " ms");
+    const sync = metrics.caption_sync;
+    if (sync && typeof sync === "object") {
+      if (sync.on_speech_ratio != null && Number.isFinite(Number(sync.on_speech_ratio))) {
+        addMetric("On-speech", (Number(sync.on_speech_ratio) * 100).toFixed(1) + "%");
+      }
+      if (sync.max_drift_sec != null && Number.isFinite(Number(sync.max_drift_sec))) {
+        addMetric("Max drift", fmtSec(sync.max_drift_sec));
+      }
+      if (typeof sync.passed === "boolean") {
+        addMetric("Sync check", sync.passed ? "Pass" : "Fail");
+      }
     }
+    if (!stats.childElementCount) {
+      metricsHost.hidden = true;
+      return;
+    }
+    metricsHost.hidden = false;
     metricsHost.appendChild(stats);
   }
 
@@ -1460,6 +1473,8 @@
       setNote("#mtEdlNote", "Fix JSON syntax first.", "error");
       return;
     }
+    const prevRev = Number((state.job && state.job.edl_revision) || 0);
+    const prevApproved = Boolean(state.job && state.job.proxy_approved);
     qs("#mtSaveEdlBtn").disabled = true;
     setNote("#mtEdlNote", "Saving…");
     try {
@@ -1470,8 +1485,17 @@
       });
       state.edlDirty = false;
       state.edlMeta = saved;
-      setNote("#mtEdlNote", "Saved rev " + saved.edl_revision + ". Proxy approval cleared.", "ok");
-      App.toast("EDL saved (rev " + saved.edl_revision + ")", "ok");
+      const nextRev = Number(saved.edl_revision || 0);
+      if (nextRev === prevRev) {
+        setNote("#mtEdlNote", "No changes — EDL unchanged (rev " + nextRev + ").", "ok");
+        App.toast("EDL unchanged (rev " + nextRev + ")", "info");
+      } else if (prevApproved && saved.approved_edl_revision == null) {
+        setNote("#mtEdlNote", "EDL saved (rev " + nextRev + "). Proxy approval cleared.", "ok");
+        App.toast("EDL saved (rev " + nextRev + ")", "ok");
+      } else {
+        setNote("#mtEdlNote", "EDL saved (rev " + nextRev + ").", "ok");
+        App.toast("EDL saved (rev " + nextRev + ")", "ok");
+      }
       await loadJobBundle(state.selectedId, { preserveEdl: false });
     } catch (err) {
       if (err && err.status === 401) {

@@ -501,6 +501,9 @@ def test_montage_page_html_smoke(montage_env: dict[str, Any]) -> None:
     assert "UI template pending" not in html
     assert re.search(r"<button\b[^>]*>[^<]*\bpublish\b[^<]*</button>", html, re.IGNORECASE) is None
     assert "/publish" not in html.lower()
+    assert "on_speech_ratio" in html
+    assert "max_drift_sec" in html
+    assert "median_offset_ms" not in html
 
 
 def test_channel_scoped_key_blocked_from_montage_api(
