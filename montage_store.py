@@ -59,12 +59,12 @@ def _normalize_rel_path(rel_path: str, *, allow_empty: bool = False) -> str:
         raise ValueError("INVALID_PATH")
     if "\x00" in rel_path or "\\" in rel_path:
         raise ValueError("INVALID_PATH")
-    if os.path.isabs(rel_path) or rel_path.startswith("/"):
-        raise ValueError("INVALID_PATH")
     raw = rel_path.strip()
     if not raw:
         if allow_empty:
             return ""
+        raise ValueError("INVALID_PATH")
+    if os.path.isabs(raw) or raw.startswith("/"):
         raise ValueError("INVALID_PATH")
     parts: list[str] = []
     for part in raw.split("/"):
@@ -506,6 +506,8 @@ def record_proxy_rendered(
         doc = _load_job_unlocked(store, job_id)
         doc["proxy_edl_revision"] = proxy_edl_revision
         doc["proxy_files"] = dict(files)
+        doc["approved_edl_revision"] = None
+        doc["proxy_approval"] = None
         return _write_job_unlocked(store, job_id, doc)
 
 

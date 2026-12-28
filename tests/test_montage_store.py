@@ -175,7 +175,7 @@ def test_path_traversal_rejected(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             delete_job(bad_job_id, storage=storage)
 
-    for bad_rel in ("../outside/secret.txt", "/etc/passwd", "a/../../outside/secret.txt", "a\x00b", "a\\b"):
+    for bad_rel in ("../outside/secret.txt", "/etc/passwd", " /etc/passwd", "\t/etc/passwd", "a/../../outside/secret.txt", "a\x00b", "a\\b"):
         with pytest.raises(ValueError):
             storage.get_local_path(bad_rel)
         with pytest.raises(ValueError):
@@ -196,7 +196,52 @@ def test_path_traversal_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         montage_store.resolve_storage_ref(f"local://{job_id}/../../outside/secret.txt", storage=storage)
     with pytest.raises(ValueError):
+        montage_store.resolve_storage_ref("local:// /etc/passwd", storage=storage)
+    with pytest.raises(ValueError):
         montage_store.resolve_storage_ref("s3://bucket/key.mp4", storage=storage)
+
+
+def test_record_proxy_rendered_clears_prior_approval(tmp_path: Path) -> None:
+    storage = LocalMontageStorage(str(tmp_path))
+    job = create_job("Proxy re-render invalidation", storage=storage)
+    job_id = job["job_id"]
+    save_edl_version(job_id, {"edl_version": 1, "clips": []}, storage=storage)
+
+    v1_meta = storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy-v1-a")
+    record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=1,
+        files={
+            "9:16": {
+                "rel_path": "proxy/proxy_9x16.mp4",
+                "storage_ref": v1_meta["storage_ref"],
+                "sha256": v1_meta["sha256"],
+                "bytes": v1_meta["bytes"],
+            }
+        },
+        storage=storage,
+    )
+    approved = approve_proxy(job_id, reviewer="mohamed", notes="ok", storage=storage)
+    assert approved["approved_edl_revision"] == 1
+    assert approved["proxy_approval"] is not None
+
+    v2_meta = storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy-v1-rerender")
+    rerendered = record_proxy_rendered(
+        job_id,
+        proxy_edl_revision=1,
+        files={
+            "9:16": {
+                "rel_path": "proxy/proxy_9x16.mp4",
+                "storage_ref": v2_meta["storage_ref"],
+                "sha256": v2_meta["sha256"],
+                "bytes": v2_meta["bytes"],
+            }
+        },
+        storage=storage,
+    )
+    assert rerendered["proxy_edl_revision"] == 1
+    assert rerendered["approved_edl_revision"] is None
+    assert rerendered["proxy_approval"] is None
 
 
 def test_approve_proxy_checks_file_existence_and_review_and_delete(tmp_path: Path) -> None:
