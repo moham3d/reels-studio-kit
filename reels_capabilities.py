@@ -141,7 +141,7 @@ TEMPLATES_CATALOG = [
     },
 ]
 
-STUDIO_VERSION = "4.16"
+STUDIO_VERSION = "4.17"
 
 SERVER_CAPABILITIES = {
     "service": "reels-studio + viedit",
@@ -307,6 +307,15 @@ SERVER_CAPABILITIES = {
         "examples": ["claude-code", "gemini", "codex", "hermes", "studio-ui"],
     },
     "changes": [
+        {
+            "version": "4.17",
+            "date": "2026-12-28",
+            "items": [
+                "Switched Handwriting Lane default overlay_format from 'webm' to 'prores' (ProRes 4444 .mov, native yuva444p10le alpha compatible with all ffmpeg commands, ffprobe, viedit, motion_lane, and NLEs without decoder flags; primary asset prefers .mov when overlay_format='both'). VP9-alpha .webm (libvpx-vp9 + yuva420p + alpha_mode=1) remains available when requested and documents the mandatory '-c:v libvpx-vp9' input decoder flag in meta/guide.",
+                "Added hand_tint parameter ('none' | 'warm' | 'paper' | 'grey', CLI --hand-tint / --pen-tint) to handwriting_renderer.py, REST, and MCP: visible-pixel autocontrast + ImageOps.colorize preserving exact original alpha (warm = #221B15 -> #F6F0E2 default for taaraf preset; paper = #2C241B -> #EDE3CC; grey = #141414 -> #F0F0F0; none default elsewhere).",
+                "Expanded tests/test_handwriting_lane.py with ProRes default magenta-composite proof and per-pixel hand_tint RGB/alpha assertions.",
+            ],
+        },
         {
             "version": "4.16",
             "date": "2026-12-28",
@@ -626,15 +635,21 @@ SERVER_CAPABILITIES = {
             "render_handwriting",
         ],
         "presets": {
-            "taaraf": {"ink": "#B91C1C", "background": "#F7F1E4", "hand": True},
-            "purificationjurney": {"ink": "#EAB308", "background": "#121820", "hand": True},
-            "purification": {"ink": "#EAB308", "background": "#121820", "hand": True},
-            "purification_green": {"ink": "#085440", "background": "#F7F1DE", "hand": True},
-            "doodle_twist": {"ink": "#1A1A1A", "background": "#FAF9F6", "hand": True},
-            "plain": {"ink": "#141414", "background": "transparent", "hand": False},
+            "taaraf": {"ink": "#B91C1C", "background": "#F7F1E4", "hand": True, "hand_tint": "warm"},
+            "purificationjurney": {"ink": "#EAB308", "background": "#121820", "hand": True, "hand_tint": "none"},
+            "purification": {"ink": "#EAB308", "background": "#121820", "hand": True, "hand_tint": "none"},
+            "purification_green": {"ink": "#085440", "background": "#F7F1DE", "hand": True, "hand_tint": "none"},
+            "doodle_twist": {"ink": "#1A1A1A", "background": "#FAF9F6", "hand": True, "hand_tint": "none"},
+            "plain": {"ink": "#141414", "background": "transparent", "hand": False, "hand_tint": "none"},
+        },
+        "hand_tints": {
+            "none": None,
+            "warm": {"black": "#221B15", "white": "#F6F0E2"},
+            "paper": {"black": "#2C241B", "white": "#EDE3CC"},
+            "grey": {"black": "#141414", "white": "#F0F0F0"},
         },
         "hand_library": "libraries/handwriting/hands/<slug>/{manifest.json, <slug>.webp|.png}",
-        "defaults": {"canvas": "1080x1920", "font_size": 105, "margin": 70, "fps": 30, "overlay_format": "webm"},
+        "defaults": {"canvas": "1080x1920", "font_size": 105, "margin": 70, "fps": 30, "overlay_format": "prores"},
         "voice_rules": "Per-word timings from voice drive pen speed; simulated/auto timings are explicitly tagged timing_source='simulated'. When reel_id + align_from_reel_vo=true are passed, ASR supplies timings only and never replaces verified vocalized text.",
     },
     "bgm_library": {

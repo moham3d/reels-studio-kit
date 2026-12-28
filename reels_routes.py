@@ -3634,12 +3634,15 @@ async def _render_handwriting_impl(
             work_ov_dir = os.path.join(VIEDIT_PROJECTS_DIR, slug, "work", "overlays")
             os.makedirs(work_ov_dir, exist_ok=True)
             primary_asset = ""
-            for key, abs_p in (res.get("outputs") or {}).items():
+            # Prefer universally compatible ProRes 4444 .mov over VP9 .webm when both are produced
+            ordered_keys = ["mov", "webm"] + [k for k in (res.get("outputs") or {}) if k not in ("mov", "webm")]
+            for key in ordered_keys:
+                abs_p = (res.get("outputs") or {}).get(key)
                 if not abs_p:
                     continue
                 fname = os.path.basename(abs_p)
                 urls[key] = f"/reels/files/{slug}/overlays/{fname}"
-                if key in ("webm", "mov") and os.path.isfile(abs_p):
+                if key in ("mov", "webm") and os.path.isfile(abs_p):
                     shutil.copy2(abs_p, os.path.join(work_ov_dir, fname))
                     if not primary_asset:
                         primary_asset = f"overlays/{fname}"
@@ -3651,7 +3654,7 @@ async def _render_handwriting_impl(
                     "template": "handwriting",
                     "mode": "overlay",
                     "renderer": "handwriting",
-                    "output_format": spec.get("overlay_format") or "webm",
+                    "output_format": spec.get("overlay_format") or _hw.DEFAULT_OVERLAY_FORMAT,
                     "preset": res.get("preset") or "",
                     "asset": primary_asset,
                     "duration_sec": res.get("duration"),

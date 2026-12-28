@@ -82,6 +82,10 @@ def test_guide_and_dependencies():
     assert "upload_handwriting_hand" in guide["mcp_tools"]
     assert "/reels/api/handwriting/hands" in guide["endpoints"]["upload_hand"]
     assert len(guide["default_fonts"]) >= 2
+    assert guide["defaults"]["overlay_format"] == "prores"
+    assert set(guide["hand_tints"].keys()) == {"none", "warm", "paper", "grey"}
+    assert guide["presets"]["taaraf"]["hand_tint"] == "warm"
+    assert guide["presets"]["purificationjurney"]["hand_tint"] == "none"
 
 
 def test_channel_presets_and_explicit_overrides():
@@ -204,6 +208,15 @@ def test_validate_spec_explicit_named_errors(tmp_path):
     })
     assert res["ok"] is False
     assert any(e["code"] == "AUDIO_NOT_FOUND" for e in res["errors"])
+
+    # Invalid hand_tint rejected by name
+    res = hw.validate_handwriting_spec({
+        "text": "Hello",
+        "no_hand": True,
+        "hand_tint": "neon_purple",
+    })
+    assert res["ok"] is False
+    assert any(e["code"] == "INVALID_HANDWRITING_SPEC" and e["field"] == "hand_tint" for e in res["errors"])
 
 
 def test_hand_registry_register_list_and_reject_opaque(tmp_path):
@@ -502,9 +515,9 @@ def test_reel_attached_render_lock_and_channel_isolation(tmp_path, monkeypatch):
     assert r_ok.status_code == 200, r_ok.text
     body = r_ok.json()
     assert body["preset"] == "purificationjurney"
-    assert body["asset"] == "overlays/scene_01.webm"
-    assert (rdir / "overlays" / "scene_01.webm").is_file()
-    assert (viedit_dir / "hw-test-reel" / "work" / "overlays" / "scene_01.webm").is_file()
+    assert body["asset"] == "overlays/scene_01.mov"
+    assert (rdir / "overlays" / "scene_01.mov").is_file()
+    assert (viedit_dir / "hw-test-reel" / "work" / "overlays" / "scene_01.mov").is_file()
     saved_meta = json.loads((rdir / "metadata.json").read_text(encoding="utf-8"))
     assert any(
         sc.get("scene_id") == "scene_01" and sc.get("overlay", {}).get("renderer") == "handwriting"
@@ -575,7 +588,7 @@ def test_mcp_capabilities_and_rest_routes_end_to_end(tmp_path, monkeypatch):
     import server
 
     # Verify capabilities and MCP registration
-    assert reels_capabilities.STUDIO_VERSION == "4.16"
+    assert reels_capabilities.STUDIO_VERSION == "4.17"
     assert "handwriting" in reels_capabilities.SERVER_CAPABILITIES
     tool_names = {t["name"] for t in reels_mcp.MCP_TOOLS_SPEC}
     for expected in (
@@ -698,7 +711,7 @@ def test_mcp_capabilities_and_rest_routes_end_to_end(tmp_path, monkeypatch):
     ren_data = r_ren.json()
     assert ren_data["ok"] is True
     assert ren_data["alpha_verified"] is True
-    assert ren_data["urls"]["webm"].startswith("/reels/files/handwriting/")
+    assert ren_data["urls"]["mov"].startswith("/reels/files/handwriting/")
     assert ren_data["urls"]["mp4"].startswith("/reels/files/handwriting/")
     assert ren_data["urls"]["contact_sheet"].startswith("/reels/files/handwriting/")
 
@@ -707,3 +720,122 @@ def test_mcp_capabilities_and_rest_routes_end_to_end(tmp_path, monkeypatch):
     assert mcp_guide["ok"] is True
     mcp_hands = asyncio.run(reels_mcp._dispatch_mcp_tool("list_handwriting_hands", {}))
     assert any(h["slug"] == "test-hand" for h in mcp_hands["hands"])
+
+
+def test_prores_default_compositing_and_hand_tint_modes(tmp_path):
+    import numpy as np
+    import handwriting_renderer as hw
+    import overlay_renderer
+
+    # Build a colorful synthetic hand (vivid blue pen + saturated green hand) with transparent background
+    img = Image.new("RGBA", (320, 420), (255, 255, 255, 0))
+    d = ImageDraw.Draw(img)
+    d.polygon([(100, 120), (132, 162), (118, 174)], fill=(30, 80, 240, 255))
+    d.polygon([(122, 158), (250, 340), (220, 365), (108, 176)], fill=(20, 190, 90, 255))
+    d.ellipse([135, 190, 290, 380], fill=(230, 120, 180, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="WEBP")
+
+    hands_dir = str(tmp_path / "hands")
+    reg = hw.register_hand_asset(
+        "colorful-hand",
+        image_bytes=buf.getvalue(),
+        filename="colorful-hand.webp",
+        tip=(100.0, 120.0),
+        scale=0.5,
+        rotate=0.0,
+        set_default=True,
+        hands_dir=hands_dir,
+    )
+
+    # 1. Verify hand_tint defaults per preset
+    v_taaraf = hw.validate_handwriting_spec({"text": "مرحبا", "preset": "taaraf"}, hands_dir=hands_dir)
+    assert v_taaraf["ok"] is True
+    assert v_taaraf["resolved"]["overlay_format"] == "prores"
+    assert v_taaraf["resolved"]["hand"]["tint"] == "warm"
+
+    v_pj = hw.validate_handwriting_spec({"text": "مرحبا", "preset": "purificationjurney"}, hands_dir=hands_dir)
+    assert v_pj["ok"] is True
+    assert v_pj["resolved"]["hand"]["tint"] == "none"
+
+    v_override = hw.validate_handwriting_spec(
+        {"text": "مرحبا", "preset": "taaraf", "hand_tint": "grey"},
+        hands_dir=hands_dir,
+    )
+    assert v_override["ok"] is True
+    assert v_override["resolved"]["hand"]["tint"] == "grey"
+
+    # 2. Verify actual pixel tinting preserves alpha and shifts RGB properly
+    h_none = hw.Hand(reg["asset_path"], (100.0, 120.0), 0.5, 0.0, tint="none")
+    h_warm = hw.Hand(reg["asset_path"], (100.0, 120.0), 0.5, 0.0, tint="warm")
+    h_paper = hw.Hand(reg["asset_path"], (100.0, 120.0), 0.5, 0.0, tint="paper")
+    h_grey = hw.Hand(reg["asset_path"], (100.0, 120.0), 0.5, 0.0, tint="grey")
+
+    a_none = np.asarray(h_none.img)
+    a_warm = np.asarray(h_warm.img)
+    a_paper = np.asarray(h_paper.img)
+    a_grey = np.asarray(h_grey.img)
+
+    # Alpha band must remain identical across all tints
+    assert np.array_equal(a_none[:, :, 3], a_warm[:, :, 3])
+    assert np.array_equal(a_none[:, :, 3], a_paper[:, :, 3])
+    assert np.array_equal(a_none[:, :, 3], a_grey[:, :, 3])
+
+    vis = a_none[:, :, 3] > 200
+    assert int(vis.sum()) > 100
+    # Warm & paper duotones have R >= G >= B on every visible pixel (no vivid blue/green spikes)
+    assert bool(np.all(a_warm[vis, 0] >= a_warm[vis, 1]))
+    assert bool(np.all(a_warm[vis, 1] >= a_warm[vis, 2]))
+    assert bool(np.all(a_paper[vis, 0] >= a_paper[vis, 1]))
+    assert bool(np.all(a_paper[vis, 1] >= a_paper[vis, 2]))
+    assert not np.array_equal(a_warm[vis, :3], a_paper[vis, :3])
+    assert not np.array_equal(a_none[vis, :3], a_warm[vis, :3])
+    # Grey tint is strictly neutral monochrome
+    assert int(np.max(np.abs(a_grey[vis, 0].astype(int) - a_grey[vis, 1].astype(int)))) <= 1
+    assert int(np.max(np.abs(a_grey[vis, 1].astype(int) - a_grey[vis, 2].astype(int)))) <= 1
+
+    # 3. Default render produces ProRes 4444 .mov that composites over magenta with default ffmpeg (no decoder flags!)
+    res = hw.render_handwriting_spec(
+        {
+            "text": "مرحبا",
+            "words": [{"word": "مرحبا", "start": 0.15, "end": 0.65}],
+            "timing_source": "simulated",
+            "duration": 1.0,
+            "preset": "taaraf",
+            "canvas": "540x360",
+            "font_size": 58,
+            "fps": 10,
+            "render_preview_mp4": False,
+            "render_contact_sheet": False,
+        },
+        output_dir=str(tmp_path / "prores_default"),
+        hands_dir=hands_dir,
+    )
+    assert res["ok"] is True
+    assert res["hand"]["tint"] == "warm"
+    assert res["alpha_verified"] is True
+    mov_path = res["outputs"]["mov"]
+    assert os.path.isfile(mov_path)
+    assert "webm" not in res["outputs"]
+
+    # Must pass Reels Studio's own overlay_renderer.verify_overlay_alpha()
+    ov_check = overlay_renderer.verify_overlay_alpha(mov_path)
+    assert ov_check["ok"] is True
+    assert "yuva" in ov_check["pix_fmt"].lower()
+    assert ov_check["top_left_rgba"][3] == 0
+
+    # Standard ffmpeg overlay over magenta WITHOUT any decoder flag must show magenta background
+    comp = subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=magenta:s=540x360:d=1",
+            "-i", mov_path,
+            "-filter_complex", "[0:v][1:v]overlay",
+            "-frames:v", "1",
+            "-f", "image2pipe", "-vcodec", "png", "-",
+        ],
+        capture_output=True, check=True,
+    )
+    comp_im = Image.open(io.BytesIO(comp.stdout)).convert("RGB")
+    r_c, g_c, b_c = comp_im.getpixel((5, 5))
+    assert r_c > 230 and g_c < 20 and b_c > 230, f"Expected magenta bg through ProRes alpha, got {(r_c, g_c, b_c)}"

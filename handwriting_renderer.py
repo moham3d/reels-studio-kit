@@ -38,7 +38,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, features
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, features
 
 BASE_DIR = Path(__file__).resolve().parent
 HANDS_LIB_DIR = str(BASE_DIR / "libraries" / "handwriting" / "hands")
@@ -60,10 +60,19 @@ DEFAULT_FONT_SIZE = 105
 DEFAULT_MARGIN = 70.0
 DEFAULT_FPS = 30
 DEFAULT_AUTO_SPEED = 950.0
+DEFAULT_OVERLAY_FORMAT = "prores"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _HEX_COLOR_RE = re.compile(r"^#?[0-9a-fA-F]{6}$")
 _HAND_EXTS = {".png", ".webp"}
+
+HAND_TINTS: Dict[str, Optional[Tuple[str, str]]] = {
+    "none": None,
+    "warm": ("#221B15", "#F6F0E2"),   # archival collage sepia duotone (default for taaraf)
+    "paper": ("#2C241B", "#EDE3CC"),  # aged newsprint duotone
+    "grey": ("#141414", "#F0F0F0"),   # neutral halftone monochrome
+}
+VALID_HAND_TINTS = tuple(HAND_TINTS.keys())
 
 ALLOWED_SPEC_FIELDS = frozenset({
     "text",
@@ -86,6 +95,7 @@ ALLOWED_SPEC_FIELDS = frozenset({
     "hand_tip",
     "hand_scale",
     "hand_rotate",
+    "hand_tint",
     "fps",
     "duration",
     "brush_radius",
@@ -143,46 +153,54 @@ class Style:
     background: Optional[Tuple[int, int, int]]      # None = transparent preview fallback
     dots: Optional[Tuple[int, int, int]] = None     # dot-grid colour, or None
     hand: bool = True
+    hand_tint: str = "none"
 
 
 PRESETS: Dict[str, Style] = {
-    # Per ci_d06e087d4fe7: taaraf = red ink, PurificationJourney = gold ink,
-    # doodle_twist = crisp ink-black on clean white, plain = transparent no-hand.
+    # Per ci_d06e087d4fe7 + ci_24164c34b865: taaraf = red ink + warm hand tint,
+    # PurificationJourney = gold ink, doodle_twist = crisp ink-black on clean white,
+    # plain = transparent no-hand.
     "taaraf": Style(
         ink=(185, 28, 28),          # #B91C1C editorial crimson
         background=(247, 241, 228), # #F7F1E4 warm archival cream
         dots=(220, 208, 182),       # #DCD0B6
         hand=True,
+        hand_tint="warm",
     ),
     "purificationjurney": Style(
         ink=(234, 179, 8),          # #EAB308 warm gold
         background=(18, 24, 32),    # #121820 deep night slate (preview only)
         dots=(30, 41, 59),          # #1E293B
         hand=True,
+        hand_tint="none",
     ),
     "purification": Style(
         ink=(234, 179, 8),          # alias for purificationjurney
         background=(18, 24, 32),
         dots=(30, 41, 59),
         hand=True,
+        hand_tint="none",
     ),
     "purification_green": Style(
         ink=(8, 84, 64),            # #085440 prototype emerald on cream
         background=(247, 241, 222), # #F7F1DE
         dots=(214, 201, 168),       # #D6C9A8
         hand=True,
+        hand_tint="none",
     ),
     "doodle_twist": Style(
         ink=(26, 26, 26),           # #1A1A1A crisp doodle ink
         background=(250, 249, 246), # #FAF9F6 clean whiteboard paper
         dots=(226, 224, 216),       # #E2E0D8
         hand=True,
+        hand_tint="none",
     ),
     "plain": Style(
         ink=(20, 20, 20),           # #141414
         background=None,
         dots=None,
         hand=False,
+        hand_tint="none",
     ),
 }
 
@@ -236,6 +254,7 @@ def resolve_style(
     background: Any = "__unset__",
     dots: Any = "__unset__",
     no_hand: bool = False,
+    hand_tint: Optional[str] = None,
     channel_id: Optional[str] = None,
 ) -> Style:
     preset_key = (preset or "").strip().lower()
@@ -260,11 +279,22 @@ def resolve_style(
         resolved_dots = None if (background != "__unset__" and resolved_bg is None) else base.dots
     else:
         resolved_dots = parse_color(dots, field_name="dots", allow_transparent=True)
+    if hand_tint is not None and str(hand_tint).strip() != "":
+        resolved_tint = str(hand_tint).strip().lower()
+        if resolved_tint not in HAND_TINTS:
+            raise HandwritingError(
+                "INVALID_HANDWRITING_SPEC",
+                f"Invalid hand_tint {hand_tint!r}; expected one of: {', '.join(VALID_HAND_TINTS)}",
+                field="hand_tint",
+            )
+    else:
+        resolved_tint = base.hand_tint
     return Style(
         ink=resolved_ink,
         background=resolved_bg,
         dots=resolved_dots,
         hand=bool(base.hand and not no_hand),
+        hand_tint=resolved_tint,
     )
 
 
@@ -1410,10 +1440,54 @@ def resolve_hand_asset(
     )
 
 
+def apply_hand_tint(img: Image.Image, tint: str = "none") -> Image.Image:
+    """Apply duotone/grayscale collage tint to an RGBA hand cutout, preserving exact alpha.
+
+    Autocontrast is computed strictly over visible cutout pixels (alpha > 16) so
+    transparent background pixels never skew the tonal range.
+    """
+    key = str(tint or "none").strip().lower()
+    if key not in HAND_TINTS:
+        raise HandwritingError(
+            "INVALID_HANDWRITING_SPEC",
+            f"Invalid hand_tint {tint!r}; expected one of: {', '.join(VALID_HAND_TINTS)}",
+            field="hand_tint",
+        )
+    palette = HAND_TINTS[key]
+    if palette is None:
+        return img
+    rgba = img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    gray_img = rgba.convert("RGB").convert("L")
+    a_arr = np.asarray(alpha)
+    g_arr = np.asarray(gray_img, dtype=np.float32)
+    vis = a_arr > 16
+    if int(vis.sum()) >= 16:
+        lo, hi = np.percentile(g_arr[vis], [1.0, 99.0])
+        if hi > lo + 1.0:
+            stretched = np.clip((g_arr - lo) * (255.0 / (hi - lo)), 0.0, 255.0).astype(np.uint8)
+            gray_img = Image.fromarray(stretched, mode="L")
+        else:
+            gray_img = ImageOps.autocontrast(gray_img)
+    else:
+        gray_img = ImageOps.autocontrast(gray_img)
+    colored = ImageOps.colorize(gray_img, black=palette[0], white=palette[1]).convert("RGBA")
+    colored.putalpha(alpha)
+    return colored
+
+
 class Hand:
-    def __init__(self, path: str, tip: Tuple[float, float], scale: float, rotate: float):
+    def __init__(
+        self,
+        path: str,
+        tip: Tuple[float, float],
+        scale: float,
+        rotate: float,
+        tint: str = "none",
+    ):
         if not Path(path).is_file():
             raise HandwritingError("HAND_ASSET_NOT_FOUND", f"Hand asset not found: {path}", field="hand")
+        self.tint = str(tint or "none").strip().lower()
         img = Image.open(path).convert("RGBA")
         if rotate:
             img = img.rotate(rotate, resample=Image.BICUBIC, center=tip)
@@ -1421,6 +1495,8 @@ class Hand:
             (max(1, int(img.width * scale)), max(1, int(img.height * scale))),
             Image.LANCZOS,
         )
+        # Apply duotone tint after resampling so every visible pixel stays strictly on the palette ramp
+        img = apply_hand_tint(img, self.tint)
         self.tip = (tip[0] * scale, tip[1] * scale)
         arr = np.asarray(img).astype(np.float32)
         fade_from = int(img.height * 0.84)      # soften the cropped sleeve edge
@@ -1540,12 +1616,21 @@ def verify_overlay_alpha(video_path: str, *, sample_time: float = 0.0) -> Dict[s
             "OVERLAY_ALPHA_MISSING",
             f"Rendered overlay {os.path.basename(video_path)} lacks transparent background (alpha_min={a_min}, corners={corners})",
         )
-    return {
+    is_webm = video_path.lower().endswith(".webm")
+    out_stats: Dict[str, Any] = {
         "alpha_verified": True,
         "alpha_min": int(a_min),
         "alpha_max": int(a_max),
         "corner_alphas": corners,
     }
+    if is_webm:
+        out_stats["alpha_mode"] = "1"
+        out_stats["ffmpeg_decode_note"] = (
+            "VP9 alpha is stored in the Matroska alpha_mode=1 side channel; "
+            "pass '-c:v libvpx-vp9' before '-i' when decoding/compositing in ffmpeg "
+            "(or use default overlay_format='prores' for native yuva444p10le alpha)."
+        )
+    return out_stats
 
 
 def _check_ffmpeg_capabilities() -> Dict[str, Any]:
@@ -1585,24 +1670,31 @@ def get_handwriting_guide(hands_dir: Optional[str] = None) -> Dict[str, Any]:
             "background": rgb_to_hex(st.background) or "transparent",
             "dots": rgb_to_hex(st.dots),
             "hand": st.hand,
+            "hand_tint": st.hand_tint,
         }
         for name, st in PRESETS.items()
     }
+    tints_info = {
+        k: ({"black": v[0], "white": v[1]} if v is not None else None)
+        for k, v in HAND_TINTS.items()
+    }
     return {
         "ok": ok,
-        "version": "1.0",
+        "version": "1.1",
         "dependencies": deps,
         "defaults": {
             "canvas": f"{DEFAULT_CANVAS[0]}x{DEFAULT_CANVAS[1]}",
             "font_size": DEFAULT_FONT_SIZE,
             "margin": DEFAULT_MARGIN,
             "fps": DEFAULT_FPS,
-            "overlay_format": "webm",
+            "overlay_format": DEFAULT_OVERLAY_FORMAT,
             "hand_tip": list(DEFAULT_HAND_TIP),
             "hand_scale": DEFAULT_HAND_SCALE,
             "hand_rotate": DEFAULT_HAND_ROTATE,
+            "hand_tint_by_preset": {name: st.hand_tint for name, st in PRESETS.items()},
         },
         "presets": presets_info,
+        "hand_tints": tints_info,
         "channel_preset_map": dict(CHANNEL_PRESET_MAP),
         "default_fonts": resolve_default_fonts(),
         "available_fonts": list_available_fonts(),
@@ -1748,7 +1840,7 @@ def _prepare_spec(
             field="timing_source",
         )
 
-    overlay_format = str(raw_spec.get("overlay_format") or "webm").strip().lower()
+    overlay_format = str(raw_spec.get("overlay_format") or DEFAULT_OVERLAY_FORMAT).strip().lower()
     if overlay_format not in VALID_OVERLAY_FORMATS:
         raise HandwritingError(
             "INVALID_HANDWRITING_SPEC",
@@ -1763,6 +1855,7 @@ def _prepare_spec(
         background=raw_spec["background"] if "background" in raw_spec else "__unset__",
         dots=raw_spec["dots"] if "dots" in raw_spec else "__unset__",
         no_hand=bool(raw_spec.get("no_hand", False)),
+        hand_tint=raw_spec.get("hand_tint"),
         channel_id=raw_spec.get("channel_id"),
     )
     resolved_preset = (preset_name or CHANNEL_PRESET_MAP.get(str(raw_spec.get("channel_id") or "").lower(), "taaraf")).strip().lower()
@@ -1808,6 +1901,7 @@ def _prepare_spec(
             "tip": [tip[0], tip[1]],
             "scale": scale,
             "rotate": rotate,
+            "tint": style.hand_tint,
         }
 
     warnings: List[str] = []
@@ -1891,6 +1985,7 @@ def validate_handwriting_spec(
                     "tip": prep["hand_info"]["tip"],
                     "scale": prep["hand_info"]["scale"],
                     "rotate": prep["hand_info"]["rotate"],
+                    "tint": prep["hand_info"]["tint"],
                 }
                 if prep["hand_info"]
                 else None
@@ -2112,6 +2207,7 @@ def _build_meta(prep: Dict[str, Any], render_res: Dict[str, Any], outputs: Dict[
                 "tip": hand_info["tip"],
                 "scale": hand_info["scale"],
                 "rotate": hand_info["rotate"],
+                "tint": hand_info.get("tint", "none"),
             }
             if hand_info
             else None
@@ -2149,7 +2245,13 @@ def preview_handwriting_spec(
     hand = None
     if prep["hand_info"]:
         hi = prep["hand_info"]
-        hand = Hand(hi["asset_path"], (float(hi["tip"][0]), float(hi["tip"][1])), float(hi["scale"]), float(hi["rotate"]))
+        hand = Hand(
+            hi["asset_path"],
+            (float(hi["tip"][0]), float(hi["tip"][1])),
+            float(hi["scale"]),
+            float(hi["rotate"]),
+            tint=str(hi.get("tint") or "none"),
+        )
 
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -2196,7 +2298,13 @@ def render_handwriting_spec(
     hand = None
     if prep["hand_info"]:
         hi = prep["hand_info"]
-        hand = Hand(hi["asset_path"], (float(hi["tip"][0]), float(hi["tip"][1])), float(hi["scale"]), float(hi["rotate"]))
+        hand = Hand(
+            hi["asset_path"],
+            (float(hi["tip"][0]), float(hi["tip"][1])),
+            float(hi["scale"]),
+            float(hi["rotate"]),
+            tint=str(hi.get("tint") or "none"),
+        )
 
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -2234,10 +2342,14 @@ def render_handwriting_spec(
         on_progress(95, "verifying", "Verifying overlay alpha transparency")
     alpha_stats: Optional[Dict[str, Any]] = None
     sample_t = min(prep["duration"] * 0.85, max(0.0, float(prep["words"][-1].end or 0.0)))
-    if outputs.get("webm"):
-        alpha_stats = verify_overlay_alpha(outputs["webm"], sample_time=sample_t)
-    elif outputs.get("mov"):
+    if outputs.get("mov"):
         alpha_stats = verify_overlay_alpha(outputs["mov"], sample_time=sample_t)
+    if outputs.get("webm"):
+        webm_alpha = verify_overlay_alpha(outputs["webm"], sample_time=sample_t)
+        if alpha_stats is None:
+            alpha_stats = webm_alpha
+        else:
+            alpha_stats["webm"] = webm_alpha
 
     meta = _build_meta(prep, render_res, outputs, alpha_stats=alpha_stats)
     Path(outputs["meta"]).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")  # type: ignore[arg-type]
@@ -2298,6 +2410,7 @@ def main(argv=None) -> int:
     ap.add_argument("--hand-tip", default="252,343")
     ap.add_argument("--hand-scale", type=float, default=DEFAULT_HAND_SCALE)
     ap.add_argument("--hand-rotate", type=float, default=DEFAULT_HAND_ROTATE)
+    ap.add_argument("--hand-tint", "--pen-tint", dest="hand_tint", choices=list(VALID_HAND_TINTS), default=None)
     ap.add_argument("--fps", type=int, default=DEFAULT_FPS)
     ap.add_argument("--duration", type=float)
     ap.add_argument("--brush-radius", type=float, default=0.0)
@@ -2352,6 +2465,8 @@ def main(argv=None) -> int:
             spec["fonts"] = args.font
         if args.hand:
             spec["hand"] = args.hand
+        if args.hand_tint is not None:
+            spec["hand_tint"] = args.hand_tint
         if args.audio:
             spec["audio"] = args.audio
 
@@ -2360,7 +2475,13 @@ def main(argv=None) -> int:
         hand = None
         if prep["hand_info"]:
             hi = prep["hand_info"]
-            hand = Hand(hi["asset_path"], (float(hi["tip"][0]), float(hi["tip"][1])), float(hi["scale"]), float(hi["rotate"]))
+            hand = Hand(
+                hi["asset_path"],
+                (float(hi["tip"][0]), float(hi["tip"][1])),
+                float(hi["scale"]),
+                float(hi["rotate"]),
+                tint=str(hi.get("tint") or "none"),
+            )
         res = render_core(
             prep["words"],
             prep["ink"],

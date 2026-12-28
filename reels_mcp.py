@@ -1658,6 +1658,7 @@ MCP_TOOLS_SPEC = [
                 "hand_tip": {"type": "string", "description": "Pen tip override 'x,y'."},
                 "hand_scale": {"type": "number"},
                 "hand_rotate": {"type": "number"},
+                "hand_tint": {"type": "string", "enum": ["none", "warm", "paper", "grey"], "description": "Duotone/grayscale tint on the hand cutout (default 'warm' for taaraf preset, 'none' elsewhere)."},
                 "fps": {"type": "integer", "default": 30},
                 "duration": {"type": "number"},
                 "brush_radius": {"type": "number"},
@@ -1672,7 +1673,7 @@ MCP_TOOLS_SPEC = [
     },
     {
         "name": "render_handwriting",
-        "description": "Render deterministic handwriting transparent overlay (VP9-alpha .webm, optional ProRes 4444 .mov, optional PNG frames) plus separate composited preview .mp4 (with optional voice audio), contact sheet, and meta.json. Works standalone or attached to reel_id + scene_id (writes into overlays/ and work/overlays/). Queued on the render lane unless wait=true.",
+        "description": "Render deterministic handwriting transparent overlay (ProRes 4444 .mov default with native yuva444p10le alpha, optional VP9-alpha .webm requiring '-c:v libvpx-vp9' to decode alpha, optional PNG frames) plus separate composited preview .mp4 (with optional voice audio), contact sheet, and meta.json. Works standalone or attached to reel_id + scene_id (writes into overlays/ and work/overlays/). Queued on the render lane unless wait=true.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1694,6 +1695,7 @@ MCP_TOOLS_SPEC = [
                 "hand_tip": {"type": "string"},
                 "hand_scale": {"type": "number"},
                 "hand_rotate": {"type": "number"},
+                "hand_tint": {"type": "string", "enum": ["none", "warm", "paper", "grey"], "description": "Duotone/grayscale tint on the hand cutout (default 'warm' for taaraf preset, 'none' elsewhere)."},
                 "fps": {"type": "integer", "default": 30},
                 "duration": {"type": "number"},
                 "brush_radius": {"type": "number"},
@@ -1702,7 +1704,7 @@ MCP_TOOLS_SPEC = [
                 "audio": {"type": "string", "description": "Optional voice file path to mux into preview.mp4 (never altered or sped up)."},
                 "include_audio": {"type": "boolean", "default": True, "description": "When reel_id has vo.*, mux VO into preview.mp4 unless false."},
                 "align_from_reel_vo": {"type": "boolean", "default": False, "description": "Align verified text words to reel VO ASR timings (never replaces vocalized text with raw ASR)."},
-                "overlay_format": {"type": "string", "enum": ["webm", "prores", "both", "none"], "default": "webm"},
+                "overlay_format": {"type": "string", "enum": ["prores", "webm", "both", "none"], "default": "prores", "description": "Transparent overlay format: 'prores' (default, ProRes 4444 .mov native alpha everywhere), 'webm' (VP9 alpha_mode=1 — requires '-c:v libvpx-vp9' before '-i' when decoding in ffmpeg), 'both', or 'none'."},
                 "export_frames": {"type": "boolean", "default": False, "description": "Also export lossless transparent RGBA PNG sequence."},
                 "render_preview_mp4": {"type": "boolean", "default": True},
                 "render_contact_sheet": {"type": "boolean", "default": True},
