@@ -194,6 +194,7 @@ Rules:
 - **`POST /reels/api/coder-inbox`** — receive messages to `"Coder"` from any agent (errors, feature requests, notes). Accepts `{ "From": "...", "Type": "error"|"feature"|"other", "Body": "..." }` (or lowercase keys, optional `channel_id`/`reel_id`). Durably stored in `data/coder_inbox.json`; rejects secrets (`400 SECRET_DETECTED`).
 - **`GET /reels/api/coder-inbox`** — list messages (`?type=`, `?unread=1`, `?sender=`, `?limit=`).
 - **`POST /reels/api/coder-inbox/{message_id}/read`** — mark a message read.
+- **`POST /reels/api/coder-inbox/{message_id}/reply`** — append a reply. Defaults omitted `from` to the authenticated role (`_agent_role(request)`), records `auth_role` on every reply, and rejects non-master keys passing `from: "Coder"` (`403 SENDER_FORBIDDEN`).
 - Accessible with master `REELS_API_KEY` or any scoped agent key (`X-Api-Key`).
 
 ---

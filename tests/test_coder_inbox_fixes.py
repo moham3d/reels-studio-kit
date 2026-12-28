@@ -343,3 +343,97 @@ def test_mix_motion_audio_no_forced_bgm_and_loudnorm(tmp_path):
     stats = json.loads(m.group(0))
     input_i = float(stats["input_i"])
     assert -16.0 <= input_i <= -12.0, f"Expected normalized output near -14 LUFS, got {input_i}"
+
+
+class _FakeReplyRequest:
+    def __init__(self, payload: dict, agent_role: str):
+        self._payload = payload
+        self.state = type("State", (), {"agent_role": agent_role})()
+
+    async def json(self):
+        return self._payload
+
+
+def _seed_inbox(tmp_path, monkeypatch, msg_id: str = "ci_test_attr") -> str:
+    import reels_routes
+    inbox_file = str(tmp_path / "coder_inbox.json")
+    with open(inbox_file, "w", encoding="utf-8") as fh:
+        json.dump(
+            [{
+                "id": msg_id,
+                "to": "Coder",
+                "from": "channel:taaraf",
+                "type": "feature",
+                "body": "Test thread",
+                "auth_role": "channel:taaraf",
+                "created_at": "2026-12-28T20:00:00+00:00",
+                "read": False,
+                "read_at": None,
+                "replies": [],
+            }],
+            fh,
+        )
+    monkeypatch.setattr(reels_routes, "_CODER_INBOX_PATH", inbox_file)
+    return inbox_file
+
+
+def test_reply_coder_inbox_defaults_sender_to_auth_role_not_coder(tmp_path, monkeypatch):
+    import reels_routes
+    _seed_inbox(tmp_path, monkeypatch)
+    resp = asyncio.run(reels_routes.api_reply_coder_inbox(
+        "ci_test_attr",
+        _FakeReplyRequest({"body": "Agent note without explicit from"}, "channel:taaraf"),
+    ))
+    assert resp.status_code == 201
+    data = json.loads(resp.body.decode("utf-8"))
+    assert data["reply"]["from"] == "channel:taaraf"
+    assert data["reply"]["auth_role"] == "channel:taaraf"
+
+
+def test_reply_coder_inbox_blocks_non_master_spoofing_coder(tmp_path, monkeypatch):
+    import reels_routes
+    _seed_inbox(tmp_path, monkeypatch)
+    for spoof in ("Coder", "coder", "  CoDeR  "):
+        resp = asyncio.run(reels_routes.api_reply_coder_inbox(
+            "ci_test_attr",
+            _FakeReplyRequest({"from": spoof, "body": "Spoof attempt"}, "channel:unsealedtombs"),
+        ))
+        assert resp.status_code == 403
+        data = json.loads(resp.body.decode("utf-8"))
+        assert data["error_code"] == "SENDER_FORBIDDEN"
+
+
+def test_reply_coder_inbox_preserves_explicit_agent_sender_and_auth_role(tmp_path, monkeypatch):
+    import reels_routes
+    _seed_inbox(tmp_path, monkeypatch)
+    resp = asyncio.run(reels_routes.api_reply_coder_inbox(
+        "ci_test_attr",
+        _FakeReplyRequest({"from": "muse", "body": "Follow-up from muse"}, "channel:taaraf"),
+    ))
+    assert resp.status_code == 201
+    data = json.loads(resp.body.decode("utf-8"))
+    assert data["reply"]["from"] == "muse"
+    assert data["reply"]["auth_role"] == "channel:taaraf"
+
+
+def test_reply_coder_inbox_allows_master_coder_and_defaults_to_mohamed(tmp_path, monkeypatch):
+    import reels_routes
+    _seed_inbox(tmp_path, monkeypatch)
+    r1 = asyncio.run(reels_routes.api_reply_coder_inbox(
+        "ci_test_attr",
+        _FakeReplyRequest({"from": "Coder", "body": "Deployed fix"}, "mohamed"),
+    ))
+    assert r1.status_code == 201
+    d1 = json.loads(r1.body.decode("utf-8"))
+    assert d1["reply"]["from"] == "Coder"
+    assert d1["reply"]["auth_role"] == "mohamed"
+
+    r2 = asyncio.run(reels_routes.api_reply_coder_inbox(
+        "ci_test_attr",
+        _FakeReplyRequest({"body": "Master note without from"}, "mohamed"),
+    ))
+    assert r2.status_code == 201
+    d2 = json.loads(r2.body.decode("utf-8"))
+    assert d2["reply"]["from"] == "mohamed"
+    assert d2["reply"]["auth_role"] == "mohamed"
+

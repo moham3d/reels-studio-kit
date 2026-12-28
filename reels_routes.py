@@ -2762,10 +2762,21 @@ async def api_reply_coder_inbox(message_id: str, request: Request):
                 {"error": "SECRET_DETECTED: reply body appears to contain a secret/token.", "error_code": "SECRET_DETECTED"},
                 status_code=400,
             )
-    sender = str(payload.get("from") if payload.get("from") is not None else (payload.get("From") or "Coder")).strip() or "Coder"
+    auth_role = str(_agent_role(request) or "").strip()
+    raw_sender = payload.get("from") if payload.get("from") is not None else payload.get("From")
+    sender = str(raw_sender or "").strip() or auth_role
+    if sender.lower() == "coder" and auth_role != "mohamed":
+        return JSONResponse(
+            {
+                "error": "SENDER_FORBIDDEN: only the master key may reply as 'Coder'.",
+                "error_code": "SENDER_FORBIDDEN",
+            },
+            status_code=403,
+        )
     reply_obj: Dict[str, Any] = {
         "id": f"cir_{uuid.uuid4().hex[:12]}",
         "from": sender[:80],
+        "auth_role": auth_role,
         "body": body,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
