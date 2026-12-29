@@ -461,19 +461,94 @@
       const box = document.getElementById("channelsList");
       box.innerHTML = cachedChannels.map(c => {
         const pk = c.publish_keys || {};
-        const badges = ["youtube","facebook","instagram","tiktok"].map(p => {
+        const enabled = c.enabled_platforms || {};
+        const toggles = ["youtube","facebook","instagram","tiktok"].map(p => {
           const info = pk[p] || {};
-          const cls = info.enabled && info.configured ? "ok" : (info.enabled ? "warn" : "");
-          return `<span class="badge ${cls}">${p}: ${info.enabled ? (info.via || "on") : "off"}</span>`;
+          const isOn = Boolean(enabled[p] ?? info.enabled);
+          const viaLabel = info.via || (p === "tiktok" ? "cdp" : "api");
+          const badgeCls = isOn && info.configured ? "ok" : (isOn ? "warn" : "");
+          return `<label class="check-pill" style="gap:8px;${isOn ? 'border-color:var(--ok)' : ''}">
+            <input type="checkbox" ${isOn ? "checked" : ""} onchange="toggleChannelPlatform('${esc(c.id)}','${p}',this.checked)" />
+            <span style="text-transform:capitalize;font-weight:600">${p}</span>
+            <span class="badge ${badgeCls}">${isOn ? esc(viaLabel) : "off"}</span>
+          </label>`;
         }).join(" ");
         return `<div class="panel" style="background:var(--panel-2);margin-bottom:10px">
-          <div class="toolbar" style="margin-bottom:6px">
+          <div class="toolbar" style="margin-bottom:10px">
             <strong>${esc(c.display_name || c.name || c.id)} <span class="badge">${esc(c.id)}</span></strong>
-            <button class="sm" onclick="syncYtStats('${esc(c.id)}')">مزامنة إحصائيات يوتيوب</button>
+            <div class="row" style="gap:6px">
+              <button class="sm" onclick="openEditChannelModal('${esc(c.id)}')">تعديل</button>
+              <button class="sm" onclick="syncYtStats('${esc(c.id)}')">مزامنة إحصائيات يوتيوب</button>
+            </div>
           </div>
-          <div class="row">${badges}</div>
+          <div class="checks">${toggles}</div>
         </div>`;
       }).join("") || "<p style='color:var(--muted)'>لا توجد قنوات.</p>";
+    }
+
+    async function toggleChannelPlatform(cid, plat, checked) {
+      const ch = cachedChannels.find(x => x.id === cid) || {};
+      const next = Object.assign({ youtube: false, facebook: false, instagram: false, tiktok: false }, ch.enabled_platforms || {});
+      next[plat] = Boolean(checked);
+      try {
+        await api(`/reels/api/channels/${encodeURIComponent(cid)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled_platforms: next }),
+        });
+        toast(`${checked ? "تم تفعيل" : "تم إيقاف"} ${plat} لقناة ${cid}`);
+        await loadChannels();
+      } catch (e) {
+        toast(e.message, "err");
+        await loadChannels();
+      }
+    }
+
+    function openEditChannelModal(cid) {
+      const c = cachedChannels.find(x => x.id === cid);
+      if (!c) return;
+      const en = c.enabled_platforms || {};
+      const hd = c.handles || {};
+      openModal(`
+        <h3 style="margin-top:0">تعديل القناة: ${esc(c.id)}</h3>
+        <div class="field"><label>الاسم المعروض</label><input id="ecName" type="text" value="${esc(c.display_name || c.name || c.id)}" /></div>
+        <div class="field">
+          <label>المنصات المفعّلة للنشر</label>
+          <div class="checks">
+            ${["youtube","facebook","instagram","tiktok"].map(p => `<label class="check-pill"><input type="checkbox" class="ec-plat" value="${p}" ${en[p] ? "checked" : ""} /> ${p}</label>`).join("")}
+          </div>
+        </div>
+        <div class="field"><label>YouTube Handle</label><input id="ecYtHandle" type="text" value="${esc(hd.youtube || "")}" placeholder="@channel" /></div>
+        <div class="field"><label>Facebook Handle / Page</label><input id="ecFbHandle" type="text" value="${esc(hd.facebook || "")}" /></div>
+        <div class="field"><label>Instagram Handle</label><input id="ecIgHandle" type="text" value="${esc(hd.instagram || "")}" /></div>
+        <div class="field"><label>TikTok Handle</label><input id="ecTtHandle" type="text" value="${esc(hd.tiktok || "")}" /></div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button onclick="closeModal()">إلغاء</button>
+          <button class="primary" onclick="doEditChannel('${esc(cid)}')">حفظ</button>
+        </div>
+      `);
+    }
+
+    async function doEditChannel(cid) {
+      const name = document.getElementById("ecName").value.trim();
+      const enabled_platforms = {};
+      document.querySelectorAll(".ec-plat").forEach(el => { enabled_platforms[el.value] = el.checked; });
+      const handles = {
+        youtube: document.getElementById("ecYtHandle").value.trim(),
+        facebook: document.getElementById("ecFbHandle").value.trim(),
+        instagram: document.getElementById("ecIgHandle").value.trim(),
+        tiktok: document.getElementById("ecTtHandle").value.trim(),
+      };
+      try {
+        await api(`/reels/api/channels/${encodeURIComponent(cid)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ display_name: name, name, enabled_platforms, handles }),
+        });
+        toast("تم حفظ تعديلات القناة");
+        closeModal();
+        await loadChannels();
+      } catch (e) { toast(e.message, "err"); }
     }
 
     async function syncYtStats(cid) {
