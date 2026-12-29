@@ -130,11 +130,16 @@ async def auth_middleware(request: Request, call_next):
     if is_reels_html or is_uploads_html or is_montage_html:
         return await call_next(request)
 
+    import api_keys as _ak
+
     auth_header = (request.headers.get("Authorization") or "").strip()
     is_bearer = auth_header.lower().startswith("bearer ")
     bearer = auth_header[7:].strip() if is_bearer else ""
     raw_auth = "" if is_bearer else auth_header
     x_api_key = (request.headers.get("X-Api-Key") or request.headers.get("x-api-key") or "").strip()
+
+    request.state.api_key_info = None
+    request.state.allowed_channels = None
 
     api_key_candidates = (raw_auth, x_api_key, bearer)
     if any(
@@ -144,87 +149,77 @@ async def auth_middleware(request: Request, call_next):
     ):
         request.state.agent_role = "mohamed"
         request.state.scoped_channel_id = None
+        request.state.allowed_channels = None
+        request.state.api_key_info = _ak.master_key_info()
         return await call_next(request)
 
-    # Scoped per-channel API keys (chk_<channel_id>_...) restricted to one channel.
+    # Unified scoped API keys (rsk_...) issued by Mohamed with granular scopes and channel allow-lists.
     for candidate in (bearer, x_api_key, raw_auth):
-        if not candidate or not candidate.startswith("chk_"):
+        if not candidate or not candidate.startswith(_ak.KEY_PREFIX):
             continue
-        import channels as _ch
-        scoped_cid = _ch.resolve_channel_from_key(candidate)
-        if scoped_cid:
-            request.state.agent_role = f"channel:{scoped_cid}"
-            request.state.scoped_channel_id = scoped_cid
-            if (
-                path in ("/uploads", "/uploads/")
-                or path.startswith("/uploads/")
-                or path == "/montage/api"
-                or path.startswith("/montage/api/")
-                or path == "/reels/api/session"
-                or (path == "/reels/api/channels" and request.method != "GET")
-                or path.startswith(("/reels/api/agent-tasks/keys", "/reels/api/push/", "/reels/api/migrate", "/reels/api/service/"))
-                or path == "/reels/api/queue/clear"
-                or path.startswith("/reels/api/settings/prompts")
-            ):
-                return JSONResponse(
-                    {
-                        "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access '{path}'.",
-                        "error_code": "CHANNEL_FORBIDDEN",
-                    },
-                    status_code=403,
-                )
+        key_info = _ak.resolve_key(candidate)
+        if not key_info:
+            continue
+
+        allowed_chs = _ak.allowed_channels_for_key(key_info)
+        single_cid = allowed_chs[0] if (allowed_chs is not None and len(allowed_chs) == 1) else None
+        request.state.api_key_info = key_info
+        request.state.agent_role = f"key:{key_info['key_id']}"
+        request.state.allowed_channels = allowed_chs
+        request.state.scoped_channel_id = single_cid
+
+        req_scope = _ak.required_scope_for_request(request.method, path)
+        if req_scope == "__owner__":
+            return JSONResponse(
+                {
+                    "error": f"OWNER_KEY_REQUIRED: scoped key '{key_info['key_id']}' may not access '{path}'.",
+                    "error_code": "OWNER_KEY_REQUIRED",
+                },
+                status_code=403,
+            )
+        if req_scope and not _ak.has_scope(key_info, req_scope):
+            return JSONResponse(
+                {
+                    "error": f"SCOPE_FORBIDDEN: key '{key_info['name']}' lacks required scope '{req_scope}' for {request.method} '{path}'.",
+                    "error_code": "SCOPE_FORBIDDEN",
+                    "required_scope": req_scope,
+                },
+                status_code=403,
+            )
+
+        # Enforce channel allow-list on channel-targeted paths
+        if allowed_chs is not None:
             if path.startswith("/reels/api/channels/"):
                 parts = [p.strip().lower() for p in path[len("/reels/api/channels/"):].split("/") if p]
                 target_cid = parts[0] if parts else ""
-                if target_cid != scoped_cid:
+                if target_cid and not _ak.has_channel_access(key_info, target_cid):
                     return JSONResponse(
                         {
-                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access channel '{target_cid}'.",
+                            "error": f"CHANNEL_FORBIDDEN: key '{key_info['name']}' may not access channel '{target_cid}'.",
                             "error_code": "CHANNEL_FORBIDDEN",
                         },
                         status_code=403,
                     )
-                is_own_identity = (
-                    len(parts) == 2
-                    and parts[1] == "identity"
-                    and request.method in ("GET", "HEAD", "PUT")
-                )
-                if not is_own_identity and (
-                    request.method in ("PUT", "PATCH", "DELETE")
-                    or any(seg in path for seg in ("/youtube/oauth/", "/youtube/token", "/keys"))
-                ):
-                    return JSONResponse(
-                        {
-                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key cannot modify channel settings or credentials.",
-                            "error_code": "CHANNEL_FORBIDDEN",
-                        },
-                        status_code=403,
-                    )
-            if path.startswith("/channels/"):
+            elif path.startswith("/channels/"):
                 parts = [p.strip().lower() for p in path[len("/channels/"):].split("/") if p]
                 target_cid = parts[0] if parts else ""
-                is_own_identity = (
-                    target_cid == scoped_cid
-                    and len(parts) == 2
-                    and parts[1] == "identity"
-                    and request.method in ("GET", "HEAD", "PUT")
-                )
-                if not is_own_identity:
+                if target_cid and not _ak.has_channel_access(key_info, target_cid):
                     return JSONResponse(
                         {
-                            "error": f"CHANNEL_FORBIDDEN: scoped '{scoped_cid}' key may not access '{path}'.",
+                            "error": f"CHANNEL_FORBIDDEN: key '{key_info['name']}' may not access channel '{target_cid}'.",
                             "error_code": "CHANNEL_FORBIDDEN",
                         },
                         status_code=403,
                     )
-            if path.startswith("/reels/files/"):
+            elif path.startswith("/reels/files/"):
+                import channels as _ch
+                import json as _json
+                import reels_routes as _rr
                 parts = path[len("/reels/files/"):].split("/")
                 target_reel = parts[0].strip() if parts else ""
                 if target_reel == "handwriting":
                     job_id = parts[1].strip() if len(parts) > 1 else ""
                     if job_id:
-                        import json as _json
-                        import reels_routes as _rr
                         mpath = os.path.join(_rr.HANDWRITING_DIR, job_id, "meta.json")
                         job_cid = ""
                         if os.path.isfile(mpath):
@@ -233,17 +228,15 @@ async def auth_middleware(request: Request, call_next):
                                     job_cid = str((_json.load(_mf) or {}).get("channel_id") or "").strip().lower()
                             except Exception:
                                 job_cid = ""
-                        if job_cid and job_cid != scoped_cid:
+                        if job_cid and not _ak.has_channel_access(key_info, job_cid):
                             return JSONResponse(
                                 {
-                                    "error": f"CHANNEL_FORBIDDEN: handwriting job '{job_id}' belongs to channel '{job_cid}', not '{scoped_cid}'.",
+                                    "error": f"CHANNEL_FORBIDDEN: handwriting job '{job_id}' belongs to channel '{job_cid}'.",
                                     "error_code": "CHANNEL_FORBIDDEN",
                                 },
                                 status_code=403,
                             )
                 elif target_reel:
-                    import json as _json
-                    import reels_routes as _rr
                     mpath = os.path.join(_rr._reel_dir(target_reel), "metadata.json")
                     reel_cid = _ch.DEFAULT_CHANNEL_ID
                     if os.path.isfile(mpath):
@@ -252,52 +245,15 @@ async def auth_middleware(request: Request, call_next):
                                 reel_cid = str((_json.load(_mf) or {}).get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower()
                         except Exception:
                             reel_cid = _ch.DEFAULT_CHANNEL_ID
-                    if reel_cid != scoped_cid:
+                    if not _ak.has_channel_access(key_info, reel_cid):
                         return JSONResponse(
                             {
-                                "error": f"CHANNEL_FORBIDDEN: reel '{target_reel}' belongs to channel '{reel_cid}', not '{scoped_cid}'.",
+                                "error": f"CHANNEL_FORBIDDEN: reel '{target_reel}' belongs to channel '{reel_cid}'.",
                                 "error_code": "CHANNEL_FORBIDDEN",
                             },
                             status_code=403,
                         )
-            return await call_next(request)
-
-    # Scoped per-agent API keys (muse | instinct | gemini) issued by Mohamed, optionally channel-scoped.
-    for candidate in (bearer, x_api_key, raw_auth):
-        if not candidate:
-            continue
-        import agent_tasks as _at
-        key_info = _at.resolve_key_info(candidate, master_key=API_KEY, keys_path=_at.DEFAULT_KEYS_PATH)
-        if key_info:
-            scoped_role = key_info["role"]
-            request.state.agent_role = scoped_role
-            request.state.scoped_channel_id = key_info.get("channel_id")
-            if path.startswith("/reels/api/agent-tasks/keys"):
-                return JSONResponse(
-                    {
-                        "error": f"ROLE_FORBIDDEN: scoped '{scoped_role}' key may not access '{path}'.",
-                        "error_code": "ROLE_FORBIDDEN",
-                    },
-                    status_code=403,
-                )
-            if (
-                path.startswith(("/reels/api/agent-tasks", "/reels/api/agent-chat", "/reels/api/coder-inbox"))
-                or path.rstrip("/") == "/reels/mcp"
-            ):
-                return await call_next(request)
-            if _MONTAGE_AGENT_ANALYSIS_RE.match(path) and request.method in ("GET", "HEAD"):
-                return await call_next(request)
-            if _MONTAGE_AGENT_EDL_RE.match(path) and request.method in ("GET", "HEAD", "PUT"):
-                return await call_next(request)
-            if scoped_role == "gemini" and "/tester-reviews" in path:
-                return await call_next(request)
-            return JSONResponse(
-                {
-                    "error": f"ROLE_FORBIDDEN: scoped '{scoped_role}' key may not access '{path}'.",
-                    "error_code": "ROLE_FORBIDDEN",
-                },
-                status_code=403,
-            )
+        return await call_next(request)
 
     # Browser media tags use an HttpOnly signed session cookie instead of an
     # API key in the URL. The cookie is accepted only for reading protected
@@ -317,6 +273,10 @@ async def auth_middleware(request: Request, call_next):
     # OAuth 2.1 bearer tokens (Gemini, Claude, etc.) are accepted only by the
     # remote MCP endpoint; all other API routes remain API-key only.
     if path.rstrip("/") == "/reels/mcp" and bearer and validate_access_token(bearer):
+        request.state.agent_role = "mohamed"
+        request.state.scoped_channel_id = None
+        request.state.allowed_channels = None
+        request.state.api_key_info = _ak.master_key_info()
         return await call_next(request)
 
     # Rate-limit wrong credentials. Stale media cookies and requests with no

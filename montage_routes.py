@@ -346,6 +346,113 @@ async def create_montage_job(request: Request) -> JSONResponse:
     return JSONResponse(_serialize_job(job, store), status_code=201)
 
 
+def _montage_queue_jobs(job_id: str) -> list[dict[str, Any]]:
+    snap = job_queue.queue.snapshot()
+    out: list[dict[str, Any]] = []
+    for bucket in ("running", "queued", "recent"):
+        for qjob in snap.get(bucket) or []:
+            if isinstance(qjob, dict) and str(qjob.get("reel_id") or "") == job_id:
+                out.append(qjob)
+    return out
+
+
+def _build_status_payload(job: dict[str, Any], store: montage_store.MontageStorage) -> dict[str, Any]:
+    job_id = str(job.get("job_id") or "")
+    qjobs = _montage_queue_jobs(job_id)
+    active = [q for q in qjobs if q.get("status") in ("running", "queued")]
+    return {
+        "job_id": job_id,
+        "title": job.get("title"),
+        "channel_id": job.get("channel_id"),
+        "status": job.get("status"),
+        "edl_revision": job.get("edl_revision", 0),
+        "proxy_edl_revision": job.get("proxy_edl_revision"),
+        "approved_edl_revision": job.get("approved_edl_revision"),
+        "proxy_approved": _has_valid_proxy_approval(job),
+        "metrics": job.get("metrics") or {},
+        "updated_at": job.get("updated_at"),
+        "error": job.get("error"),
+        "active_queue_jobs": active,
+        "queue_jobs": qjobs,
+        "file_urls": _serialize_job(job, store).get("file_urls"),
+    }
+
+
+def _enqueue_proxy_render(job_id: str, job: dict[str, Any], store: montage_store.MontageStorage) -> dict[str, Any]:
+    if montage_store.load_edl(job_id, storage=store) is None or int(job.get("edl_revision") or 0) < 1:
+        raise ValueError("EDL_MISSING")
+
+    async def _runner(qjob: dict[str, Any]) -> str:
+        jid = str(qjob["id"])
+
+        def _on_progress(pct: int, stage: str, msg: str) -> None:
+            job_queue.queue.update_progress(jid, pct, message=msg, stage=stage)
+
+        result = await asyncio.to_thread(
+            montage_render.render_montage,
+            job_id,
+            mode="proxy",
+            storage=store,
+            on_progress=_on_progress,
+            job_id_queue=jid,
+        )
+        return f"Proxy ready for EDL rev {result.get('edl_revision')}"
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="montage_proxy",
+        reel_id=job_id,
+        title=f"Montage proxy: {job.get('title') or job_id}",
+        runner=_runner,
+    )
+    return {
+        "status": "queued",
+        "job_id": job_id,
+        "edl_revision": job.get("edl_revision", 0),
+        "deduplicated": enq["deduplicated"],
+        "queue_job": enq["job"],
+    }
+
+
+def _enqueue_final_render(job_id: str, job: dict[str, Any], store: montage_store.MontageStorage) -> dict[str, Any]:
+    if not _has_valid_proxy_approval(job):
+        raise ValueError("PROXY_APPROVAL_REQUIRED")
+
+    async def _runner(qjob: dict[str, Any]) -> str:
+        jid = str(qjob["id"])
+        live_job = montage_store.load_job(job_id, storage=store)
+        if not _has_valid_proxy_approval(live_job):
+            raise RuntimeError("PROXY_APPROVAL_REQUIRED: EDL changed before final render started.")
+
+        def _on_progress(pct: int, stage: str, msg: str) -> None:
+            job_queue.queue.update_progress(jid, pct, message=msg, stage=stage)
+
+        result = await asyncio.to_thread(
+            montage_render.render_montage,
+            job_id,
+            mode="final",
+            storage=store,
+            on_progress=_on_progress,
+            job_id_queue=jid,
+        )
+        return f"Final render ready for EDL rev {result.get('edl_revision')}"
+
+    enq = job_queue.queue.enqueue(
+        lane="render",
+        job_type="montage_final",
+        reel_id=job_id,
+        title=f"Montage final: {job.get('title') or job_id}",
+        runner=_runner,
+    )
+    return {
+        "status": "queued",
+        "job_id": job_id,
+        "edl_revision": job.get("edl_revision", 0),
+        "deduplicated": enq["deduplicated"],
+        "queue_job": enq["job"],
+    }
+
+
 @router.get("/montage/api/jobs/{job_id}")
 async def get_montage_job(job_id: str, request: Request) -> JSONResponse:
     store = _get_storage()
@@ -354,6 +461,16 @@ async def get_montage_job(job_id: str, request: Request) -> JSONResponse:
         return err
     assert job is not None
     return JSONResponse(_serialize_job(job, store), status_code=200)
+
+
+@router.get("/montage/api/jobs/{job_id}/status")
+async def get_montage_job_status(job_id: str, request: Request) -> JSONResponse:
+    store = _get_storage()
+    job, err = _load_job_or_error(job_id, store, request)
+    if err is not None:
+        return err
+    assert job is not None
+    return JSONResponse(_build_status_payload(job, store), status_code=200)
 
 
 @router.post("/montage/api/jobs/{job_id}/takes")
@@ -662,42 +779,13 @@ async def enqueue_montage_proxy(job_id: str, request: Request) -> JSONResponse:
         return err
     assert job is not None
 
-    if montage_store.load_edl(job_id, storage=store) is None or int(job.get("edl_revision") or 0) < 1:
-        return _error("Create or save a valid EDL before rendering proxy.", "EDL_MISSING", 409)
-
-    async def _runner(qjob: dict[str, Any]) -> str:
-        jid = str(qjob["id"])
-
-        def _on_progress(pct: int, stage: str, msg: str) -> None:
-            job_queue.queue.update_progress(jid, pct, message=msg, stage=stage)
-
-        result = await asyncio.to_thread(
-            montage_render.render_montage,
-            job_id,
-            mode="proxy",
-            storage=store,
-            on_progress=_on_progress,
-            job_id_queue=jid,
-        )
-        return f"Proxy ready for EDL rev {result.get('edl_revision')}"
-
-    enq = job_queue.queue.enqueue(
-        lane="render",
-        job_type="montage_proxy",
-        reel_id=job_id,
-        title=f"Montage proxy: {job.get('title') or job_id}",
-        runner=_runner,
-    )
-    return JSONResponse(
-        {
-            "status": "queued",
-            "job_id": job_id,
-            "edl_revision": job.get("edl_revision", 0),
-            "deduplicated": enq["deduplicated"],
-            "queue_job": enq["job"],
-        },
-        status_code=202,
-    )
+    try:
+        payload = _enqueue_proxy_render(job_id, job, store)
+    except ValueError as exc:
+        if str(exc) == "EDL_MISSING":
+            return _error("Create or save a valid EDL before rendering proxy.", "EDL_MISSING", 409)
+        return _error(str(exc), str(exc), 400)
+    return JSONResponse(payload, status_code=202)
 
 
 @router.post("/montage/api/jobs/{job_id}/approve")
@@ -747,51 +835,19 @@ async def enqueue_montage_final_render(job_id: str, request: Request) -> JSONRes
         return err
     assert job is not None
 
-    if not _has_valid_proxy_approval(job):
-        return _error(
-            "Proxy approval for the current EDL revision is required before final render.",
-            "PROXY_APPROVAL_REQUIRED",
-            409,
-            edl_revision=job.get("edl_revision", 0),
-            approved_edl_revision=job.get("approved_edl_revision"),
-        )
-
-    async def _runner(qjob: dict[str, Any]) -> str:
-        jid = str(qjob["id"])
-        live_job = montage_store.load_job(job_id, storage=store)
-        if not _has_valid_proxy_approval(live_job):
-            raise RuntimeError("PROXY_APPROVAL_REQUIRED: EDL changed before final render started.")
-
-        def _on_progress(pct: int, stage: str, msg: str) -> None:
-            job_queue.queue.update_progress(jid, pct, message=msg, stage=stage)
-
-        result = await asyncio.to_thread(
-            montage_render.render_montage,
-            job_id,
-            mode="final",
-            storage=store,
-            on_progress=_on_progress,
-            job_id_queue=jid,
-        )
-        return f"Final render ready for EDL rev {result.get('edl_revision')}"
-
-    enq = job_queue.queue.enqueue(
-        lane="render",
-        job_type="montage_final",
-        reel_id=job_id,
-        title=f"Montage final: {job.get('title') or job_id}",
-        runner=_runner,
-    )
-    return JSONResponse(
-        {
-            "status": "queued",
-            "job_id": job_id,
-            "edl_revision": job.get("edl_revision", 0),
-            "deduplicated": enq["deduplicated"],
-            "queue_job": enq["job"],
-        },
-        status_code=202,
-    )
+    try:
+        payload = _enqueue_final_render(job_id, job, store)
+    except ValueError as exc:
+        if str(exc) == "PROXY_APPROVAL_REQUIRED":
+            return _error(
+                "Proxy approval for the current EDL revision is required before final render.",
+                "PROXY_APPROVAL_REQUIRED",
+                409,
+                edl_revision=job.get("edl_revision", 0),
+                approved_edl_revision=job.get("approved_edl_revision"),
+            )
+        return _error(str(exc), str(exc), 400)
+    return JSONResponse(payload, status_code=202)
 
 
 @router.post("/montage/api/jobs/{job_id}/review")

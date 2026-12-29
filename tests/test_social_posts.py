@@ -822,13 +822,13 @@ class TestSocialPostsRoutesAndCleanup(unittest.TestCase):
             self.assertEqual(a_res["item"]["approved_by"], "channel:taaraf")
 
     def test_rest_agt_key_blocked_by_auth_middleware(self):
-        import agent_tasks
+        import api_keys
         import server
 
         req = mock.Mock()
         req.method = "POST"
         req.url = mock.Mock(path="/reels/api/ta-iso/social-items")
-        req.headers = {"X-Api-Key": "agt_muse_fake"}
+        req.headers = {"X-Api-Key": "rsk_muse_fake"}
         req.cookies = {}
         req.client = mock.Mock(host="127.0.0.1")
         req.state = mock.Mock(scoped_channel_id=None, agent_role=None)
@@ -837,13 +837,19 @@ class TestSocialPostsRoutesAndCleanup(unittest.TestCase):
             return mock.Mock(status_code=200)
 
         with mock.patch.object(
-            agent_tasks,
-            "resolve_key_info",
-            return_value={"role": "muse", "channel_id": "taaraf"},
+            api_keys,
+            "resolve_key",
+            return_value={
+                "key_id": "rk_muse",
+                "name": "muse",
+                "channels": ["taaraf"],
+                "scopes": ["agent:chat", "agent:tasks"],
+                "is_master": False,
+            },
         ):
             res = self._asyncio.run(server.auth_middleware(req, _call_next))
         self.assertEqual(res.status_code, 403)
-        self.assertEqual(self._json.loads(res.body.decode())["error_code"], "ROLE_FORBIDDEN")
+        self.assertEqual(self._json.loads(res.body.decode())["error_code"], "SCOPE_FORBIDDEN")
 
 
 class TestSocialPostsMCPAndCapabilities(unittest.TestCase):
@@ -889,7 +895,7 @@ class TestSocialPostsMCPAndCapabilities(unittest.TestCase):
             "post_youtube_comment",
         }
         self.assertTrue(expected.issubset(names), f"Missing MCP tools: {expected - names}")
-        self.assertEqual(reels_capabilities.STUDIO_VERSION, "4.13")
+        self.assertEqual(reels_capabilities.SERVER_CAPABILITIES["version"], reels_capabilities.STUDIO_VERSION)
         sp_cap = reels_capabilities.SERVER_CAPABILITIES["social_posts"]
         self.assertEqual(sp_cap["policy"], "youtube_api_only_no_browser_fallback")
         self.assertEqual(sp_cap["supported_platforms"], ["youtube"])

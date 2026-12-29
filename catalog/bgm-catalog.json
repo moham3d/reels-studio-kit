@@ -1,7 +1,7 @@
 {
   "version": 2,
   "library": "reel-studio BGM library",
-  "generated_on": "2026-12-19",
+  "generated_on": "2026-12-29",
   "autoscan": {
     "enabled": true,
     "trigger": "watch the library directory, rebuild on add, remove or replace",

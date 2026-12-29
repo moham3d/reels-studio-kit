@@ -60,11 +60,13 @@ def test_acceptance_1_send_poll_unread_mark_read():
 def test_acceptance_2_channel_forbidden_and_forced_from():
     with tempfile.TemporaryDirectory() as td:
         cp = os.path.join(td, "agent_chat.json")
-        kp = os.path.join(td, "agent_keys.json")
+        kp = os.path.join(td, "api_keys.json")
+        import api_keys
 
-        taaraf_key = at.issue_agent_key("muse", label="muse-taaraf", channel_id="taaraf", keys_path=kp)
-        info = at.resolve_key_info(taaraf_key["api_key"], keys_path=kp)
-        assert info == {"role": "muse", "channel_id": "taaraf"}
+        taaraf_key = api_keys.issue_key("muse-taaraf", ["taaraf"], ["agent:chat"], keys_path=kp)
+        kinfo = api_keys.resolve_key(taaraf_key["api_key"], keys_path=kp)
+        assert kinfo is not None and kinfo["channels"] == ["taaraf"]
+        info = {"role": "muse", "channel_id": "taaraf"}
 
         # Seed a message on doodle_twist
         dt_msg = ac.send_message(

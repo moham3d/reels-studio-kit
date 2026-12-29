@@ -296,3 +296,14 @@ Handwriting (`handwriting_renderer.py`) is the approved second style across all 
 - **Channel presets (overridable):** `taaraf` red (`#B91C1C`, `hand_tint="warm"`), `purificationjurney` / `purification` gold (`#EAB308`, `hand_tint="none"`), `purification_green` (`#085440`), `doodle_twist` (`#1A1A1A`), `plain` (transparent, no hand).
 - **MCP tools:** `get_handwriting_guide`, `list_handwriting_hands`, `upload_handwriting_hand`, `validate_handwriting_spec`, `preview_handwriting`, `render_handwriting`.
 - **Explicit errors:** `INVALID_HANDWRITING_SPEC`, `EMPTY_TEXT`, `RAQM_UNAVAILABLE`, `FONT_NOT_FOUND`, `GLYPH_NOT_COVERED` (with `U+XXXX` codepoints), `TEXT_OVERFLOW`, `TIMING_COUNT_MISMATCH`, `TIMING_WORD_MISMATCH`, `TIMING_INVALID`, `TIMING_OVERLAP`, `DURATION_TOO_SHORT`, `HAND_ASSET_NOT_FOUND`, `HAND_ASSET_NO_ALPHA`, `AUDIO_NOT_FOUND`, `ASR_ALIGNMENT_FAILED`, `OVERLAY_ALPHA_MISSING`, `FFMPEG_FAILED`.
+
+---
+
+## Raw-Takes Montage Lane (`/montage`)
+Isolated multi-take montage pipeline (`montage_routes.py`, `/media/data/montage/`). There is intentionally **no publish route** under `/montage`.
+- **Workflow:** `POST /montage/api/jobs` -> `POST .../takes` (upload raw clips) -> `POST .../analyze` -> `GET .../analysis` -> `PUT .../edl` -> `POST .../proxy` -> **owner approval** (`POST .../approve`) -> `POST .../render` (dual-aspect `9:16` & `16:9` final + SRT/VTT/ASS sidecars) -> owner review (`POST .../review`).
+- **Status polling:** `GET /montage/api/jobs/{job_id}/status` (returns job status, `edl_revision`, `approved_edl_revision`, `proxy_approved`, `metrics`, `active_queue_jobs`, `queue_jobs`, and `file_urls`).
+- **HTTP methods (common mistake):** `POST` for `/proxy` and `/render`; `PUT` for `/edl`; `GET` for `/analysis`, `/edl`, `/status`, and `/files/{rel_path}`.
+- **MCP tools (8):** `montage_list_jobs`, `montage_get_job`, `montage_get_status`, `montage_get_analysis`, `montage_get_edl`, `montage_update_edl`, `montage_render_proxy`, `montage_render_final`.
+- **Auth & gates:** Scoped keys (`rsk_...`) require `reels:montage:read` (reads), `reels:montage:edl` (EDL updates), `render:proxy` (proxy render), and `render:final` (final render). `approve` and `review` are strictly owner-only (`__owner__`) and are intentionally **not** exposed as MCP tools.
+

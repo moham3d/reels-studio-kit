@@ -85,35 +85,55 @@ class ServiceRestartTests(unittest.TestCase):
         self.assertEqual(self.scheduled, [])
 
     def test_restart_rejects_channel_scoped_key(self):
-        req = _FakeRequest(
-            path="/reels/api/service/restart",
-            method="POST",
-            headers={"Authorization": "Bearer chk_ch2_secretkey"},
-        )
-        with patch.object(channels, "resolve_channel_from_key", return_value="ch2"):
-            resp, passed = self._run_middleware(req)
-        self.assertFalse(passed)
-        self.assertEqual(resp.status_code, 403)
-        payload = json.loads(resp.body.decode("utf-8"))
-        self.assertEqual(payload.get("error_code"), "CHANNEL_FORBIDDEN")
-        self.assertEqual(self.scheduled, [])
+        import api_keys
 
-    def test_restart_rejects_agent_scoped_key(self):
         req = _FakeRequest(
             path="/reels/api/service/restart",
             method="POST",
-            headers={"Authorization": "Bearer agk_muse_secretkey"},
+            headers={"Authorization": "Bearer rsk_ch2_secretkey"},
         )
         with patch.object(
-            agent_tasks,
-            "resolve_key_info",
-            return_value={"role": "muse", "channel_id": None},
+            api_keys,
+            "resolve_key",
+            return_value={
+                "key_id": "rk_ch2",
+                "name": "ch2",
+                "channels": ["ch2"],
+                "scopes": ["reels:read", "channels:read"],
+                "is_master": False,
+            },
         ):
             resp, passed = self._run_middleware(req)
         self.assertFalse(passed)
         self.assertEqual(resp.status_code, 403)
         payload = json.loads(resp.body.decode("utf-8"))
-        self.assertEqual(payload.get("error_code"), "ROLE_FORBIDDEN")
+        self.assertEqual(payload.get("error_code"), "OWNER_KEY_REQUIRED")
+        self.assertEqual(self.scheduled, [])
+
+    def test_restart_rejects_agent_scoped_key(self):
+        import api_keys
+
+        req = _FakeRequest(
+            path="/reels/api/service/restart",
+            method="POST",
+            headers={"Authorization": "Bearer rsk_muse_secretkey"},
+        )
+        with patch.object(
+            api_keys,
+            "resolve_key",
+            return_value={
+                "key_id": "rk_muse",
+                "name": "muse",
+                "channels": ["*"],
+                "scopes": ["agent:tasks", "agent:chat"],
+                "is_master": False,
+            },
+        ):
+            resp, passed = self._run_middleware(req)
+        self.assertFalse(passed)
+        self.assertEqual(resp.status_code, 403)
+        payload = json.loads(resp.body.decode("utf-8"))
+        self.assertEqual(payload.get("error_code"), "OWNER_KEY_REQUIRED")
         self.assertEqual(self.scheduled, [])
 
     def test_restart_allows_master_key_through_middleware(self):

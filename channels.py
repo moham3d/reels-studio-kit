@@ -1,17 +1,13 @@
-"""Multi-channel registry, credential directory layout, brand-leak markers, and scoped API keys.
+"""Multi-channel registry, credential directory layout, and brand-leak markers.
 
 Single source of truth for:
   - data/channels.json (0600) — channel profiles, language/RTL, creative brief, brand handles,
     per-channel platform On/Off switches, YouTube metadata defaults, and prompt prefixes.
-  - data/channel_keys.json (0600) — SHA-256 hashed channel-scoped API keys (chk_<channel>_...).
   - credentials/channels/<channel_id>/ (0700) — isolated yt_token.json, yt_channel_info.json,
     meta_token.json, and optional per-channel google_client_secret.json.
 
 CLI:
   python3 channels.py list
-  python3 channels.py issue-key --channel <id> [--label <name>]
-  python3 channels.py list-keys [--channel <id>]
-  python3 channels.py revoke-key <key_id>
 """
 
 from __future__ import annotations
@@ -31,7 +27,6 @@ from typing import Any, Dict, List, Optional, Tuple
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 CHANNELS_PATH = os.path.join(DATA_DIR, "channels.json")
-CHANNEL_KEYS_PATH = os.path.join(DATA_DIR, "channel_keys.json")
 CHANNEL_IDENTITIES_DIR = os.path.join(DATA_DIR, "channel_identities")
 PROMPT_SETTINGS_PATH = os.path.join(DATA_DIR, "prompt_settings.json")
 CREDS_DIR = os.environ.get("YOUTUBE_SCRIPT_DIR", os.path.join(BASE_DIR, "credentials"))
@@ -693,102 +688,14 @@ def get_other_channels_brand_markers(channel_id: str) -> List[Dict[str, str]]:
     return markers
 
 
-# ------------------------------------------------------------------ Scoped Channel API Keys
-
-
-def _read_channel_keys() -> List[Dict[str, Any]]:
-    data = _read_json(CHANNEL_KEYS_PATH, [])
-    return list(data) if isinstance(data, list) else []
-
-
-def _write_channel_keys(keys: List[Dict[str, Any]]) -> None:
-    _write_json_0600(CHANNEL_KEYS_PATH, keys)
-
-
-def issue_channel_key(channel_id: str, label: str = "") -> Dict[str, Any]:
-    cid = sanitize_channel_id(channel_id)
-    # Confirm channel exists before issuing a key.
-    get_channel(cid)
-    raw_key = f"chk_{cid}_{secrets.token_urlsafe(24)}"
-    key_id = f"ck_{secrets.token_hex(6)}"
-    rec = {
-        "key_id": key_id,
-        "channel_id": cid,
-        "label": str(label or f"{cid}-agent").strip()[:64],
-        "key_prefix": raw_key[: min(len(raw_key), len(f"chk_{cid}_") + 6)] + "…",
-        "key_hash": _sha256_text(raw_key),
-        "created_at": _now_iso(),
-        "revoked": False,
-    }
-    with _LOCK:
-        keys = _read_channel_keys()
-        keys.append(rec)
-        _write_channel_keys(keys)
-    return {
-        "key_id": key_id,
-        "channel_id": cid,
-        "label": rec["label"],
-        "key_prefix": rec["key_prefix"],
-        "api_key": raw_key,  # shown once only
-        "created_at": rec["created_at"],
-    }
-
-
-def list_channel_keys(channel_id: Optional[str] = None) -> List[Dict[str, Any]]:
-    filter_cid = sanitize_channel_id(channel_id) if channel_id else None
-    with _LOCK:
-        keys = _read_channel_keys()
-    return [
-        {k: v for k, v in item.items() if k != "key_hash"}
-        for item in keys
-        if not filter_cid or item.get("channel_id") == filter_cid
-    ]
-
-
-def revoke_channel_key(key_id: str, channel_id: Optional[str] = None) -> bool:
-    filter_cid = sanitize_channel_id(channel_id) if channel_id else None
-    with _LOCK:
-        keys = _read_channel_keys()
-        for item in keys:
-            if item.get("key_id") == key_id and (not filter_cid or item.get("channel_id") == filter_cid):
-                item["revoked"] = True
-                item["revoked_at"] = _now_iso()
-                _write_channel_keys(keys)
-                return True
-    return False
-
-
-def resolve_channel_from_key(bearer_token: str) -> Optional[str]:
-    tok = str(bearer_token or "").strip()
-    if not tok or not tok.startswith("chk_"):
-        return None
-    tok_hash = _sha256_text(tok)
-    with _LOCK:
-        keys = _read_channel_keys()
-    for item in keys:
-        if not item.get("revoked") and secrets.compare_digest(str(item.get("key_hash") or ""), tok_hash):
-            return str(item.get("channel_id") or "")
-    return None
-
-
 # ------------------------------------------------------------------ CLI
 
 
 def _cli() -> None:
-    ap = argparse.ArgumentParser(description="Manage multi-channel profiles and channel-scoped API keys.")
+    ap = argparse.ArgumentParser(description="Manage multi-channel profiles.")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="List configured channels")
-
-    p_issue = sub.add_parser("issue-key", help="Issue a new channel-scoped API key (shown once)")
-    p_issue.add_argument("--channel", required=True, help="Channel slug/id")
-    p_issue.add_argument("--label", default="", help="Optional human label")
-
-    p_lkeys = sub.add_parser("list-keys", help="List issued channel-scoped API keys")
-    p_lkeys.add_argument("--channel", default="", help="Optional channel filter")
-
-    p_rev = sub.add_parser("revoke-key", help="Revoke a channel-scoped API key by key_id")
-    p_rev.add_argument("key_id", help="Key ID (ck_...)")
 
     args = ap.parse_args()
     if args.cmd == "list":
@@ -796,17 +703,6 @@ def _cli() -> None:
             on_plats = [p for p, on in ch["enabled_platforms"].items() if on]
             yt_uc = ch["youtube_defaults"].get("expected_youtube_channel_id") or "(unlocked)"
             print(f"{ch['channel_id']:<16} lang={ch['language']:<4} on={','.join(on_plats) or 'none':<20} yt_id={yt_uc}  name={ch['display_name']}")
-    elif args.cmd == "issue-key":
-        res = issue_channel_key(args.channel, label=args.label)
-        print(json.dumps(res, indent=2, ensure_ascii=False))
-    elif args.cmd == "list-keys":
-        rows = list_channel_keys(args.channel or None)
-        print(json.dumps(rows, indent=2, ensure_ascii=False))
-    elif args.cmd == "revoke-key":
-        ok = revoke_channel_key(args.key_id)
-        if not ok:
-            raise SystemExit(f"Key not found: {args.key_id}")
-        print(f"Revoked {args.key_id}")
 
 
 _HEX6_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")

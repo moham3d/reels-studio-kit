@@ -2106,12 +2106,17 @@
   }
 
   async function deleteReel() {
-    var ok = await App.confirm("Delete " + reelId + " and all of its files? This cannot be undone.", "Delete reel");
+    var isLocked = !!(state.reel && (state.reel.locked || state.reel.all_platforms_published));
+    var msg = isLocked
+      ? "Delete published reel " + reelId + " and all of its local files? Requires the master key. This does not remove it from social platforms and cannot be undone."
+      : "Delete " + reelId + " and all of its files? This cannot be undone.";
+    var ok = await App.confirm(msg, "Delete reel");
     if (!ok) return;
     try {
       var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reelId), { method: "DELETE" });
+      var data = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        App.toast("Could not delete the reel", "error");
+        App.toast((data && data.error) || "Could not delete the reel", "error");
         return;
       }
       window.location.href = (state.reel && state.reel.format === "long") ? "/videos" : "/reels";

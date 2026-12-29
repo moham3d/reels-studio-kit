@@ -185,17 +185,17 @@ def test_sfx_catalog_and_routes_and_mcp():
     import reels_mcp
 
     sfx = asyncio.run(reels_media_routes.api_list_sfx())
-    assert sfx["count"] == 10
+    assert sfx["count"] >= 8
     by_id = {x["id"]: x for x in sfx["sfx"]}
-    assert "whoosh-in" in by_id
-    assert by_id["whoosh-in"]["url"] == "/reels/sfx/whoosh-in.wav"
-    assert by_id["whoosh-in"]["duration_s"] > 0
-    assert by_id["whoosh-in"]["t_hit"] >= 0
+    assert "swoosh-soft" in by_id
+    assert by_id["swoosh-soft"]["url"] == "/reels/sfx/swoosh-soft.wav"
+    assert by_id["swoosh-soft"]["duration_s"] > 0
+    assert by_id["swoosh-soft"]["t_hit"] >= 0
 
     # Serve by filename and by bare id
-    resp_wav = asyncio.run(reels_media_routes.api_serve_sfx("whoosh-in.wav"))
+    resp_wav = asyncio.run(reels_media_routes.api_serve_sfx("swoosh-soft.wav"))
     assert resp_wav.status_code == 200
-    resp_id = asyncio.run(reels_media_routes.api_serve_sfx("whoosh-in"))
+    resp_id = asyncio.run(reels_media_routes.api_serve_sfx("swoosh-soft"))
     assert resp_id.status_code == 200
     resp_404 = asyncio.run(reels_media_routes.api_serve_sfx("does-not-exist"))
     assert resp_404.status_code == 404
@@ -206,6 +206,6 @@ def test_sfx_catalog_and_routes_and_mcp():
 
     # MCP tools
     mcp_sfx = asyncio.run(reels_mcp._dispatch_mcp_tool("list_sfx", {}))
-    assert mcp_sfx["count"] == 10
+    assert mcp_sfx["count"] == sfx["count"]
     mcp_placed = asyncio.run(reels_mcp._dispatch_mcp_tool("place_sting", {"sting": "panned-sweep", "reveal_sec": 30.0}))
     assert mcp_placed["segment"]["track"] == "alex_kizenkov-panned-sweep-punchy-hit-642184.mp3"

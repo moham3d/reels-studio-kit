@@ -108,14 +108,15 @@ def test_lifecycle_claim_deliver_return_sign():
 def test_role_enforcement_and_keys():
     with tempfile.TemporaryDirectory() as td:
         tp = os.path.join(td, "tasks.json")
-        kp = os.path.join(td, "keys.json")
+        kp = os.path.join(td, "api_keys.json")
+        import api_keys
 
-        v_key = at.issue_agent_key("instinct", label="instinct", channel_id="taaraf", keys_path=kp)
-        g_key = at.issue_agent_key("gemini", label="reviewer", keys_path=kp)
-        assert at.resolve_role_from_key(v_key["api_key"], keys_path=kp) == "instinct"
-        assert at.resolve_key_info(v_key["api_key"], keys_path=kp) == {"role": "instinct", "channel_id": "taaraf"}
-        assert at.resolve_role_from_key(g_key["api_key"], keys_path=kp) == "gemini"
-        assert at.resolve_role_from_key("bad-key", keys_path=kp) is None
+        v_key = api_keys.issue_key("instinct", ["taaraf"], ["agent:tasks"], keys_path=kp)
+        g_key = api_keys.issue_key("reviewer", ["*"], ["agent:tasks"], keys_path=kp)
+        info = api_keys.resolve_key(v_key["api_key"], keys_path=kp)
+        assert info is not None and info["channels"] == ["taaraf"]
+        assert api_keys.resolve_key(g_key["api_key"], keys_path=kp) is not None
+        assert api_keys.resolve_key("bad-key", keys_path=kp) is None
 
         # Gemini can create a task and created_by is recorded as gemini
         g_task = at.create_task({"title": "Kola research idea", "kind": "research"}, actor_role="gemini", tasks_path=tp)
@@ -133,8 +134,8 @@ def test_role_enforcement_and_keys():
             assert exc.code == "ROLE_FORBIDDEN" and exc.status_code == 403
 
         # Revoked key stops resolving
-        assert at.revoke_agent_key(v_key["key_id"], keys_path=kp) is True
-        assert at.resolve_role_from_key(v_key["api_key"], keys_path=kp) is None
+        assert api_keys.revoke_key(v_key["key_id"], keys_path=kp) is True
+        assert api_keys.resolve_key(v_key["api_key"], keys_path=kp) is None
 
 
 def test_idempotency_cursor_etag_and_long_poll():

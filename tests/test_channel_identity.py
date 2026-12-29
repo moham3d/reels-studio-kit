@@ -73,13 +73,15 @@ def _sample_identity(channel_id: str = "unsealedtombs", language: str = "en", pu
 
 @pytest.fixture()
 def isolated_channels(tmp_path, monkeypatch):
+    import api_keys
+
     ch_path = str(tmp_path / "channels.json")
-    keys_path = str(tmp_path / "channel_keys.json")
+    keys_path = str(tmp_path / "api_keys.json")
     id_dir = str(tmp_path / "channel_identities")
     ps_path = str(tmp_path / "prompt_settings.json")
     creds_dir = str(tmp_path / "creds")
     monkeypatch.setattr(channels, "CHANNELS_PATH", ch_path)
-    monkeypatch.setattr(channels, "CHANNEL_KEYS_PATH", keys_path)
+    monkeypatch.setattr(api_keys, "DEFAULT_KEYS_PATH", keys_path)
     monkeypatch.setattr(channels, "CHANNEL_IDENTITIES_DIR", id_dir)
     monkeypatch.setattr(channels, "PROMPT_SETTINGS_PATH", ps_path)
     monkeypatch.setattr(channels, "CHANNELS_CREDS_DIR", creds_dir)
@@ -89,8 +91,12 @@ def isolated_channels(tmp_path, monkeypatch):
         "display_name": "Unsealed Tombs",
         "language": "en",
     })
-    ut_key = channels.issue_channel_key("unsealedtombs", label="test-ut")["api_key"]
-    ta_key = channels.issue_channel_key("taaraf", label="test-ta")["api_key"]
+    ut_key = api_keys.issue_key(
+        "test-ut", ["unsealedtombs"], ["channels:read", "channels:identity:write"], keys_path=keys_path
+    )["api_key"]
+    ta_key = api_keys.issue_key(
+        "test-ta", ["taaraf"], ["channels:read", "channels:identity:write"], keys_path=keys_path
+    )["api_key"]
     client = TestClient(server.app)
     return {
         "client": client,
@@ -180,7 +186,7 @@ def test_identity_scoped_key_isolation_and_settings_still_blocked(isolated_chann
         headers=isolated_channels["ut"],
     )
     assert r_settings.status_code == 403
-    assert r_settings.json()["error_code"] == "CHANNEL_FORBIDDEN"
+    assert r_settings.json()["error_code"] == "SCOPE_FORBIDDEN"
 
 
 def test_identity_validation_returns_422_naming_field(isolated_channels):

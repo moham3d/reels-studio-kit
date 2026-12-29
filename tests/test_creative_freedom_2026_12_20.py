@@ -320,7 +320,7 @@ def test_p2_10_publish_receipt_honesty():
 
 def test_p2_11_capabilities_and_p2_12_deleted_template():
     caps = reels_capabilities.SERVER_CAPABILITIES
-    assert caps["version"] == "4.7"
+    assert caps["version"] == reels_capabilities.STUDIO_VERSION
     for field in ("fps", "caption_mode", "auto_align", "beats[].parallax", "beats[].blur", "overlays[].transform"):
         assert field in caps["motion"]["schema_fields"], field
 

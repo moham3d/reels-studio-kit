@@ -25,7 +25,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TASKS_PATH = os.path.join(BASE_DIR, "data", "agent_tasks.json")
-DEFAULT_KEYS_PATH = os.path.join(BASE_DIR, "data", "agent_keys.json")
 DEFAULT_ASSETS_DIR = os.path.join(BASE_DIR, "data", "agent_task_assets")
 
 VALID_ROLES = ("muse", "instinct", "gemini", "mohamed")
@@ -135,112 +134,7 @@ def _notify_change_locked() -> None:
     _CHANGE_COND.notify_all()
 
 
-# ------------------------------------------------------------------ Scoped API keys
-
-
-def _read_keys(path: str = DEFAULT_KEYS_PATH) -> List[Dict[str, Any]]:
-    if not os.path.isfile(path):
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return list(data) if isinstance(data, list) else []
-    except Exception:
-        return []
-
-
-def _write_keys(keys: List[Dict[str, Any]], path: str = DEFAULT_KEYS_PATH) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(keys, f, indent=2, ensure_ascii=False)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-
-
-def issue_agent_key(
-    role: str,
-    label: str = "",
-    *,
-    channel_id: Optional[str] = None,
-    keys_path: str = DEFAULT_KEYS_PATH,
-) -> Dict[str, Any]:
-    r = normalize_role(role)
-    if r not in VALID_ROLES:
-        raise AgentTaskError("INVALID_ROLE", f"role must be one of {list(VALID_ROLES)}")
-    cid = str(channel_id or "").strip().lower() or None
-    if cid in ("all", "*"):
-        cid = None
-    raw_key = f"agt_{r}_{secrets.token_urlsafe(24)}"
-    key_id = f"k_{secrets.token_hex(6)}"
-    rec = {
-        "key_id": key_id,
-        "role": r,
-        "label": str(label or r).strip()[:64],
-        "channel_id": cid,
-        "key_hash": _sha256_text(raw_key),
-        "created_at": _now_iso(),
-        "revoked": False,
-    }
-    with _LOCK:
-        keys = _read_keys(keys_path)
-        keys.append(rec)
-        _write_keys(keys, keys_path)
-    return {
-        "key_id": key_id,
-        "role": r,
-        "label": rec["label"],
-        "channel_id": cid,
-        "api_key": raw_key,  # shown only once
-        "created_at": rec["created_at"],
-    }
-
-
-def list_agent_keys(*, keys_path: str = DEFAULT_KEYS_PATH) -> List[Dict[str, Any]]:
-    with _LOCK:
-        keys = _read_keys(keys_path)
-    return [
-        {k: v for k, v in item.items() if k != "key_hash"}
-        for item in keys
-    ]
-
-
-def revoke_agent_key(key_id: str, *, keys_path: str = DEFAULT_KEYS_PATH) -> bool:
-    with _LOCK:
-        keys = _read_keys(keys_path)
-        for item in keys:
-            if item.get("key_id") == key_id:
-                item["revoked"] = True
-                item["revoked_at"] = _now_iso()
-                _write_keys(keys, keys_path)
-                return True
-    return False
-
-
-def resolve_key_info(
-    bearer_token: str,
-    *,
-    master_key: str = "",
-    keys_path: str = DEFAULT_KEYS_PATH,
-) -> Optional[Dict[str, Any]]:
-    tok = str(bearer_token or "").strip()
-    if not tok:
-        return None
-    if master_key and secrets.compare_digest(tok, master_key):
-        return {"role": "mohamed", "channel_id": None}
-    tok_hash = _sha256_text(tok)
-    with _LOCK:
-        keys = _read_keys(keys_path)
-    for item in keys:
-        if not item.get("revoked") and secrets.compare_digest(str(item.get("key_hash") or ""), tok_hash):
-            cid = str(item.get("channel_id") or "").strip().lower() or None
-            return {"role": normalize_role(item.get("role") or ""), "channel_id": cid}
-    return None
-
-
-def resolve_role_from_key(bearer_token: str, *, master_key: str = "", keys_path: str = DEFAULT_KEYS_PATH) -> Optional[str]:
-    info = resolve_key_info(bearer_token, master_key=master_key, keys_path=keys_path)
-    return info["role"] if info else None
+# ------------------------------------------------------------------ Role helper
 
 
 def assert_role(role: Optional[str], allowed: Tuple[str, ...], action: str = "this action") -> str:

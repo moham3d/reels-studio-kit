@@ -1719,6 +1719,90 @@ MCP_TOOLS_SPEC = [
         },
     },
     {
+        "name": "montage_list_jobs",
+        "description": "List raw-takes montage jobs visible to this key (scoped keys see only jobs matching their allowed channels). Optional channel_id filter.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string", "description": "Optional channel ID filter."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_get_job",
+        "description": "Get full metadata, metrics, proxy_approved state, and file_urls for one montage job (GET /montage/api/jobs/{job_id}).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID (e.g. mt_0a82d4cc1c96)."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_get_status",
+        "description": "Get lightweight montage job status, approval state, metrics, and active/recent render queue jobs (GET /montage/api/jobs/{job_id}/status).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID (e.g. mt_0a82d4cc1c96)."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_get_analysis",
+        "description": "Read the analyzed takes, speech bursts, silence intervals, and word/segment timestamps for a montage job (GET /montage/api/jobs/{job_id}/analysis).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_get_edl",
+        "description": "Read the current validated EDL JSON and revision/approval metadata for a montage job (GET /montage/api/jobs/{job_id}/edl).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_update_edl",
+        "description": "Validate and save a new EDL revision for a montage job (PUT /montage/api/jobs/{job_id}/edl). Idempotent if unchanged; any EDL change clears previous proxy approval.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Montage job ID."},
+                "edl": {"type": "object", "description": "Validated EDL JSON object referencing uploaded take IDs."},
+            },
+            "required": ["job_id", "edl"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_render_proxy",
+        "description": "Enqueue a dual-aspect (9:16 and 16:9) proxy preview render for the current EDL revision on the render lane (POST /montage/api/jobs/{job_id}/proxy).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "montage_render_final",
+        "description": "Enqueue a dual-aspect (9:16 and 16:9) final render plus SRT/VTT/ASS sidecars (POST /montage/api/jobs/{job_id}/render). Requires owner proxy approval for the current edl_revision (otherwise fails with PROXY_APPROVAL_REQUIRED).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string", "description": "Montage job ID."}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_channels",
         "description": "List all configured Studio channels, languages, audience summaries, enabled publishing platforms (On/Off), and YouTube auth lock status.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -2546,7 +2630,24 @@ async def _dispatch_mcp_tool(
     header_channel: Optional[str] = None,
     scoped_channel_id: Optional[str] = None,
     agent_role: Optional[str] = None,
+    api_key_info: Optional[dict] = None,
 ):
+    import api_keys as _ak
+    if api_key_info is not None and not api_key_info.get("is_master"):
+        if not _ak.has_scope(api_key_info, "mcp:access"):
+            raise ValueError(f"SCOPE_FORBIDDEN: Key lacks 'mcp:access' scope for MCP tool '{name}'.")
+        req_scope = _ak.required_scope_for_mcp_tool(name, args)
+        if req_scope and not _ak.has_scope(api_key_info, req_scope):
+            raise ValueError(
+                f"SCOPE_FORBIDDEN: Key '{api_key_info.get('name') or api_key_info.get('key_id')}' "
+                f"lacks required scope '{req_scope}' for MCP tool '{name}'."
+            )
+        req_ch = str((args or {}).get("channel_id") or header_channel or "").strip().lower()
+        if req_ch and req_ch != "all" and not _ak.has_channel_access(api_key_info, req_ch):
+            raise ValueError(
+                f"CHANNEL_FORBIDDEN: Key '{api_key_info.get('name') or api_key_info.get('key_id')}' "
+                f"cannot access channel '{req_ch}'."
+            )
     if agent_role in ("muse", "instinct", "gemini"):
         _allowed_scoped_tools = {
             "create_agent_task",
@@ -2574,6 +2675,14 @@ async def _dispatch_mcp_tool(
             "validate_handwriting_spec",
             "preview_handwriting",
             "render_handwriting",
+            "montage_list_jobs",
+            "montage_get_job",
+            "montage_get_status",
+            "montage_get_analysis",
+            "montage_get_edl",
+            "montage_update_edl",
+            "montage_render_proxy",
+            "montage_render_final",
             "get_queue",
         }
         if agent_role == "gemini":
@@ -2760,6 +2869,111 @@ async def _dispatch_mcp_tool(
         if header_channel and not spec.get("channel_id"):
             spec["channel_id"] = header_channel
         return await _rr._render_handwriting_impl(spec, scoped_channel_id=scoped_channel_id)
+    if name in (
+        "montage_list_jobs",
+        "montage_get_job",
+        "montage_get_status",
+        "montage_get_analysis",
+        "montage_get_edl",
+        "montage_update_edl",
+        "montage_render_proxy",
+        "montage_render_final",
+    ):
+        import montage_edl as _me
+        import montage_routes as _mr
+        import montage_store as _ms
+
+        store = _mr._get_storage()
+
+        def _check_montage_channel(job_doc: dict[str, Any]) -> None:
+            job_cid = str(job_doc.get("channel_id") or "").strip().lower()
+            if api_key_info is not None and not api_key_info.get("is_master"):
+                if job_cid and not _ak.has_channel_access(api_key_info, job_cid):
+                    raise ValueError(
+                        f"CHANNEL_FORBIDDEN: Key cannot access montage job '{job_doc.get('job_id')}' "
+                        f"(channel '{job_cid}')."
+                    )
+                if not job_cid and _ak.allowed_channels_for_key(api_key_info) is not None:
+                    raise ValueError(
+                        f"CHANNEL_FORBIDDEN: Key may not access unscoped montage job '{job_doc.get('job_id')}'."
+                    )
+            elif scoped_channel_id:
+                if job_cid != scoped_channel_id:
+                    raise ValueError(
+                        f"CHANNEL_FORBIDDEN: Scoped '{scoped_channel_id}' key may not access montage job "
+                        f"'{job_doc.get('job_id')}'."
+                    )
+
+        def _load_montage_job(jid: str) -> dict[str, Any]:
+            doc = _ms.load_job(jid, storage=store)
+            _check_montage_channel(doc)
+            return doc
+
+        if name == "montage_list_jobs":
+            filter_cid = str(args.get("channel_id") or "").strip().lower() or None
+            jobs = _ms.list_jobs(storage=store)
+            out_jobs = []
+            for j in jobs:
+                j_cid = str(j.get("channel_id") or "").strip().lower()
+                if filter_cid and j_cid != filter_cid:
+                    continue
+                if api_key_info is not None and not api_key_info.get("is_master"):
+                    if not j_cid or not _ak.has_channel_access(api_key_info, j_cid):
+                        continue
+                elif scoped_channel_id and j_cid != scoped_channel_id:
+                    continue
+                out_jobs.append(_mr._serialize_job(j, store))
+            return {"jobs": out_jobs, "count": len(out_jobs)}
+
+        _mcp_require(args, "job_id")
+        jid = str(args["job_id"]).strip()
+        job = _load_montage_job(jid)
+
+        if name == "montage_get_job":
+            return _mr._serialize_job(job, store)
+        if name == "montage_get_status":
+            return _mr._build_status_payload(job, store)
+        if name == "montage_get_analysis":
+            key = f"{jid}/analysis/analysis.json"
+            if not store.exists(key):
+                raise ValueError("ANALYSIS_NOT_FOUND: Run POST /montage/api/jobs/{job_id}/analyze first.")
+            with open(store.get_local_path(key), "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        if name == "montage_get_edl":
+            edl = _ms.load_edl(jid, storage=store)
+            return {
+                "job_id": jid,
+                "edl_revision": job.get("edl_revision", 0),
+                "edl_sha256": job.get("edl_sha256"),
+                "proxy_edl_revision": job.get("proxy_edl_revision"),
+                "approved_edl_revision": job.get("approved_edl_revision"),
+                "proxy_approved": _mr._has_valid_proxy_approval(job),
+                "edl": edl,
+            }
+        if name == "montage_update_edl":
+            edl_payload = args.get("edl")
+            if not isinstance(edl_payload, dict):
+                raise ValueError("INVALID_PAYLOAD: 'edl' must be a JSON object.")
+            takes_by_id = {
+                str(take["take_id"]): take
+                for take in (job.get("takes") or [])
+                if isinstance(take, dict) and take.get("take_id")
+            }
+            validated = _me.validate_edl(edl_payload, takes_by_id)
+            updated = _ms.save_edl_version(jid, validated, storage=store)
+            return {
+                "job_id": jid,
+                "edl_revision": updated.get("edl_revision", 0),
+                "edl_sha256": updated.get("edl_sha256"),
+                "proxy_edl_revision": updated.get("proxy_edl_revision"),
+                "approved_edl_revision": updated.get("approved_edl_revision"),
+                "proxy_approved": _mr._has_valid_proxy_approval(updated),
+                "edl": validated,
+            }
+        if name == "montage_render_proxy":
+            return _mr._enqueue_proxy_render(jid, job, store)
+        if name == "montage_render_final":
+            return _mr._enqueue_final_render(jid, job, store)
     if name == "list_channels":
         import channels as _ch
         import youtube_upload as _yt
@@ -3786,6 +4000,7 @@ async def _mcp_handle_message(
     header_channel: Optional[str] = None,
     scoped_channel_id: Optional[str] = None,
     agent_role: Optional[str] = None,
+    api_key_info: Optional[dict] = None,
 ) -> Optional[dict]:
     """Handle one JSON-RPC message. Returns None for notifications/client responses."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -3828,8 +4043,8 @@ async def _mcp_handle_message(
                     "For agent coordination, use the Agent Chat tools (list_agent_messages, send_agent_message, "
                     "mark_agent_messages_read) alongside Agent Tasks (queue first, then chat on staggered Cairo "
                     "schedule: gemini :00/:30, muse :05/:35, instinct :10/:40). Agent role 'voice' was renamed to "
-                    "'instinct' (task kind 'voice' unchanged). Use agt_* scoped keys specifically for chat/tasks "
-                    "(from/created_by are derived from the key); keep chk_* or master keys for reel-building tools. "
+                    "'instinct' (task kind 'voice' unchanged). Use unified scoped rsk_* API keys with "
+                    "explicit channels and scopes configured in Studio Settings. "
                     "Call server_capabilities for the full Agent Chat & Agent Tasks schema."
                 ),
             },
@@ -3857,6 +4072,7 @@ async def _mcp_handle_message(
                 header_channel=header_channel,
                 scoped_channel_id=scoped_channel_id,
                 agent_role=agent_role,
+                api_key_info=api_key_info,
             )
         except KeyError as exc:
             return _mcp_rpc_error(req_id, -32602, str(exc.args[0]))
@@ -3953,6 +4169,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
     req_state = getattr(request, "state", None)
     scoped_channel_id = str(getattr(req_state, "scoped_channel_id", "") or "").strip().lower() or None
     agent_role = str(getattr(req_state, "agent_role", "") or "").strip().lower() or None
+    api_key_info = getattr(req_state, "api_key_info", None)
 
     if isinstance(payload, list):
         if not payload:
@@ -3970,6 +4187,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
                     header_channel=header_channel,
                     scoped_channel_id=scoped_channel_id,
                     agent_role=agent_role,
+                    api_key_info=api_key_info,
                 )
                 for m in payload
             ]
@@ -3985,6 +4203,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
         header_channel=header_channel,
         scoped_channel_id=scoped_channel_id,
         agent_role=agent_role,
+        api_key_info=api_key_info,
     )
     if out is None:
         return Response(status_code=202)

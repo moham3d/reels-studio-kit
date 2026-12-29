@@ -592,3 +592,227 @@ def test_apply_final_preserves_status_when_edl_advanced_mid_render(tmp_path):
     assert after["status"] == "proxy_ready"
     assert after["final_files"] == {}
     assert after["metrics"]["proxy"]["encode_sec"] == 0.3
+
+
+def test_multiclip_subframe_crossfade_keeps_video_audio_synced_and_first_caption_anchored(tmp_path):
+    """Regression: crossfade_ms=25 (< 1/30s) across 4+ clips must not reset xfade PTS or truncate video."""
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Subframe Crossfade Sync", storage=storage)
+    job_id = job["job_id"]
+
+    take_path = _make_multitone_mp4(
+        str(tmp_path / "take_multi.mp4"),
+        width=640,
+        height=360,
+        duration=12.0,
+        color="darkblue",
+        tone_expr="0.4*sin(2*PI*440*t)",
+        fps=30,
+    )
+    t1 = montage_store.add_take(job_id, "take_multi.mp4", take_path, storage=storage)
+
+    # Use non-frame-aligned clip bounds that previously left last frame < offset with 25ms crossfade.
+    raw_clips = [
+        ("c1", 0.168, 4.280),
+        ("c2", 4.559, 7.490),
+        ("c3", 7.792, 9.425),
+        ("c4", 9.669, 11.785),
+    ]
+    edl = {
+        "edl_version": 1,
+        "aspect_outputs": ["9:16"],
+        "audio": {"normalize_lufs": -14.0, "true_peak_db": -1.5, "crossfade_ms": 25},
+        "clips": [
+            {"clip_id": cid, "take_id": t1["take_id"], "in_sec": s, "out_sec": e}
+            for cid, s, e in raw_clips
+        ],
+        "dropped": [],
+        "captions": [
+            {"word": "اول", "take_id": t1["take_id"], "src_start": 0.168, "src_end": 0.60, "verified_text": "اول", "confidence": 0.9},
+            {"word": "كليب", "take_id": t1["take_id"], "src_start": 0.60, "src_end": 1.10, "verified_text": "كليب", "confidence": 0.9},
+            {"word": "تاني", "take_id": t1["take_id"], "src_start": 4.60, "src_end": 5.20, "verified_text": "تاني", "confidence": 0.9},
+            {"word": "تالت", "take_id": t1["take_id"], "src_start": 7.90, "src_end": 8.50, "verified_text": "تالت", "confidence": 0.9},
+        ],
+    }
+    montage_store.save_edl_version(job_id, edl, storage=storage)
+
+    res = montage_render.render_montage(job_id, mode="proxy", storage=storage)
+    out_path = storage.get_local_path(f"{job_id}/proxy/proxy_9x16.mp4")
+    v, a, _fmt_dur = _ffprobe_streams(out_path)
+    assert a is not None
+
+    expected_frames = sum(max(1, int(round((e - s) * 30))) for _, s, e in raw_clips) - (len(raw_clips) - 1)
+    expected_dur = expected_frames / 30.0
+    v_dur = float(v["duration"])
+    a_dur = float(a["duration"])
+    nb_frames = int(v["nb_frames"])
+
+    assert abs(v_dur - a_dur) <= 0.25
+    assert v_dur == pytest.approx(expected_dur, abs=0.10)
+    assert nb_frames == pytest.approx(expected_frames, abs=2)
+
+    m = res["metrics"]
+    assert m["video_duration_sec"] == pytest.approx(v_dur, abs=0.01)
+    assert m["audio_duration_sec"] == pytest.approx(a_dur, abs=0.01)
+    pa = m["per_aspect"]["9:16"]
+    assert pa["video_duration_sec"] == pytest.approx(v_dur, abs=0.01)
+    assert pa["audio_duration_sec"] == pytest.approx(a_dur, abs=0.01)
+    assert pa["video_frames"] == nb_frames
+
+    projected = montage_render.montage_edl.project_captions(edl)
+    assert projected[0]["clip_id"] == "c1"
+    assert projected[0]["word"] == "اول"
+    assert projected[0]["timeline_start"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_validate_rendered_av_sync_rejects_mismatch_and_truncation():
+    with pytest.raises(RuntimeError, match="A/V duration mismatch"):
+        montage_render._validate_rendered_av_sync(
+            {
+                "has_video": True,
+                "has_audio": True,
+                "video_duration_sec": 4.567,
+                "audio_duration_sec": 24.623,
+                "format_duration_sec": 24.623,
+                "video_frames": 137,
+            },
+            expected_dur=24.623,
+            mode="proxy",
+            aspect="9:16",
+        )
+
+    with pytest.raises(RuntimeError, match="video truncated"):
+        montage_render._validate_rendered_av_sync(
+            {
+                "has_video": True,
+                "has_audio": True,
+                "video_duration_sec": 4.567,
+                "audio_duration_sec": 4.567,
+                "format_duration_sec": 4.567,
+                "video_frames": 137,
+            },
+            expected_dur=24.623,
+            mode="proxy",
+            aspect="9:16",
+        )
+
+    montage_render._validate_rendered_av_sync(
+        {
+            "has_video": True,
+            "has_audio": True,
+            "video_duration_sec": 24.533,
+            "audio_duration_sec": 24.550,
+            "format_duration_sec": 24.550,
+            "video_frames": 736,
+        },
+        expected_dur=24.533,
+        mode="proxy",
+        aspect="9:16",
+    )
+
+
+def _parse_ts_sec(ts: str) -> float:
+    ts = ts.strip().replace(",", ".")
+    parts = ts.split(":")
+    assert len(parts) == 3, f"Invalid timestamp: {ts}"
+    return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+
+
+def _extract_caption_spans(text: str, fmt: str) -> list[tuple[float, float]]:
+    import re
+
+    spans: list[tuple[float, float]] = []
+    if fmt == "ass":
+        for line in text.splitlines():
+            if line.startswith("Dialogue:"):
+                fields = line.split(",", 9)
+                spans.append((_parse_ts_sec(fields[1]), _parse_ts_sec(fields[2])))
+    else:
+        for match in re.finditer(r"(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})", text):
+            spans.append((_parse_ts_sec(match.group(1)), _parse_ts_sec(match.group(2))))
+    return spans
+
+
+def test_clamp_caption_words_trims_tail_and_drops_post_end():
+    words = [
+        {"word": "Hello", "timeline_start": 0.1, "timeline_end": 0.5},
+        {"word": "Stay", "timeline_start": 24.1, "timeline_end": 24.4},
+        {"word": "safe.", "timeline_start": 24.4, "timeline_end": 24.87},
+        {"word": "ghost", "timeline_start": 24.6, "timeline_end": 24.9},
+    ]
+    clamped = montage_render._clamp_caption_words(words, 24.504)
+    assert [w["word"] for w in clamped] == ["Hello", "Stay", "safe."]
+    assert clamped[-1]["timeline_start"] == pytest.approx(24.4)
+    assert clamped[-1]["timeline_end"] == pytest.approx(24.50)
+    assert clamped[-1]["timeline_start"] < clamped[-1]["timeline_end"]
+
+
+def test_final_caption_sidecars_never_exceed_rendered_video_duration(tmp_path):
+    """Regression: last caption extending past actual ffprobe video duration must be clamped in ASS/SRT/VTT."""
+    storage = montage_store.LocalMontageStorage(str(tmp_path / "store"))
+    job = montage_store.create_job("Caption Tail Clamp", storage=storage)
+    job_id = job["job_id"]
+
+    take_path = _make_multitone_mp4(
+        str(tmp_path / "take_clamp.mp4"),
+        width=640,
+        height=360,
+        duration=4.0,
+        color="teal",
+        tone_expr="0.4*sin(2*PI*440*t)",
+        fps=30,
+    )
+    t1 = montage_store.add_take(job_id, "take_clamp.mp4", take_path, storage=storage)
+
+    # Multiple clips with 100ms crossfade where the raw last caption runs past the rendered timeline.
+    edl = {
+        "edl_version": 1,
+        "aspect_outputs": ["9:16", "16:9"],
+        "audio": {"normalize_lufs": -14.0, "true_peak_db": -1.5, "crossfade_ms": 100},
+        "clips": [
+            {"clip_id": "c1", "take_id": t1["take_id"], "in_sec": 0.0, "out_sec": 1.0},
+            {"clip_id": "c2", "take_id": t1["take_id"], "in_sec": 1.0, "out_sec": 2.0},
+            {"clip_id": "c3", "take_id": t1["take_id"], "in_sec": 2.0, "out_sec": 3.0},
+        ],
+        "dropped": [],
+        "captions": [
+            {"word": "First", "take_id": t1["take_id"], "src_start": 0.1, "src_end": 0.5, "verified_text": "First", "confidence": 0.95},
+            {"word": "Stay", "take_id": t1["take_id"], "src_start": 2.2, "src_end": 2.5, "verified_text": "Stay", "confidence": 0.95},
+            {"word": "safe.", "take_id": t1["take_id"], "src_start": 2.5, "src_end": 3.0, "verified_text": "safe.", "confidence": 0.95},
+        ],
+    }
+    montage_store.save_edl_version(job_id, edl, storage=storage)
+
+    # Inject a simulated overshoot matching the 24.87s vs 24.50s bug report (0.37s past video end).
+    orig_project = montage_render.montage_edl.project_captions
+
+    def _overshoot_project(validated_edl):
+        words = orig_project(validated_edl)
+        words[-1] = dict(words[-1], timeline_end=round(words[-1]["timeline_end"] + 0.37, 3))
+        return words
+
+    with (
+        mock.patch("montage_render._probe_nvenc_available", return_value=False),
+        mock.patch.object(montage_render.montage_edl, "project_captions", side_effect=_overshoot_project),
+    ):
+        montage_render.render_montage(job_id, mode="final", storage=storage)
+
+    v9, _, _ = _ffprobe_streams(storage.get_local_path(f"{job_id}/output/final_9x16.mp4"))
+    v16, _, _ = _ffprobe_streams(storage.get_local_path(f"{job_id}/output/final_16x9.mp4"))
+    dur_9 = float(v9["duration"])
+    dur_16 = float(v16["duration"])
+    shared_limit = min(dur_9, dur_16)
+
+    for rel, fmt, max_dur in [
+        ("output/captions.srt", "srt", shared_limit),
+        ("output/captions.vtt", "vtt", shared_limit),
+        ("output/captions.ass", "ass", shared_limit),
+        ("output/captions_9x16.ass", "ass", dur_9),
+        ("output/captions_16x9.ass", "ass", dur_16),
+    ]:
+        content = open(storage.get_local_path(f"{job_id}/{rel}"), encoding="utf-8").read()
+        spans = _extract_caption_spans(content, fmt)
+        assert spans, f"No caption spans found in {rel}"
+        for start, end in spans:
+            assert start < end, f"Invalid span {start} >= {end} in {rel}"
+            assert end <= max_dur + 1e-6, f"Caption end {end} exceeds video duration {max_dur} in {rel}"

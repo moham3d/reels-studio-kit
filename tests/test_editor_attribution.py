@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import api_keys
 import channels
 import reels_capabilities
 import reels_mcp
@@ -88,10 +89,11 @@ class EditorAttributionTests(unittest.TestCase):
             mock.patch.object(reels_routes, "REELS_BASE", self.reels_dir),
             mock.patch.object(reels_routes, "VIEDIT_PROJECTS_DIR", self.viedit_dir),
             mock.patch.object(channels, "CHANNELS_PATH", os.path.join(self.tmp.name, "channels.json")),
-            mock.patch.object(channels, "CHANNEL_KEYS_PATH", os.path.join(self.tmp.name, "channel_keys.json")),
+            mock.patch.object(api_keys, "DEFAULT_KEYS_PATH", os.path.join(self.tmp.name, "api_keys.json")),
         ]
         for p in self.patchers:
             p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         for p in reversed(self.patchers):

@@ -2129,47 +2129,80 @@ async def api_channel_yt_sync_stats(channel_id: str, request: Request = None):
         return Response(content=json.dumps({"error": str(exc)}), status_code=400, media_type="application/json")
 
 
-@router.get("/reels/api/channels/{channel_id}/keys")
-async def api_list_channel_keys(channel_id: str, request: Request):
-    if _resolve_request_scoped_channel(request):
-        return _channel_forbidden_response("Scoped channel keys cannot list API keys.")
-    try:
-        cid = channels.sanitize_channel_id(channel_id)
-        channels.get_channel(cid)
-        return {"channel_id": cid, "keys": channels.list_channel_keys(cid)}
-    except Exception as exc:
-        return _channel_err_response(exc)
+def _require_owner_key(request: Request) -> Optional[Response]:
+    """Ensure the request was authenticated with the master REELS_API_KEY."""
+    ak_info = getattr(request.state, "api_key_info", None)
+    if ak_info is not None and not ak_info.get("is_master"):
+        return JSONResponse(
+            {
+                "error": "OWNER_KEY_REQUIRED: only the master REELS_API_KEY can manage API keys.",
+                "error_code": "OWNER_KEY_REQUIRED",
+            },
+            status_code=403,
+        )
+    if getattr(request.state, "agent_role", "mohamed") != "mohamed":
+        return JSONResponse(
+            {
+                "error": "OWNER_KEY_REQUIRED: only the master REELS_API_KEY can manage API keys.",
+                "error_code": "OWNER_KEY_REQUIRED",
+            },
+            status_code=403,
+        )
+    return None
 
 
-@router.post("/reels/api/channels/{channel_id}/keys")
-async def api_issue_channel_key(channel_id: str, request: Request):
-    if _resolve_request_scoped_channel(request):
-        return _channel_forbidden_response("Scoped channel keys cannot issue API keys.")
+@router.get("/reels/api/keys")
+async def api_list_keys(request: Request):
+    guard = _require_owner_key(request)
+    if guard is not None:
+        return guard
+    import api_keys as _ak
+    return {
+        "keys": await asyncio.to_thread(_ak.list_keys),
+        "scopes_catalog": _ak.get_scopes_catalog(),
+    }
+
+
+@router.post("/reels/api/keys")
+async def api_issue_key(request: Request):
+    guard = _require_owner_key(request)
+    if guard is not None:
+        return guard
+    import api_keys as _ak
     try:
+        body = await request.json()
+    except Exception:
         body = {}
-        try:
-            b = await request.json()
-            if isinstance(b, dict):
-                body = b
-        except Exception:
-            pass
-        rec = channels.issue_channel_key(channel_id, label=str(body.get("label") or "").strip())
-        return JSONResponse(rec, status_code=201)
-    except Exception as exc:
-        return _channel_err_response(exc)
-
-
-@router.delete("/reels/api/channels/{channel_id}/keys/{key_id}")
-async def api_revoke_channel_key(channel_id: str, key_id: str, request: Request):
-    if _resolve_request_scoped_channel(request):
-        return _channel_forbidden_response("Scoped channel keys cannot revoke API keys.")
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Request body must be a JSON object."}, status_code=400)
     try:
-        ok = channels.revoke_channel_key(key_id, channel_id=channel_id)
+        rec = await asyncio.to_thread(
+            _ak.issue_key,
+            str(body.get("name") or body.get("label") or ""),
+            body.get("channels"),
+            body.get("scopes"),
+            body.get("expires_at"),
+        )
+        return JSONResponse(rec, status_code=201)
+    except _ak.ApiKeyError as exc:
+        return JSONResponse({"error": str(exc), "error_code": "INVALID_KEY_REQUEST"}, status_code=400)
+
+
+@router.delete("/reels/api/keys/{key_id}")
+async def api_delete_key(key_id: str, request: Request, mode: str = "delete"):
+    guard = _require_owner_key(request)
+    if guard is not None:
+        return guard
+    import api_keys as _ak
+    if str(mode or "").strip().lower() == "revoke":
+        ok = await asyncio.to_thread(_ak.revoke_key, key_id)
         if not ok:
             return Response(content='{"error":"Key not found"}', status_code=404, media_type="application/json")
-        return {"revoked": True, "key_id": key_id, "channel_id": channel_id}
-    except Exception as exc:
-        return _channel_err_response(exc)
+        return {"revoked": True, "key_id": key_id}
+    ok = await asyncio.to_thread(_ak.delete_key, key_id)
+    if not ok:
+        return Response(content='{"error":"Key not found"}', status_code=404, media_type="application/json")
+    return {"deleted": True, "key_id": key_id}
 
 
 @router.get("/reels/api/settings/prompts")
@@ -2530,45 +2563,6 @@ def _agent_err_response(exc: Exception) -> Response:
         body = {"error": str(exc), "error_code": exc.code, **exc.extra}
         return Response(content=json.dumps(body, ensure_ascii=False), status_code=exc.status_code, media_type="application/json")
     return Response(content=json.dumps({"error": str(exc)}, ensure_ascii=False), status_code=500, media_type="application/json")
-
-
-@router.get("/reels/api/agent-tasks/keys")
-async def api_list_agent_keys(request: Request):
-    import agent_tasks as _at
-    try:
-        _at.assert_role(_agent_role(request), ("mohamed",), "list_agent_keys")
-        return {"keys": await asyncio.to_thread(_at.list_agent_keys)}
-    except Exception as exc:
-        return _agent_err_response(exc)
-
-
-@router.post("/reels/api/agent-tasks/keys")
-async def api_issue_agent_key(request: Request):
-    import agent_tasks as _at
-    try:
-        _at.assert_role(_agent_role(request), ("mohamed",), "issue_agent_key")
-        body = await request.json()
-        return await asyncio.to_thread(
-            _at.issue_agent_key,
-            str(body.get("role") or ""),
-            str(body.get("label") or ""),
-            channel_id=body.get("channel_id"),
-        )
-    except Exception as exc:
-        return _agent_err_response(exc)
-
-
-@router.delete("/reels/api/agent-tasks/keys/{key_id}")
-async def api_revoke_agent_key(key_id: str, request: Request):
-    import agent_tasks as _at
-    try:
-        _at.assert_role(_agent_role(request), ("mohamed",), "revoke_agent_key")
-        ok = await asyncio.to_thread(_at.revoke_agent_key, key_id)
-        if not ok:
-            return Response(content='{"error":"Key not found"}', status_code=404, media_type="application/json")
-        return {"status": "ok", "revoked": key_id}
-    except Exception as exc:
-        return _agent_err_response(exc)
 
 
 def _chat_err_response(exc: Exception) -> Response:
@@ -4744,14 +4738,27 @@ async def api_upload_scene_image(
     }
 
 
+def _is_master_key_request(request: Request) -> bool:
+    state = getattr(request, "state", None)
+    if state is None:
+        return False
+    ak_info = getattr(state, "api_key_info", None)
+    if not isinstance(ak_info, dict) or not ak_info.get("is_master"):
+        return False
+    return getattr(state, "agent_role", None) == "mohamed"
+
+
 @router.delete("/reels/api/{reel_id}")
-async def api_delete_reel(reel_id: str):
+async def api_delete_reel(reel_id: str, request: Request):
     slug = _sanitize_reel_id(reel_id)
     rdir = _reel_dir(slug)
     if not os.path.isdir(rdir):
         return Response(content='{"error":"Reel not found"}', status_code=404, media_type="application/json")
-    if _is_reel_locked(slug):
-        return _locked_response(slug)
+    if _is_reel_locked(slug) and not _is_master_key_request(request):
+        return _locked_response(
+            slug,
+            f"Reel '{slug}' is locked because it is published on all platforms. Only the master key can delete it.",
+        )
     shutil.rmtree(rdir)
     return {"status": "deleted", "reel_id": slug}
 

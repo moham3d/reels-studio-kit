@@ -9,6 +9,7 @@ from unittest import mock
 
 from fastapi.responses import JSONResponse
 
+import api_keys
 import channels
 import flow_json_prompt
 import meta_upload
@@ -137,7 +138,7 @@ class MultiChannelIsolationTests(unittest.TestCase):
         self.patchers = [
             mock.patch.object(channels, "DATA_DIR", self.data_dir),
             mock.patch.object(channels, "CHANNELS_PATH", self.ch_path),
-            mock.patch.object(channels, "CHANNEL_KEYS_PATH", self.keys_path),
+            mock.patch.object(api_keys, "DEFAULT_KEYS_PATH", self.keys_path),
             mock.patch.object(channels, "PROMPT_SETTINGS_PATH", self.prompt_path),
             mock.patch.object(channels, "CREDS_DIR", self.creds_dir),
             mock.patch.object(channels, "CHANNELS_CREDS_DIR", self.ch_creds_dir),
@@ -150,6 +151,7 @@ class MultiChannelIsolationTests(unittest.TestCase):
         ]
         for p in self.patchers:
             p.start()
+            self.addCleanup(p.stop)
         youtube_upload._PENDING_OAUTH.clear()
 
     def tearDown(self):
@@ -262,8 +264,17 @@ class MultiChannelIsolationTests(unittest.TestCase):
         with open(os.path.join(self.reels_dir, "taaraf-ep1", "script.txt"), "w", encoding="utf-8") as f:
             f.write("secret taaraf script")
 
-        issued = channels.issue_channel_key("tech-pulse", label="ch2-agent")
-        self.assertTrue(issued["api_key"].startswith("chk_tech-pulse_"))
+        issued = api_keys.issue_key(
+            name="ch2-agent",
+            channels=["tech-pulse"],
+            scopes=[
+                "channels:read",
+                "reels:read",
+                "reels:create",
+                "reels:edit",
+            ],
+        )
+        self.assertTrue(issued["api_key"].startswith("rsk_"))
 
         def _mw_request(method: str, path: str, api_key: str):
             req = mock.Mock()
@@ -272,7 +283,7 @@ class MultiChannelIsolationTests(unittest.TestCase):
             req.headers = {"X-Api-Key": api_key}
             req.cookies = {}
             req.client = mock.Mock(host="127.0.0.1")
-            req.state = mock.Mock(scoped_channel_id=None, agent_role=None)
+            req.state = mock.Mock(scoped_channel_id=None, agent_role=None, api_key_info=None)
 
             async def _call_next(r):
                 return JSONResponse({"passed": True, "scoped_channel_id": r.state.scoped_channel_id})
@@ -333,11 +344,11 @@ class MultiChannelIsolationTests(unittest.TestCase):
         self.assertEqual(mw_file.status_code, 403)
         _, mw_create_ch = _mw_request("POST", "/reels/api/channels", issued["api_key"])
         self.assertEqual(mw_create_ch.status_code, 403)
-        _, mw_keys = _mw_request("GET", "/reels/api/channels/tech-pulse/keys", issued["api_key"])
+        _, mw_keys = _mw_request("GET", "/reels/api/keys", issued["api_key"])
         self.assertEqual(mw_keys.status_code, 403)
 
         # Revoke immediately denies access (401)
-        self.assertTrue(channels.revoke_channel_key(issued["key_id"], channel_id="tech-pulse"))
+        self.assertTrue(api_keys.revoke_key(issued["key_id"]))
         _, mw_revoked = _mw_request("GET", "/reels/api/list", issued["api_key"])
         self.assertEqual(mw_revoked.status_code, 401)
 

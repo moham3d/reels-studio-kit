@@ -76,13 +76,15 @@ def montage_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     montage_root = tmp_path / "montage"
     montage_root.mkdir()
     tasks_path = tmp_path / "agent_tasks.json"
-    keys_path = tmp_path / "agent_keys.json"
+    import api_keys
+
+    keys_path = tmp_path / "api_keys.json"
     queue_path = tmp_path / "queue.json"
     isolated_queue = job_queue.DualLaneQueue(persist_path=str(queue_path), gpu_concurrency=1)
 
     monkeypatch.setattr(montage_store, "DEFAULT_MONTAGE_ROOT", str(montage_root))
     monkeypatch.setattr(agent_tasks, "DEFAULT_TASKS_PATH", str(tasks_path))
-    monkeypatch.setattr(agent_tasks, "DEFAULT_KEYS_PATH", str(keys_path))
+    monkeypatch.setattr(api_keys, "DEFAULT_KEYS_PATH", str(keys_path))
     monkeypatch.setattr(job_queue, "queue", isolated_queue)
 
     def _fake_whisper(wav_path: str, language: str = "ar", timestamps: str = "word", **kwargs: Any) -> dict[str, Any]:
@@ -272,8 +274,10 @@ def test_request_agent_specs_creates_montage_task(montage_env: dict[str, Any]) -
     assert f"/montage/api/jobs/{job_id}/analysis" in saved["topic"]
     assert f"/montage/api/jobs/{job_id}/edl" in saved["topic"]
 
-    # Scoped agent key can read analysis and update EDL, but cannot approve/render/delete
-    g_key = agent_tasks.issue_agent_key("gemini", label="g-montage", keys_path=str(keys_path))
+    # Scoped key with montage read+edl can read analysis and update EDL, but cannot approve/render/delete
+    import api_keys
+
+    g_key = api_keys.issue_key("g-montage", ["*"], ["reels:montage:read", "reels:montage:edl"], keys_path=str(keys_path))
     agent_headers = {"Authorization": f"Bearer {g_key['api_key']}"}
     assert client.get(f"/montage/api/jobs/{job_id}/analysis", headers=agent_headers).status_code == 200
     assert client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 1.0), headers=agent_headers).status_code == 200
@@ -281,8 +285,8 @@ def test_request_agent_specs_creates_montage_task(montage_env: dict[str, Any]) -
     assert client.post(f"/montage/api/jobs/{job_id}/render", headers=agent_headers).status_code == 403
     assert client.delete(f"/montage/api/jobs/{job_id}", headers=agent_headers).status_code == 403
 
-    # Channel-scoped agent key cannot read/write a job outside its channel
-    scoped_key = agent_tasks.issue_agent_key("gemini", label="g-other", channel_id="otherch", keys_path=str(keys_path))
+    # Channel-scoped key cannot read/write a job outside its channel
+    scoped_key = api_keys.issue_key("g-other", ["otherch"], ["reels:montage:read", "reels:montage:edl"], keys_path=str(keys_path))
     scoped_headers = {"Authorization": f"Bearer {scoped_key['api_key']}"}
     assert client.get(f"/montage/api/jobs/{job_id}/analysis", headers=scoped_headers).status_code == 403
     assert client.put(f"/montage/api/jobs/{job_id}/edl", json=_valid_edl(0.0, 1.0), headers=scoped_headers).status_code == 403
@@ -532,13 +536,21 @@ def test_channel_scoped_key_blocked_from_montage_api(
     ).json()["job_id"]
     storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"proxy-bytes")
 
-    fake_chk = "chk_taaraf_testsecret1234567890"
+    import api_keys
+
+    fake_key = "rsk_taaraf_testsecret1234567890"
     monkeypatch.setattr(
-        channels,
-        "resolve_channel_from_key",
-        lambda tok: "taaraf" if tok == fake_chk else None,
+        api_keys,
+        "resolve_key",
+        lambda tok: {
+            "key_id": "rk_taaraf",
+            "name": "taaraf-no-montage",
+            "channels": ["taaraf"],
+            "scopes": ["reels:read", "channels:read"],
+            "is_master": False,
+        } if tok == fake_key else None,
     )
-    chk_headers = {"Authorization": f"Bearer {fake_chk}"}
+    chk_headers = {"Authorization": f"Bearer {fake_key}"}
 
     blocked_requests = [
         ("GET", "/montage/api/jobs", None),
@@ -554,7 +566,7 @@ def test_channel_scoped_key_blocked_from_montage_api(
     for method, path, body in blocked_requests:
         resp = client.request(method, path, json=body, headers=chk_headers)
         assert resp.status_code == 403, f"{method} {path} returned {resp.status_code}: {resp.text}"
-        assert resp.json().get("error_code") == "CHANNEL_FORBIDDEN", f"{method} {path}: {resp.text}"
+        assert resp.json().get("error_code") in ("SCOPE_FORBIDDEN", "OWNER_KEY_REQUIRED"), f"{method} {path}: {resp.text}"
 
     # Job remains intact after rejected DELETE
     assert client.get(f"/montage/api/jobs/{job_id}", headers=headers).status_code == 200
@@ -584,19 +596,27 @@ def test_channel_scoped_key_blocked_from_session_cookie_minting(
     job_id = client.post("/montage/api/jobs", json={"title": "Session guard"}, headers=headers).json()["job_id"]
     storage.put_bytes(f"{job_id}/proxy/proxy_9x16.mp4", b"secret-proxy")
 
-    fake_chk = "chk_taaraf_sessiontest1234567890"
+    import api_keys
+
+    fake_key = "rsk_taaraf_sessiontest1234567890"
     monkeypatch.setattr(
-        channels,
-        "resolve_channel_from_key",
-        lambda tok: "taaraf" if tok == fake_chk else None,
+        api_keys,
+        "resolve_key",
+        lambda tok: {
+            "key_id": "rk_taaraf_sess",
+            "name": "taaraf-sess",
+            "channels": ["taaraf"],
+            "scopes": ["reels:read"],
+            "is_master": False,
+        } if tok == fake_key else None,
     )
     client.cookies.clear()
     r_chk_session = client.post(
         "/reels/api/session",
-        headers={"Authorization": f"Bearer {fake_chk}"},
+        headers={"Authorization": f"Bearer {fake_key}"},
     )
     assert r_chk_session.status_code == 403, r_chk_session.text
-    assert r_chk_session.json().get("error_code") == "CHANNEL_FORBIDDEN"
+    assert r_chk_session.json().get("error_code") == "OWNER_KEY_REQUIRED"
     assert reels_session.COOKIE_NAME not in r_chk_session.cookies
     assert client.get(f"/montage/api/jobs/{job_id}/files/proxy/proxy_9x16.mp4").status_code == 401
 
@@ -692,3 +712,117 @@ def test_delete_montage_job_blocked_while_active_in_queue(montage_env: dict[str,
     assert client.delete(f"/montage/api/jobs/{job_running}", headers=headers).status_code == 200
     assert client.delete(f"/montage/api/jobs/{job_queued}", headers=headers).status_code == 200
 
+
+
+def _mcp_call(client: TestClient, headers: dict[str, str], tool: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    resp = client.post(
+        "/reels/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments or {}},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_montage_status_route_and_mcp_tools(montage_env: dict[str, Any]) -> None:
+    import api_keys
+    import reels_mcp
+
+    client: TestClient = montage_env["client"]
+    headers: dict[str, str] = montage_env["headers"]
+    keys_path: Path = montage_env["keys_path"]
+    q = montage_env["queue"]
+
+    # approve/review must NOT be exposed as MCP tools
+    tool_names = {t["name"] for t in reels_mcp.MCP_TOOLS_SPEC}
+    for expected in (
+        "montage_list_jobs",
+        "montage_get_job",
+        "montage_get_status",
+        "montage_get_analysis",
+        "montage_get_edl",
+        "montage_update_edl",
+        "montage_render_proxy",
+        "montage_render_final",
+    ):
+        assert expected in tool_names, f"Missing MCP tool {expected}"
+    assert "montage_approve" not in tool_names
+    assert "montage_review" not in tool_names
+
+    # Create job on taaraf, upload take, analyze
+    job_id = client.post(
+        "/montage/api/jobs",
+        json={"title": "MCP Trial", "channel_id": "taaraf"},
+        headers=headers,
+    ).json()["job_id"]
+    other_job_id = client.post(
+        "/montage/api/jobs",
+        json={"title": "Other Channel", "channel_id": "doodle_twist"},
+        headers=headers,
+    ).json()["job_id"]
+
+    take_bytes = _make_synthetic_mp4(montage_env["root"] / "_src_mcp.mp4", duration_sec=2.0).read_bytes()
+    up = client.post(
+        f"/montage/api/jobs/{job_id}/takes",
+        files=[("files", ("t1.mp4", take_bytes, "video/mp4"))],
+        headers=headers,
+    )
+    assert up.status_code == 201, up.text
+    an = client.post(f"/montage/api/jobs/{job_id}/analyze", headers=headers)
+    assert an.status_code == 202, an.text
+    client.portal.call(q.wait_for, an.json()["queue_job"]["id"], 30.0)
+
+    # REST /status endpoint works
+    st = client.get(f"/montage/api/jobs/{job_id}/status", headers=headers)
+    assert st.status_code == 200, st.text
+    st_json = st.json()
+    assert st_json["job_id"] == job_id
+    assert st_json["proxy_approved"] is False
+    assert isinstance(st_json["queue_jobs"], list)
+    assert any(j["id"] == an.json()["queue_job"]["id"] for j in st_json["queue_jobs"])
+
+    # Scoped key with taaraf + montage scopes
+    taaraf_key = api_keys.issue_key(
+        "taaraf-agent",
+        ["taaraf"],
+        ["mcp:access", "reels:montage:read", "reels:montage:edl", "render:proxy", "render:final"],
+        keys_path=str(keys_path),
+    )
+    t_headers = {"Authorization": f"Bearer {taaraf_key['api_key']}"}
+
+    # montage_list_jobs filters to allowed channels only
+    lst = _mcp_call(client, t_headers, "montage_list_jobs")
+    assert "error" not in lst, lst
+    lst_payload = json.loads(lst["result"]["content"][0]["text"])
+    listed_ids = {j["job_id"] for j in lst_payload["jobs"]}
+    assert job_id in listed_ids
+    assert other_job_id not in listed_ids
+
+    # Cross-channel access rejected
+    denied = _mcp_call(client, t_headers, "montage_get_job", {"job_id": other_job_id})
+    assert denied.get("error") or denied.get("result", {}).get("isError"), denied
+
+    # get_job / get_status / get_analysis / get_edl succeed
+    for tool_name in ("montage_get_job", "montage_get_status", "montage_get_analysis", "montage_get_edl"):
+        res = _mcp_call(client, t_headers, tool_name, {"job_id": job_id})
+        assert not res.get("error") and not res.get("result", {}).get("isError"), f"{tool_name}: {res}"
+
+    # update_edl succeeds and bumps revision
+    upd = _mcp_call(client, t_headers, "montage_update_edl", {"job_id": job_id, "edl": _valid_edl(0.0, 1.0)})
+    assert not upd.get("error") and not upd.get("result", {}).get("isError"), upd
+
+    # render_final rejected before owner approval
+    fin_blocked = _mcp_call(client, t_headers, "montage_render_final", {"job_id": job_id})
+    assert fin_blocked.get("error") or fin_blocked.get("result", {}).get("isError"), fin_blocked
+    assert "PROXY_APPROVAL_REQUIRED" in json.dumps(fin_blocked)
+
+    # render_proxy succeeds
+    px = _mcp_call(client, t_headers, "montage_render_proxy", {"job_id": job_id})
+    assert not px.get("error") and not px.get("result", {}).get("isError"), px
+    px_payload = json.loads(px["result"]["content"][0]["text"])
+    client.portal.call(q.wait_for, px_payload["queue_job"]["id"], 60.0)

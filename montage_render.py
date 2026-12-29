@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import os
 import re
 import subprocess
@@ -32,6 +33,7 @@ _ASPECT_META: dict[str, tuple[str, str]] = {
 _TARGET_FPS = 30
 _SAMPLE_RATE = 48000
 _MIN_CROSSFADE_SEC = 0.005
+_MAX_AV_DURATION_DIFF_SEC = 0.25
 _JSON_MODE = 0o600
 _PAD_SEC = 0.05
 _RENDER_TIMEOUT_SEC = 1800
@@ -179,6 +181,52 @@ def _resolve_takes_metadata(
     return takes_by_id, take_paths
 
 
+def _compute_expected_duration(
+    clips: Sequence[dict[str, Any]],
+    crossfade_ms: float,
+) -> float:
+    """Compute exact frame-snapped timeline duration matching xfade/acrossfade."""
+    if not clips:
+        return 0.0
+    clip_frames_list = [
+        max(1, int(round(max(0.001, float(c["out_sec"]) - float(c["in_sec"])) * _TARGET_FPS)))
+        for c in clips
+    ]
+    if len(clip_frames_list) == 1:
+        return clip_frames_list[0] / _TARGET_FPS
+    crossfade_sec = max(_MIN_CROSSFADE_SEC, float(crossfade_ms) / 1000.0)
+    desired_cf_frames = max(1, int(round(crossfade_sec * _TARGET_FPS)))
+    acc_frames = clip_frames_list[0]
+    for cur_frames in clip_frames_list[1:]:
+        cf_frames = min(desired_cf_frames, max(0, acc_frames // 2), max(0, cur_frames // 2))
+        acc_frames = acc_frames - cf_frames + cur_frames
+    return acc_frames / _TARGET_FPS
+
+
+def _clamp_caption_words(
+    projected_words: Sequence[dict[str, Any]],
+    max_duration_sec: float,
+) -> list[dict[str, Any]]:
+    """Clamp projected word end times to <= max_duration_sec (floored to 0.01s for ASS/SRT/VTT)."""
+    if not projected_words:
+        return []
+    raw_limit = max(0.0, float(max_duration_sec))
+    limit = math.floor(raw_limit * 100.0) / 100.0 if raw_limit >= 0.01 else raw_limit
+    clamped: list[dict[str, Any]] = []
+    for word in projected_words:
+        start = max(0.0, float(word["timeline_start"]))
+        end = max(start, float(word["timeline_end"]))
+        if end > limit:
+            if start >= limit:
+                continue
+            item = dict(word)
+            item["timeline_end"] = round(limit, 3)
+            clamped.append(item)
+        else:
+            clamped.append(dict(word))
+    return clamped
+
+
 def _build_filter_and_inputs(
     clips: Sequence[dict[str, Any]],
     takes_by_id: dict[str, dict[str, Any]],
@@ -198,18 +246,24 @@ def _build_filter_and_inputs(
     input_args: list[str] = []
     filter_parts: list[str] = []
     clip_durs: list[float] = []
+    clip_frames_list: list[int] = []
     any_audio = False
 
     for idx, clip in enumerate(clips):
         take_id = str(clip["take_id"])
         in_sec = float(clip["in_sec"])
         out_sec = float(clip["out_sec"])
-        dur = max(0.001, out_sec - in_sec)
+        raw_dur = max(0.001, out_sec - in_sec)
+        # Snap each clip to an exact integer number of _TARGET_FPS frames so video xfade
+        # offsets always land on an existing frame boundary (prevents FFmpeg 8 xfade PTS reset).
+        clip_frames = max(1, int(round(raw_dur * _TARGET_FPS)))
+        dur = clip_frames / _TARGET_FPS
         clip_durs.append(dur)
+        clip_frames_list.append(clip_frames)
 
         input_args += [
             "-ss", f"{in_sec:.6f}",
-            "-t", f"{dur + _PAD_SEC:.6f}",
+            "-t", f"{max(raw_dur, dur) + _PAD_SEC:.6f}",
             "-i", take_paths[take_id],
         ]
 
@@ -225,7 +279,7 @@ def _build_filter_and_inputs(
             f"crop={width}:{height}:(iw-{width})*{cx:.6f}:(ih-{height})*{cy:.6f},"
             f"setsar=1,format=yuv420p,setpts=PTS-STARTPTS,"
             f"tpad=stop_mode=clone:stop_duration={_PAD_SEC:.3f},"
-            f"trim=duration={dur:.6f},setpts=PTS-STARTPTS,settb=AVTB"
+            f"trim=end_frame={clip_frames},setpts=PTS-STARTPTS,settb=AVTB"
             f"[v{idx}]"
         )
 
@@ -253,27 +307,38 @@ def _build_filter_and_inputs(
         expected_total = clip_durs[0]
     else:
         crossfade_sec = max(_MIN_CROSSFADE_SEC, float(crossfade_ms) / 1000.0)
+        desired_cf_frames = max(1, int(round(crossfade_sec * _TARGET_FPS)))
         cur_v = "v0"
         cur_a = "a0"
-        acc_dur = clip_durs[0]
+        acc_frames = clip_frames_list[0]
         for idx in range(1, n_clips):
-            cur_dur = clip_durs[idx]
-            cf = min(crossfade_sec, acc_dur * 0.49, cur_dur * 0.49)
-            offset = max(0.0, acc_dur - cf)
-            next_v = f"xv{idx}"
-            next_a = f"xa{idx}"
-            filter_parts.append(
-                f"[{cur_v}][v{idx}]xfade=transition=fade:duration={cf:.6f}:offset={offset:.6f}[{next_v}]"
-            )
-            filter_parts.append(
-                f"[{cur_a}][a{idx}]acrossfade=d={cf:.6f}:c1=tri:c2=tri[{next_a}]"
-            )
-            cur_v = next_v
-            cur_a = next_a
-            acc_dur = offset + cur_dur
-        expected_total = acc_dur
+            cur_frames = clip_frames_list[idx]
+            cf_frames = min(desired_cf_frames, max(0, acc_frames // 2), max(0, cur_frames // 2))
+            if cf_frames >= 1:
+                cf = cf_frames / _TARGET_FPS
+                offset = (acc_frames - cf_frames) / _TARGET_FPS
+                next_v = f"xv{idx}"
+                next_a = f"xa{idx}"
+                filter_parts.append(
+                    f"[{cur_v}][v{idx}]xfade=transition=fade:duration={cf:.6f}:offset={offset:.6f}[{next_v}]"
+                )
+                filter_parts.append(
+                    f"[{cur_a}][a{idx}]acrossfade=d={cf:.6f}:c1=tri:c2=tri[{next_a}]"
+                )
+                cur_v = next_v
+                cur_a = next_a
+                acc_frames = acc_frames - cf_frames + cur_frames
+            else:
+                next_v = f"xv{idx}"
+                next_a = f"xa{idx}"
+                filter_parts.append(f"[{cur_v}][v{idx}]concat=n=2:v=1:a=0[{next_v}]")
+                filter_parts.append(f"[{cur_a}][a{idx}]concat=n=2:v=0:a=1[{next_a}]")
+                cur_v = next_v
+                cur_a = next_a
+                acc_frames += cur_frames
+        expected_total = acc_frames / _TARGET_FPS
 
-    v_post: list[str] = [f"trim=duration={expected_total:.6f}", "setpts=PTS-STARTPTS"]
+    v_post: list[str] = [f"setpts=N/{_TARGET_FPS}/TB", f"trim=duration={expected_total:.6f}", "setpts=PTS-STARTPTS"]
     if ass_path:
         v_post.append(f"ass={_escape_ffmpeg_filter_path(ass_path)}")
     if proxy_label and use_drawtext:
@@ -369,10 +434,98 @@ def _run_ffmpeg_render(
     raise RuntimeError(f"FFmpeg {mode} render failed ({encoder}): {stderr[-1200:] or 'no output'}")
 
 
+def _probe_stream_durations(video_path: str) -> dict[str, Any]:
+    """Probe video and audio stream durations separately via ffprobe."""
+    if not video_path or not os.path.isfile(video_path):
+        raise FileNotFoundError(f"Rendered file not found: {video_path}")
+    proc = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-print_format", "json",
+            "-show_format", "-show_streams",
+            video_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    data = json.loads(proc.stdout or "{}")
+    streams = data.get("streams") or []
+    fmt = data.get("format") or {}
+
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+
+    def _pos_float(val: Any) -> float:
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return 0.0
+        return num if num > 0.0 else 0.0
+
+    video_frames = 0
+    if v_stream and v_stream.get("nb_frames") is not None:
+        try:
+            video_frames = max(0, int(v_stream["nb_frames"]))
+        except (TypeError, ValueError):
+            video_frames = 0
+
+    video_dur = _pos_float(v_stream.get("duration") if v_stream else None)
+    if video_dur <= 0.0 and video_frames > 0:
+        video_dur = video_frames / _TARGET_FPS
+
+    audio_dur = _pos_float(a_stream.get("duration") if a_stream else None)
+    format_dur = _pos_float(fmt.get("duration"))
+    return {
+        "has_video": v_stream is not None,
+        "has_audio": a_stream is not None,
+        "video_duration_sec": round(video_dur, 3),
+        "audio_duration_sec": round(audio_dur, 3),
+        "format_duration_sec": round(format_dur, 3),
+        "video_frames": video_frames,
+    }
+
+
+def _validate_rendered_av_sync(
+    av_probe: dict[str, Any],
+    *,
+    expected_dur: float,
+    mode: str,
+    aspect: str,
+    max_diff_sec: float = _MAX_AV_DURATION_DIFF_SEC,
+) -> None:
+    """Reject rendered outputs whose video and audio stream durations diverge or truncate."""
+    if not av_probe.get("has_video"):
+        raise RuntimeError(f"FFmpeg {mode} render ({aspect}) missing video stream")
+    if not av_probe.get("has_audio"):
+        raise RuntimeError(f"FFmpeg {mode} render ({aspect}) missing audio stream")
+    v_dur = float(av_probe.get("video_duration_sec") or 0.0)
+    a_dur = float(av_probe.get("audio_duration_sec") or 0.0)
+    if v_dur <= 0.0 or a_dur <= 0.0:
+        raise RuntimeError(
+            f"FFmpeg {mode} render ({aspect}) invalid stream duration: "
+            f"video={v_dur:.3f}s audio={a_dur:.3f}s expected={expected_dur:.3f}s"
+        )
+    if abs(v_dur - a_dur) > max_diff_sec:
+        raise RuntimeError(
+            f"FFmpeg {mode} render ({aspect}) A/V duration mismatch: "
+            f"video={v_dur:.3f}s audio={a_dur:.3f}s expected={expected_dur:.3f}s "
+            f"(diff={abs(v_dur - a_dur):.3f}s > {max_diff_sec:.2f}s)"
+        )
+    if expected_dur - v_dur > max_diff_sec:
+        raise RuntimeError(
+            f"FFmpeg {mode} render ({aspect}) video truncated: "
+            f"video={v_dur:.3f}s expected={expected_dur:.3f}s"
+        )
+
+
 def _build_render_metrics(
     *,
     encode_sec: float,
     output_duration_sec: float,
+    video_duration_sec: float,
+    audio_duration_sec: float,
     input_duration_sec: float,
     dead_air_removed_sec: float,
     encoder: str,
@@ -393,6 +546,8 @@ def _build_render_metrics(
         "encoder": encoder,
         "encode_sec": safe_encode,
         "output_duration_sec": safe_out,
+        "video_duration_sec": round(max(0.0, video_duration_sec), 3),
+        "audio_duration_sec": round(max(0.0, audio_duration_sec), 3),
         "input_duration_sec": safe_in,
         "dead_air_removed_sec": round(max(0.0, dead_air_removed_sec), 3),
         "total_removed_sec": round(max(0.0, safe_in - safe_out), 3),
@@ -461,8 +616,10 @@ def render_montage(
     audio_cfg = validated["audio"]
     size_table = _PROXY_SIZES if mode == "proxy" else _FINAL_SIZES
 
+    expected_timeline_dur = _compute_expected_duration(clips, float(audio_cfg["crossfade_ms"]))
     projected_words = montage_edl.project_captions(validated)
-    caption_lines = montage_edl.group_caption_lines(projected_words, max_chars=38)
+    render_words = _clamp_caption_words(projected_words, expected_timeline_dur)
+    caption_lines = montage_edl.group_caption_lines(render_words, max_chars=38)
 
     input_duration_sec = sum(float(t["duration_sec"]) for t in takes_by_id.values())
     dead_air_removed_sec = sum(
@@ -480,6 +637,8 @@ def render_montage(
     per_aspect: dict[str, dict[str, Any]] = {}
     first_out_local: str | None = None
     first_out_dur = 0.0
+    first_video_dur = 0.0
+    first_audio_dur = 0.0
     total_encode_sec = 0.0
 
     with tempfile.TemporaryDirectory(prefix=f"montage_render_{job_id}_{mode}_") as tmp_dir:
@@ -532,8 +691,16 @@ def render_montage(
             selected_encoder = actual_encoder
             used_encoders.append(actual_encoder)
 
-            probed = montage_analysis.probe_take(out_local)
-            out_dur = float(probed["duration_sec"]) or expected_dur
+            av_probe = _probe_stream_durations(out_local)
+            _validate_rendered_av_sync(
+                av_probe,
+                expected_dur=expected_dur,
+                mode=mode,
+                aspect=aspect,
+            )
+            video_dur = float(av_probe["video_duration_sec"])
+            audio_dur = float(av_probe["audio_duration_sec"])
+            out_dur = float(av_probe["format_duration_sec"]) or max(video_dur, audio_dur) or expected_dur
 
             folder = "proxy" if mode == "proxy" else "output"
             job_rel = f"{folder}/{out_name}"
@@ -544,6 +711,9 @@ def render_montage(
                 "height": target_h,
                 "encode_sec": round(max(0.001, elapsed), 3),
                 "output_duration_sec": round(out_dur, 3),
+                "video_duration_sec": round(video_dur, 3),
+                "audio_duration_sec": round(audio_dur, 3),
+                "video_frames": int(av_probe["video_frames"]),
                 "expected_duration_sec": round(expected_dur, 3),
                 "encoder": actual_encoder,
             }
@@ -551,6 +721,8 @@ def render_montage(
             if first_out_local is None:
                 first_out_local = out_local
                 first_out_dur = out_dur
+                first_video_dur = video_dur
+                first_audio_dur = audio_dur
 
         final_encoder = "libx264" if "libx264" in used_encoders else used_encoders[0]
 
@@ -558,6 +730,8 @@ def render_montage(
             metrics = _build_render_metrics(
                 encode_sec=total_encode_sec,
                 output_duration_sec=first_out_dur,
+                video_duration_sec=first_video_dur,
+                audio_duration_sec=first_audio_dur,
                 input_duration_sec=input_duration_sec,
                 dead_air_removed_sec=dead_air_removed_sec,
                 encoder=final_encoder,
@@ -586,11 +760,20 @@ def render_montage(
 
         # mode == "final": export SRT/VTT/ASS sidecars, score caption sync, and persist metrics.json
         _emit_progress(on_progress, 85, "sidecars", "Writing caption sidecars and checking sync")
+        actual_video_durs = [
+            float(per_aspect[a]["video_duration_sec"])
+            for a in aspect_outputs
+            if per_aspect[a].get("video_duration_sec", 0.0) > 0.0
+        ]
+        sidecar_limit = min(actual_video_durs) if actual_video_durs else expected_timeline_dur
+        sidecar_words = _clamp_caption_words(projected_words, sidecar_limit)
+        sidecar_lines = montage_edl.group_caption_lines(sidecar_words, max_chars=38)
+
         primary_aspect = aspect_outputs[0]
         primary_w, primary_h = _FINAL_SIZES[primary_aspect]
-        srt_text = montage_edl.export_srt(caption_lines)
-        vtt_text = montage_edl.export_vtt(caption_lines)
-        ass_text = montage_edl.export_ass(caption_lines, width=primary_w, height=primary_h)
+        srt_text = montage_edl.export_srt(sidecar_lines)
+        vtt_text = montage_edl.export_vtt(sidecar_lines)
+        ass_text = montage_edl.export_ass(sidecar_lines, width=primary_w, height=primary_h)
 
         srt_ref = store.put_bytes(f"{job_id}/output/captions.srt", srt_text.encode("utf-8"))
         vtt_ref = store.put_bytes(f"{job_id}/output/captions.vtt", vtt_text.encode("utf-8"))
@@ -600,10 +783,13 @@ def render_montage(
             for aspect in aspect_outputs:
                 aspect_key, _ = _ASPECT_META[aspect]
                 aw, ah = _FINAL_SIZES[aspect]
+                aspect_dur = float(per_aspect[aspect].get("video_duration_sec") or sidecar_limit)
+                aspect_words = _clamp_caption_words(projected_words, aspect_dur)
+                aspect_lines = montage_edl.group_caption_lines(aspect_words, max_chars=38)
                 aspect_ass_text = (
                     ass_text
-                    if aspect == primary_aspect
-                    else montage_edl.export_ass(caption_lines, width=aw, height=ah)
+                    if aspect == primary_aspect and aspect_dur == sidecar_limit
+                    else montage_edl.export_ass(aspect_lines, width=aw, height=ah)
                 )
                 aspect_rel = f"output/captions_{aspect_key}.ass"
                 stored_aspect_ass = store.put_bytes(f"{job_id}/{aspect_rel}", aspect_ass_text.encode("utf-8"))
@@ -612,11 +798,13 @@ def render_montage(
         assert first_out_local is not None
         sync_wav = os.path.join(tmp_dir, "rendered_sync.wav")
         montage_analysis.extract_analysis_wav(first_out_local, sync_wav)
-        caption_sync = montage_edl.evaluate_caption_sync(projected_words, sync_wav)
+        caption_sync = montage_edl.evaluate_caption_sync(sidecar_words, sync_wav)
 
         metrics = _build_render_metrics(
             encode_sec=total_encode_sec,
             output_duration_sec=first_out_dur,
+            video_duration_sec=first_video_dur,
+            audio_duration_sec=first_audio_dur,
             input_duration_sec=input_duration_sec,
             dead_air_removed_sec=dead_air_removed_sec,
             encoder=final_encoder,

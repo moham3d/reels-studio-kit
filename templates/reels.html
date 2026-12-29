@@ -744,19 +744,17 @@
     }
     foot.appendChild(statusNode(reel.status));
     var isLocked = !!(reel.locked || reel.all_platforms_published);
-    if (!isLocked) {
-      var delBtn = make("button", "frame__delete");
-      delBtn.type = "button";
-      delBtn.title = "Delete " + (reel.title || reel.reel_id);
-      delBtn.setAttribute("aria-label", "Delete " + (reel.title || reel.reel_id));
-      delBtn.appendChild(icon("trash"));
-      delBtn.addEventListener("click", function (ev) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        deleteReelCard(reel);
-      });
-      foot.appendChild(delBtn);
-    }
+    var delBtn = make("button", "frame__delete");
+    delBtn.type = "button";
+    delBtn.title = (isLocked ? "Delete published reel (master key only): " : "Delete ") + (reel.title || reel.reel_id);
+    delBtn.setAttribute("aria-label", "Delete " + (reel.title || reel.reel_id));
+    delBtn.appendChild(icon("trash"));
+    delBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      deleteReelCard(reel);
+    });
+    foot.appendChild(delBtn);
     link.appendChild(foot);
 
     return link;
@@ -766,7 +764,11 @@
     var label = (reel.title && reel.title !== reel.reel_id)
       ? reel.title + " (" + reel.reel_id + ")"
       : reel.reel_id;
-    var ok = await App.confirm("Delete " + label + " and all of its files? This cannot be undone.", "Delete reel");
+    var isLocked = !!(reel.locked || reel.all_platforms_published);
+    var msg = isLocked
+      ? "Delete published reel " + label + " and all of its local files? Requires the master key. This does not remove it from social platforms and cannot be undone."
+      : "Delete " + label + " and all of its files? This cannot be undone.";
+    var ok = await App.confirm(msg, "Delete reel");
     if (!ok) return;
     try {
       var res = await App.apiFetch("/reels/api/" + encodeURIComponent(reel.reel_id), { method: "DELETE" });

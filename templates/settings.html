@@ -258,31 +258,61 @@
   <section class="card ch-card" id="scopedKeysCard">
     <div class="ch-card__head">
       <div>
-        <h2 class="ch-card__title">Scoped Channel Agent Keys &amp; Master Key</h2>
+        <h2 class="ch-card__title">Unified API Keys (<code>rsk_...</code>) &amp; Master Key</h2>
         <p class="form-note ch-mt-1">
-          Issue optional <code>chk_&lt;channel&gt;_...</code> API keys so an agent dedicated to one channel cannot list, read,
-          create, or publish reels in any other channel.
+          Create granular API keys by selecting the exact allowed channels and permissions (Channels, Reels, Render details, Publish, and optional tools).
+          Legacy <code>chk_*</code> and <code>agt_*</code> keys have been removed.
         </p>
       </div>
+      <div class="ch-actions-row">
+        <button class="btn btn--ghost btn--sm" type="button" id="ukSelectAllScopesBtn">Select all scopes</button>
+        <button class="btn btn--ghost btn--sm" type="button" id="ukClearScopesBtn">Clear scopes</button>
+      </div>
     </div>
-    <div class="ch-actions-row">
-      <input class="input" id="newKeyLabel" placeholder="Agent label (e.g. ch2-hermes)" maxlength="64">
-      <button class="btn btn--primary btn--sm" type="button" id="issueKeyBtn">Issue scoped key</button>
+
+    <div class="ch-grid-2" style="gap:12px;margin-bottom:12px;">
+      <div class="field">
+        <label for="newKeyLabel">Key name</label>
+        <input class="input" id="newKeyLabel" placeholder="e.g. taaraf-render-bot" maxlength="80">
+      </div>
+      <div class="field">
+        <label for="newKeyExpires">Expires at (optional, UTC)</label>
+        <input class="input" id="newKeyExpires" type="datetime-local">
+      </div>
     </div>
+
+    <div class="field" style="margin-bottom:12px;">
+      <label>Allowed channels</label>
+      <div id="ukChannelsPicker" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;border:1px solid var(--border, #263244);border-radius:8px;"></div>
+    </div>
+
+    <div class="field" style="margin-bottom:12px;">
+      <label>Permissions / Scopes</label>
+      <div id="ukScopesPicker" style="display:grid;gap:10px;"></div>
+    </div>
+
+    <div class="ch-actions-row" style="margin-bottom:12px;">
+      <button class="btn btn--primary btn--sm" type="button" id="issueKeyBtn">Create API key</button>
+    </div>
+
     <div class="ch-key-once" id="issuedKeyBox" hidden>
-      <div class="form-note"><strong>Copy this key now</strong> — it is stored hashed and will not be shown again:</div>
+      <div class="form-note"><strong>Copy this key now</strong> — it is stored as SHA-256 hash and will never be shown again:</div>
       <div class="ch-actions-row">
         <code id="issuedKeyVal" class="mono"></code>
         <button class="btn btn--ghost btn--sm" type="button" id="copyIssuedKeyBtn">Copy</button>
       </div>
     </div>
-    <div class="ch-key-list" id="scopedKeysList"></div>
+
+    <div style="overflow-x:auto;margin-top:12px;">
+      <div class="ch-key-list" id="scopedKeysList"></div>
+    </div>
+
     <div class="ch-note-box">
       <strong>Rotating the Master Key (<code>REELS_API_KEY</code>):</strong>
       Update <code>REELS_API_KEY</code> inside <code>.env</code> (keep mode <code>0600</code>) and run
       <code>systemctl --user restart reels-studio.service</code>. Existing browser media sessions invalidate automatically;
       re-connect in the sidebar <em>Connect</em> dialog and update any MCP client using the master key.
-      Scoped <code>chk_...</code> keys stay active until revoked here.
+      Unified <code>rsk_...</code> keys stay active until revoked or deleted here.
     </div>
   </section>
 
@@ -527,7 +557,8 @@
     $("postPrefix").value = pr.post_prompt_prefix || "";
     $("issuedKeyBox").hidden = true;
 
-    loadScopedKeys(ch.channel_id);
+    renderUnifiedKeyChannelPicker();
+    loadUnifiedKeys();
   }
 
   async function loadChannels() {
@@ -613,49 +644,184 @@
     };
   }
 
-  async function loadScopedKeys(cid) {
+  var ukScopesCatalog = [];
+
+  function renderUnifiedKeyChannelPicker() {
+    var box = $("ukChannelsPicker");
+    if (!box) return;
+    box.replaceChildren();
+    var allLbl = document.createElement("label");
+    allLbl.className = "ch-actions-row";
+    var allCb = document.createElement("input");
+    allCb.type = "checkbox";
+    allCb.value = "*";
+    allCb.id = "ukChanAll";
+    var allSpan = document.createElement("span");
+    allSpan.textContent = "All channels (*)";
+    allLbl.appendChild(allCb);
+    allLbl.appendChild(allSpan);
+    box.appendChild(allLbl);
+
+    (state.channels || []).forEach(function (ch) {
+      var lbl = document.createElement("label");
+      lbl.className = "ch-actions-row";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "uk-chan-cb";
+      cb.value = ch.channel_id;
+      if (state.current && state.current.channel_id === ch.channel_id) cb.checked = true;
+      var sp = document.createElement("span");
+      sp.textContent = ch.channel_id;
+      lbl.appendChild(cb);
+      lbl.appendChild(sp);
+      box.appendChild(lbl);
+    });
+
+    allCb.addEventListener("change", function () {
+      box.querySelectorAll(".uk-chan-cb").forEach(function (el) {
+        el.disabled = allCb.checked;
+        if (allCb.checked) el.checked = false;
+      });
+    });
+  }
+
+  function renderUnifiedKeyScopesPicker(catalog) {
+    ukScopesCatalog = catalog || [];
+    var container = $("ukScopesPicker");
+    if (!container) return;
+    container.replaceChildren();
+    ukScopesCatalog.forEach(function (group) {
+      var wrap = document.createElement("div");
+      wrap.style.border = "1px solid var(--border, #263244)";
+      wrap.style.borderRadius = "8px";
+      wrap.style.padding = "10px";
+
+      var head = document.createElement("div");
+      head.style.display = "flex";
+      head.style.justifyContent = "space-between";
+      head.style.alignItems = "center";
+      head.style.marginBottom = "8px";
+      var title = document.createElement("strong");
+      title.textContent = group.title;
+      var gBtn = document.createElement("button");
+      gBtn.type = "button";
+      gBtn.className = "btn btn--ghost btn--sm";
+      gBtn.textContent = "Toggle group";
+      gBtn.addEventListener("click", function () {
+        var cbs = wrap.querySelectorAll(".uk-scope-cb");
+        var allChecked = Array.prototype.every.call(cbs, function (c) { return c.checked; });
+        cbs.forEach(function (c) { c.checked = !allChecked; });
+      });
+      head.appendChild(title);
+      head.appendChild(gBtn);
+      wrap.appendChild(head);
+
+      var grid = document.createElement("div");
+      grid.style.display = "grid";
+      grid.style.gridTemplateColumns = "repeat(auto-fill, minmax(220px, 1fr))";
+      grid.style.gap = "6px 12px";
+      (group.scopes || []).forEach(function (sc) {
+        var lbl = document.createElement("label");
+        lbl.style.display = "flex";
+        lbl.style.alignItems = "flex-start";
+        lbl.style.gap = "6px";
+        lbl.style.fontSize = "13px";
+        lbl.title = sc.desc || "";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "uk-scope-cb";
+        cb.value = sc.id;
+        var txt = document.createElement("span");
+        var code = document.createElement("code");
+        code.textContent = sc.id;
+        txt.appendChild(code);
+        if (sc.label) {
+          var sub = document.createElement("div");
+          sub.className = "form-note";
+          sub.style.margin = "0";
+          sub.textContent = sc.label;
+          txt.appendChild(sub);
+        }
+        lbl.appendChild(cb);
+        lbl.appendChild(txt);
+        grid.appendChild(lbl);
+      });
+      wrap.appendChild(grid);
+      container.appendChild(wrap);
+    });
+  }
+
+  async function loadUnifiedKeys() {
     var list = $("scopedKeysList");
+    if (!list) return;
     list.replaceChildren();
     try {
-      var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(cid) + "/keys");
+      var res = await App.apiFetch("/reels/api/keys");
       if (!res.ok) return;
       var d = await res.json();
+      if (d.scopes_catalog && !ukScopesCatalog.length) {
+        renderUnifiedKeyScopesPicker(d.scopes_catalog);
+      }
       var keys = d.keys || [];
       if (!keys.length) {
         var empty = document.createElement("p");
         empty.className = "form-note ch-mb-0";
-        empty.textContent = "No scoped keys issued for this channel yet.";
+        empty.textContent = "No unified API keys created yet.";
         list.appendChild(empty);
         return;
       }
       keys.forEach(function (k) {
         var row = document.createElement("div");
         row.className = "ch-key-row";
+        row.style.flexWrap = "wrap";
+        row.style.gap = "8px";
         var left = document.createElement("div");
+        var nameEl = document.createElement("strong");
+        nameEl.textContent = (k.name || k.key_id) + " ";
         var code = document.createElement("code");
         code.textContent = k.key_prefix || k.key_id;
-        var lbl = document.createElement("span");
-        lbl.textContent = " · " + (k.label || "") + (k.revoked ? " (revoked)" : " (active)");
+        var meta = document.createElement("div");
+        meta.className = "form-note";
+        meta.style.margin = "2px 0 0 0";
+        var chText = (k.channels || []).join(", ") || "-";
+        var scCount = (k.scopes || []).length;
+        var expText = k.expires_at ? (" · exp " + String(k.expires_at).slice(0, 10)) : "";
+        var statusText = k.revoked ? "REVOKED" : "ACTIVE";
+        meta.textContent = statusText + " · channels: " + chText + " · " + scCount + " scope(s)" + expText;
+        left.appendChild(nameEl);
         left.appendChild(code);
-        left.appendChild(lbl);
+        left.appendChild(meta);
         row.appendChild(left);
+
+        var actions = document.createElement("div");
+        actions.className = "ch-actions-row";
         if (!k.revoked) {
           var revBtn = document.createElement("button");
           revBtn.type = "button";
           revBtn.className = "btn btn--ghost btn--sm";
           revBtn.textContent = "Revoke";
           revBtn.addEventListener("click", async function () {
-            var ok = await App.confirm("Revoke scoped key " + k.key_id + "?", "Revoke");
+            var ok = await App.confirm("Revoke API key '" + (k.name || k.key_id) + "'?", "Revoke");
             if (!ok) return;
-            var rr = await App.apiFetch(
-              "/reels/api/channels/" + encodeURIComponent(cid) + "/keys/" + encodeURIComponent(k.key_id),
-              { method: "DELETE" }
-            );
-            if (rr.ok) { App.toast("Key revoked", "ok"); loadScopedKeys(cid); }
+            var rr = await App.apiFetch("/reels/api/keys/" + encodeURIComponent(k.key_id) + "?mode=revoke", { method: "DELETE" });
+            if (rr.ok) { App.toast("Key revoked", "ok"); loadUnifiedKeys(); }
             else App.toast("Could not revoke key", "error");
           });
-          row.appendChild(revBtn);
+          actions.appendChild(revBtn);
         }
+        var delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn--danger btn--sm";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async function () {
+          var ok = await App.confirm("Permanently delete API key '" + (k.name || k.key_id) + "'?", "Delete");
+          if (!ok) return;
+          var rr = await App.apiFetch("/reels/api/keys/" + encodeURIComponent(k.key_id), { method: "DELETE" });
+          if (rr.ok) { App.toast("Key deleted", "ok"); loadUnifiedKeys(); }
+          else App.toast("Could not delete key", "error");
+        });
+        actions.appendChild(delBtn);
+        row.appendChild(actions);
         list.appendChild(row);
       });
     } catch (e) {}
@@ -800,25 +966,54 @@
     else App.toast("Disconnect failed", "error");
   });
 
+  $("ukSelectAllScopesBtn").addEventListener("click", function () {
+    document.querySelectorAll(".uk-scope-cb").forEach(function (cb) { cb.checked = true; });
+  });
+  $("ukClearScopesBtn").addEventListener("click", function () {
+    document.querySelectorAll(".uk-scope-cb").forEach(function (cb) { cb.checked = false; });
+  });
+
   $("issueKeyBtn").addEventListener("click", async function () {
-    if (!state.current) return;
-    var res = await App.apiFetch("/reels/api/channels/" + encodeURIComponent(state.current.channel_id) + "/keys", {
+    var name = $("newKeyLabel").value.trim();
+    var allEl = $("ukChanAll");
+    var selectedChannels = [];
+    if (allEl && allEl.checked) {
+      selectedChannels = ["*"];
+    } else {
+      document.querySelectorAll(".uk-chan-cb:checked").forEach(function (cb) {
+        selectedChannels.push(cb.value);
+      });
+    }
+    var selectedScopes = [];
+    document.querySelectorAll(".uk-scope-cb:checked").forEach(function (cb) {
+      selectedScopes.push(cb.value);
+    });
+    var expRaw = ($("newKeyExpires") && $("newKeyExpires").value) ? $("newKeyExpires").value.trim() : "";
+    var expiresAt = expRaw ? (expRaw.length === 16 ? expRaw + ":00Z" : expRaw) : null;
+
+    var res = await App.apiFetch("/reels/api/keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label: $("newKeyLabel").value.trim() })
+      body: JSON.stringify({
+        name: name,
+        channels: selectedChannels,
+        scopes: selectedScopes,
+        expires_at: expiresAt
+      })
     });
     var d = await res.json();
-    if (!res.ok) { App.toast(d.error || "Could not issue key", "error"); return; }
+    if (!res.ok) { App.toast(d.error || "Could not create API key", "error"); return; }
     $("issuedKeyVal").textContent = d.api_key;
     $("issuedKeyBox").hidden = false;
     $("newKeyLabel").value = "";
-    loadScopedKeys(state.current.channel_id);
-    App.toast("Scoped channel key issued", "ok");
+    if ($("newKeyExpires")) $("newKeyExpires").value = "";
+    loadUnifiedKeys();
+    App.toast("Unified API key created", "ok");
   });
   $("copyIssuedKeyBtn").addEventListener("click", function () {
     var val = $("issuedKeyVal").textContent;
     if (val && navigator.clipboard) {
-      navigator.clipboard.writeText(val).then(function () { App.toast("Scoped key copied", "ok"); });
+      navigator.clipboard.writeText(val).then(function () { App.toast("API key copied", "ok"); });
     }
   });
 

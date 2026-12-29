@@ -13,13 +13,13 @@ import reels_routes
 
 
 def test_list_styles_and_validation():
-    res = ml.list_motion_styles()
+    res = ml.list_motion_styles(include_archived=True)
     ids = {s["id"] for s in res["styles"]}
     assert ids == {"evidence-board", "glass-ui", "neon-glow", "editorial-cutout"}
 
     # HTTP + MCP
     assert asyncio.run(reels_media_routes.api_list_motion_styles())["version"] == 1
-    mcp_res = asyncio.run(reels_mcp._dispatch_mcp_tool("list_motion_styles", {}))
+    mcp_res = asyncio.run(reels_mcp._dispatch_mcp_tool("list_motion_styles", {"include_archived": True}))
     assert len(mcp_res["styles"]) == 4
 
     # Arabic auto-RTL normalization
@@ -171,7 +171,7 @@ def test_render_short_video_with_audio_and_mcp_flow(tmp_path):
         plan = {
             "style": "editorial-cutout",
             "lang": "ar",
-            "fps": 15,
+            "fps": 30,
             "beats": [
                 {"start_sec": 0.0, "end_sec": 1.0, "template": "halftone-hook", "text": "لكن نموك متوقف", "accent_word": "نموك", "tone": "dark"},
                 {"start_sec": 1.0, "end_sec": 2.0, "template": "taped-cutout", "text": "محتواك يستحق", "accent_word": "يستحق", "tone": "light", "props": {"kind": "keyboard"}},

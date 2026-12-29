@@ -34,6 +34,7 @@ RATE_LIMIT_MAX = 30
 RATE_LIMIT_WINDOW_SEC = 60
 
 _SECRET_PATTERNS = (
+    re.compile(r"\brsk_[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\bagt_[a-z]+_[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\bchk_[a-z0-9_\-]+_[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),

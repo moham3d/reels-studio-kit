@@ -452,19 +452,33 @@ def test_reel_attached_render_lock_and_channel_isolation(tmp_path, monkeypatch):
     monkeypatch.setattr(reels_routes, "REELS_BASE", str(reels_dir))
     monkeypatch.setattr(reels_routes, "VIEDIT_PROJECTS_DIR", str(viedit_dir))
 
-    # Mock scoped channel key resolution without touching production data/channel_keys.json
+    # Mock unified scoped key resolution without touching production data/api_keys.json
+    import api_keys as _ak
+
     def _fake_resolve_key(cand: str):
-        if cand == "chk_taaraf_testkey":
-            return "taaraf"
-        if cand == "chk_purificationjurney_testkey":
-            return "purificationjurney"
+        if cand == "rsk_taaraf_testkey":
+            return {
+                "key_id": "rk_taaraf",
+                "name": "taaraf",
+                "channels": ["taaraf"],
+                "scopes": ["render:handwriting", "render:status", "reels:read", "reels:edit"],
+                "is_master": False,
+            }
+        if cand == "rsk_purificationjurney_testkey":
+            return {
+                "key_id": "rk_pj",
+                "name": "pj",
+                "channels": ["purificationjurney"],
+                "scopes": ["render:handwriting", "render:status", "reels:read", "reels:edit"],
+                "is_master": False,
+            }
         return None
 
-    monkeypatch.setattr(_ch, "resolve_channel_from_key", _fake_resolve_key)
+    monkeypatch.setattr(_ak, "resolve_key", _fake_resolve_key)
 
     client = TestClient(server.app)
-    pj_headers = {"X-Api-Key": "chk_purificationjurney_testkey"}
-    taaraf_headers = {"X-Api-Key": "chk_taaraf_testkey"}
+    pj_headers = {"X-Api-Key": "rsk_purificationjurney_testkey"}
+    taaraf_headers = {"X-Api-Key": "rsk_taaraf_testkey"}
 
     # 1. Multipart upload of calibrated hand cutout
     r_up = client.post(
