@@ -33,7 +33,6 @@ SCOPE_GROUPS: List[Dict[str, Any]] = [
             {"id": "channels:read", "label": "قراءة القنوات", "desc": "عرض قائمة القنوات وتفاصيلها والهوية"},
             {"id": "channels:identity:write", "label": "تعديل الهوية", "desc": "تعديل هوية القناة (identity)"},
             {"id": "channels:settings:write", "label": "تعديل الإعدادات", "desc": "إنشاء/حذف/تعديل إعدادات القنوات"},
-            {"id": "channels:oauth:manage", "label": "إدارة OAuth", "desc": "ربط/فصل/التحقق من حساب YouTube OAuth"},
         ],
     },
     {
@@ -538,7 +537,7 @@ def required_scope_for_request(method: str, path: str) -> Optional[str]:
         if len(parts) >= 2 and parts[1] == "identity":
             return "channels:read" if is_read else "channels:identity:write"
         if "/youtube/oauth/" in p or "/youtube/token" in p:
-            return "channels:oauth:manage"
+            return "__owner__"
         if "/youtube/verify" in p or "/youtube/sync-stats" in p:
             return "channels:read"
         return "channels:read" if is_read else "channels:settings:write"

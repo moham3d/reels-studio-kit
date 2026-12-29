@@ -477,13 +477,86 @@
           <div class="toolbar" style="margin-bottom:10px">
             <strong>${esc(c.display_name || c.name || c.id)} <span class="badge">${esc(c.id)}</span></strong>
             <div class="row" style="gap:6px">
+              <button class="sm" onclick="verifyYtToken('${esc(c.id)}')">تحقق / تحديث توكن YT</button>
+              <button class="sm primary" onclick="openYtOAuthModal('${esc(c.id)}')">ربط YouTube OAuth</button>
+              <button class="sm danger" onclick="disconnectYtToken('${esc(c.id)}')">فصل YT</button>
               <button class="sm" onclick="openEditChannelModal('${esc(c.id)}')">تعديل</button>
-              <button class="sm" onclick="syncYtStats('${esc(c.id)}')">مزامنة إحصائيات يوتيوب</button>
+              <button class="sm" onclick="syncYtStats('${esc(c.id)}')">مزامنة الإحصائيات</button>
             </div>
           </div>
           <div class="checks">${toggles}</div>
         </div>`;
       }).join("") || "<p style='color:var(--muted)'>لا توجد قنوات.</p>";
+    }
+
+    async function verifyYtToken(cid) {
+      try {
+        const res = await api(`/reels/api/channels/${encodeURIComponent(cid)}/youtube/verify`);
+        toast(`YouTube سليم: ${res.youtube_title || res.youtube_channel_id || cid}`);
+        await loadChannels();
+      } catch (e) { toast("فشل التحقق من توكن YouTube: " + e.message, "err"); }
+    }
+
+    async function disconnectYtToken(cid) {
+      if (!confirm(`فصل وحذف توكن YouTube لقناة ${cid}؟`)) return;
+      try {
+        await api(`/reels/api/channels/${encodeURIComponent(cid)}/youtube/token`, { method: "DELETE" });
+        toast(`تم فصل توكن YouTube لقناة ${cid}`);
+        await loadChannels();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function openYtOAuthModal(cid) {
+      openModal(`
+        <h3 style="margin-top:0">ربط / تجديد YouTube OAuth: ${esc(cid)}</h3>
+        <p style="color:var(--muted);font-size:0.84rem">هذا الإجراء متاح لمفتاح المالك فقط. اضغط بدء الربط لفتح رابط Google Cloud OAuth ثم الصق رابط التحويل (redirect URL) بعد الموافقة.</p>
+        <label class="check-pill" style="margin-bottom:12px"><input type="checkbox" id="oauthRebind" /> السماح بتغيير القناة المربوطة (allow_rebind)</label>
+        <div class="row" style="margin-bottom:12px">
+          <button class="primary" onclick="startYtOAuth('${esc(cid)}')">1. توليد رابط Google OAuth</button>
+        </div>
+        <div id="oauthLinkBox" class="hidden" style="margin-bottom:12px">
+          <a id="oauthAuthUrl" href="#" target="_blank" class="btn" style="display:inline-block;margin-bottom:8px">فتح صفحة موافقة Google</a>
+          <div class="field">
+            <label>2. الصق رابط الـ localhost redirect URL أو الـ code هنا:</label>
+            <input id="oauthRedirectInput" type="text" placeholder="http://localhost:8765/?state=...&code=..." style="direction:ltr" />
+          </div>
+          <button class="primary" onclick="completeYtOAuth('${esc(cid)}')">3. إكمال الربط وحفظ التوكن</button>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button onclick="closeModal()">إغلاق</button>
+        </div>
+      `);
+    }
+
+    async function startYtOAuth(cid) {
+      const allowRebind = document.getElementById("oauthRebind").checked;
+      try {
+        const res = await api(`/reels/api/channels/${encodeURIComponent(cid)}/youtube/oauth/start`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ allow_rebind: allowRebind }),
+        });
+        const a = document.getElementById("oauthAuthUrl");
+        a.href = res.auth_url;
+        document.getElementById("oauthLinkBox").classList.remove("hidden");
+        toast("تم توليد رابط Google OAuth");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function completeYtOAuth(cid) {
+      const allowRebind = document.getElementById("oauthRebind").checked;
+      const redirect_url = document.getElementById("oauthRedirectInput").value.trim();
+      if (!redirect_url) { toast("الصق رابط التحويل أو الكود أولاً", "err"); return; }
+      try {
+        const res = await api(`/reels/api/channels/${encodeURIComponent(cid)}/youtube/oauth/complete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ redirect_url, allow_rebind: allowRebind }),
+        });
+        toast(`تم ربط وتحديث توكن YouTube لـ ${res.youtube_title || cid}`);
+        closeModal();
+        await loadChannels();
+      } catch (e) { toast(e.message, "err"); }
     }
 
     async function toggleChannelPlatform(cid, plat, checked) {

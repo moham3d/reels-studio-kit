@@ -95,6 +95,9 @@ def test_api_keys_pruned_scopes_and_update_in_place(tmp_path):
 def test_required_scopes_mapping():
     assert api_keys.required_scope_for_request("PATCH", "/reels/api/keys/rk_123") == "__owner__"
     assert api_keys.required_scope_for_request("POST", "/reels/api/keys") == "__owner__"
+    assert api_keys.required_scope_for_request("POST", "/reels/api/channels/taaraf/youtube/oauth/start") == "__owner__"
+    assert api_keys.required_scope_for_request("DELETE", "/reels/api/channels/taaraf/youtube/token") == "__owner__"
+    assert "channels:oauth:manage" not in api_keys.ALL_SCOPES_SET
     assert api_keys.required_scope_for_request("POST", "/reels/api/r1/reschedule") == "publish:schedule"
     assert api_keys.required_scope_for_request("DELETE", "/reels/api/r1") == "reels:delete"
     assert api_keys.required_scope_for_request("POST", "/reels/mcp") == "mcp:access"
