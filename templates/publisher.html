@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reels Studio — Publisher</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0e14;
+      --panel: #131823;
+      --panel-2: #1a2130;
+      --border: #253046;
+      --text: #e6ecf5;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-2: #2563eb;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: #6ee7b7; border-color: #065f46; background: #064e3b55; }
+    .badge.warn { color: #fcd34d; border-color: #92400e; background: #78350f55; }
+    .badge.danger { color: #fca5a5; border-color: #991b1b; background: #7f1d1d55; }
+    nav { display: flex; gap: 6px; flex-wrap: wrap; }
+    button, .btn {
+      font: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #222c40; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.primary:hover { background: var(--accent-2); }
+    button.danger { background: #7f1d1d88; border-color: #b91c1c; color: #fecaca; }
+    button.danger:hover { background: #991b1b; }
+    button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.sm { padding: 4px 10px; font-size: 0.78rem; }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .cover {
+      width: 100%;
+      aspect-ratio: 9 / 14;
+      background: #0d111a;
+      object-fit: cover;
+      display: block;
+    }
+    .cover-placeholder {
+      width: 100%;
+      aspect-ratio: 9 / 14;
+      background: linear-gradient(135deg, #131b2c, #0d111a);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    .card-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .card-title { font-weight: 600; font-size: 0.95rem; line-height: 1.35; }
+    .meta-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 0.78rem; color: var(--muted); }
+    .links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+    .links a {
+      font-size: 0.76rem;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: #93c5fd;
+    }
+    .card-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 0.84rem; color: var(--muted); }
+    input[type="text"], input[type="password"], input[type="url"], input[type="datetime-local"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 11px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .checks { display: flex; gap: 10px; flex-wrap: wrap; }
+    .check-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .hidden { display: none !important; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 10px;
+      z-index: 100;
+      max-width: 420px;
+      font-size: 0.88rem;
+    }
+    .toast.ok { border-color: var(--ok); color: #6ee7b7; }
+    .toast.err { border-color: var(--danger); color: #fca5a5; }
+    .scopes-box {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .scope-group-title { font-size: 0.8rem; color: var(--muted); margin-top: 10px; font-weight: 600; }
+    .code-box {
+      background: var(--bg);
+      border: 1px solid var(--ok);
+      padding: 10px;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 0.85rem;
+      word-break: break-all;
+      direction: ltr;
+    }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="modal-backdrop">
+    <div class="modal" style="max-width:400px">
+      <h2 style="margin-top:0">Reels Studio — Publisher</h2>
+      <p style="color:var(--muted);font-size:0.88rem">أدخل مفتاح المالك (Master Key) أو مفتاح وكيل (`rsk_*`) للدخول.</p>
+      <div class="field">
+        <label>API Key</label>
+        <input id="loginKeyInput" type="password" placeholder="REELS_API_KEY أو rsk_..." autocomplete="off" />
+      </div>
+      <button class="primary" style="width:100%" onclick="doLogin()">دخول</button>
+      <div id="loginErr" style="color:#fca5a5;font-size:0.84rem;margin-top:10px"></div>
+    </div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header>
+      <div class="brand">
+        <span>Reels Studio</span>
+        <span class="badge ok">Publisher Only {{ version }}</span>
+      </div>
+      <nav>
+        <button id="tabBtnReels" class="active" onclick="showTab('reels')">الريلز</button>
+        <button id="tabBtnUpload" onclick="showTab('upload')">رفع ريل</button>
+        <button id="tabBtnChannels" onclick="showTab('channels')">القنوات</button>
+        <button id="tabBtnKeys" onclick="showTab('keys')">مفاتيح الوكلاء</button>
+        <button class="sm" onclick="logout()">خروج</button>
+      </nav>
+    </header>
+
+    <main>
+      <!-- REELS TAB -->
+      <section id="tabReels">
+        <div class="toolbar">
+          <div class="row">
+            <select id="filterChannel" onchange="loadReels()" style="width:auto;min-width:160px">
+              <option value="">كل القنوات</option>
+            </select>
+            <select id="filterStatus" onchange="loadReels()" style="width:auto;min-width:140px">
+              <option value="">كل الحالات</option>
+              <option value="published">منشور</option>
+              <option value="scheduled">مجدول</option>
+              <option value="partial">جزئي</option>
+              <option value="failed">فشل</option>
+              <option value="pending">معلق</option>
+            </select>
+            <button onclick="loadReels()">تحديث</button>
+          </div>
+          <span id="reelsCount" class="badge">0 ريل</span>
+        </div>
+        <div id="reelsGrid" class="grid"></div>
+      </section>
+
+      <!-- UPLOAD TAB -->
+      <section id="tabUpload" class="hidden">
+        <div class="panel" style="max-width:740px">
+          <h3 style="margin-top:0">رفع ونشر ريل جديد</h3>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:-6px">
+            السيرفر يرفع الفيديو مباشرة للمنصات المختارة ويحذفه فوراً بعد الرفع. الاستثناء الوحيد: <b>إنستجرام المجدول</b> يُحفظ مؤقتاً حتى ميعاده ثم يُحذف تلقائياً.
+          </p>
+          <div class="row">
+            <div class="field" style="flex:1;min-width:200px">
+              <label>القناة</label>
+              <select id="upChannel"></select>
+            </div>
+            <div class="field" style="width:150px">
+              <label>النوع</label>
+              <select id="upFormat">
+                <option value="reel">Reel / Short</option>
+                <option value="long">Long Video</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>العنوان</label>
+            <input id="upTitle" type="text" placeholder="عنوان الريل" />
+          </div>
+          <div class="field">
+            <label>الوصف</label>
+            <textarea id="upDesc" placeholder="وصف الفيديو..."></textarea>
+          </div>
+          <div class="field">
+            <label>الهاشتاجات (مفصولة بمسافات)</label>
+            <input id="upTags" type="text" placeholder="#shorts #تاريخ" />
+          </div>
+          <div class="field">
+            <label>المنصات المستهدفة</label>
+            <div class="checks">
+              <label class="check-pill"><input type="checkbox" class="up-plat" value="youtube" checked /> YouTube (API فقط)</label>
+              <label class="check-pill"><input type="checkbox" class="up-plat" value="facebook" /> Facebook (API + CDP)</label>
+              <label class="check-pill"><input type="checkbox" class="up-plat" value="instagram" /> Instagram (API + CDP)</label>
+              <label class="check-pill"><input type="checkbox" class="up-plat" value="tiktok" /> TikTok (CDP)</label>
+            </div>
+          </div>
+          <div class="field">
+            <label>جدولة (اختياري — اتركه فارغاً للنشر الفوري)</label>
+            <input id="upSchedule" type="datetime-local" />
+          </div>
+          <div class="panel" style="background:var(--panel-2);margin-bottom:12px">
+            <div class="field">
+              <label>ملف الفيديو (Multipart Upload)</label>
+              <input id="upVideoFile" type="file" accept="video/*" />
+            </div>
+            <div class="field">
+              <label>أو رابط فيديو مباشر (URL)</label>
+              <input id="upVideoUrl" type="url" placeholder="https://..." />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>أو مسار محلي على السيرفر</label>
+              <input id="upLocalPath" type="text" placeholder="/media/..." />
+            </div>
+          </div>
+          <div class="field">
+            <label>صورة الغلاف (Cover — تُحتفظ على السيرفر)</label>
+            <input id="upCoverFile" type="file" accept="image/*" />
+          </div>
+          <button id="upSubmitBtn" class="primary" onclick="submitUpload()">رفع ونشر الآن</button>
+          <pre id="upResult" class="hidden" style="margin-top:12px;background:var(--bg);padding:12px;border-radius:8px;overflow:auto;font-size:0.8rem;direction:ltr"></pre>
+        </div>
+      </section>
+
+      <!-- CHANNELS TAB -->
+      <section id="tabChannels" class="hidden">
+        <div class="panel">
+          <h3 style="margin-top:0">القنوات وحالة الربط</h3>
+          <div id="channelsList"></div>
+        </div>
+      </section>
+
+      <!-- AGENT KEYS TAB -->
+      <section id="tabKeys" class="hidden">
+        <div class="panel">
+          <div class="toolbar" style="margin-bottom:8px">
+            <h3 style="margin:0">مفاتيح الوكلاء (rsk_*)</h3>
+            <button class="primary" onclick="openCreateKeyModal()">+ مفتاح جديد</button>
+          </div>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">
+            يمكنك تعديل صلاحيات أي مفتاح شغّال (إضافة/إزالة قنوات أو scopes) مباشرة بدون تغيير التوكن السري.
+          </p>
+          <div id="keysNewSecret" class="hidden" style="margin-bottom:14px">
+            <div style="font-size:0.84rem;color:#6ee7b7;margin-bottom:6px">تم إنشاء المفتاح — انسخه الآن (لن يظهر مرة أخرى):</div>
+            <div id="keysNewSecretVal" class="code-box"></div>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>الاسم</th>
+                  <th>البادئة</th>
+                  <th>القنوات المسموحة</th>
+                  <th>عدد الصلاحيات</th>
+                  <th>الحالة</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="keysTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL CONTAINER -->
+  <div id="modalWrap" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
+    <div id="modalBox" class="modal"></div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const TOKEN_KEY = "rsk_studio_token";
+    let apiToken = localStorage.getItem(TOKEN_KEY) || "";
+    let cachedChannels = [];
+    let cachedScopeGroups = [];
+    let cachedKeys = [];
+    let cachedReels = [];
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function toast(msg, kind = "ok") {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast " + kind;
+      setTimeout(() => el.classList.add("hidden"), 4000);
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (apiToken) headers["Authorization"] = "Bearer " + apiToken;
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const txt = await res.text();
+      let data = {};
+      try { data = txt ? JSON.parse(txt) : {}; } catch { data = { raw: txt }; }
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      return data;
+    }
+
+    async function doLogin() {
+      const val = document.getElementById("loginKeyInput").value.trim();
+      const err = document.getElementById("loginErr");
+      err.textContent = "";
+      if (!val) { err.textContent = "أدخل المفتاح أولاً"; return; }
+      apiToken = val;
+      try {
+        await api("/reels/api/channels");
+        localStorage.setItem(TOKEN_KEY, apiToken);
+        // Set browser media cookie for covers (master key only; non-fatal for rsk_*)
+        try { await api("/reels/api/session", { method: "POST" }); } catch {}
+        enterApp();
+      } catch (e) {
+        apiToken = "";
+        err.textContent = "فشل الدخول: " + e.message;
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      apiToken = "";
+      document.getElementById("appView").classList.add("hidden");
+      document.getElementById("loginView").classList.remove("hidden");
+    }
+
+    async function enterApp() {
+      document.getElementById("loginView").classList.add("hidden");
+      document.getElementById("appView").classList.remove("hidden");
+      await loadChannels();
+      await loadReels();
+    }
+
+    function showTab(name) {
+      ["reels","upload","channels","keys"].forEach(t => {
+        document.getElementById("tab" + t[0].toUpperCase() + t.slice(1)).classList.toggle("hidden", t !== name);
+        document.getElementById("tabBtn" + t[0].toUpperCase() + t.slice(1)).classList.toggle("active", t === name);
+      });
+      if (name === "reels") loadReels();
+      if (name === "channels") loadChannels();
+      if (name === "keys") loadKeys();
+    }
+
+    async function loadChannels() {
+      const data = await api("/reels/api/channels");
+      cachedChannels = data.channels || [];
+      const fSel = document.getElementById("filterChannel");
+      const uSel = document.getElementById("upChannel");
+      const curF = fSel.value;
+      fSel.innerHTML = '<option value="">كل القنوات</option>' + cachedChannels.map(c => `<option value="${esc(c.id)}">${esc(c.display_name || c.name || c.id)}</option>`).join("");
+      fSel.value = curF;
+      uSel.innerHTML = cachedChannels.map(c => `<option value="${esc(c.id)}">${esc(c.display_name || c.name || c.id)}</option>`).join("");
+
+      const box = document.getElementById("channelsList");
+      box.innerHTML = cachedChannels.map(c => {
+        const pk = c.publish_keys || {};
+        const badges = ["youtube","facebook","instagram","tiktok"].map(p => {
+          const info = pk[p] || {};
+          const cls = info.enabled && info.configured ? "ok" : (info.enabled ? "warn" : "");
+          return `<span class="badge ${cls}">${p}: ${info.enabled ? (info.via || "on") : "off"}</span>`;
+        }).join(" ");
+        return `<div class="panel" style="background:var(--panel-2);margin-bottom:10px">
+          <div class="toolbar" style="margin-bottom:6px">
+            <strong>${esc(c.display_name || c.name || c.id)} <span class="badge">${esc(c.id)}</span></strong>
+            <button class="sm" onclick="syncYtStats('${esc(c.id)}')">مزامنة إحصائيات يوتيوب</button>
+          </div>
+          <div class="row">${badges}</div>
+        </div>`;
+      }).join("") || "<p style='color:var(--muted)'>لا توجد قنوات.</p>";
+    }
+
+    async function syncYtStats(cid) {
+      try {
+        await api(`/reels/api/channels/${encodeURIComponent(cid)}/youtube/sync-stats`, { method: "POST" });
+        toast("تمت مزامنة إحصائيات يوتيوب لـ " + cid);
+        loadReels();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function loadReels() {
+      const cid = document.getElementById("filterChannel").value;
+      const st = document.getElementById("filterStatus").value;
+      const qs = new URLSearchParams();
+      if (cid) qs.set("channel_id", cid);
+      if (st) qs.set("status", st);
+      const data = await api("/reels/api/list?" + qs.toString());
+      cachedReels = data.reels || [];
+      document.getElementById("reelsCount").textContent = cachedReels.length + " ريل";
+      const grid = document.getElementById("reelsGrid");
+      if (!cachedReels.length) {
+        grid.innerHTML = "<p style='color:var(--muted)'>لا توجد ريلز مطابقة.</p>";
+        return;
+      }
+      grid.innerHTML = cachedReels.map(r => {
+        const stCls = r.status === "published" ? "ok" : (r.status === "failed" ? "danger" : "warn");
+        const coverHtml = r.cover_url
+          ? `<img class="cover" src="${esc(r.cover_url)}" alt="${esc(r.title)}" loading="lazy" />`
+          : `<div class="cover-placeholder">بدون غلاف</div>`;
+        const links = [
+          r.youtube_url ? `<a href="${esc(r.youtube_url)}" target="_blank">YouTube</a>` : "",
+          r.facebook_url ? `<a href="${esc(r.facebook_url)}" target="_blank">Facebook</a>` : "",
+          r.instagram_url ? `<a href="${esc(r.instagram_url)}" target="_blank">Instagram</a>` : "",
+          r.tiktok_url ? `<a href="${esc(r.tiktok_url)}" target="_blank">TikTok</a>` : "",
+        ].filter(Boolean).join("");
+        const igPending = r.pending_ig_video ? `<span class="badge warn">IG مؤقت مجدول</span>` : "";
+        const views = r.youtube_views != null ? `<span>👁 ${Number(r.youtube_views).toLocaleString()}</span>` : "";
+        return `<div class="card">
+          ${coverHtml}
+          <div class="card-body">
+            <div class="card-title">${esc(r.title || r.reel_id)}</div>
+            <div class="meta-row">
+              <span class="badge">${esc(r.channel_id)}</span>
+              <span class="badge ${stCls}">${esc(r.status)}</span>
+              ${igPending}
+              ${views}
+            </div>
+            ${r.scheduled_at ? `<div style="font-size:0.76rem;color:var(--muted)">📅 ${esc(r.scheduled_at)}</div>` : ""}
+            <div class="links">${links || '<span style="font-size:0.76rem;color:var(--muted)">لا توجد روابط بعد</span>'}</div>
+            <div class="card-actions">
+              <button class="sm" onclick="openRescheduleModal('${esc(r.reel_id)}')">إعادة جدولة</button>
+              <button class="sm danger" onclick="openDeleteModal('${esc(r.reel_id)}')">حذف</button>
+            </div>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    async function submitUpload() {
+      const btn = document.getElementById("upSubmitBtn");
+      const out = document.getElementById("upResult");
+      const plats = Array.from(document.querySelectorAll(".up-plat:checked")).map(x => x.value);
+      if (!plats.length) { toast("اختر منصة واحدة على الأقل", "err"); return; }
+
+      const fd = new FormData();
+      fd.append("channel_id", document.getElementById("upChannel").value);
+      fd.append("format", document.getElementById("upFormat").value);
+      fd.append("title", document.getElementById("upTitle").value.trim());
+      fd.append("description", document.getElementById("upDesc").value.trim());
+      fd.append("hashtags", document.getElementById("upTags").value.trim());
+      fd.append("platforms", JSON.stringify(plats));
+
+      const schedRaw = document.getElementById("upSchedule").value;
+      if (schedRaw) fd.append("scheduled_at", new Date(schedRaw).toISOString());
+
+      const vFile = document.getElementById("upVideoFile").files[0];
+      const vUrl = document.getElementById("upVideoUrl").value.trim();
+      const lPath = document.getElementById("upLocalPath").value.trim();
+      if (vFile) fd.append("video", vFile);
+      else if (vUrl) fd.append("video_url", vUrl);
+      else if (lPath) fd.append("local_path", lPath);
+      else { toast("أرفق ملف فيديو أو رابط URL أو مسار محلي", "err"); return; }
+
+      const cFile = document.getElementById("upCoverFile").files[0];
+      if (cFile) fd.append("cover", cFile);
+
+      btn.disabled = true;
+      btn.textContent = "جاري الرفع...";
+      out.classList.add("hidden");
+      try {
+        const res = await api("/reels/api/upload", { method: "POST", body: fd });
+        out.textContent = JSON.stringify(res, null, 2);
+        out.classList.remove("hidden");
+        toast(res.ok ? "تم الرفع بنجاح وحذف الملف المؤقت" : "تم الرفع جزئياً مع أخطاء", res.ok ? "ok" : "err");
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "رفع ونشر الآن";
+      }
+    }
+
+    function openModal(html) {
+      document.getElementById("modalBox").innerHTML = html;
+      document.getElementById("modalWrap").classList.remove("hidden");
+    }
+    function closeModal() { document.getElementById("modalWrap").classList.add("hidden"); }
+
+    function openRescheduleModal(rid) {
+      openModal(`
+        <h3 style="margin-top:0">إعادة جدولة: ${esc(rid)}</h3>
+        <div class="field">
+          <label>الموعد الجديد</label>
+          <input id="reschedDt" type="datetime-local" />
+        </div>
+        <div class="field">
+          <label>المنصات (اختياري — اتركها محددة للكل)</label>
+          <div class="checks">
+            <label class="check-pill"><input type="checkbox" class="rs-plat" value="youtube" checked /> YouTube</label>
+            <label class="check-pill"><input type="checkbox" class="rs-plat" value="facebook" checked /> Facebook</label>
+            <label class="check-pill"><input type="checkbox" class="rs-plat" value="instagram" checked /> Instagram (المؤقت)</label>
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button onclick="closeModal()">إلغاء</button>
+          <button class="primary" onclick="doReschedule('${esc(rid)}')">تأكيد إعادة الجدولة</button>
+        </div>
+      `);
+    }
+
+    async function doReschedule(rid) {
+      const dt = document.getElementById("reschedDt").value;
+      if (!dt) { toast("اختر موعداً مستقبلياً", "err"); return; }
+      const plats = Array.from(document.querySelectorAll(".rs-plat:checked")).map(x => x.value);
+      try {
+        await api(`/reels/api/${encodeURIComponent(rid)}/reschedule`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheduled_at: new Date(dt).toISOString(), platforms: plats }),
+        });
+        toast("تمت إعادة الجدولة");
+        closeModal();
+        loadReels();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function openDeleteModal(rid) {
+      const r = cachedReels.find(x => x.reel_id === rid) || {};
+      const checks = ["youtube","facebook","instagram","tiktok"]
+        .filter(p => r[p + "_url"] || (p === "instagram" && r.pending_ig_video))
+        .map(p => `<label class="check-pill"><input type="checkbox" class="dl-plat" value="${p}" checked /> ${p}</label>`)
+        .join("");
+      openModal(`
+        <h3 style="margin-top:0">حذف ريل: ${esc(rid)}</h3>
+        <p style="color:var(--muted);font-size:0.85rem">اختر المنصات المراد الحذف منها. لو لم تبقَ روابط منصات متبقية سيُحذف السجل والغلاف من السيرفر تلقائياً.</p>
+        <div class="checks" style="margin-bottom:12px">${checks || "<span style='color:var(--muted)'>لا توجد روابط منصات</span>"}</div>
+        <label class="check-pill" style="margin-bottom:14px"><input type="checkbox" id="dlForce" /> حذف السجل والغلاف نهائياً من السيرفر (Force Purge)</label>
+        <div class="row" style="justify-content:flex-end">
+          <button onclick="closeModal()">إلغاء</button>
+          <button class="danger" onclick="doDelete('${esc(rid)}')">تنفيذ الحذف</button>
+        </div>
+      `);
+    }
+
+    async function doDelete(rid) {
+      const plats = Array.from(document.querySelectorAll(".dl-plat:checked")).map(x => x.value);
+      const force = document.getElementById("dlForce").checked;
+      try {
+        await api(`/reels/api/${encodeURIComponent(rid)}/delete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ platforms: plats, force_purge: force }),
+        });
+        toast("تم تنفيذ الحذف");
+        closeModal();
+        loadReels();
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function loadKeys() {
+      try {
+        const data = await api("/reels/api/keys");
+        cachedKeys = data.keys || [];
+        cachedScopeGroups = data.scope_groups || [];
+        const tbody = document.getElementById("keysTableBody");
+        tbody.innerHTML = cachedKeys.map(k => {
+          const chs = (k.channels || []).map(c => `<span class="badge">${esc(c)}</span>`).join(" ");
+          const st = k.revoked ? `<span class="badge danger">ملغي</span>` : `<span class="badge ok">شغّال</span>`;
+          const actions = k.revoked
+            ? `<button class="sm danger" onclick="deleteKey('${esc(k.key_id)}')">مسح</button>`
+            : `<button class="sm" onclick="openEditKeyModal('${esc(k.key_id)}')">تعديل الصلاحيات</button>
+               <button class="sm danger" onclick="revokeKey('${esc(k.key_id)}')">إلغاء</button>`;
+          return `<tr>
+            <td><strong>${esc(k.name)}</strong></td>
+            <td style="font-family:monospace;direction:ltr">${esc(k.key_prefix)}</td>
+            <td>${chs}</td>
+            <td>${(k.scopes || []).length}</td>
+            <td>${st}</td>
+            <td><div class="row" style="gap:4px">${actions}</div></td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="6" style="color:var(--muted)">لا توجد مفاتيح.</td></tr>`;
+      } catch (e) {
+        toast("إدارة المفاتيح متاحة لمفتاح المالك فقط: " + e.message, "err");
+      }
+    }
+
+    function renderKeyFormFields(prefix, selectedChannels, selectedScopes) {
+      const chSet = new Set(selectedChannels || []);
+      const scSet = new Set(selectedScopes || []);
+      const chHtml = `<label class="check-pill"><input type="checkbox" class="${prefix}-ch" value="*" ${chSet.has("*") ? "checked" : ""} /> كل القنوات (*)</label>` +
+        cachedChannels.map(c => `<label class="check-pill"><input type="checkbox" class="${prefix}-ch" value="${esc(c.id)}" ${chSet.has(c.id) ? "checked" : ""} /> ${esc(c.id)}</label>`).join("");
+      const scHtml = cachedScopeGroups.map(g => `
+        <div class="scope-group-title">${esc(g.title)}</div>
+        <div class="scopes-box">
+          ${(g.scopes || []).map(s => `<label class="check-pill" title="${esc(s.desc)}"><input type="checkbox" class="${prefix}-sc" value="${esc(s.id)}" ${scSet.has(s.id) ? "checked" : ""} /> ${esc(s.label)}</label>`).join("")}
+        </div>
+      `).join("");
+      return { chHtml, scHtml };
+    }
+
+    function openCreateKeyModal() {
+      const { chHtml, scHtml } = renderKeyFormFields("ck", [], ["channels:read","reels:read","reels:create","reels:assets:upload","publish:youtube","publish:facebook","publish:instagram","publish:schedule","publish:delete","mcp:access"]);
+      openModal(`
+        <h3 style="margin-top:0">إصدار مفتاح وكيل جديد</h3>
+        <div class="field"><label>الاسم</label><input id="ckName" type="text" placeholder="مثال: Agent-X" /></div>
+        <div class="field"><label>القنوات المسموحة</label><div class="checks">${chHtml}</div></div>
+        <div class="field"><label>الصلاحيات (Scopes)</label>${scHtml}</div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button onclick="closeModal()">إلغاء</button>
+          <button class="primary" onclick="doCreateKey()">إصدار</button>
+        </div>
+      `);
+    }
+
+    async function doCreateKey() {
+      const name = document.getElementById("ckName").value.trim();
+      const channels = Array.from(document.querySelectorAll(".ck-ch:checked")).map(x => x.value);
+      const scopes = Array.from(document.querySelectorAll(".ck-sc:checked")).map(x => x.value);
+      try {
+        const res = await api("/reels/api/keys", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, channels, scopes }),
+        });
+        document.getElementById("keysNewSecretVal").textContent = res.api_key;
+        document.getElementById("keysNewSecret").classList.remove("hidden");
+        closeModal();
+        loadKeys();
+        toast("تم إصدار المفتاح بنجاح");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function openEditKeyModal(kid) {
+      const k = cachedKeys.find(x => x.key_id === kid);
+      if (!k) return;
+      const { chHtml, scHtml } = renderKeyFormFields("ek", k.channels, k.scopes);
+      openModal(`
+        <h3 style="margin-top:0">تعديل صلاحيات: ${esc(k.name)}</h3>
+        <p style="color:var(--muted);font-size:0.82rem;margin-top:-6px">التوكن السري لن يتغير. التعديل يسري فوراً على الطلب التالي.</p>
+        <div class="field"><label>الاسم</label><input id="ekName" type="text" value="${esc(k.name)}" /></div>
+        <div class="field"><label>القنوات المسموحة (إضافة / إزالة)</label><div class="checks">${chHtml}</div></div>
+        <div class="field"><label>الصلاحيات (Scopes)</label>${scHtml}</div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">
+          <button onclick="closeModal()">إلغاء</button>
+          <button class="primary" onclick="doEditKey('${esc(kid)}')">حفظ التعديلات</button>
+        </div>
+      `);
+    }
+
+    async function doEditKey(kid) {
+      const name = document.getElementById("ekName").value.trim();
+      const channels = Array.from(document.querySelectorAll(".ek-ch:checked")).map(x => x.value);
+      const scopes = Array.from(document.querySelectorAll(".ek-sc:checked")).map(x => x.value);
+      try {
+        await api(`/reels/api/keys/${encodeURIComponent(kid)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, channels, scopes }),
+        });
+        closeModal();
+        loadKeys();
+        toast("تم تحديث صلاحيات المفتاح فوراً");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function revokeKey(kid) {
+      if (!confirm("إلغاء هذا المفتاح نهائياً؟")) return;
+      try {
+        await api(`/reels/api/keys/${encodeURIComponent(kid)}/revoke`, { method: "POST" });
+        loadKeys();
+        toast("تم إلغاء المفتاح");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function deleteKey(kid) {
+      if (!confirm("مسح سجل المفتاح؟")) return;
+      try {
+        await api(`/reels/api/keys/${encodeURIComponent(kid)}`, { method: "DELETE" });
+        loadKeys();
+        toast("تم مسح السجل");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    if (apiToken) {
+      enterApp().catch(() => logout());
+    }
+  </script>
+</body>
+</html>

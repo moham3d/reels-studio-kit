@@ -1,0 +1,281 @@
+"""Comprehensive test suite for Publisher-Only Reels Studio."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import api_keys
+import platform_ops
+import reel_store
+
+
+# ------------------------------------------------------------------ api_keys tests
+
+
+def test_api_keys_pruned_scopes_and_update_in_place(tmp_path):
+    store = str(tmp_path / "api_keys.json")
+
+    # Removed production scopes must be rejected
+    with pytest.raises(api_keys.ApiKeyError):
+        api_keys.issue_key("bad", ["taaraf"], ["render:final"], keys_path=store)
+
+    issued = api_keys.issue_key(
+        "Agent-A",
+        ["taaraf"],
+        ["channels:read", "reels:read", "publish:youtube"],
+        keys_path=store,
+    )
+    raw_token = issued["api_key"]
+    kid = issued["key_id"]
+    assert raw_token.startswith("rsk_")
+
+    # Verify initial access
+    info = api_keys.resolve_key(raw_token, keys_path=store, touch_last_used=False)
+    assert info is not None
+    assert api_keys.has_channel_access(info, "taaraf") is True
+    assert api_keys.has_channel_access(info, "unsealedtombs") is False
+    assert api_keys.has_scope(info, "publish:youtube") is True
+    assert api_keys.has_scope(info, "publish:delete") is False
+
+    # Add channel & scope WITHOUT rotating secret token
+    updated = api_keys.update_key(
+        kid,
+        add_channels=["unsealedtombs"],
+        add_scopes=["publish:delete", "publish:schedule"],
+        name="Agent-A-Updated",
+        keys_path=store,
+    )
+    assert updated["name"] == "Agent-A-Updated"
+    assert updated["channels"] == ["taaraf", "unsealedtombs"]
+    assert "publish:delete" in updated["scopes"]
+    assert "publish:schedule" in updated["scopes"]
+
+    # Same secret token resolves with new permissions immediately
+    info2 = api_keys.resolve_key(raw_token, keys_path=store, touch_last_used=False)
+    assert info2 is not None
+    assert info2["key_id"] == kid
+    assert api_keys.has_channel_access(info2, "unsealedtombs") is True
+    assert api_keys.has_scope(info2, "publish:delete") is True
+
+    # Remove original channel
+    updated2 = api_keys.update_key(
+        kid,
+        remove_channels=["taaraf"],
+        remove_scopes=["publish:youtube"],
+        keys_path=store,
+    )
+    assert updated2["channels"] == ["unsealedtombs"]
+    assert "publish:youtube" not in updated2["scopes"]
+
+    info3 = api_keys.resolve_key(raw_token, keys_path=store, touch_last_used=False)
+    assert api_keys.has_channel_access(info3, "taaraf") is False
+    assert api_keys.has_channel_access(info3, "unsealedtombs") is True
+
+    # Cannot remove last remaining channel
+    with pytest.raises(api_keys.ApiKeyError):
+        api_keys.update_key(kid, remove_channels=["unsealedtombs"], keys_path=store)
+
+    # Cannot update revoked key
+    assert api_keys.revoke_key(kid, keys_path=store) is True
+    with pytest.raises(api_keys.ApiKeyError):
+        api_keys.update_key(kid, name="nope", keys_path=store)
+
+
+def test_required_scopes_mapping():
+    assert api_keys.required_scope_for_request("PATCH", "/reels/api/keys/rk_123") == "__owner__"
+    assert api_keys.required_scope_for_request("POST", "/reels/api/keys") == "__owner__"
+    assert api_keys.required_scope_for_request("POST", "/reels/api/r1/reschedule") == "publish:schedule"
+    assert api_keys.required_scope_for_request("DELETE", "/reels/api/r1") == "reels:delete"
+    assert api_keys.required_scope_for_request("POST", "/reels/mcp") == "mcp:access"
+    assert api_keys.required_scope_for_mcp_tool("upload_reel", {"platform": "instagram"}) == "publish:instagram"
+    assert api_keys.required_scope_for_mcp_tool("reschedule_reel", {}) == "publish:schedule"
+    assert api_keys.required_scope_for_mcp_tool("delete_reel", {"platforms": ["youtube"]}) == "publish:delete"
+    assert api_keys.required_scope_for_mcp_tool("delete_reel", {}) == "reels:delete"
+
+
+# ------------------------------------------------------------------ reel_store security tests
+
+
+def test_ssrf_and_local_path_validation(tmp_path):
+    for bad_url in (
+        "file:///etc/passwd",
+        "http://localhost/video.mp4",
+        "http://127.0.0.1:8000/video.mp4",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/video.mp4",
+    ):
+        ok, _ = reel_store._is_safe_remote_url(bad_url)
+        assert ok is False, f"Expected SSRF block for {bad_url}"
+
+    with pytest.raises(PermissionError):
+        reel_store.validate_local_path("/etc/passwd", allowed_exts=(".mp4",), max_bytes=1024 * 1024)
+
+    env_path = os.path.join(ROOT, ".env")
+    if os.path.isfile(env_path):
+        with pytest.raises(PermissionError):
+            reel_store.validate_local_path(env_path, allowed_exts=(".mp4", ".env"), max_bytes=1024 * 1024)
+
+
+# ------------------------------------------------------------------ platform_ops tests
+
+
+def test_partial_delete_and_full_purge(tmp_path, monkeypatch):
+    monkeypatch.setattr(reel_store, "REELS_DIR", str(tmp_path / "reels"))
+    rid = "test_del_01"
+    rdir = reel_store.reel_dir(rid)
+    os.makedirs(rdir, exist_ok=True)
+    with open(os.path.join(rdir, "cover.jpg"), "wb") as f:
+        f.write(b"\xff\xd8\xff\xd9")
+
+    reel_store.save_reel({
+        "reel_id": rid,
+        "channel_id": "taaraf",
+        "title": "Delete Test",
+        "status": "published",
+        "cover_file": "cover.jpg",
+        "youtube_url": "https://youtu.be/abcdefghijk",
+        "facebook_url": "https://www.facebook.com/reel/1234567890",
+    })
+
+    with patch("youtube_upload.delete_video", return_value={"deleted": True, "via": "api"}) as mock_yt:
+        res1 = platform_ops.delete_reel_platforms(rid, platforms=["youtube"])
+        assert res1["ok"] is True
+        assert res1["purged_from_server"] is False
+        assert res1["remaining_platforms"] == ["facebook"]
+        assert mock_yt.called
+
+    # Still exists with cover & facebook_url
+    after1 = reel_store.read_reel(rid)
+    assert after1["youtube_url"] is None
+    assert after1["facebook_url"] == "https://www.facebook.com/reel/1234567890"
+    assert os.path.isfile(os.path.join(rdir, "cover.jpg"))
+
+    # Deleting the last remaining platform purges directory & cover automatically
+    with patch("meta_upload.delete_facebook_video", return_value={"deleted": True, "via": "api"}) as mock_fb:
+        res2 = platform_ops.delete_reel_platforms(rid, platforms=["facebook"])
+        assert res2["ok"] is True
+        assert res2["purged_from_server"] is True
+        assert res2["remaining_platforms"] == []
+        assert mock_fb.called
+    assert not os.path.isdir(rdir)
+
+
+def test_instagram_scheduled_temp_video_lifecycle(tmp_path, monkeypatch):
+    monkeypatch.setattr(reel_store, "REELS_DIR", str(tmp_path / "reels"))
+    rid = "test_ig_sched_01"
+    fake_vid = tmp_path / "input.mp4"
+    fake_vid.write_bytes(b"fake-mp4-data")
+
+    reel_store.save_reel({
+        "reel_id": rid,
+        "channel_id": "taaraf",
+        "title": "IG Scheduled",
+        "status": "pending",
+    })
+
+    future_iso = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fake_channel = {
+        "id": "taaraf",
+        "enabled_platforms": {"youtube": False, "facebook": False, "instagram": True, "tiktok": False},
+    }
+    with patch("channels.get_channel", return_value=fake_channel):
+        pub_res = platform_ops.publish_reel_video(rid, str(fake_vid), ["instagram"], scheduled_at=future_iso)
+    assert pub_res["ok"] is True
+    assert pub_res["reel"]["pending_ig_video"] is True
+    assert os.path.isfile(reel_store.ig_pending_video_path(rid))
+
+    # Move schedule to the past and run scheduler
+    meta = reel_store.read_reel(rid)
+    meta["ig_scheduled_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reel_store.save_reel(meta)
+
+    with patch("meta_upload.upload_instagram_reel", return_value={"id": "999", "url": "https://www.instagram.com/reel/abc/"}):
+        processed = platform_ops.process_due_instagram_schedules()
+
+    assert len(processed) == 1
+    assert processed[0]["ok"] is True
+    # Temp video must be deleted immediately after publishing
+    assert not os.path.isfile(reel_store.ig_pending_video_path(rid))
+    final_meta = reel_store.read_reel(rid)
+    assert final_meta["pending_ig_video"] is False
+    assert final_meta["instagram_url"] == "https://www.instagram.com/reel/abc/"
+    assert final_meta["status"] == "published"
+
+
+# ------------------------------------------------------------------ FastAPI HTTP integration tests
+
+
+def test_server_endpoints_and_key_editing(tmp_path, monkeypatch):
+    os.environ.setdefault("REELS_API_KEY", "test_master_key_1234567890_abcdef")
+    import server
+
+    keys_store = str(tmp_path / "keys.json")
+    monkeypatch.setattr(api_keys, "DEFAULT_KEYS_PATH", keys_store)
+    monkeypatch.setattr(server, "API_KEY", "test_master_key_1234567890_abcdef")
+
+    client = TestClient(server.app)
+    master_hdr = {"Authorization": "Bearer test_master_key_1234567890_abcdef"}
+
+    # Health check
+    h = client.get("/health")
+    assert h.status_code == 200
+    assert h.json()["mode"] == "publisher_only"
+
+    # Web UI HTML
+    ui = client.get("/reels")
+    assert ui.status_code == 200
+    assert "Publisher Only" in ui.text
+
+    # Create scoped key via master key
+    ck = client.post(
+        "/reels/api/keys",
+        headers=master_hdr,
+        json={
+            "name": "ScopedBot",
+            "channels": ["taaraf"],
+            "scopes": ["channels:read", "reels:read", "mcp:access"],
+        },
+    )
+    assert ck.status_code == 201
+    bot_key = ck.json()["api_key"]
+    bot_id = ck.json()["key_id"]
+    bot_hdr = {"Authorization": f"Bearer {bot_key}"}
+
+    # Scoped key cannot edit keys (owner-only)
+    forbidden = client.patch(f"/reels/api/keys/{bot_id}", headers=bot_hdr, json={"add_channels": ["unsealedtombs"]})
+    assert forbidden.status_code == 403
+
+    # Scoped key cannot access unsealedtombs
+    assert client.get("/reels/api/channels/unsealedtombs", headers=bot_hdr).status_code == 403
+
+    # Master key adds unsealedtombs in place WITHOUT rotating token
+    patched = client.patch(
+        f"/reels/api/keys/{bot_id}",
+        headers=master_hdr,
+        json={"add_channels": ["unsealedtombs"]},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["key"]["channels"] == ["taaraf", "unsealedtombs"]
+
+    # Same bot key immediately gains access to unsealedtombs
+    assert client.get("/reels/api/channels/unsealedtombs", headers=bot_hdr).status_code == 200
+
+    # MCP tools/list returns clean publisher-only toolset
+    mcp_res = client.post("/reels/mcp", headers=bot_hdr, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert mcp_res.status_code == 200
+    tool_names = {t["name"] for t in mcp_res.json()["result"]["tools"]}
+    assert "upload_reel" in tool_names
+    assert "reschedule_reel" in tool_names
+    assert "delete_reel" in tool_names
+    assert "render_reel" not in tool_names

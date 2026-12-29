@@ -443,6 +443,81 @@ def upload_instagram_reel(mp4_path: str, caption: str, channel_id: str = "taaraf
             os.remove(staged_path)
 
 
+def extract_meta_id(url_or_id: str) -> Optional[str]:
+    """Extract numeric Facebook/Instagram video/media ID from a URL or raw ID string."""
+    import re
+    raw = str(url_or_id or "").strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        return raw
+    for pat in (
+        r"/reel/(\d+)",
+        r"/videos/(\d+)",
+        r"v=(\d+)",
+        r"/posts/(\d+)",
+    ):
+        m = re.search(pat, raw)
+        if m:
+            return m.group(1)
+    return None
+
+
+def reschedule_facebook_video(video_id_or_url: str, scheduled_ts: int, channel_id: str = "taaraf") -> dict:
+    """Reschedule a Facebook Page video/reel via Graph API."""
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
+    ptok = c["page_access_token"]
+    vid = extract_meta_id(video_id_or_url)
+    if not vid:
+        raise ValueError(f"Could not extract Facebook video ID from {video_id_or_url!r}.")
+    res = _graph_req(
+        f"https://graph.facebook.com/{GRAPH_VER}/{vid}",
+        data={
+            "published": "false",
+            "scheduled_publish_time": str(int(scheduled_ts)),
+            "access_token": ptok,
+        },
+        method="POST",
+        app_secret=sec,
+    )
+    return {"video_id": vid, "via": "api", "scheduled_ts": int(scheduled_ts), "response": res}
+
+
+def delete_facebook_video(video_id_or_url: str, channel_id: str = "taaraf") -> dict:
+    """Delete a Facebook Page video/reel via Graph API."""
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
+    ptok = c["page_access_token"]
+    vid = extract_meta_id(video_id_or_url)
+    if not vid:
+        raise ValueError(f"Could not extract Facebook video ID from {video_id_or_url!r}.")
+    res = _graph_req(
+        f"https://graph.facebook.com/{GRAPH_VER}/{vid}?access_token={urllib.parse.quote(ptok)}",
+        method="DELETE",
+        app_secret=sec,
+    )
+    return {"video_id": vid, "via": "api", "deleted": bool(res.get("success", True)), "response": res}
+
+
+def delete_instagram_media(media_id_or_url: str, channel_id: str = "taaraf") -> dict:
+    """Delete an Instagram Business media object via Graph API."""
+    c = load_creds(channel_id)
+    sec = _app_secret(c)
+    tok = c.get("system_user_token") or c.get("page_access_token") or ""
+    mid = extract_meta_id(media_id_or_url)
+    if not mid:
+        raise ValueError(
+            "Instagram Graph API delete requires a numeric media_id (or shortcode fallback via browser CDP)."
+        )
+    res = _graph_req(
+        f"https://graph.facebook.com/{GRAPH_VER}/{mid}?access_token={urllib.parse.quote(tok)}",
+        method="DELETE",
+        app_secret=sec,
+    )
+    return {"media_id": mid, "via": "api", "deleted": bool(res.get("success", True)), "response": res}
+
+
 def publish_reel_by_id(reel_id: str, platform: str = "both") -> dict:
     rdir = os.path.join(REELS_DIR, reel_id)
     mpath = os.path.join(rdir, "metadata.json")

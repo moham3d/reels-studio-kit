@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """
-Standalone Reels & Shorts Studio Server (FastAPI + Uvicorn).
+Publisher-Only Reels & Shorts Studio Server (FastAPI + Uvicorn).
 Run:
   python3 server.py
 """
-import os
+import asyncio
+import json
 import logging
+import os
 import re
 import secrets
 import sys
 import uuid
 from datetime import datetime, timezone
 
-# PM2 injects NODE_CHANNEL_FD / NODE_CHANNEL_SERIALIZATION_MODE when spawning
-# Python; child Node processes (e.g. viedit CLI) inherit it with FD closed and
-# abort with SIGABRT (-6) on exit.
 os.environ.pop("NODE_CHANNEL_FD", None)
 os.environ.pop("NODE_CHANNEL_SERIALIZATION_MODE", None)
 
@@ -41,16 +40,18 @@ if os.path.isfile(ENV_PATH):
 
 os.environ.setdefault("YOUTUBE_PYTHON", sys.executable)
 
-from reels_routes import router as reels_router, UploadTooLarge
-from uploads_routes import router as uploads_router
-from montage_routes import router as montage_router
+import api_keys as _ak
+import channels as _ch
+import platform_ops
+import rate_limit
+import reel_store
+import reels_session
 from reels_oauth import (
     router as oauth_router,
     validate_access_token,
     www_authenticate_header,
 )
-import rate_limit
-import reels_session
+from reels_routes import UploadTooLarge, router as reels_router
 
 API_KEY = os.environ.get("REELS_API_KEY", "CHANGE_ME_API_KEY")
 HOST = os.environ.get("REELS_HOST", "0.0.0.0")
@@ -66,11 +67,8 @@ if len(API_KEY) < 24:
 BOOT_ID = uuid.uuid4().hex
 STARTED_AT = datetime.now(timezone.utc).isoformat()
 
-app = FastAPI(title="Reels & Shorts Studio")
+app = FastAPI(title="Reels Studio Publisher")
 
-# Defense in depth: the API key is not accepted in query strings, but a stale
-# client may still send one. Uvicorn's access log records the full path, so
-# mask known secret-bearing parameters before they reach the log.
 _QUERY_SECRET_RE = re.compile(
     r"(?i)\b(api_?key|access_token|refresh_token|id_token)=([^&\s\"']+)"
 )
@@ -97,40 +95,26 @@ async def upload_too_large_handler(request: Request, exc: UploadTooLarge):
     return JSONResponse({"error": str(exc)}, status_code=413)
 
 
-_MONTAGE_AGENT_ANALYSIS_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/analysis$")
-_MONTAGE_AGENT_EDL_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/edl$")
-_MONTAGE_MEDIA_PATH_RE = re.compile(r"^/montage/api/jobs/mt_[0-9a-f]{12}/files/")
-
-
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
     request.state.scoped_channel_id = None
+    request.state.api_key_info = None
+    request.state.allowed_channels = None
+
     if (
         request.method == "OPTIONS"
         or path in ("/health", "/")
-        or path.startswith(("/.well-known/", "/oauth/"))
+        or path.startswith(("/.well-known/", "/oauth/", "/reels/public-tmp/"))
     ):
         return await call_next(request)
 
     is_reels_html = (
-        (path in ("/reels", "/videos") or path.startswith(("/reels/", "/videos/", "/static/templates/")))
-        and not path.startswith(("/reels/api/", "/reels/files/"))
-        and path.rstrip("/") != "/reels/mcp"
+        (path in ("/reels", "/reels/"))
         and request.method in ("GET", "HEAD")
     )
-    is_uploads_html = (
-        path in ("/uploads", "/uploads/", "/upload", "/upload/")
-        and request.method in ("GET", "HEAD")
-    )
-    is_montage_html = (
-        path in ("/montage", "/montage/")
-        and request.method in ("GET", "HEAD")
-    )
-    if is_reels_html or is_uploads_html or is_montage_html:
+    if is_reels_html:
         return await call_next(request)
-
-    import api_keys as _ak
 
     auth_header = (request.headers.get("Authorization") or "").strip()
     is_bearer = auth_header.lower().startswith("bearer ")
@@ -138,22 +122,16 @@ async def auth_middleware(request: Request, call_next):
     raw_auth = "" if is_bearer else auth_header
     x_api_key = (request.headers.get("X-Api-Key") or request.headers.get("x-api-key") or "").strip()
 
-    request.state.api_key_info = None
-    request.state.allowed_channels = None
-
-    api_key_candidates = (raw_auth, x_api_key, bearer)
+    # Master key
     if any(
-        candidate
-        and secrets.compare_digest(candidate.encode("utf-8"), API_KEY.encode("utf-8"))
-        for candidate in api_key_candidates
+        candidate and secrets.compare_digest(candidate.encode("utf-8"), API_KEY.encode("utf-8"))
+        for candidate in (raw_auth, x_api_key, bearer)
     ):
         request.state.agent_role = "mohamed"
-        request.state.scoped_channel_id = None
-        request.state.allowed_channels = None
         request.state.api_key_info = _ak.master_key_info()
         return await call_next(request)
 
-    # Unified scoped API keys (rsk_...) issued by Mohamed with granular scopes and channel allow-lists.
+    # Scoped agent keys (rsk_...)
     for candidate in (bearer, x_api_key, raw_auth):
         if not candidate or not candidate.startswith(_ak.KEY_PREFIX):
             continue
@@ -187,7 +165,7 @@ async def auth_middleware(request: Request, call_next):
                 status_code=403,
             )
 
-        # Enforce channel allow-list on channel-targeted paths
+        # Channel allow-list enforcement on channel and cover file paths
         if allowed_chs is not None:
             if path.startswith("/reels/api/channels/"):
                 parts = [p.strip().lower() for p in path[len("/reels/api/channels/"):].split("/") if p]
@@ -200,49 +178,19 @@ async def auth_middleware(request: Request, call_next):
                         },
                         status_code=403,
                     )
-            elif path.startswith("/channels/"):
-                parts = [p.strip().lower() for p in path[len("/channels/"):].split("/") if p]
-                target_cid = parts[0] if parts else ""
-                if target_cid and not _ak.has_channel_access(key_info, target_cid):
-                    return JSONResponse(
-                        {
-                            "error": f"CHANNEL_FORBIDDEN: key '{key_info['name']}' may not access channel '{target_cid}'.",
-                            "error_code": "CHANNEL_FORBIDDEN",
-                        },
-                        status_code=403,
-                    )
             elif path.startswith("/reels/files/"):
-                import channels as _ch
-                import json as _json
-                import reels_routes as _rr
                 parts = path[len("/reels/files/"):].split("/")
                 target_reel = parts[0].strip() if parts else ""
-                if target_reel == "handwriting":
-                    job_id = parts[1].strip() if len(parts) > 1 else ""
-                    if job_id:
-                        mpath = os.path.join(_rr.HANDWRITING_DIR, job_id, "meta.json")
-                        job_cid = ""
-                        if os.path.isfile(mpath):
-                            try:
-                                with open(mpath, "r", encoding="utf-8") as _mf:
-                                    job_cid = str((_json.load(_mf) or {}).get("channel_id") or "").strip().lower()
-                            except Exception:
-                                job_cid = ""
-                        if job_cid and not _ak.has_channel_access(key_info, job_cid):
-                            return JSONResponse(
-                                {
-                                    "error": f"CHANNEL_FORBIDDEN: handwriting job '{job_id}' belongs to channel '{job_cid}'.",
-                                    "error_code": "CHANNEL_FORBIDDEN",
-                                },
-                                status_code=403,
-                            )
-                elif target_reel:
-                    mpath = os.path.join(_rr._reel_dir(target_reel), "metadata.json")
+                if target_reel:
+                    try:
+                        mpath = os.path.join(reel_store.reel_dir(target_reel), "metadata.json")
+                    except ValueError:
+                        mpath = ""
                     reel_cid = _ch.DEFAULT_CHANNEL_ID
-                    if os.path.isfile(mpath):
+                    if mpath and os.path.isfile(mpath):
                         try:
                             with open(mpath, "r", encoding="utf-8") as _mf:
-                                reel_cid = str((_json.load(_mf) or {}).get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower()
+                                reel_cid = str((json.load(_mf) or {}).get("channel_id") or _ch.DEFAULT_CHANNEL_ID).strip().lower()
                         except Exception:
                             reel_cid = _ch.DEFAULT_CHANNEL_ID
                     if not _ak.has_channel_access(key_info, reel_cid):
@@ -255,36 +203,21 @@ async def auth_middleware(request: Request, call_next):
                         )
         return await call_next(request)
 
-    # Browser media tags use an HttpOnly signed session cookie instead of an
-    # API key in the URL. The cookie is accepted only for reading protected
-    # media, never for API/MCP calls.
-    if (
-        (
-            path.startswith("/reels/files/")
-            or path.startswith("/uploads/files/")
-            or bool(_MONTAGE_MEDIA_PATH_RE.match(path))
-        )
-        and request.method in ("GET", "HEAD")
-    ):
+    # Browser media cookie (cover images only)
+    if path.startswith("/reels/files/") and request.method in ("GET", "HEAD"):
         session_cookie = request.cookies.get(reels_session.COOKIE_NAME)
         if reels_session.valid(API_KEY, session_cookie):
             return await call_next(request)
 
-    # OAuth 2.1 bearer tokens (Gemini, Claude, etc.) are accepted only by the
-    # remote MCP endpoint; all other API routes remain API-key only.
+    # OAuth 2.1 bearer tokens (MCP endpoint only)
     if path.rstrip("/") == "/reels/mcp" and bearer and validate_access_token(bearer):
         request.state.agent_role = "mohamed"
-        request.state.scoped_channel_id = None
-        request.state.allowed_channels = None
         request.state.api_key_info = _ak.master_key_info()
         return await call_next(request)
 
-    # Rate-limit wrong credentials. Stale media cookies and requests with no
-    # credentials do not count, so an expired session does not wedge the page.
+    # Rate-limit wrong credentials
     had_credential = bool(raw_auth or x_api_key or bearer)
-    if had_credential and not rate_limit.allow(
-        "auth-fail", rate_limit.client_ip(request), 30, 300
-    ):
+    if had_credential and not rate_limit.allow("auth-fail", rate_limit.client_ip(request), 30, 300):
         return Response(
             content='{"error":{"message":"Too many failed attempts","code":429}}',
             status_code=429,
@@ -293,35 +226,26 @@ async def auth_middleware(request: Request, call_next):
         )
 
     headers = {}
-    is_mcp = path.rstrip("/") == "/reels/mcp"
-    if is_mcp:
+    if path.rstrip("/") == "/reels/mcp":
         headers["WWW-Authenticate"] = www_authenticate_header()
         content = '{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Unauthorized"}}'
     else:
         content = '{"error":{"message":"Invalid API Key","code":401}}'
-    return Response(
-        content=content,
-        status_code=401,
-        media_type="application/json",
-        headers=headers,
-    )
+    return Response(content=content, status_code=401, media_type="application/json", headers=headers)
 
 
 @app.get("/health")
 async def health():
-    import chrome_overlay_renderer
     import reels_routes as _rr
-    import snippet_catalog
 
     return {
         "status": "ok",
         "service": "reels-studio",
+        "mode": "publisher_only",
         "boot_id": BOOT_ID,
         "started_at": STARTED_AT,
         "capabilities_version": _rr.STUDIO_VERSION,
         "mcp_tool_count": len(_rr.MCP_TOOLS_SPEC),
-        "skia_snippet_count": len(snippet_catalog.SKIA_SNIPPETS),
-        "chrome_template_count": len(chrome_overlay_renderer.CHROME_TEMPLATES),
     }
 
 
@@ -332,26 +256,22 @@ async def root():
 
 app.include_router(oauth_router)
 app.include_router(reels_router)
-app.include_router(uploads_router)
-app.include_router(montage_router)
 
 
 @app.on_event("startup")
-async def _start_bgm_autoscan():
-    import asyncio
-    import bgm_catalog
-
-    async def _bgm_rescan_loop():
+async def _start_ig_scheduler():
+    async def _ig_loop():
         while True:
             try:
-                await asyncio.to_thread(bgm_catalog.sync_catalog)
+                await asyncio.to_thread(platform_ops.process_due_instagram_schedules)
             except Exception as exc:
-                logging.getLogger("uvicorn.error").warning("BGM autoscan error: %s", exc)
-            await asyncio.sleep(3600)
+                logging.getLogger("uvicorn.error").warning("IG scheduler error: %s", exc)
+            await asyncio.sleep(60)
 
-    asyncio.create_task(_bgm_rescan_loop())
+    asyncio.create_task(_ig_loop())
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host=HOST, port=PORT)

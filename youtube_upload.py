@@ -816,6 +816,47 @@ def deliver_youtube(
     return upload_video(mp4, meta, thumbnail, channel_id=channel_id)
 
 
+def reschedule_video(
+    video_id_or_url: str,
+    publish_at_rfc3339: str,
+    *,
+    channel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Reschedule a private/scheduled YouTube video via Data API v3 (API only)."""
+    vid = extract_youtube_video_id(video_id_or_url) or str(video_id_or_url or "").strip()
+    if not vid:
+        raise ValueError(f"Could not extract YouTube video ID from {video_id_or_url!r}.")
+    yt = get_service(channel_id)
+    cur = yt.videos().list(part="status", id=vid).execute()
+    items = cur.get("items") or []
+    if not items:
+        raise FileNotFoundError(f"YouTube video '{vid}' not found.")
+    status = dict(items[0].get("status") or {})
+    status["privacyStatus"] = "private"
+    status["publishAt"] = publish_at_rfc3339
+    res = yt.videos().update(part="status", body={"id": vid, "status": status}).execute()
+    return {
+        "video_id": vid,
+        "via": "api",
+        "publish_at": (res.get("status") or {}).get("publishAt", publish_at_rfc3339),
+        "privacy_status": (res.get("status") or {}).get("privacyStatus", "private"),
+    }
+
+
+def delete_video(
+    video_id_or_url: str,
+    *,
+    channel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete a YouTube video via Data API v3 (API only)."""
+    vid = extract_youtube_video_id(video_id_or_url) or str(video_id_or_url or "").strip()
+    if not vid:
+        raise ValueError(f"Could not extract YouTube video ID from {video_id_or_url!r}.")
+    yt = get_service(channel_id)
+    yt.videos().delete(id=vid).execute()
+    return {"video_id": vid, "via": "api", "deleted": True}
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel", default=channels.DEFAULT_CHANNEL_ID, help="Studio channel ID (default: taaraf)")
