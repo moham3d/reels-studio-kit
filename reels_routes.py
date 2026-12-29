@@ -126,15 +126,8 @@ async def ui_home(request: Request):
 @router.post("/reels/api/session")
 async def create_session_cookie(request: Request, response: Response):
     api_key = os.environ.get("REELS_API_KEY", "")
-    token = reels_session.make_token(api_key)
     res = JSONResponse({"ok": True})
-    res.set_cookie(
-        key=reels_session.COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        path="/",
-    )
+    reels_session.set_cookie(res, request, api_key)
     return res
 
 
@@ -222,12 +215,15 @@ async def channels_list(request: Request):
     items = channels.list_channels()
     if allowed is not None:
         allow_set = set(allowed)
-        items = [c for c in items if str(c.get("id") or "").lower() in allow_set]
+        items = [c for c in items if str(c.get("channel_id") or c.get("id") or "").lower() in allow_set]
     out = []
     for c in items:
-        cid = str(c.get("id") or "")
+        cid = str(c.get("channel_id") or c.get("id") or "")
         entry = dict(c)
+        entry["channel_id"] = cid
+        entry["id"] = cid
         entry["publish_keys"] = publish_all.verify_publish_keys(cid)
+        entry["youtube_auth"] = youtube_upload.get_auth_status(cid)
         out.append(entry)
     return {"channels": out}
 

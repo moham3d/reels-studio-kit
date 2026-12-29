@@ -150,7 +150,7 @@ def call_tool(
         chs = channels.list_channels()
         if allowed_chs is not None:
             allow_set = set(allowed_chs)
-            chs = [c for c in chs if str(c.get("id") or "").lower() in allow_set]
+            chs = [c for c in chs if str(c.get("channel_id") or c.get("id") or "").lower() in allow_set]
         return {"channels": chs}
 
     if name == "get_channel":

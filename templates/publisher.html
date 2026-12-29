@@ -509,21 +509,22 @@
     async function openYtOAuthModal(cid) {
       openModal(`
         <h3 style="margin-top:0">ربط / تجديد YouTube OAuth: ${esc(cid)}</h3>
-        <p style="color:var(--muted);font-size:0.84rem">هذا الإجراء متاح لمفتاح المالك فقط. اضغط بدء الربط لفتح رابط Google Cloud OAuth ثم الصق رابط التحويل (redirect URL) بعد الموافقة.</p>
+        <p style="color:var(--muted);font-size:0.84rem">هذا الإجراء متاح لمفتاح المالك فقط. الـ Redirect / Fallback URL الافتراضي في Google Cloud هو:</p>
+        <div class="code-box" style="margin-bottom:12px">http://localhost:8765/</div>
         <label class="check-pill" style="margin-bottom:12px"><input type="checkbox" id="oauthRebind" /> السماح بتغيير القناة المربوطة (allow_rebind)</label>
         <div class="row" style="margin-bottom:12px">
           <button class="primary" onclick="startYtOAuth('${esc(cid)}')">1. توليد رابط Google OAuth</button>
         </div>
         <div id="oauthLinkBox" class="hidden" style="margin-bottom:12px">
           <a id="oauthAuthUrl" href="#" target="_blank" class="btn" style="display:inline-block;margin-bottom:8px">فتح صفحة موافقة Google</a>
-          <div class="field">
-            <label>2. الصق رابط الـ localhost redirect URL أو الـ code هنا:</label>
-            <input id="oauthRedirectInput" type="text" placeholder="http://localhost:8765/?state=...&code=..." style="direction:ltr" />
-          </div>
-          <button class="primary" onclick="completeYtOAuth('${esc(cid)}')">3. إكمال الربط وحفظ التوكن</button>
+        </div>
+        <div class="field">
+          <label>2. Redirect / Fallback URL (الصق رابط التحويل الكامل أو الـ code هنا):</label>
+          <input id="oauthRedirectInput" type="text" placeholder="http://localhost:8765/?state=...&code=..." style="direction:ltr" />
         </div>
         <div class="row" style="justify-content:flex-end;margin-top:12px">
           <button onclick="closeModal()">إغلاق</button>
+          <button class="primary" onclick="completeYtOAuth('${esc(cid)}')">3. إكمال الربط وحفظ التوكن</button>
         </div>
       `);
     }
