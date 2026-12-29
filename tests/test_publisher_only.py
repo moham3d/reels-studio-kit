@@ -99,6 +99,16 @@ def test_required_scopes_mapping():
     assert api_keys.required_scope_for_request("DELETE", "/reels/api/channels/taaraf/youtube/token") == "__owner__"
     assert "channels:oauth:manage" not in api_keys.ALL_SCOPES_SET
     assert api_keys.required_scope_for_request("POST", "/reels/api/r1/reschedule") == "publish:schedule"
+
+
+def test_youtube_upload_call_signature_matches():
+    import inspect
+    import youtube_upload
+
+    sig = inspect.signature(youtube_upload.upload_video)
+    assert "thumbnail" in sig.parameters
+    assert "publish_at" in sig.parameters
+    assert "channel_id" in sig.parameters
     assert api_keys.required_scope_for_request("DELETE", "/reels/api/r1") == "reels:delete"
     assert api_keys.required_scope_for_request("POST", "/reels/mcp") == "mcp:access"
     assert api_keys.required_scope_for_mcp_tool("upload_reel", {"platform": "instagram"}) == "publish:instagram"

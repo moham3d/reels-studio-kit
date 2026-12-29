@@ -151,7 +151,7 @@ def publish_reel_video(
                 yt_res = youtube_upload.upload_video(
                     video_path,
                     yt_meta,
-                    thumbnail_path=cover_path,
+                    thumbnail=cover_path,
                     publish_at=rfc3339_utc,
                     channel_id=cid,
                 )
