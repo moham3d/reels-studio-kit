@@ -517,6 +517,10 @@ def required_scope_for_request(method: str, path: str) -> Optional[str]:
         or p == "/reels/api/session"
         or p.startswith("/reels/api/push/")
         or p.startswith("/reels/api/service/")
+        or p == "/uploads"
+        or p.startswith("/uploads/")
+        or p == "/upload"
+        or p.startswith("/upload/")
     ):
         return "__owner__"
 

@@ -269,6 +269,12 @@ def test_server_endpoints_and_key_editing(tmp_path, monkeypatch):
     forbidden = client.patch(f"/reels/api/keys/{bot_id}", headers=bot_hdr, json={"add_channels": ["unsealedtombs"]})
     assert forbidden.status_code == 403
 
+    # /upload HTML is accessible so owner can enter master key, but /uploads/* API is master-key only
+    assert client.get("/upload").status_code == 200
+    assert client.get("/uploads/list").status_code == 401
+    assert client.get("/uploads/list", headers=bot_hdr).status_code == 403
+    assert client.get("/uploads/list", headers=master_hdr).status_code == 200
+
     # Scoped key cannot access unsealedtombs
     assert client.get("/reels/api/channels/unsealedtombs", headers=bot_hdr).status_code == 403
 

@@ -52,6 +52,7 @@ from reels_oauth import (
     www_authenticate_header,
 )
 from reels_routes import UploadTooLarge, router as reels_router
+from uploads_routes import router as uploads_router
 
 API_KEY = os.environ.get("REELS_API_KEY", "CHANGE_ME_API_KEY")
 HOST = os.environ.get("REELS_HOST", "0.0.0.0")
@@ -113,7 +114,11 @@ async def auth_middleware(request: Request, call_next):
         (path in ("/reels", "/reels/"))
         and request.method in ("GET", "HEAD")
     )
-    if is_reels_html:
+    is_uploads_html = (
+        path in ("/uploads", "/uploads/", "/upload", "/upload/")
+        and request.method in ("GET", "HEAD")
+    )
+    if is_reels_html or is_uploads_html:
         return await call_next(request)
 
     auth_header = (request.headers.get("Authorization") or "").strip()
@@ -203,8 +208,8 @@ async def auth_middleware(request: Request, call_next):
                         )
         return await call_next(request)
 
-    # Browser media cookie (cover images only)
-    if path.startswith("/reels/files/") and request.method in ("GET", "HEAD"):
+    # Browser media cookie (cover images & owner-only /uploads/files/*)
+    if (path.startswith("/reels/files/") or path.startswith("/uploads/files/")) and request.method in ("GET", "HEAD"):
         session_cookie = request.cookies.get(reels_session.COOKIE_NAME)
         if reels_session.valid(API_KEY, session_cookie):
             return await call_next(request)
@@ -256,6 +261,7 @@ async def root():
 
 app.include_router(oauth_router)
 app.include_router(reels_router)
+app.include_router(uploads_router)
 
 
 @app.on_event("startup")
