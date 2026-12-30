@@ -140,6 +140,23 @@ def test_ssrf_and_local_path_validation(tmp_path):
             reel_store.validate_local_path(env_path, allowed_exts=(".mp4", ".env"), max_bytes=1024 * 1024)
 
 
+def test_cover_auto_compresses_to_webp(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr(reel_store, "REELS_DIR", str(tmp_path / "reels"))
+    src = tmp_path / "big.png"
+    img = Image.new("RGB", (1440, 2560), color=(40, 90, 160))
+    img.save(src, format="PNG")
+
+    saved_name = reel_store.save_cover_file("thumb_test_01", str(src), original_filename="big.png")
+    assert saved_name == "cover.webp"
+    out_path = os.path.join(reel_store.reel_dir("thumb_test_01"), saved_name)
+    assert os.path.isfile(out_path)
+    with Image.open(out_path) as out_im:
+        assert out_im.format == "WEBP"
+        assert out_im.width <= reel_store.COVER_MAX_WIDTH
+
+
 # ------------------------------------------------------------------ platform_ops tests
 
 

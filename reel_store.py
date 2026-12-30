@@ -372,24 +372,71 @@ def copy_to_temp(src_path: str, *, suffix: str = ".mp4") -> str:
     return tmp_path
 
 
+COVER_MAX_WIDTH = int(os.environ.get("REELS_COVER_MAX_WIDTH", "720"))
+COVER_WEBP_QUALITY = int(os.environ.get("REELS_COVER_WEBP_QUALITY", "80"))
+
+
+def compress_cover_to_webp(
+    src_path: str,
+    dest_path: str,
+    *,
+    max_width: int = COVER_MAX_WIDTH,
+    quality: int = COVER_WEBP_QUALITY,
+) -> bool:
+    """Compress & resize a cover image to a lightweight WebP for fast webapp loading.
+
+    Returns True if WebP compression succeeded, False if it fell back to copying.
+    """
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(src_path) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            if max_width > 0 and im.width > max_width:
+                new_h = max(1, int(round(im.height * (max_width / float(im.width)))))
+                im = im.resize((max_width, new_h), Image.Resampling.LANCZOS)
+            tmp = f"{dest_path}.tmp-{os.getpid()}"
+            im.save(tmp, format="WEBP", quality=quality, method=6)
+            os.replace(tmp, dest_path)
+            return True
+    except Exception:
+        return False
+
+
 def save_cover_file(reel_id: str, src_path: str, *, original_filename: str = "") -> str:
     rdir = reel_dir(reel_id)
     os.makedirs(rdir, exist_ok=True)
-    ext = os.path.splitext(original_filename or src_path)[1].lower()
-    if ext not in _SAFE_COVER_EXTS:
-        ext = ".jpg"
-    # Remove old cover variants first
+    webp_name = "cover.webp"
+    webp_dest = os.path.join(rdir, webp_name)
+    tmp_webp = f"{webp_dest}.new-{os.getpid()}"
+    compressed = compress_cover_to_webp(src_path, tmp_webp)
+
+    if compressed and os.path.isfile(tmp_webp):
+        dest_name = webp_name
+        dest_final = webp_dest
+        os.replace(tmp_webp, dest_final)
+    else:
+        if os.path.exists(tmp_webp):
+            os.remove(tmp_webp)
+        ext = os.path.splitext(original_filename or src_path)[1].lower()
+        if ext not in _SAFE_COVER_EXTS:
+            ext = ".jpg"
+        dest_name = f"cover{ext}"
+        dest_final = os.path.join(rdir, dest_name)
+        if os.path.realpath(src_path) != os.path.realpath(dest_final):
+            shutil.copy2(src_path, dest_final)
+
+    # Remove old cover variants ONLY AFTER the new cover is safely in place
     for prefix in ("cover", "thumb", "post"):
         for old_ext in _SAFE_COVER_EXTS:
             old_p = os.path.join(rdir, f"{prefix}{old_ext}")
-            if os.path.isfile(old_p):
+            if os.path.realpath(old_p) != os.path.realpath(dest_final) and os.path.isfile(old_p):
                 try:
                     os.remove(old_p)
                 except OSError:
                     pass
-    dest_name = f"cover{ext}"
-    dest = os.path.join(rdir, dest_name)
-    shutil.copy2(src_path, dest)
     return dest_name
 
 

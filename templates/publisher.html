@@ -650,7 +650,7 @@
       grid.innerHTML = cachedReels.map(r => {
         const stCls = r.status === "published" ? "ok" : (r.status === "failed" ? "danger" : "warn");
         const coverHtml = r.cover_url
-          ? `<img class="cover" src="${esc(r.cover_url)}" alt="${esc(r.title)}" loading="lazy" />`
+          ? `<img class="cover" src="${esc(r.cover_url)}" alt="${esc(r.title)}" loading="lazy" decoding="async" />`
           : `<div class="cover-placeholder">بدون غلاف</div>`;
         const links = [
           r.youtube_url ? `<a href="${esc(r.youtube_url)}" target="_blank">YouTube</a>` : "",

@@ -641,7 +641,13 @@ async def serve_reel_cover(reel_id: str, filename: str):
     if not os.path.isfile(fpath):
         return JSONResponse({"error": "File not found"}, status_code=404)
     media_type = mimetypes.guess_type(fpath)[0] or "image/jpeg"
-    return FileResponse(fpath, media_type=media_type)
+    if ext == ".webp":
+        media_type = "image/webp"
+    return FileResponse(
+        fpath,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/reels/public-tmp/{fname}")
