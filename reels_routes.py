@@ -557,6 +557,37 @@ async def reel_reschedule(reel_id: str, request: Request):
         return JSONResponse({"error": str(exc)}, status_code=500)
 
 
+@router.delete("/reels/api/{reel_id}/youtube")
+async def reel_delete_youtube_only(reel_id: str, request: Request, confirm: bool = False):
+    """Delete a reel's YouTube video via videos.delete (requires confirm=true and publish:youtube:delete scope)."""
+    try:
+        meta = reel_store.read_reel(reel_id)
+    except FileNotFoundError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    denied = _ensure_channel_access(request, meta["channel_id"])
+    if denied:
+        return denied
+
+    try:
+        res = await asyncio.to_thread(
+            platform_ops.delete_youtube_video_only,
+            reel_id,
+            confirm=confirm,
+        )
+        return JSONResponse(res, status_code=200)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except platform_ops.NotUploadedToYouTubeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except platform_ops.MissingYouTubeScopeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=403)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+
+
 @router.post("/reels/api/{reel_id}/delete")
 @router.delete("/reels/api/{reel_id}")
 async def reel_delete(reel_id: str, request: Request):

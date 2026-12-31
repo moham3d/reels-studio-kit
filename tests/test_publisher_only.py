@@ -115,6 +115,110 @@ def test_youtube_upload_call_signature_matches():
     assert api_keys.required_scope_for_mcp_tool("reschedule_reel", {}) == "publish:schedule"
     assert api_keys.required_scope_for_mcp_tool("delete_reel", {"platforms": ["youtube"]}) == "publish:delete"
     assert api_keys.required_scope_for_mcp_tool("delete_reel", {}) == "reels:delete"
+    assert api_keys.required_scope_for_request("DELETE", "/reels/api/r1/youtube") == "publish:youtube:delete"
+    assert api_keys.required_scope_for_mcp_tool("delete_youtube_video", {"reel_id": "r1", "confirm": True}) == "publish:youtube:delete"
+
+
+def test_delete_youtube_only_endpoint_and_mcp(tmp_path, monkeypatch):
+    os.environ.setdefault("REELS_API_KEY", "test_master_key_1234567890_abcdef")
+    import server
+
+    keys_store = str(tmp_path / "keys.json")
+    monkeypatch.setattr(api_keys, "DEFAULT_KEYS_PATH", keys_store)
+    monkeypatch.setattr(server, "API_KEY", "test_master_key_1234567890_abcdef")
+    monkeypatch.setattr(reel_store, "REELS_DIR", str(tmp_path / "reels"))
+
+    client = TestClient(server.app)
+    master_hdr = {"Authorization": "Bearer test_master_key_1234567890_abcdef"}
+
+    # Key with upload scope ONLY (must NOT be allowed to delete YouTube video)
+    ck_up = client.post(
+        "/reels/api/keys",
+        headers=master_hdr,
+        json={"name": "UploadOnly", "channels": ["taaraf"], "scopes": ["publish:youtube", "mcp:access"]},
+    )
+    up_hdr = {"Authorization": f"Bearer {ck_up.json()['api_key']}"}
+
+    # Key with dedicated delete scope
+    ck_del = client.post(
+        "/reels/api/keys",
+        headers=master_hdr,
+        json={"name": "YtDeleter", "channels": ["taaraf"], "scopes": ["publish:youtube:delete", "mcp:access"]},
+    )
+    del_hdr = {"Authorization": f"Bearer {ck_del.json()['api_key']}"}
+
+    # Reel WITHOUT YouTube URL -> 409
+    reel_store.save_reel({
+        "reel_id": "no_yt_reel",
+        "channel_id": "taaraf",
+        "title": "No YT",
+        "status": "pending",
+    })
+    assert client.delete("/reels/api/no_yt_reel/youtube?confirm=true", headers=del_hdr).status_code == 409
+
+    # Reel WITH YouTube URL + cover + schedule
+    rdir = reel_store.reel_dir("yt_del_reel")
+    os.makedirs(rdir, exist_ok=True)
+    with open(os.path.join(rdir, "cover.webp"), "wb") as f:
+        f.write(b"RIFFwebp")
+    reel_store.save_reel({
+        "reel_id": "yt_del_reel",
+        "channel_id": "taaraf",
+        "title": "YT Reel",
+        "status": "scheduled",
+        "scheduled_at": "2026-12-31T20:00:00Z",
+        "cover_file": "cover.webp",
+        "youtube_url": "https://www.youtube.com/shorts/abcdefghijk",
+        "facebook_url": "https://www.facebook.com/reel/123456",
+        "publish_results": {"youtube": {"url": "https://www.youtube.com/shorts/abcdefghijk", "via": "api"}},
+    })
+
+    # Upload-only key gets 403 SCOPE_FORBIDDEN (separate permission!)
+    r_forbidden_key = client.delete("/reels/api/yt_del_reel/youtube?confirm=true", headers=up_hdr)
+    assert r_forbidden_key.status_code == 403
+    assert r_forbidden_key.json()["error_code"] == "SCOPE_FORBIDDEN"
+
+    # confirm=true is mandatory -> 400
+    assert client.delete("/reels/api/yt_del_reel/youtube", headers=del_hdr).status_code == 400
+    assert client.delete("/reels/api/yt_del_reel/youtube?confirm=false", headers=del_hdr).status_code == 400
+
+    # Missing youtube.force-ssl scope on token -> 403
+    with patch("youtube_upload.has_comments_scope", return_value=False):
+        r_noscope = client.delete("/reels/api/yt_del_reel/youtube?confirm=true", headers=del_hdr)
+        assert r_noscope.status_code == 403
+
+    # Happy path -> 200 {youtube_video_id, deleted: true}
+    with patch("youtube_upload.has_comments_scope", return_value=True), \
+         patch("youtube_upload.delete_video", return_value={"video_id": "abcdefghijk", "deleted": True, "via": "api"}) as mock_del:
+        r_ok = client.delete("/reels/api/yt_del_reel/youtube?confirm=true", headers=del_hdr)
+        assert r_ok.status_code == 200
+        assert r_ok.json() == {"youtube_video_id": "abcdefghijk", "deleted": True}
+        assert mock_del.called
+
+    # Verify post-state: status='deleted', scheduled_at=None, everything else preserved
+    after = reel_store.read_reel("yt_del_reel")
+    assert after["publish_results"]["youtube"]["status"] == "deleted"
+    assert after["scheduled_at"] is None
+    assert after["facebook_url"] == "https://www.facebook.com/reel/123456"
+    assert after["cover_file"] == "cover.webp"
+    assert os.path.isfile(os.path.join(rdir, "cover.webp"))
+
+    # MCP tool upload-only key blocked, deleter key succeeds
+    mcp_deny = client.post("/reels/mcp", headers=up_hdr, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "delete_youtube_video", "arguments": {"reel_id": "yt_del_reel", "confirm": True}},
+    })
+    assert mcp_deny.json()["result"]["isError"] is True
+    assert "publish:youtube:delete" in mcp_deny.json()["result"]["content"][0]["text"]
+
+    with patch("youtube_upload.has_comments_scope", return_value=True), \
+         patch("youtube_upload.delete_video", return_value={"video_id": "abcdefghijk", "deleted": True, "via": "api"}):
+        mcp_ok = client.post("/reels/mcp", headers=del_hdr, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "delete_youtube_video", "arguments": {"reel_id": "yt_del_reel", "confirm": True}},
+        })
+        assert mcp_ok.json()["result"]["isError"] is False
+        assert json.loads(mcp_ok.json()["result"]["content"][0]["text"]) == {"youtube_video_id": "abcdefghijk", "deleted": True}
 
 
 # ------------------------------------------------------------------ reel_store security tests

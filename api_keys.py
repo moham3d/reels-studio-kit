@@ -51,6 +51,7 @@ SCOPE_GROUPS: List[Dict[str, Any]] = [
         "title": "النشر والجدولة (Publish)",
         "scopes": [
             {"id": "publish:youtube", "label": "نشر YouTube", "desc": "رفع ونشر على YouTube (API فقط)"},
+            {"id": "publish:youtube:delete", "label": "حذف فيديو YouTube", "desc": "حذف فيديو من YouTube عبر videos.delete (صلاحية منفصلة عن الرفع)"},
             {"id": "publish:facebook", "label": "نشر Facebook", "desc": "نشر على Facebook Page (API + CDP fallback)"},
             {"id": "publish:instagram", "label": "نشر Instagram", "desc": "نشر على Instagram Reels (API + CDP fallback)"},
             {"id": "publish:tiktok", "label": "نشر TikTok", "desc": "نشر على TikTok (CDP)"},
@@ -571,6 +572,8 @@ def required_scope_for_request(method: str, path: str) -> Optional[str]:
             return "publish:comments"
         if "reschedule" in tail or "schedule" in tail:
             return "publish:schedule"
+        if m == "DELETE" and tail == "youtube":
+            return "publish:youtube:delete"
         if m == "DELETE" or "unpublish" in tail:
             if "platform" in tail:
                 return "publish:delete"
@@ -617,6 +620,9 @@ def required_scope_for_mcp_tool(tool_name: str, args: Optional[Dict[str, Any]] =
 
     if "reschedule" in name or "schedule" in name:
         return "publish:schedule"
+
+    if name == "delete_youtube_video":
+        return "publish:youtube:delete"
 
     if "delete" in name:
         if "platform" in name or (args and (args.get("platforms") or args.get("platform"))):

@@ -308,6 +308,54 @@ def reschedule_reel(
     return {"reel": saved, "results": results, "errors": errors, "ok": len(errors) == 0}
 
 
+class NotUploadedToYouTubeError(RuntimeError):
+    """Raised when attempting to delete a reel that has no YouTube URL."""
+
+
+class MissingYouTubeScopeError(PermissionError):
+    """Raised when the channel's YouTube OAuth token lacks youtube.force-ssl."""
+
+
+def delete_youtube_video_only(reel_id: str, *, confirm: bool = False) -> Dict[str, Any]:
+    """Delete a reel's YouTube video via videos.delete while preserving the rest of the record.
+
+    After success:
+      - ``publish_results.youtube.status = "deleted"``
+      - ``scheduled_at = None``
+      - All other fields and cover image remain unchanged.
+    """
+    if confirm is not True:
+        raise ValueError("confirm=true is required to delete a YouTube video.")
+
+    meta = reel_store.read_reel(reel_id)
+    yt_url = str(meta.get("youtube_url") or "").strip()
+    if not yt_url:
+        raise NotUploadedToYouTubeError(f"Reel '{reel_id}' is not uploaded to YouTube.")
+
+    cid = meta["channel_id"]
+    if not youtube_upload.has_comments_scope(cid):
+        raise MissingYouTubeScopeError(
+            f"YouTube token for channel '{cid}' lacks required scope "
+            f"'{youtube_upload.COMMENTS_SCOPE}'. Re-authorize the channel first."
+        )
+
+    del_res = youtube_upload.delete_video(yt_url, channel_id=cid)
+    vid = str(del_res.get("video_id") or youtube_upload.extract_youtube_video_id(yt_url) or "")
+
+    pr = dict(meta.get("publish_results") or {})
+    yt_pr = dict(pr.get("youtube") or {})
+    yt_pr["status"] = "deleted"
+    yt_pr["deleted_at"] = reel_store.now_iso()
+    if vid:
+        yt_pr["video_id"] = vid
+    pr["youtube"] = yt_pr
+    meta["publish_results"] = pr
+    meta["scheduled_at"] = None
+    reel_store.save_reel(meta)
+
+    return {"youtube_video_id": vid, "deleted": True}
+
+
 def delete_reel_platforms(
     reel_id: str,
     platforms: Optional[List[str]] = None,

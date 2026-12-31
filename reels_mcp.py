@@ -85,6 +85,18 @@ MCP_TOOLS_SPEC: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "delete_youtube_video",
+        "description": "Delete a reel's YouTube video via videos.delete. Requires confirm=true and the separate publish:youtube:delete scope. Marks publish_results.youtube.status='deleted' and sets scheduled_at=null without removing other fields or the cover.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "reel_id": {"type": "string"},
+                "confirm": {"type": "boolean", "description": "Must be true to confirm deletion."},
+            },
+            "required": ["reel_id", "confirm"],
+        },
+    },
+    {
         "name": "delete_reel",
         "description": "Delete a reel from specified platforms (partial delete). If no platform URLs remain or force_purge=true, removes the cover and record from the server.",
         "inputSchema": {
@@ -238,6 +250,15 @@ def call_tool(
             rid,
             scheduled_at=str(a["scheduled_at"]),
             platforms=a.get("platforms"),
+        )
+
+    if name == "delete_youtube_video":
+        rid = str(a.get("reel_id") or "").strip()
+        meta = reel_store.read_reel(rid)
+        _check_channel(key_info, meta["channel_id"])
+        return platform_ops.delete_youtube_video_only(
+            rid,
+            confirm=bool(a.get("confirm", False)),
         )
 
     if name == "delete_reel":
